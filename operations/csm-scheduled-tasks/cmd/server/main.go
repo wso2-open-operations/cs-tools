@@ -43,10 +43,13 @@ import (
 	acpentity "github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/entity"
 	acpnotify "github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/notify"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acp/salesentity"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/acpexcludedscan"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/amusagescan"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/announcementpublish"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/auditlog"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/autoclosure"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/availability"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/cloudmau"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/cloudstatus"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/deprecatedusagereport"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/deprecatedusagescan"
@@ -64,6 +67,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/moesif"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/opencases"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgoverview"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgsignups"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgvalidation"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/productdiscussionreport"
@@ -102,7 +106,7 @@ func main() {
 	// built-in default. The two logo vars are deliberately separate, not
 	// shared, because each package's templates share one fixed header color
 	// that needs the opposite logo color to stay visible: internal/notify's
-	// eight templates all share an orange header (needs a light-colored
+	// eight templates all share a dark navy header (needs a light-colored
 	// logo), internal/acp/notify's five all share a light background (needs
 	// a dark-colored logo).
 	notify.SetLogoURL(os.Getenv("EMAIL_LOGO_LIGHT_URL"))
@@ -383,12 +387,18 @@ func main() {
 	// Off by default; MOESIF_API_KEY is required once it is on.
 	plgMoesifSyncEnabled := envBool("PLG_MOESIF_SYNC_ENABLED", false)
 	plgValidationEnabled := envBool("PLG_REGISTRATION_VALIDATION_ENABLED", false)
+	// WSO2 Cloud orgs' monthly active users, counted from the same Moesif.
+	cloudMAUEnabled := envBool("WSO2_CLOUD_MAU_ENABLED", false)
 	var (
 		moesifClient        *moesif.Client
 		plgSignupsClient    *plgsignups.Client
 		plgValidationClient *plgvalidation.Client
+		cloudMAUClient      *cloudmau.Client
+		// cloudMAUMoesif reads the same Moesif with its own, longer timeout: one MAU aggregation covers a whole month
+		// of events (up to WSO2_CLOUD_MAU_MAX_ORGS buckets, each with a distinct count), far more than a PLG page.
+		cloudMAUMoesif *moesif.Client
 	)
-	if plgMoesifSyncEnabled || plgValidationEnabled {
+	if plgMoesifSyncEnabled || plgValidationEnabled || cloudMAUEnabled {
 		moesifClient, err = moesif.NewClient(moesif.Config{
 			BaseURL: envString("MOESIF_BASE_URL", moesif.DefaultBaseURL),
 			APIKey:  mustEnv("MOESIF_API_KEY"),
@@ -420,11 +430,33 @@ func main() {
 			slog.Error("failed to construct entity-service PLG validation client", "err", err)
 			os.Exit(1)
 		}
+		if cloudMAUEnabled {
+			cloudMAUMoesif, err = moesif.NewClient(moesif.Config{
+				BaseURL: envString("MOESIF_BASE_URL", moesif.DefaultBaseURL),
+				APIKey:  mustEnv("MOESIF_API_KEY"),
+				Timeout: envDuration("WSO2_CLOUD_MAU_MOESIF_TIMEOUT", 2*time.Minute),
+			})
+			if err != nil {
+				slog.Error("failed to construct the WSO2 Cloud MAU Moesif client", "err", err)
+				os.Exit(1)
+			}
+		}
+		cloudMAUClient, err = cloudmau.NewClient(cloudmau.Config{
+			BaseURL:      entityServiceBaseURL,
+			TokenURL:     oauthTokenURL,
+			ClientID:     oauthClientID,
+			ClientSecret: oauthClientSecret,
+			Scopes:       entityServiceScopes,
+		})
+		if err != nil {
+			slog.Error("failed to construct entity-service WSO2 Cloud MAU client", "err", err)
+			os.Exit(1)
+		}
 	}
 	// Email domain classification: the owner's email from the Cloud Directory
 	// API, the domain to the CSM AI service. Off unless both are configured.
 	var (
-		plgDirectory  *plgvalidation.DirectoryClient
+		plgDirectory  *plgvalidation.RegionalDirectory
 		plgClassifier *plgvalidation.AIClient
 	)
 	if plgValidationEnabled && os.Getenv("CSM_AI_SERVICE_BASE_URL") != "" && os.Getenv("CLOUD_API_BASE_URL") != "" {
@@ -439,32 +471,14 @@ func main() {
 			slog.Error("failed to construct CSM AI service client", "err", err)
 			os.Exit(1)
 		}
-		plgDirectory, err = plgvalidation.NewDirectoryClient(plgvalidation.DirectoryConfig{
-			Config: plgvalidation.Config{
-				BaseURL:      os.Getenv("CLOUD_API_BASE_URL"),
-				TokenURL:     mustEnv("CLOUD_API_TOKEN_URL"),
-				ClientID:     mustEnv("CLOUD_API_CLIENT_ID"),
-				ClientSecret: mustEnv("CLOUD_API_CLIENT_SECRET"),
-				Scopes:       splitComma(os.Getenv("CLOUD_API_SCOPES")),
-			},
-			UserEmailPath: envString("CLOUD_API_USER_EMAIL_PATH", "/users/{userId}/email"),
-		})
-		if err != nil {
-			slog.Error("failed to construct Cloud Directory client", "err", err)
-			os.Exit(1)
-		}
+		plgDirectory = newRegionalDirectory()
 	} else if plgValidationEnabled {
 		slog.Warn("plg registration validation: email classification is off; set CSM_AI_SERVICE_BASE_URL and CLOUD_API_BASE_URL")
 	}
-	plgValidationProducts := splitComma(envString("PLG_REGISTRATION_VALIDATION_PRODUCTS", "WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM"))
-	if plgValidationEnabled {
-		for i, p := range plgValidationProducts {
-			plgValidationProducts[i] = strings.ToUpper(p)
-			if !plgvalidation.KnownProduct(plgValidationProducts[i]) {
-				slog.Error("PLG_REGISTRATION_VALIDATION_PRODUCTS names a product that cannot be validated", "product", p)
-				os.Exit(1)
-			}
-		}
+	plgCfg, err := validatePLGConfig(os.Getenv, plgMoesifSyncEnabled, plgValidationEnabled)
+	if err != nil {
+		slog.Error("invalid PLG configuration", "err", err)
+		os.Exit(1)
 	}
 
 	// Same entity-service deployment and credentials again — a fourth,
@@ -689,6 +703,12 @@ func main() {
 	const housekeepingTaskName = "housekeeping_cleanup"
 	housekeepingTo, housekeepingCc := recipientsFor(recipientOverrides, housekeepingTaskName)
 
+	const attachmentRetentionTaskName = "attachment_retention_expire"
+	attachmentRetentionTo, attachmentRetentionCc := recipientsFor(recipientOverrides, attachmentRetentionTaskName)
+
+	const attachmentCleanupTaskName = "attachment_upload_cleanup"
+	attachmentCleanupTo, attachmentCleanupCc := recipientsFor(recipientOverrides, attachmentCleanupTaskName)
+
 	const availabilityTaskName = "availability_recalculation"
 	availabilityTo, availabilityCc := recipientsFor(recipientOverrides, availabilityTaskName)
 
@@ -701,8 +721,12 @@ func main() {
 	usageRollupMonthlyTo, usageRollupMonthlyCc := recipientsFor(recipientOverrides, usageRollupMonthlyTaskName)
 	const plgMoesifSyncTaskName = "plg_moesif_sync"
 	plgMoesifSyncTo, plgMoesifSyncCc := recipientsFor(recipientOverrides, plgMoesifSyncTaskName)
+	const plgActivationTaskName = "plg_product_activation"
+	plgActivationTo, plgActivationCc := recipientsFor(recipientOverrides, plgActivationTaskName)
 	const plgValidationTaskName = "plg_registration_validation"
 	plgValidationTo, plgValidationCc := recipientsFor(recipientOverrides, plgValidationTaskName)
+	const cloudMAUTaskName = "wso2_cloud_mau"
+	cloudMAUTo, cloudMAUCc := recipientsFor(recipientOverrides, cloudMAUTaskName)
 	const unresolvedProductsTaskName = "unresolved_products_digest"
 	unresolvedProductsTo, unresolvedProductsCc := recipientsFor(recipientOverrides, unresolvedProductsTaskName)
 	unresolvedProductsEmail := notify.ForReport(emailClient, debugFor(recipientOverrides, unresolvedProductsTaskName))
@@ -884,7 +908,9 @@ func main() {
 	//
 	// EOL_USAGE_REPORT_PORTAL_BASE_URL optionally links account and project
 	// names to their CSM portal pages (<base>/customers/accounts/<id>); a
-	// non-https value refuses to start, as every URL here does.
+	// non-https value refuses to start, as every URL here does. Unset, the
+	// report uses CSM_PORTAL_WEB_BASE_URL (worklogCaseLinkBase above, already
+	// checked), the portal URL every other report here links to.
 	eolUsagePortalBase := strings.TrimRight(os.Getenv("EOL_USAGE_REPORT_PORTAL_BASE_URL"), "/")
 	if eolUsagePortalBase != "" {
 		if err := httpsec.RequireSecureURL(eolUsagePortalBase); err != nil {
@@ -892,6 +918,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	eolUsagePortalBase = reportPortalBase(eolUsagePortalBase, worklogCaseLinkBase)
 	eolUsageTo, eolUsageCc := recipientsFor(recipientOverrides, eolusagescan.TaskName)
 	var eolUsageTaskWithRecipients []string
 	if len(eolUsageTo) > 0 {
@@ -899,7 +926,12 @@ func main() {
 	}
 	eolUsageEmail := notify.ForReport(emailClient, debugFor(recipientOverrides, eolusagescan.TaskName))
 	eolUsageSchedule := scheduleFor(scheduleOverrides, eolusagescan.TaskName, eolusagescan.DefaultSchedule)
-	eolUsageOptions := eolusagescan.Options{PortalBaseURL: eolUsagePortalBase, EmailsEnabled: alertsEnabled}
+	// EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS (comma-separated, e.g.
+	// "wso2.com") limits the account managers and technical owners added to
+	// the report's To list to those email domains; unset adds every valid
+	// address (see eolusagescan.Options.AllowedRecipientDomains).
+	eolUsageOptions := eolusagescan.Options{PortalBaseURL: eolUsagePortalBase, EmailsEnabled: alertsEnabled,
+		AllowedRecipientDomains: splitComma(os.Getenv("EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS"))}
 	// A scheduled run (and its retries) takes its date from the period the
 	// engine claimed (schedule.PeriodFromContext); Anchor is the fallback for
 	// a run outside the engine, such as a tryout. A run-now below keeps the
@@ -1048,7 +1080,8 @@ func main() {
 	//
 	// DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL optionally links account and
 	// project names to their CSM portal pages (<base>/customers/accounts/<id>);
-	// a non-https value refuses to start, as every URL here does.
+	// a non-https value refuses to start, as every URL here does. Unset, the
+	// report uses CSM_PORTAL_WEB_BASE_URL (worklogCaseLinkBase, already checked).
 	deprecatedUsagePortalBase := strings.TrimRight(os.Getenv("DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL"), "/")
 	if deprecatedUsagePortalBase != "" {
 		if err := httpsec.RequireSecureURL(deprecatedUsagePortalBase); err != nil {
@@ -1056,6 +1089,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	deprecatedUsagePortalBase = reportPortalBase(deprecatedUsagePortalBase, worklogCaseLinkBase)
 	deprecatedUsageTo, deprecatedUsageCc := recipientsFor(recipientOverrides, deprecatedusagescan.TaskName)
 	if alertsEnabled && emailBaseURL == "" && len(deprecatedUsageTo) > 0 {
 		slog.Error("the deprecated product usage report has recipients but EMAIL_BASE_URL is not set; refusing to start since the report could never be sent",
@@ -1064,7 +1098,12 @@ func main() {
 	}
 	deprecatedUsageEmail := notify.ForReport(emailClient, debugFor(recipientOverrides, deprecatedusagescan.TaskName))
 	deprecatedUsageSchedule := scheduleFor(scheduleOverrides, deprecatedusagescan.TaskName, deprecatedusagescan.DefaultSchedule)
-	deprecatedUsageOptions := deprecatedusagescan.Options{PortalBaseURL: deprecatedUsagePortalBase, EmailsEnabled: alertsEnabled}
+	// DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS (comma-separated,
+	// e.g. "wso2.com") limits the account managers and technical owners
+	// added to the report's To list to those email domains; unset adds every
+	// valid address (see deprecatedusagescan.Options.AllowedRecipientDomains).
+	deprecatedUsageOptions := deprecatedusagescan.Options{PortalBaseURL: deprecatedUsagePortalBase, EmailsEnabled: alertsEnabled,
+		AllowedRecipientDomains: splitComma(os.Getenv("DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS"))}
 	// A scheduled run (and its retries) decides "first Monday" from the
 	// period the engine claimed (schedule.PeriodFromContext; Anchor is the
 	// fallback outside the engine, such as a tryout) and is dated the day it
@@ -1086,6 +1125,73 @@ func main() {
 			}),
 	}
 
+	// The monthly per-account-manager EOL and deprecated product usage
+	// emails (internal/amusagescan): the two reports above, regrouped so each
+	// account manager gets only their own customer accounts, plus one email
+	// listing the accounts with no usable account manager. That email goes
+	// only to ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS (comma-separated),
+	// which is also the switch: unset, the task does nothing. The task's
+	// SUB_CRON_RECIPIENTS "to" (optional) is added to the To of every account
+	// manager's email beside the manager, and its "cc" (optional) is copied on
+	// them; neither is on the no-account-manager email. Account and project
+	// links reuse EOL_USAGE_REPORT_PORTAL_BASE_URL.
+	//
+	// ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS (comma-separated)
+	// is the guardrail against mailing a customer list to an outside party: an
+	// account manager whose address (from the CSM user row) is not in one of
+	// these domains is not mailed, and that manager's accounts go in the
+	// no-account-manager email instead. The email service is not relied on to
+	// filter anything. Unset, the EOL report's
+	// EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS applies, so the guardrail is
+	// not lost by forgetting the new name; with neither, startup refuses (fail closed). The
+	// configured lists (the no-AM recipients, "to", "cc") are not filtered.
+	//
+	// registry.Task.To/Cc stay nil, as for the full reports: failures alert ALERT_RECIPIENTS alone, never every account manager.
+	amUsageTo, amUsageCc := recipientsFor(recipientOverrides, amusagescan.TaskName)
+	amUsageRecipients := amusagescan.Recipients{
+		NoAccountManager: splitComma(os.Getenv("ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS")),
+		To:               amUsageTo, Cc: amUsageCc,
+	}
+	if alertsEnabled && emailBaseURL == "" && len(amUsageRecipients.NoAccountManager) > 0 {
+		slog.Error("the account manager product usage report has recipients but EMAIL_BASE_URL is not set; refusing to start since the report could never be sent",
+			"task", amusagescan.TaskName)
+		os.Exit(1)
+	}
+	amUsageEmail := notify.ForReport(emailClient, debugFor(recipientOverrides, amusagescan.TaskName))
+	amUsageSchedule := scheduleFor(scheduleOverrides, amusagescan.TaskName, amusagescan.DefaultSchedule)
+	amUsageDomains := amUsageAllowedDomains(os.Getenv("ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS"),
+		os.Getenv("EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS"))
+	// Fail closed: the domain list is what keeps customer data from being
+	// mailed to an outside address on a CSM user row, so the task never runs
+	// without one.
+	if len(amUsageRecipients.NoAccountManager) > 0 && len(amUsageDomains) == 0 {
+		slog.Error("the account manager product usage report is on (ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS) but no recipient domain list is set; refusing to start: set ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS",
+			"task", amusagescan.TaskName)
+		os.Exit(1)
+	}
+	amUsageOptions := amusagescan.Options{PortalBaseURL: eolUsagePortalBase, EmailsEnabled: alertsEnabled,
+		AllowedRecipientDomains: amUsageDomains}
+	amUsageScheduled := amUsageOptions
+	amUsageScheduled.Anchor = periodStart(amUsageSchedule)
+	amUsageTask := registry.Task{
+		Name:     amusagescan.TaskName,
+		Schedule: amUsageSchedule,
+		Handler:  amusagescan.SendReport(eolUsageReportClient, deprecatedUsageReportClient, amUsageEmail, amUsageRecipients, amUsageScheduled),
+		// --recipients/--cc of a manual run-now redirect every email of the
+		// run (see reportRunNow); --managers sends only those managers'
+		// emails, for real (see amusagescan.Options.OnlyManagers).
+		RunNowFlags: amUsageRunNowFlags,
+		RunNowNarrow: amUsageRunNow(amUsageEmail, emailClient,
+			func(email notify.Sender, rec, managers []string) func(ctx context.Context) error {
+				opts := amUsageOptions
+				opts.AnyDay = true
+				opts.OnlyManagers = managers
+				r := amUsageRecipients
+				r.NoAccountManager = orRecipients(r.NoAccountManager, rec)
+				return amusagescan.SendReport(eolUsageReportClient, deprecatedUsageReportClient, email, r, opts)
+			}),
+	}
+
 	const autoclosureTaskName = "case_autoclosure"
 	autoclosureTo, autoclosureCc := recipientsFor(recipientOverrides, autoclosureTaskName)
 
@@ -1097,14 +1203,35 @@ func main() {
 
 	const rotaWeekdayTaskName = "rota_weekday_reminder"
 	rotaWeekdayTo, rotaWeekdayCc := recipientsFor(recipientOverrides, rotaWeekdayTaskName)
+	const rotaMondayTaskName = "rota_monday_reminder"
+	rotaMondayTo, rotaMondayCc := recipientsFor(recipientOverrides, rotaMondayTaskName)
 	const rotaWeekendTaskName = "rota_weekend_notice"
 	rotaWeekendTo, rotaWeekendCc := recipientsFor(recipientOverrides, rotaWeekendTaskName)
 	const rotaWeekendReminderTaskName = "rota_weekend_reminder"
 	rotaWeekendReminderTo, rotaWeekendReminderCc := recipientsFor(recipientOverrides, rotaWeekendReminderTaskName)
+	const rotaMarkCheckTaskName = "rota_weekday_mark_check"
+	rotaMarkCheckTo, rotaMarkCheckCc := recipientsFor(recipientOverrides, rotaMarkCheckTaskName)
 	const rotaManualTaskName = "rota_manual_reminder"
 	rotaManualTo, rotaManualCc := recipientsFor(recipientOverrides, rotaManualTaskName)
 	const holidayReminderTaskName = "holiday_availability_reminder"
 	holidayReminderTo, holidayReminderCc := recipientsFor(recipientOverrides, holidayReminderTaskName)
+
+	// Attachment retention: removes the files of work items that have been closed for
+	// ATTACHMENT_RETENTION_DAYS. It deletes customers' files, so it is OFF unless
+	// ATTACHMENT_RETENTION_ENABLED=true and it starts as a dry run: review the count in
+	// the log, then set ATTACHMENT_RETENTION_DRY_RUN=false. This component's client id
+	// must be in entity-service's M2M_CLIENT_IDS.
+	attachmentRetentionEnabled := envBool("ATTACHMENT_RETENTION_ENABLED", false)
+	attachmentRetentionCfg := housekeeping.AttachmentRetentionConfig{
+		ClosedForDays: envInt("ATTACHMENT_RETENTION_DAYS", 90),
+		BatchSize:     envInt("ATTACHMENT_RETENTION_BATCH_SIZE", 100),
+		DryRun:        envBool("ATTACHMENT_RETENTION_DRY_RUN", true),
+	}
+	// entity-service refuses fewer than 30 days; failing here is clearer than alerting every night.
+	if attachmentRetentionEnabled && attachmentRetentionCfg.ClosedForDays < 30 {
+		slog.Error("ATTACHMENT_RETENTION_DAYS must be at least 30; refusing to start", "value", attachmentRetentionCfg.ClosedForDays)
+		os.Exit(1)
+	}
 
 	tasks := []registry.Task{
 		// This component's first real sub-cron: deletes rows from
@@ -1122,6 +1249,16 @@ func main() {
 			Handler:  housekeeping.CleanupResolvedRuns(ledgerClient, envDays("HOUSEKEEPING_RETENTION_DAYS", 30)),
 			To:       housekeepingTo,
 			Cc:       housekeepingCc,
+		},
+		// Asks entity-service to clean up abandoned attachment uploads and unlinked
+		// comment images and report drafts (see internal/housekeeping).
+		// Daily at 03:30, after housekeeping_cleanup.
+		{
+			Name:     attachmentCleanupTaskName,
+			Schedule: scheduleFor(scheduleOverrides, attachmentCleanupTaskName, "30 3 * * *"),
+			Handler:  housekeeping.CleanupAttachmentUploads(ledgerClient),
+			To:       attachmentCleanupTo,
+			Cc:       attachmentCleanupCc,
 		},
 		// Emails staleCasesTo/Cc the long-open cases report (cases open more
 		// than staleCaseOlderThanDays, in two tables) fetched from
@@ -1363,7 +1500,25 @@ func main() {
 		// which send them seconds after the change rather than on this tick.
 	}
 	tasks = append(tasks, regressionTasks...)
-	tasks = append(tasks, eolUsageTask)
+	tasks = append(tasks, eolUsageTask, amUsageTask)
+
+	// Removes the files of work items closed for a long time (see above). Daily at
+	// 04:00, after the upload cleanup.
+	if attachmentRetentionEnabled {
+		// A tryout runs against the real entity-service outside the ledger, so it is
+		// always a dry run and can never remove a customer's file.
+		if strings.TrimSpace(os.Getenv("TRYOUT_TASK")) == attachmentRetentionTaskName && !attachmentRetentionCfg.DryRun {
+			slog.Warn("TRYOUT_TASK is attachment_retention_expire: running as a dry run, nothing will be removed; set ATTACHMENT_RETENTION_DRY_RUN=true explicitly to silence this")
+			attachmentRetentionCfg.DryRun = true
+		}
+		tasks = append(tasks, registry.Task{
+			Name:     attachmentRetentionTaskName,
+			Schedule: scheduleFor(scheduleOverrides, attachmentRetentionTaskName, "0 4 * * *"),
+			Handler:  housekeeping.ExpireClosedAttachments(ledgerClient, attachmentRetentionCfg),
+			To:       attachmentRetentionTo,
+			Cc:       attachmentRetentionCc,
+		})
+	}
 
 	// Registered only when enabled, rather than registered-and-inert, so the
 	// ledger shows no run at all for a task that is switched off -- an inert
@@ -1476,6 +1631,9 @@ func main() {
 	// failed run is covered by the next; ingest is idempotent, so the overlap
 	// is harmless. The handler reads the wall clock, not the period start: the
 	// window must end now to catch the newest signups.
+	if !plgMoesifSyncEnabled && envBool("PLG_MOESIF_SYNC_ACTIVATION_ENABLED", false) {
+		slog.Warn("PLG_MOESIF_SYNC_ACTIVATION_ENABLED has no effect: plg_product_activation also needs PLG_MOESIF_SYNC_ENABLED=true")
+	}
 	if plgMoesifSyncEnabled {
 		window := max(2*driverInterval, 2*time.Hour)
 		if minutes := envInt("PLG_MOESIF_SYNC_WINDOW_MINUTES", 0); minutes > 0 {
@@ -1510,12 +1668,71 @@ func main() {
 				ProductFields:  productFields,
 				MetadataPrefix: os.Getenv("PLG_MOESIF_SYNC_METADATA_PREFIX"),
 				Window:         window,
-				BatchSize:      envInt("PLG_MOESIF_SYNC_BATCH_SIZE", 100),
-				MaxPages:       envInt("PLG_MOESIF_SYNC_MAX_PAGES", 100),
+				BatchSize:      plgCfg.SyncBatchSize,
+				MaxPages:       plgCfg.SyncMaxPages,
 			}, time.Now),
 			To: plgMoesifSyncTo,
 			Cc: plgMoesifSyncCc,
 		})
+
+		// Optional, off by default: add a product to an organisation the first time its
+		// console is opened. Its own task and schedule (weekly by default): the read looks
+		// back over the whole trial, so it does not need the sync's 15 minutes.
+		if envBool("PLG_MOESIF_SYNC_ACTIVATION_ENABLED", false) {
+			events := splitComma(os.Getenv("PLG_MOESIF_SYNC_ACTIVATION_EVENTS"))
+			if len(events) == 0 {
+				events = plgsignups.DefaultActivationEvents
+			}
+			platformProducts := plgsignups.DefaultPlatformProducts
+			if raw := os.Getenv("PLG_MOESIF_SYNC_PLATFORM_PRODUCTS"); strings.TrimSpace(raw) != "" {
+				var perr error
+				if platformProducts, perr = plgsignups.ParsePlatformProducts(raw); perr != nil {
+					slog.Error("invalid PLG_MOESIF_SYNC_PLATFORM_PRODUCTS", "err", perr)
+					os.Exit(1)
+				}
+			}
+			var backfillFrom time.Time
+			if raw := strings.TrimSpace(os.Getenv("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM")); raw != "" {
+				var perr error
+				if backfillFrom, perr = time.Parse("2006-01-02", raw); perr != nil {
+					slog.Error("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM must be a date, YYYY-MM-DD", "err", perr)
+					os.Exit(1)
+				}
+				slog.Warn("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM is set: activation runs read back to that date; unset it once the backfill has run",
+					"from", raw)
+			}
+			trialDays := envInt("PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS", 0)
+			if trialDays <= 0 {
+				trialDays = plgsignups.DefaultActivationTrialDays
+			}
+			activationSchedule := scheduleFor(scheduleOverrides, plgActivationTaskName, plgsignups.DefaultActivationSchedule)
+			// There is no cursor: the read looks back over the trial, which must cover the time
+			// between two runs (plus up to one driver interval of delay), or activations are lost.
+			agap, err := schedule.LongestGap(activationSchedule, time.Now().UTC())
+			if err != nil {
+				slog.Error("plg product activation: invalid schedule", "err", err)
+				os.Exit(1)
+			}
+			if lookBack := time.Duration(trialDays) * 24 * time.Hour; lookBack < agap+driverInterval {
+				slog.Error("PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS is shorter than the time between activation runs; activations would be missed",
+					"lookBack", lookBack, "needed", agap+driverInterval)
+				os.Exit(1)
+			}
+			tasks = append(tasks, registry.Task{
+				Name:     plgActivationTaskName,
+				Schedule: activationSchedule,
+				Handler: plgsignups.Activate(moesifClient, plgSignupsClient, plgsignups.ActivationOptions{
+					Events:           events,
+					PlatformProducts: platformProducts,
+					TrialDays:        trialDays,
+					BackfillFrom:     backfillFrom,
+					MaxOrganisations: envInt("PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS", 0),
+					BatchSize:        plgCfg.SyncBatchSize,
+				}, time.Now),
+				To: plgActivationTo,
+				Cc: plgActivationCc,
+			})
+		}
 	}
 
 	// Registration playbooks filled from Moesif activity, hourly, after the
@@ -1525,15 +1742,16 @@ func main() {
 			Name:     plgValidationTaskName,
 			Schedule: scheduleFor(scheduleOverrides, plgValidationTaskName, "20 * * * *"),
 			Handler: plgvalidation.Run(moesifClient, plgValidationClient, plgvalidation.Options{
-				Products: plgValidationProducts,
-				Window:   time.Duration(envInt("PLG_REGISTRATION_VALIDATION_WINDOW_HOURS", 12)) * time.Hour,
+				Products: plgCfg.Products,
+				Window:   time.Duration(plgCfg.WindowHours) * time.Hour,
 				Thresholds: plgvalidation.Thresholds{
-					Eligible: envInt("PLG_REGISTRATION_VALIDATION_ELIGIBLE_ACTIONS", 10),
-					Moderate: envInt("PLG_REGISTRATION_VALIDATION_MODERATE_ACTIONS", 5),
+					Eligible: plgCfg.Eligible,
+					Moderate: plgCfg.Moderate,
 				},
-				Grace:    time.Duration(envInt("PLG_REGISTRATION_VALIDATION_GRACE_HOURS", 24)) * time.Hour,
-				DryRun:   envBool("PLG_REGISTRATION_VALIDATION_DRY_RUN", true),
-				MaxPages: envInt("PLG_REGISTRATION_VALIDATION_MAX_PAGES", 100),
+				Grace:             time.Duration(plgCfg.GraceHours) * time.Hour,
+				DryRun:            envBool("PLG_REGISTRATION_VALIDATION_DRY_RUN", true),
+				MaxPages:          plgCfg.MaxPages,
+				ClassifyMaxPerRun: plgCfg.ClassifyMaxPerRun,
 				// Typed nils would make the interfaces non-nil.
 				Directory:  directoryOrNil(plgDirectory),
 				Classifier: classifierOrNil(plgClassifier),
@@ -1543,19 +1761,50 @@ func main() {
 		})
 	}
 
-	// The three rota reminder tasks, on the days and times the rota's owners
+	// WSO2 Cloud orgs' monthly active users from Moesif, daily: the current
+	// month so far and the previous month. A dry run (the default) counts and
+	// logs the totals, and stores nothing.
+	if cloudMAUEnabled {
+		var excluded []string
+		if v, ok := os.LookupEnv("WSO2_CLOUD_MAU_EXCLUDED_ACTIONS"); ok {
+			excluded = splitComma(v) // set but empty: every action counts
+			if excluded == nil {
+				excluded = []string{}
+			}
+		}
+		tasks = append(tasks, registry.Task{
+			Name:     cloudMAUTaskName,
+			Schedule: scheduleFor(scheduleOverrides, cloudMAUTaskName, "0 2 * * *"),
+			Handler: cloudmau.Run(cloudMAUMoesif, cloudMAUClient, cloudmau.Options{
+				ExcludedActions: excluded,
+				MaxOrgs:         envInt("WSO2_CLOUD_MAU_MAX_ORGS", 10000),
+				Partitions:      envInt("WSO2_CLOUD_MAU_PARTITIONS", 1),
+				DryRun:          envBool("WSO2_CLOUD_MAU_DRY_RUN", true),
+			}, time.Now),
+			To: cloudMAUTo,
+			Cc: cloudMAUCc,
+		})
+	}
+
+	// The rota reminder tasks, on the days and times the rota's owners
 	// asked for, all at 03:30 UTC = 09:00 Colombo (Colombo has no DST;
 	// TZ=UTC-dependent like every schedule here, see
 	// internal/schedule.PeriodKey):
 	//   - rota_weekday_reminder, Sun-Thu: the next working day's windows, the
 	//     day before each (Sunday announces Monday), one email each with its
 	//     calendar invitation;
+	//   - rota_monday_reminder, Fri: the coming Monday's windows again, an
+	//     advance notice before the weekend on top of Sunday's (same
+	//     invitations, so Sunday's arrive as updates);
 	//   - rota_weekend_notice, Mon-Thu: once the coming weekend is fully
 	//     marked, its summary and one invitation per team per day, sent once
 	//     (on Monday when it is already marked); until then the rota admins
 	//     are asked every morning;
 	//   - rota_weekend_reminder, Fri: the weekend summary again, the
-	//     invitations as updates, and cancellations.
+	//     invitations as updates, and cancellations;
+	//   - rota_weekday_mark_check, Sat-Wed at 17:00 Colombo (scheduled
+	//     below): the evening before each weekday reminder, tells the rota
+	//     admins about a weekday rotation that is short of people.
 	// A task's SUB_CRON_RECIPIENTS to/cc get its failure alerts; they are
 	// copied on its emails only with ROTA_REMINDER_COPY_TASK_RECIPIENTS=true.
 	if rotaRemindersAvailable {
@@ -1576,6 +1825,10 @@ func main() {
 		}
 		weekendRequired := parseRequired("ROTA_REMINDER_WEEKEND_REQUIRED",
 			envString("ROTA_REMINDER_WEEKEND_REQUIRED", "CRE_WEEKEND=3,CRE_WEEKEND_NIGHT=1"))
+		// How many people each weekday rotation needs, checked by
+		// rota_weekday_mark_check the evening before the reminders.
+		weekdayRequired := parseRequired("ROTA_REMINDER_WEEKDAY_REQUIRED",
+			envString("ROTA_REMINDER_WEEKDAY_REQUIRED", "CRE_EVENING=7"))
 		// Each task's config carries its schedule's period (the run's rota
 		// days are counted from it, so a retry announces what the scheduled
 		// run would have) and the engine's failure audience for it (a run in
@@ -1600,45 +1853,82 @@ func main() {
 			if copyTaskRecipients {
 				copied = append(append(copied, to...), cc...)
 			}
-			return rotareminder.Config{
-				Family:         family,
-				Rotations:      rotations,
-				Copy:           copied,
-				RedirectTo:     splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO")),
-				ScheduleURL:    scheduleURL,
-				Invites:        invites,
-				OrganizerEmail: organizer,
-				Required:       weekendRequired,
-				Support:        rotaSupport,
-				Windows:        rotaWindows,
-				Settings:       teamScheduleClient,
-				EmailsEnabled:  alertsEnabled,
-				Zone:           rotaZone,
-				Now:            time.Now,
-				Anchor:         periodStart(sched),
-				Task:           task,
-				AlertTo:        append(append([]string{}, to...), alertRecipients...),
-				AlertCc:        cc,
+			cfg := rotareminder.Config{
+				Family:          family,
+				Rotations:       rotations,
+				Copy:            copied,
+				RedirectTo:      splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO")),
+				ScheduleURL:     scheduleURL,
+				Invites:         invites,
+				OrganizerEmail:  organizer,
+				Required:        weekendRequired,
+				WeekdayRequired: weekdayRequired,
+				Support:         rotaSupport,
+				Windows:         rotaWindows,
+				Settings:        teamScheduleClient,
+				EmailsEnabled:   alertsEnabled,
+				Zone:            rotaZone,
+				Now:             time.Now,
+				Anchor:          periodStart(sched),
+				Task:            task,
+				AlertTo:         append(append([]string{}, to...), alertRecipients...),
+				AlertCc:         cc,
 			}
+			// The rota handlers get the raw email client, so a tryout of one
+			// runs as "Send a test to me" aimed at its debug list: every email,
+			// alerts included, goes there marked [Test], invitations carry test
+			// event ids, and the weekend send record is neither read nor
+			// written, so the real reminders still go out afterwards.
+			if isTryoutOf(task, os.Getenv("TRYOUT_TASK")) {
+				cfg = rotareminder.AsTryout(cfg, debugFor(recipientOverrides, task))
+			}
+			return cfg
 		}
 		weekdayRotations := parseRotations("ROTA_REMINDER_WEEKDAY_SHIFTS",
 			envString("ROTA_REMINDER_WEEKDAY_SHIFTS", "CRE_MORNING=Morning,CRE_MORNING_OC=On-call,CRE_EVENING=Evening"))
 		weekendRotations := parseRotations("ROTA_REMINDER_WEEKEND_SHIFTS",
 			envString("ROTA_REMINDER_WEEKEND_SHIFTS", "CRE_WEEKEND=LK Weekend,CRE_WEEKEND_NIGHT=Americas Weekend,CRE_WEEKEND_NIGHT_OC=Americas On-call"))
 		rotaWeekdaySchedule := scheduleFor(scheduleOverrides, rotaWeekdayTaskName, "30 3 * * 0-4")
+		rotaMondaySchedule := scheduleFor(scheduleOverrides, rotaMondayTaskName, "30 3 * * 5")
 		rotaWeekendSchedule := scheduleFor(scheduleOverrides, rotaWeekendTaskName, "30 3 * * 1-4")
 		rotaWeekendReminderSchedule := scheduleFor(scheduleOverrides, rotaWeekendReminderTaskName, "30 3 * * 5")
 		// "Send now" requests are picked up at every run: the schedule is finer
 		// than the driver, so it is due at each tick.
 		rotaManualSchedule := scheduleFor(scheduleOverrides, rotaManualTaskName, "*/5 * * * *")
+		// 11:30 UTC = 17:00 Colombo, Saturday to Wednesday: the evening before
+		// each rota_weekday_reminder run (Sun-Thu), so the rota admins hear of
+		// an incomplete weekday rota with a working evening to fix it.
+		rotaMarkCheckSchedule := scheduleFor(scheduleOverrides, rotaMarkCheckTaskName, "30 11 * * 0-3,6")
+		// The weekday reminders, scheduled (Monday's Friday one included) and
+		// "Send now", copy the rota admins.
+		withAdmins := func(cfg rotareminder.Config) rotareminder.Config {
+			cfg.Admins = teamScheduleClient
+			return cfg
+		}
 		tasks = append(tasks,
 			registry.Task{
 				Name:     rotaWeekdayTaskName,
 				Schedule: rotaWeekdaySchedule,
 				Handler: rotareminder.WeekdayReminder(teamScheduleClient, emailClient,
-					rotaConfig(rotaWeekdayTaskName, rotaWeekdaySchedule, weekdayRotations, rotaWeekdayTo, rotaWeekdayCc)),
+					withAdmins(rotaConfig(rotaWeekdayTaskName, rotaWeekdaySchedule, weekdayRotations, rotaWeekdayTo, rotaWeekdayCc))),
 				To: rotaWeekdayTo,
 				Cc: rotaWeekdayCc,
+			},
+			registry.Task{
+				Name:     rotaMondayTaskName,
+				Schedule: rotaMondaySchedule,
+				Handler: rotareminder.MondayReminder(teamScheduleClient, emailClient,
+					withAdmins(rotaConfig(rotaMondayTaskName, rotaMondaySchedule, weekdayRotations, rotaMondayTo, rotaMondayCc))),
+				To: rotaMondayTo,
+				Cc: rotaMondayCc,
+			},
+			registry.Task{
+				Name:     rotaMarkCheckTaskName,
+				Schedule: rotaMarkCheckSchedule,
+				Handler: rotareminder.WeekdayMarkCheck(teamScheduleClient, teamScheduleClient, emailClient,
+					rotaConfig(rotaMarkCheckTaskName, rotaMarkCheckSchedule, weekdayRotations, rotaMarkCheckTo, rotaMarkCheckCc)),
+				To: rotaMarkCheckTo,
+				Cc: rotaMarkCheckCc,
 			},
 			registry.Task{
 				Name:     rotaWeekendTaskName,
@@ -1660,7 +1950,7 @@ func main() {
 				Name:     rotaManualTaskName,
 				Schedule: rotaManualSchedule,
 				Handler: rotareminder.ManualReminder(teamScheduleClient, teamScheduleClient, teamScheduleClient, emailClient,
-					rotaConfig(rotaManualTaskName, rotaManualSchedule, weekdayRotations, rotaManualTo, rotaManualCc),
+					withAdmins(rotaConfig(rotaManualTaskName, rotaManualSchedule, weekdayRotations, rotaManualTo, rotaManualCc)),
 					rotaConfig(rotaManualTaskName, rotaManualSchedule, weekendRotations, rotaManualTo, rotaManualCc)),
 				To: rotaManualTo,
 				Cc: rotaManualCc,
@@ -1675,15 +1965,23 @@ func main() {
 		// there, so it goes once. Every reminder day is a weekday (a weekend
 		// holiday gets no tag), so the task runs Monday to Friday.
 		holidayReminderSchedule := scheduleFor(scheduleOverrides, holidayReminderTaskName, "30 3 * * 1-5")
+		// A tryout sends to the task's debug list and records no stage, so
+		// the leads still get that reminder when it is next due.
+		holidayRedirect := splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO"))
+		holidayTryout := isTryoutOf(holidayReminderTaskName, os.Getenv("TRYOUT_TASK"))
+		if holidayTryout {
+			holidayRedirect = debugFor(recipientOverrides, holidayReminderTaskName)
+		}
 		tasks = append(tasks, registry.Task{
 			Name:     holidayReminderTaskName,
 			Schedule: holidayReminderSchedule,
 			Handler: holidayreminder.Run(teamScheduleClient, emailClient, holidayreminder.Config{
 				ScheduleURL:   scheduleURL,
-				RedirectTo:    splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO")),
+				RedirectTo:    holidayRedirect,
 				EmailsEnabled: alertsEnabled,
 				Zone:          rotaZone,
 				Anchor:        periodStart(holidayReminderSchedule),
+				Tryout:        holidayTryout,
 			}),
 			To: holidayReminderTo,
 			Cc: holidayReminderCc,
@@ -1863,6 +2161,41 @@ func main() {
 			entityServiceScopes, scheduleOverrides, recipientOverrides, driverInterval))
 	}
 
+	// The weekly excluded-projects report: every project whose automatic
+	// closure exclusion flag is set, mailed to the ACP standing recipients
+	// (ACP_STANDING_CC_RECIPIENTS) so they review the exclusions. OFF unless
+	// ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true, and it needs an entity-service
+	// whose project search has the suspensionProcessOverridden filter. It
+	// stands alone: independent of ACP_ENABLED. Its recipients are the standing
+	// list, filtered to @wso2.com unless ACP_ALLOW_NON_WSO2_RECIPIENTS=true, as
+	// every ACP mail is; a SUB_CRON_RECIPIENTS "to" for the task replaces them.
+	// registry.Task.To/Cc stay nil, as for the other reports: a failure alerts
+	// ALERT_RECIPIENTS alone.
+	var acpExcludedRecipientTasks []string
+	acpExcludedEnabled := envBool("ACP_EXCLUDED_PROJECTS_REPORT_ENABLED", false)
+	if acpExcludedEnabled {
+		task, hasRecipients := acpExcludedProjectsReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
+			entityServiceScopes, emailClient, alertsEnabled, worklogCaseLinkBase, scheduleOverrides, recipientOverrides)
+		tasks = append(tasks, task)
+		if hasRecipients {
+			acpExcludedRecipientTasks = append(acpExcludedRecipientTasks, acpexcludedscan.TaskName)
+		}
+	}
+
+	// The weekly PLG overview: the Overview's charts for the last week and a table of the corporate,
+	// eligible registrations in it, mailed to the task's own SUB_CRON_RECIPIENTS entry. OFF unless
+	// PLG_OVERVIEW_REPORT_ENABLED=true. registry.Task.To/Cc stay nil, as for the other reports.
+	var plgOverviewRecipientTasks []string
+	plgOverviewEnabled := envBool("PLG_OVERVIEW_REPORT_ENABLED", false)
+	if plgOverviewEnabled {
+		task, hasRecipients := plgOverviewReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
+			entityServiceScopes, emailClient, alertsEnabled, scheduleOverrides, recipientOverrides)
+		tasks = append(tasks, task)
+		if hasRecipients {
+			plgOverviewRecipientTasks = append(plgOverviewRecipientTasks, plgoverview.TaskName)
+		}
+	}
+
 	var tasksWithRecipients []string
 	for _, t := range tasks {
 		if !gronx.IsValid(t.Schedule) {
@@ -1886,6 +2219,8 @@ func main() {
 	// their audience out of task.To (see their registration above), so it is
 	// checked here by name instead.
 	reportTasksWithOwnRecipients := append(append([]string{}, regressionTasksWithRecipients...), eolUsageTaskWithRecipients...)
+	reportTasksWithOwnRecipients = append(reportTasksWithOwnRecipients, acpExcludedRecipientTasks...)
+	reportTasksWithOwnRecipients = append(reportTasksWithOwnRecipients, plgOverviewRecipientTasks...)
 	if alertsEnabled && emailBaseURL == "" && (len(alertRecipients) > 0 || len(tasksWithRecipients) > 0 || len(reportTasksWithOwnRecipients) > 0) {
 		slog.Error("failure alert recipients are configured but EMAIL_BASE_URL is not; refusing to start since those alerts could never actually send",
 			"alertRecipientsSet", len(alertRecipients) > 0, "tasksWithOwnRecipients", tasksWithRecipients,
@@ -1896,7 +2231,14 @@ func main() {
 	// Every report task takes --recipients/--cc on --run-now. A report task
 	// added to reportTaskNames without the hook is a code error: stop rather
 	// than leave it out quietly.
-	if missing := tasksMissingReportRunNow(tasks, reportTaskNamesFor(productDiscussionReportsEnabled)); len(missing) > 0 {
+	runNowReportTasks := reportTaskNamesFor(productDiscussionReportsEnabled)
+	if acpExcludedEnabled {
+		runNowReportTasks = append(runNowReportTasks, acpexcludedscan.TaskName)
+	}
+	if plgOverviewEnabled {
+		runNowReportTasks = append(runNowReportTasks, plgoverview.TaskName)
+	}
+	if missing := tasksMissingReportRunNow(tasks, runNowReportTasks); len(missing) > 0 {
 		slog.Error("report tasks without the run-now recipient override", "tasks", missing)
 		os.Exit(1)
 	}
@@ -1920,6 +2262,10 @@ func main() {
 		return
 	}
 	if tryout := strings.TrimSpace(os.Getenv("TRYOUT_TASK")); tryout != "" {
+		if reason := tryoutRefusal(tryout); reason != "" {
+			slog.Error("TRYOUT_TASK refused", "task", tryout, "reason", reason)
+			os.Exit(1)
+		}
 		runTryout(tasks, tryout, debugFor(recipientOverrides, tryout), alertsEnabled)
 		return
 	}
@@ -2124,6 +2470,120 @@ const acpRetryBackoff = 4 * time.Hour
 // lasts (entity-service's reopen not enabled yet, a 404 or 403, during the
 // rollout) would otherwise alert every 4 hours; tomorrow's run catches up.
 const acpMaxAttempts = 2
+
+// acpExcludedProjectsReportTask builds the acp_excluded_projects_report task.
+// Called only when ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true. The bool says
+// whether the task has a configured audience, for the EMAIL_BASE_URL check.
+//
+// ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL optionally links the project
+// key and name to the CSM portal page; non-https refuses to start. Unset, the
+// report uses CSM_PORTAL_WEB_BASE_URL (sharedPortalBase, already checked).
+func acpExcludedProjectsReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
+	emailClient notify.Sender, alertsEnabled bool, sharedPortalBase string,
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients) (registry.Task, bool) {
+	client, err := acpentity.NewClient(acpentity.Config{
+		BaseURL:      entityServiceBaseURL,
+		TokenURL:     oauthTokenURL,
+		ClientID:     oauthClientID,
+		ClientSecret: oauthClientSecret,
+		Scopes:       entityServiceScopes,
+	})
+	if err != nil {
+		slog.Error("invalid entity-service configuration for the ACP excluded projects report; refusing to start", "err", err)
+		os.Exit(1)
+	}
+	portalBase := strings.TrimRight(os.Getenv("ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL"), "/")
+	if portalBase != "" {
+		if err := httpsec.RequireSecureURL(portalBase); err != nil {
+			slog.Error("invalid ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL", "err", err)
+			os.Exit(1)
+		}
+	}
+	portalBase = reportPortalBase(portalBase, sharedPortalBase)
+
+	to, cc := recipientsFor(recipientOverrides, acpexcludedscan.TaskName)
+	if len(to) == 0 {
+		to = acpExcludedRecipients(splitComma(os.Getenv("ACP_STANDING_CC_RECIPIENTS")), envBool("ACP_ALLOW_NON_WSO2_RECIPIENTS", false))
+	}
+	email := notify.ForReport(emailClient, debugFor(recipientOverrides, acpexcludedscan.TaskName))
+	opts := acpexcludedscan.Options{PortalBaseURL: portalBase, EmailsEnabled: alertsEnabled}
+	return registry.Task{
+		Name:     acpexcludedscan.TaskName,
+		Schedule: scheduleFor(scheduleOverrides, acpexcludedscan.TaskName, acpexcludedscan.DefaultSchedule),
+		Handler:  acpexcludedscan.SendReport(client, email, to, cc, opts),
+		// --recipients/--cc of a manual run-now only; see reportRunNow.
+		RunNowFlags: reportRunNowFlags,
+		RunNowNarrow: reportRunNow(email, emailClient,
+			func(sender notify.Sender, rec []string) func(ctx context.Context) error {
+				return acpexcludedscan.SendReport(client, sender, orRecipients(to, rec), cc, opts)
+			}),
+	}, len(to) > 0
+}
+
+// plgOverviewReportTask builds the plg_overview_report task. Called only when
+// PLG_OVERVIEW_REPORT_ENABLED=true. The bool says whether the task has a configured audience, for
+// the EMAIL_BASE_URL check.
+//
+// The owners' emails come from the Cloud Directory (the CLOUD_API_* settings of the registration
+// validation); without CLOUD_API_BASE_URL the table is sent without them and says so.
+// PLG_OVERVIEW_REPORT_DAYS (default 7) and PLG_OVERVIEW_REPORT_MAX_ROWS (default 200) tune it.
+func plgOverviewReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
+	emailClient notify.Sender, alertsEnabled bool,
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients) (registry.Task, bool) {
+	client, err := plgoverview.NewClient(plgoverview.Config{
+		BaseURL:      entityServiceBaseURL,
+		TokenURL:     oauthTokenURL,
+		ClientID:     oauthClientID,
+		ClientSecret: oauthClientSecret,
+		Scopes:       entityServiceScopes,
+	})
+	if err != nil {
+		slog.Error("invalid entity-service configuration for the PLG overview report; refusing to start", "err", err)
+		os.Exit(1)
+	}
+	// A typed nil in an interface would not be nil, so the directory is set only when there is one.
+	var directory plgoverview.Directory
+	if os.Getenv("CLOUD_API_BASE_URL") != "" {
+		directory = newRegionalDirectory()
+	} else {
+		slog.Warn("PLG overview report: CLOUD_API_BASE_URL is not set; the table is sent without the owners' emails")
+	}
+
+	to, cc := recipientsFor(recipientOverrides, plgoverview.TaskName)
+	email := notify.ForReport(emailClient, debugFor(recipientOverrides, plgoverview.TaskName))
+	opts := plgoverview.Options{
+		EmailsEnabled: alertsEnabled,
+		Days:          envInt("PLG_OVERVIEW_REPORT_DAYS", 0),
+		MaxRows:       envInt("PLG_OVERVIEW_REPORT_MAX_ROWS", 0),
+	}
+	return registry.Task{
+		Name:     plgoverview.TaskName,
+		Schedule: scheduleFor(scheduleOverrides, plgoverview.TaskName, plgoverview.DefaultSchedule),
+		Handler:  plgoverview.SendReport(client, directory, email, to, cc, opts, time.Now),
+		// --recipients/--cc of a manual run-now only; see reportRunNow.
+		RunNowFlags: reportRunNowFlags,
+		RunNowNarrow: reportRunNow(email, emailClient,
+			func(sender notify.Sender, rec []string) func(ctx context.Context) error {
+				return plgoverview.SendReport(client, directory, sender, orRecipients(to, rec), cc, opts, time.Now)
+			}),
+	}, len(to) > 0
+}
+
+// acpExcludedRecipients is the excluded-projects report's audience: the ACP
+// standing list, with each address kept only when it ends in @wso2.com unless
+// allowNonWSO2 is set, the same staging safeguard every ACP mail applies.
+func acpExcludedRecipients(standing []string, allowNonWSO2 bool) []string {
+	if allowNonWSO2 {
+		return standing
+	}
+	var out []string
+	for _, a := range standing {
+		if strings.HasSuffix(strings.ToLower(a), "@wso2.com") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 
 // acpTask builds the acp_closure task from the ACP_* settings, stopping
 // startup on a missing or unsafe one: a task that fails every weekday is
@@ -2341,6 +2801,23 @@ func debugFor(overrides map[string]subCronRecipients, taskName string) []string 
 	return out
 }
 
+// isTryoutOf is whether this process is a tryout (TRYOUT_TASK) of task.
+func isTryoutOf(task, tryout string) bool {
+	return strings.TrimSpace(tryout) == task
+}
+
+// tryoutRefusal is why a task may not be tried out, or "" when it may.
+// rota_manual_reminder claims the waiting "Send now" requests from the Rota
+// Access card: a tryout would send them to the debug list and report them
+// sent, so the rota never gets them. The card's "Send a test to me" is the
+// safe way to see what it sends.
+func tryoutRefusal(task string) string {
+	if task == "rota_manual_reminder" {
+		return "it would claim real \"Send now\" requests and report them sent; use the Rota Access card's \"Send a test to me\" instead"
+	}
+	return ""
+}
+
 // tasksWithDebugRecipients names every task whose SUB_CRON_RECIPIENTS entry
 // carries a debug list, sorted, for the startup warning.
 func tasksWithDebugRecipients(overrides map[string]subCronRecipients) []string {
@@ -2554,6 +3031,17 @@ func envInt(key string, def int) int {
 	return n
 }
 
+// reportPortalBase is a monthly usage report's CSM portal base URL: its own
+// setting (own, already trimmed and checked) when set, otherwise the shared
+// CSM_PORTAL_WEB_BASE_URL (shared, already trimmed and checked). Both empty
+// leaves account and project names as plain text.
+func reportPortalBase(own, shared string) string {
+	if own != "" {
+		return own
+	}
+	return shared
+}
+
 func splitComma(s string) []string {
 	if s == "" {
 		return nil
@@ -2566,6 +3054,16 @@ func splitComma(s string) []string {
 		}
 	}
 	return result
+}
+
+// amUsageAllowedDomains is the account manager emails' recipient domain
+// list: its own setting, or, when that is unset or empty, the EOL report's,
+// so the guardrail is not lost by leaving the new name out.
+func amUsageAllowedDomains(own, eolFallback string) []string {
+	if d := splitComma(own); len(d) > 0 {
+		return d
+	}
+	return splitComma(eolFallback)
 }
 
 // loadDotEnv reads a .env file and sets any unset environment variables
@@ -2606,7 +3104,46 @@ func loadDotEnv(path string) {
 	}
 }
 
-func directoryOrNil(c *plgvalidation.DirectoryClient) plgvalidation.Directory {
+// newRegionalDirectory builds the Cloud Directory clients for the owner's email
+// lookup. The CLOUD_API_* settings are the US (default) Cloud, which also answers
+// an organisation with no region or one that is neither us nor eu. The EU Cloud has
+// its own base URL, token URL and client secret (CLOUD_API_EU_*); the client id and
+// scopes are shared. Setting only part of the EU group refuses to start.
+func newRegionalDirectory() *plgvalidation.RegionalDirectory {
+	clientID := mustEnv("CLOUD_API_CLIENT_ID")
+	scopes := splitComma(os.Getenv("CLOUD_API_SCOPES"))
+	path := envString("CLOUD_API_USER_EMAIL_PATH", "/users/{userId}/email")
+	build := func(region, baseURL, tokenURL, secret string) *plgvalidation.DirectoryClient {
+		c, err := plgvalidation.NewDirectoryClient(plgvalidation.DirectoryConfig{
+			Config: plgvalidation.Config{
+				BaseURL: baseURL, TokenURL: tokenURL,
+				ClientID: clientID, ClientSecret: secret, Scopes: scopes,
+			},
+			UserEmailPath: path,
+		})
+		if err != nil {
+			slog.Error("failed to construct Cloud Directory client", "region", region, "err", err)
+			os.Exit(1)
+		}
+		return c
+	}
+	us := build("us", os.Getenv("CLOUD_API_BASE_URL"), mustEnv("CLOUD_API_TOKEN_URL"), mustEnv("CLOUD_API_CLIENT_SECRET"))
+	byRegion := map[string]*plgvalidation.DirectoryClient{"us": us}
+
+	euBase, euToken, euSecret := os.Getenv("CLOUD_API_EU_BASE_URL"), os.Getenv("CLOUD_API_EU_TOKEN_URL"), os.Getenv("CLOUD_API_EU_CLIENT_SECRET")
+	switch {
+	case euBase != "" && euToken != "" && euSecret != "":
+		byRegion["eu"] = build("eu", euBase, euToken, euSecret)
+	case euBase != "" || euToken != "" || euSecret != "":
+		slog.Error("the EU Cloud needs CLOUD_API_EU_BASE_URL, CLOUD_API_EU_TOKEN_URL and CLOUD_API_EU_CLIENT_SECRET together")
+		os.Exit(1)
+	default:
+		slog.Warn("plg registration validation: no EU Cloud is configured; EU organisations are looked up on the US Cloud")
+	}
+	return plgvalidation.NewRegionalDirectory(us, byRegion)
+}
+
+func directoryOrNil(c *plgvalidation.RegionalDirectory) plgvalidation.Directory {
 	if c == nil {
 		return nil
 	}

@@ -93,7 +93,7 @@ Upstream services this process calls, all with the same OAuth2 client-credential
 | Engineering entity service (files GitHub issues) | `internal/entity` | No |
 | Notification and integration services (health probe only today) | `internal/csmnotification`, `internal/csmintegration` | No |
 | Sales entity GraphQL service, Google Drive | `internal/entity`, `internal/googledrive` | No |
-| Azure Blob Storage (attachment files) | `libs/azblobstore` | Yes |
+| Attachment files | entity-service (`/attachments/...`) | Yes |
 | Google Chat incoming webhooks | `internal/notifications` | No |
 
 ### Code layout
@@ -144,14 +144,14 @@ The handler chain is assembled in `cmd/server/main.go`, outermost first:
 4. **Auth** validates the `x-jwt-assertion` token (signature through the JWKS endpoint, issuer,
    expiry, audience), requires `email` and `userid` claims, and puts a `UserInfo` (email, user id,
    names, roles) in the context. `GET /health` and `GET /health/dependencies` skip it. It also
-   stores the `x-user-id-token` header (falling back to the assertion itself) for forwarding.
+   stores that same assertion as the caller token for forwarding; no other request header supplies it.
 5. **Logger** writes one `request completed` line per request (method, path, status, elapsed).
 6. **ServeMux** (Go 1.22 method-prefixed patterns such as `GET /cases/{id}`) dispatches to the
    route, which `route(pattern, permission, handler)` has wrapped in **AccessGuard.Require**: it
    returns `401` with no user, `403` when the token roles do not satisfy the permission.
 7. **The handler** guards the request, calls the upstream client, and writes JSON.
 8. **The upstream client** (`CustomerEntityClient.do`) obtains and refreshes an OAuth2 token
-   automatically, forwards `x-user-id-token` and `X-CSM-Correlation-ID`, and returns the raw
+   automatically, forwards the caller token (as `x-user-id-token`, always the validated assertion) and `X-CSM-Correlation-ID`, and returns the raw
    response body or an `*apierror.Error` for any non-2xx.
 
 Shutdown is graceful (15 s) on `SIGINT`/`SIGTERM`.
@@ -431,10 +431,18 @@ unset one (except the three marked optional).
 | `AUTH_COMMENT_UPDATER_ROLES` | No (optional) | Reaching comment edit/delete, and editing or deleting **any** comment (a plain `cs_engineer` only succeeds on their own); also `security_center` |
 | `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` | No (optional) | Editing the product catalogue (the create, PATCH and retire routes under `/products`, `/product-versions` and `/release-lines`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can. entity-service re-checks the same role names |
 | `AUTH_CS_LEAD_ROLES` | No (optional) | The product discussion dashboard (`GET /product-work-items/dashboard`, present only with `GIT_INTERNALS_ENABLED=true`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
+| `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` | No (optional) | Editing the product catalogue (the create, PATCH and retire routes under `/products`, `/product-versions` and `/release-lines`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can. This is the only check: entity-service accepts catalogue writes only from this backend's client id, as for banners |
+| `AUTH_APPROVER_ROLES` | No (optional) | `approve_request` (approve or reject an approval request for a portal banner or customer announcement, `POST /approval-requests/{id}/approve` and `/reject`, and `POST /announcement-requests/{id}/approve`) and `view_approvals` (read the requests); no other read or write. `admin` always can, `cs_engineer` cannot, and nobody can decide a request they asked for themselves. Give the role an `ASGARDEO_ROLE_IDS` entry too: its members are emailed when something is sent for approval. Unset means only `admin` can approve and nobody is emailed (a startup warning says so) |
 | `AUTH_ONBOARDING_LEAD_ROLES` | No (optional) | Setting a project's onboarding status, owner and dates (`PATCH /projects/{id}`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
+| `AUTH_PROJECT_STATE_MANAGER_ROLES` | No (optional) | Setting a project's closure state (suspend, reactivate and the other states: `closureState` on `PATCH /projects/{id}`) and the automatic-closure switch (`suspensionProcessOverridden`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
 | `AUTH_SALES_SOLUTIONS_ROLES` | No (optional) | Only `view_shared_entity` (the shared case, account, project and team-member reads); also reported by `GET /users/me` so the webapp can pick a navigation |
+| `AUTH_PRODUCT_TEAM_ROLES` | No (optional) | `view_incidents` (incidents only, not the rest of Operations), `create_incident_comment`, `assign_incident` (assign to self only) and `upload_attachment` (onto incidents only); no other read or write. `admin`/`cs_engineer` always can. Unset means nobody holds it (not a lockout) |
 
 Example: `AUTH_ESCALATOR_ROLES=example-escalators-role,example-leads-role`.
+
+| Variable | Required | Description |
+|---|---|---|
+| `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` | No | Comma-separated project `subscriptionType` values (entity-service's `IncidentProjectRef.SubscriptionType`, e.g. `managed_cloud_subscription`). A `product_team`-only caller (no full `write`) is refused `POST /incidents/{id}/comments` on an incident whose project's subscription type is in this list; `cs_engineer`/`admin` are never affected. Unset/empty means nobody is restricted |
 
 Permissions and the routes they guard (`internal/handler/access.go` is the source of truth):
 
@@ -443,13 +451,17 @@ Permissions and the routes they guard (`internal/handler/access.go` is the sourc
 | authenticated | `/users/me` and its saved-filter-views sub-routes: any valid token, so a caller with no portal role can still load their profile and see a "no access" screen |
 | `view` | Reads, `*/search` and `*/aggregate` routes not listed below |
 | `view_shared_entity` | The subset of reads shared with the sales audience (`GET /cases/{id}`, `POST /cases/search`, accounts, projects, team members): everyone with `view` plus the sales-solutions role |
-| `view_operations` | Operations reads: incidents, change requests, problems, incident tasks, outages, alerts. `cs_engineer`, `admin`, `security_team` |
+| `view_operations` | Operations reads: change requests, problems, incident tasks, outages, alerts (incidents are `view_incidents`, below). `cs_engineer`, `admin`, `security_team` |
+| `view_incidents` | Incident reads only: `POST /incidents/search`/`aggregate`, `GET /incidents/create-defaults`/`{id}`, `POST /incidents/{id}/comments`/`activities` search. The identical set `view_operations` grants, plus `product_team` |
+| `assign_incident` | `PATCH /incidents/{id}`; a `product_team`-only caller may send only their own `assignedEngineerId` and/or a `state` change (with `resolutionCode`/`resolutionNotes`), a state change only on an incident assigned to them or an unassigned one they claim in the same patch, on a project not in the restricted list. `product_team`, `cs_engineer`, `admin` |
+| `upload_attachment` | `POST /attachments/upload` and its chunk/confirm routes; a `product_team`-only caller may upload only onto an incident (`parentId`), on a project not in the restricted list. Deleting stays `write`. `product_team`, `cs_engineer`, `admin` |
+| `create_incident_comment` | `POST /incidents/{id}/comments`; a `product_team`-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` (see above). `product_team`, `cs_engineer`, `admin` |
 | `time_cards_and_updates` | Time-card routes and update-level lookups. `cs_engineer`, `admin`, time-card approver |
 | `approve_time_card` | `PATCH /time-cards/{id}` when the body sets `state`; checked inside the handler. Time-card approver and `admin` |
 | `escalate` | Escalating via `POST /cases/{id}/escalations` (the route itself only needs `view`; the handler checks this for `ESCALATE`). De-escalating does not use it: it requires being one of the case's team leads, whatever the caller's other roles, and holding `escalate` does not substitute |
 | `download_attachment` | `GET /attachments/download/{id}/content`, `GET /attachments/inline/{id}/content` |
 | `write` | Every other `POST`/`PATCH`/`DELETE` |
-| `admin` | Admin-only routes such as `POST /users`, `POST /users/{id}/roles`, `GET /roles/grantable`, knowledge-base administration |
+| `admin` | Admin-only routes such as `POST /users`, `PATCH /users/{id}/roles`, `GET /roles/grantable`, knowledge-base administration |
 | `security_center` | `/products/vulnerabilities` routes. Security-report cases are gated inside the case handler |
 | `create_announcement` | Writes on `/announcement-requests` (together with `write`), and `POST /cases` with `type: announcement` |
 | `update_delete_comment` | `PATCH`/`DELETE /comments/{id}`; which comment may be touched is decided per comment (see `AUTH_COMMENT_UPDATER_ROLES`) |
@@ -470,11 +482,12 @@ differ.
 | Variable | Required | Default | Description | Example |
 |---|---|---|---|---|
 | `CUSTOMER_ENTITY_SCOPES` | No | none | Comma list of OAuth2 scopes for the entity-service (also reused by the embedded PLG module) | `entity.read,entity.write` |
-| `CUSTOMER_ENTITY_DATA_SOURCE` | No | the legacy external-system value (see notes) | Which data source the paired entity-service runs (its own `DATA_SOURCE`): `postgres` or the legacy external-system value that `.env.example` shows. Case-insensitive; any other value is fatal | `postgres` |
 | `UPDATES_SCOPES` | No | none | Comma list of OAuth2 scopes for the updates service | `updates.read` |
-| `SCIM_SCOPES` | No | none | Comma list of OAuth2 scopes for the SCIM service | `scim.read` |
+| `SCIM_SCOPES` | No | none | Comma list of OAuth2 scopes for the SCIM service. Each SCIM service resource has its own scope at the gateway, so granting a role and revoking one (both through `PATCH /users/{id}/roles`) each need theirs | `scim.read` |
 | `ENGINEERING_ENTITY_BASE_URL` | No | unset | Base URL of the engineering entity service. When set, `POST /cases/{id}/github-issues` files issues through it instead of the entity-service, and `GET /health/dependencies` checks it. Must be `https` (a path is allowed; userinfo, query and fragment are not), else startup fails | `https://engineering.example.com/v1` |
 | `ENGINEERING_ENTITY_SCOPES` | No | none | Comma list of OAuth2 scopes for it | `engineering.write` |
+| `REGISTRY_BASE_URL` | No | unset | Base URL of the container registry (robot-account) service. When set, `GET /projects/{id}/registry-tokens` lists a project's registry tokens (read-only); unset, that route answers 503. Must be `https` (a path is allowed; userinfo, query and fragment are not), else startup fails. Authenticates with the shared `OAUTH2_*` client credentials | `https://registry.example.com/v1` |
+| `REGISTRY_SCOPES` | No | none | Comma list of OAuth2 scopes for it | `registry.read` |
 | `LOG_COLLECTION_CATALOG_ITEM_ID` | No | unset | The "Component Log Request" catalog item id. When set, creating a service request from it starts the log collection pipeline (see notes). Must be a UUID, else startup fails. The pipeline's repository is the entity service's `LOG_COLLECTION_REPO` | `9d48f18f-0ae3-466b-b0ab-fdd14038864b` |
 | `CSM_NOTIFICATION_SERVICE_BASE_URL` | No | unset | Notification service, used only by `GET /health/dependencies` today. `https` base URL; unset reports `not_configured` | `https://notify.example.com` |
 | `CSM_NOTIFICATION_SERVICE_SCOPES` | No | none | Comma list of scopes | `notify.read` |
@@ -493,11 +506,6 @@ differ.
 
 Notes:
 
-- `CUSTOMER_ENTITY_DATA_SOURCE` defaults to the legacy external-system value (the data source
-  deployments used before PostgreSQL). It only matters for two things today: team search merges the
-  entity-service's `team` table only for `postgres`, and the combination of `postgres` with a
-  non-empty `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` is rejected at startup (the Postgres project
-  search cannot honor the exclusion). **When running against PostgreSQL, set it to `postgres`.**
 - `UPDATES_BASE_URL`, `SCIM_BASE_URL` and `CUSTOMER_ENTITY_BASE_URL` are not scheme-checked; the
   optional services above are, and must be `https`.
 - When `ENGINEERING_ENTITY_BASE_URL` is set, the issue's repository comes from the case's product via
@@ -506,12 +514,18 @@ Notes:
   added to the case best-effort.
 - When `LOG_COLLECTION_CATALOG_ITEM_ID` is set, a service request created from that item starts the
   log collection pipeline: after the create succeeds (the response does not wait), the backend calls
-  the entity service's `POST /cases/{id}/log-collection` with the answers, matched by question id.
+  the entity service's `POST /cases/{id}/log-collection` with the answers. The form submits answers
+  by question id, and ids may differ between environments, so the backend first reads the item's
+  questions (`GET /catalogs/{catalogId}/items/{catalogItemId}/variables`) and matches each answer to
+  its question's name.
+  Cluster, Start Time, End Time and People Who Need Access are required, and so is at least one of
+  Pod Name, Component ID or Namespace; when one is missing, nothing is sent and a work note names it.
   The entity service adds the case and the signed-in user as the requester, and sends the
   `request_logs` repository dispatch. A network error, timeout, `429` or `5xx` is retried, up to 3
   attempts about 2s and 8s apart; a `4xx` is not. A work note on the case says whether the
-  collection started. Once started, the case is tagged `component-log-request`: a Postgres service
-  request does not keep its catalog item, so the tag is what marks it as a log request later.
+  collection started; it is best effort, so a failed note write is only logged. Once started, the
+  case is tagged `component-log-request`: a Postgres service request does not keep its catalog
+  item, so the tag is what marks it as a log request later.
   Tagging is best-effort: if it fails, closing the request does not delete the logs, and they go
   when the pipeline's retention period ends.
 - Closing a case tagged `component-log-request` (`PATCH /cases/{id}` to `closed`) calls the entity
@@ -519,7 +533,9 @@ Notes:
   entity service sends the `purge_case` repository dispatch. The pipeline deletes the logs after its
   grace period (48 hours). A work note is added only if the call fails. Reopening does not cancel it,
   and a case closed some other way (e.g. auto-closure) is not covered: its logs go when the
-  pipeline's retention period ends. Shutdown waits for a call still retrying, within the shutdown
+  pipeline's retention period ends. Nor is a case whose `component-log-request` tag was removed
+  before it was closed: the tag is an ordinary case tag, so its logs also stay until the retention
+  period ends. Shutdown waits for a call still retrying, within the shutdown
   window. Deploy the pipeline's grace period (wso2-enterprise/cloud-sre-common#687) before this:
   an older pipeline deletes the logs as soon as the case closes.
 - Staff raise service requests, such as a Component Log Request, for CDP customers too, whose
@@ -550,9 +566,9 @@ Both are parsed at startup and a malformed value is fatal.
 |---|---|---|---|---|
 | `CSM_TEAM_REGISTRY` | No | none (empty registry, startup warns) | Team catalogue: rows separated by `,`, fields by `\|`: `teamKey\|Display Name[\|FAMILY[\|creGroupId[\|sreGroupId]]]`. `FAMILY` is one of `CRE-ABT`, `CRE`, `SRE-ABT`, `SRE`, `SME` (case-insensitive) or empty; group ids are 32 hex characters. Duplicate keys or names fail startup naming the row | `alpha\|Alpha Team\|CRE-ABT,beta\|Beta Team\|SRE-ABT` |
 | `CSM_USER_ROLES` | No | `agent,admin,commenter,customer,customer_admin,partner,partner_admin,internal,external,timecard_approver` | Assignable-role allow-list, comma list; validates the `roleIds` user filter and is served by `POST /roles/search`. Duplicates are fatal | `agent,admin,internal,external` |
-| `ASGARDEO_ROLE_IDS` | No | none | JSON object mapping a real role name (exactly as listed in `AUTH_<ROLE>_ROLES`) to its identity-provider role id. Enables SCIM-backed features: `GET /users/time-card-approvers`, granting roles through `POST /users` (`grantRoles`) and `POST /users/{id}/roles` (`GET /roles/grantable` reports the same resolved set both read), and `csmPlatformRoles` on `GET /users/{id}`. A name without an entry just has those features off. The variable name is historical | `{"example-approver-role":"00000000-0000-0000-0000-000000000000"}` |
+| `ASGARDEO_ROLE_IDS` | No | none | JSON object mapping a real role name (exactly as listed in `AUTH_<ROLE>_ROLES`) to its identity-provider role id. Enables SCIM-backed features: `GET /users/time-card-approvers`, granting roles through `POST /users` (`grantRoles`) and granting and revoking them through `PATCH /users/{id}/roles` (`GET /roles/grantable` reports the same resolved set both read), and `csmPlatformRoles` on `GET /users/{id}`. A name without an entry just has those features off. The variable name is historical | `{"example-approver-role":"00000000-0000-0000-0000-000000000000"}` |
 | `ASGARDEO_ROLE_GROUP_NAMES` | No | none | JSON object mapping a **portal role key** (not a real Asgardeo role name -- see `ASGARDEO_ROLE_IDS` above) to a list of Asgardeo **group display names** (not ids -- matched case-sensitively against the name shown in the Asgardeo console). A second, independent way `csmPlatformRoles` on `GET /users/{id}` can grant a portal role: by Asgardeo group membership, instead of (or alongside) a role assignment. A portal role key without an entry simply has no group that grants it, and leaving this variable unset entirely changes nothing -- group matching is purely additive on top of `ASGARDEO_ROLE_IDS` | `{"cs_engineer":["CSM Engineers"]}` |
-| `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` | No | none | Comma list of project keys that an "all customer projects" announcement audience search always excludes (the caller cannot opt out). Requires `CUSTOMER_ENTITY_DATA_SOURCE` not to be `postgres` | `PROJA,PROJB` |
+| `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` | No | none | Comma list of project keys that an "all customer projects" announcement audience search always excludes (the caller cannot opt out). | `PROJA,PROJB` |
 
 `CSM_TEAM_REGISTRY` has no default on purpose: team names are organisation vocabulary. `Display Name`
 is matched verbatim against the data source's group name when resolving members, so a wrong one
@@ -606,21 +622,13 @@ and only `widgets`; any other field in a part file is a startup error.
 
 ### Attachment storage
 
-Attachment files live in Azure Blob Storage. This service holds the Azure credentials and moves
-the bytes: an upload arrives in chunks and is written to the container, a download and a comment's
-inline image are streamed from it. entity-service keeps the access checks, the size and type rules
-and the storage key, and never touches a file. The service refuses to start unless the container
-is reachable.
+Attachment files live in Azure Blob Storage, and entity-service is the only service that talks to it.
+An upload arrives here in chunks and each chunk is forwarded to entity-service; a download and a
+comment's inline image are streamed from entity-service back to the browser. This service holds no
+storage credential and never sees a storage key. entity-service keeps the access checks, the size and
+type rules and the files.
 
-| Variable | Required | Default | Description | Example |
-|---|---|---|---|---|
-| `AZURE_STORAGE_ACCOUNT` | Yes | none | Storage account name | `csmattachments` |
-| `AZURE_STORAGE_CONTAINER` | Yes | none | Container that holds the files. Must already exist unless `AZURE_STORAGE_CREATE_CONTAINER` is `true` | `attachments` |
-| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | One sign-in method is required | none | Sign in as an Entra app (recommended) holding "Storage Blob Data Contributor" on the container only. Keep the secret in the secret store | |
-| `AZURE_STORAGE_KEY` | One sign-in method is required | none | Sign in with the account key instead (full control of the account; development only) | |
-| `AZURE_STORAGE_CONNECTION_STRING` | One sign-in method is required | none | Connection string, for the Azurite emulator | |
-| `AZURE_STORAGE_ENDPOINT` | No | the account's blob endpoint | Blob endpoint override, for Azurite | `http://127.0.0.1:10000/devstoreaccount1` |
-| `AZURE_STORAGE_CREATE_CONTAINER` | No | `false` | `true` creates the container at startup. Needs account-level rights, so use it for Azurite and development only | |
+This service has no storage settings of its own: the `AZURE_STORAGE_*` variables belong to entity-service.
 
 ### Embedded PLG module
 
@@ -668,7 +676,7 @@ main service plus the `/plg/*` routes). Main areas:
 | Accounts, projects, products, deployments | `/accounts/*`, `/projects/*` (contacts, metadata), `/products/*`, `/deployments/*` and deployed products |
 | Operations | `/incidents`, `/change-requests` (including approvals), `/problems`, `/incident-tasks`, `/outages`, `/alerts`, `/smart-alerts` |
 | Time cards and updates | `/time-cards/*`, `/updates/product-update-levels`, `/updates/levels/search` |
-| Users and roles | `/users/me`, `/users/search`, `/users/{id}`, `POST /users`, `POST /users/{id}/roles`, `/roles/search`, `/roles/grantable`, `/teams/search` |
+| Users and roles | `/users/me`, `/users/search` (free text also matches a pasted user ID or Asgardeo ID; the Asgardeo ID is resolved through SCIM), `/users/{id}`, `POST /users`, `PATCH /users/{id}/roles`, `/roles/search`, `/roles/grantable`, `/teams/search` |
 | Team schedule | `/team-schedule/*` (assignments, absences, rotas, paging chain) |
 | Knowledge base | `/kb-articles/*`, `/knowledge-bases/*`, `/kb-manager-*` |
 | Announcements | `/announcements/*`, `/announcement-requests/*` |

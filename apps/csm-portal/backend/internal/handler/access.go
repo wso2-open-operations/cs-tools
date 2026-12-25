@@ -209,6 +209,16 @@ const (
 	// what the token claims, that one asks whether the person is still an
 	// employee. See internal/plg/plg.go.
 	PermUsePlg
+	// PermViewPlgOverview is reading the PLG Overview dashboard, GET
+	// /plg/analytics/dashboard, and nothing else in PLG. Held by everyone who
+	// holds PermView, so any internal portal role can see the portfolio's charts
+	// (registrations, where they come from, which qualify) without being able to
+	// open the worklist. They are counts only: no organisation, name or email.
+	//
+	// Still behind PLG's identity middleware, which refuses anyone who is not
+	// ACTIVE INTERNAL staff, so a token alone does not open it to the public.
+	// Every other PLG route stays PermUsePlg.
+	PermViewPlgOverview
 	// PermCreateWorkNote is posting a work_note-type comment on a case --
 	// POST /cases/{id}/comments, the route this gates. Deliberately broader
 	// than PermWrite at the ROUTE level (WorknoteCreator ∪ CsEngineer ∪
@@ -305,25 +315,24 @@ const (
 	// see which fields the body targets, and it does not grant any read access:
 	// a holder needs a viewing role separately to see the project at all.
 	PermManageOnboarding
+	// PermManageProjectClosureState is setting a project's overall closure
+	// state (suspend, reactivate and the other states) and the automatic-closure
+	// switch -- the closureState and suspensionProcessOverridden fields of
+	// PATCH /projects/{id}. Held ONLY by the project_state_manager role and
+	// admin; the CS engineer does not hold it. Checked in-handler
+	// (ProjectHandler.UpdateProject), like PermManageOnboarding, and it grants
+	// no read access.
+	PermManageProjectClosureState
 	// PermUpdateProject is the route-level floor for PATCH /projects/{id} --
-	// CsEngineer ∪ Admin ∪ OnboardingLead, the same "specialised role, or a
-	// role that already dominates it" shape as PermCreateWorkNote, so an
-	// onboarding_lead-only caller can reach the handler at all. It decides who
-	// may REACH the handler, nothing more: ProjectHandler.UpdateProject then
-	// requires PermManageOnboarding for the onboarding fields and PermWrite for
-	// every other field, so an onboarding_lead-only caller can still never edit
-	// anything but the two onboarding fields.
+	// CsEngineer ∪ Admin ∪ OnboardingLead ∪ ProjectStateManager, the same
+	// "specialised role, or a role that already dominates it" shape as
+	// PermCreateWorkNote, so an onboarding_lead-only or project_state_manager-only
+	// caller can reach the handler at all. It decides who may REACH the handler,
+	// nothing more: ProjectHandler.UpdateProject then requires
+	// PermManageOnboarding for the onboarding fields, PermManageProjectClosureState
+	// for closureState and PermWrite for every other field, so such a caller can
+	// still never edit anything but its own fields.
 	PermUpdateProject
-	// PermManageProductCatalog is editing the product catalogue (products,
-	// versions and release lines published to the public Support Matrix and
-	// Release Matrix): the create, edit (PATCH) and retire routes of the
-	// products API (/products, /product-versions, /release-lines), applied at
-	// once. Held ONLY by the
-	// product_catalog_manager role and admin -- NOT the CS engineer. Reading
-	// the catalogue stays PermView. It grants no read access: a holder needs a
-	// viewing role separately to see the catalogue at all. entity-service
-	// re-checks the same role on every change.
-	PermManageProductCatalog
 	// PermViewTimeCardTotals is POST /time-cards/aggregate: time card counts
 	// and logged hours per state, user, project or day. Held by the CS
 	// engineer and admin only -- narrower than PermTimeCardsAndUpdates (no
@@ -335,6 +344,76 @@ const (
 	// cases, aggregated per product). Held ONLY by the cs_lead role and admin.
 	// It grants no read access: cs_lead does not imply PermView.
 	PermViewProductDiscussionDashboard
+	// PermManageProductCatalog is editing the product catalogue (products,
+	// versions and release lines published to the public Support Matrix and
+	// Release Matrix): the create, edit (PATCH) and retire routes of the
+	// products API (/products, /product-versions, /release-lines), applied at
+	// once. Held ONLY by the
+	// product_catalog_manager role and admin -- NOT the CS engineer. Reading
+	// the catalogue stays PermView. It grants no read access: a holder needs a
+	// viewing role separately to see the catalogue at all. This is the only
+	// role check: entity-service does not check it again.
+	PermManageProductCatalog
+	// PermViewIncidents is reading incidents specifically: POST /incidents/search,
+	// POST /incidents/aggregate, GET /incidents/create-defaults, GET /incidents/{id},
+	// POST /incidents/{id}/comments/search and POST /incidents/{id}/activities/search.
+	// Its allowed set is identical to PermViewOperations' own (cs_engineer, admin,
+	// security_team) PLUS product_team -- a strict superset for these six
+	// routes only. Every other Operations-area route (change requests, problems,
+	// incident tasks, outages, alerts) stays on PermViewOperations alone, which is
+	// what keeps product_team scoped to incidents, not the whole area.
+	PermViewIncidents
+	// PermViewSmeSchedule is the route floor of the Team Schedule's own reads
+	// (the catalogue and the assignment, absence, engagement-allocation,
+	// public-holiday and edit-marker searches): every PermView holder, plus
+	// product_team. A product_team holder without PermWrite (on its own, or
+	// beside viewer and the like) is narrowed in the handler to the SME teams
+	// they belong to -- see
+	// ScheduleHandler.smeScopeFor. Every other Team Schedule route stays on
+	// PermView, so product_team reaches nothing else of it, and the writes
+	// stay PermWrite.
+	PermViewSmeSchedule
+	// PermCreateIncidentComment is the route-level floor for POST
+	// /incidents/{id}/comments -- ProductTeam ∪ CsEngineer ∪ Admin, the
+	// same "specialised role, or a CS Portal role that already dominates it"
+	// shape as PermCreateWorkNote, so a product_team-only caller can
+	// reach the handler at all. Unlike PermCreateWorkNote there is no further
+	// in-handler type narrowing (an incident comment has no work_note/
+	// customer-reply split): IncidentHandler.CreateIncidentComment instead
+	// refuses a product_team-only caller (one without full PermWrite)
+	// on a project whose subscription type is named in
+	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES -- see
+	// IncidentHandler.restrictedProjectTypes' own doc comment.
+	PermCreateIncidentComment
+	// PermAssignIncident is the route-level floor for PATCH /incidents/{id} --
+	// ProductTeam ∪ CsEngineer ∪ Admin. A product_team-only caller (one without
+	// full PermWrite) reaches the handler but is narrowed there to exactly one
+	// edit: a body of {assignedEngineerId: <their own user id>}, i.e. "Assign
+	// to me". Any other field, or another user's id, is a 403 -- see
+	// IncidentHandler.PatchIncident. cs_engineer/admin are unaffected.
+	PermAssignIncident
+	// PermUploadAttachment is the route-level floor for the attachment upload
+	// routes (initiate, chunks, confirm) -- PermWrite's holders plus
+	// ProductTeam. A product_team-only caller may only start an upload whose
+	// parentId is an incident (and not on a restricted project type); see
+	// StoredAttachmentHandler.InitiateUpload. The chunk and confirm routes are
+	// keyed by the upload id that initiate created, which entity-service
+	// authorizes for the caller, so they need no further narrowing here.
+	// Deleting an attachment stays on PermWrite.
+	PermUploadAttachment
+	// PermApproveRequest is approving or rejecting an approval request (a portal
+	// banner or a customer announcement waiting for sign-off): approver and
+	// admin only -- NOT the CS engineer, same narrowing as PermApproveTimeCard.
+	// It grants no read access by itself; PermViewApprovals does. This is the
+	// one role check: entity-service only refuses the requester deciding their
+	// own request.
+	PermApproveRequest
+	// PermViewApprovals is reading the approval requests (list and detail): every
+	// PermView holder, so an engineer can see where their request stands, plus the
+	// approver role, so an approver who holds nothing else can open the requests
+	// waiting for them. It is wider than PermApproveRequest on purpose and grants
+	// nothing else the approver role was not already given.
+	PermViewApprovals
 )
 
 // AccessConfig names, per portal role, the role names on the token that grant
@@ -355,6 +434,13 @@ type AccessConfig struct {
 	Admin             []string
 	TimecardApprover  []string
 	DashboardDesigner []string
+	// Approver grants PermApproveRequest and PermViewApprovals (see their own
+	// doc comments): approving or rejecting an approval request for a portal
+	// banner or customer announcement, and reading those requests. Like
+	// comment_updater an unset variable is not a lockout (admin holds the
+	// permission regardless), but nobody else can approve and nobody is
+	// emailed, so deploy it set before banners and announcements ship.
+	Approver []string
 	// SalesSolutions grants PermViewSharedEntity (see that permission's own
 	// doc comment for exactly which routes -- deliberately NOT all of
 	// PermView). It's also, independently, a marker role: GET /users/me
@@ -404,6 +490,12 @@ type AccessConfig struct {
 	// not a lockout: admin already holds PermViewProductDiscussionDashboard
 	// regardless.
 	CsLead []string
+	// ProjectStateManager grants PermManageProjectClosureState (see that
+	// permission's own doc comment) -- suspending and reactivating a project
+	// (its closureState) -- and reaching PATCH /projects/{id} at all, but
+	// nothing else: no read access and no other write. An unset variable is not
+	// a lockout: admin already holds the permission regardless.
+	ProjectStateManager []string
 	// SecurityTeam grants PermView, PermViewOperations,
 	// PermViewSecurityCenter and PermViewSecurityReportCases -- the
 	// dedicated role for security-team staff who need to see the Operations
@@ -417,6 +509,25 @@ type AccessConfig struct {
 	// from cs_engineer/admin (full access) -- this role's whole purpose is
 	// "read-only, Operations and Security Center only."
 	SecurityTeam []string
+	// ProductTeam grants PermViewIncidents and PermCreateIncidentComment
+	// (see each permission's own doc comment) -- viewing incidents specifically
+	// (not the rest of the Operations area) and commenting on them, except on a
+	// project whose subscription type is named in
+	// PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES. It also grants
+	// PermViewSmeSchedule: reading the Team Schedule of the caller's own SME
+	// teams only. Like
+	// worknote_creator/comment_updater, an unset variable is a normal,
+	// supported state, not a lockout: this role only ADDS access cs_engineer/
+	// admin already have.
+	//
+	// Named for the audience (this specific group of internal staff), not the
+	// capability -- unlike worknote_creator/comment_updater, which are each
+	// named for the one ability they add. See this repo's own CLAUDE.md,
+	// "product_team: viewing incidents and commenting, except on restricted
+	// projects", for why: this role is meant to compose further capabilities
+	// for the same audience later, the same way security_team already does,
+	// rather than needing a new, differently-named role each time.
+	ProductTeam []string
 }
 
 // AccessGuard authorises a request from the roles on the caller's validated
@@ -475,7 +586,8 @@ type portalRole struct {
 // from the separate, narrower PermViewSecurityReportCases instead (see that
 // permission's own doc comment), not from holding PermViewSecurityCenter.
 // PermUsePlg is narrower the same way — CS engineer and admin
-// only — and PermManagePlaybooks narrower again, admin alone.
+// only — and PermManagePlaybooks narrower again, admin alone. PermViewPlgOverview
+// is the one PLG read every PermView holder keeps (the Overview dashboard).
 // sales_solutions is a separate exception again: it implies
 // PermViewSharedEntity (only) rather than being implied BY it — see
 // AccessConfig.SalesSolutions's own doc comment. PermViewerAccess is implied by
@@ -505,7 +617,10 @@ type portalRole struct {
 // deliberately does not. product_catalog_manager is the same shape: it implies
 // only PermManageProductCatalog, which admin alone also holds. cs_lead is the
 // same shape: it implies only PermViewProductDiscussionDashboard (not PermView),
-// which admin alone also holds.
+// which admin alone also holds. product_team
+// is narrower again, in a different direction: it implies PermViewIncidents (not
+// the broader PermViewOperations -- see that permission's own doc comment) and
+// PermCreateIncidentComment, same route-floor-widening shape as worknote_creator.
 func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 	build := func(lists ...[]string) map[string]struct{} {
 		set := make(map[string]struct{})
@@ -524,6 +639,7 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			{key: "cs_engineer", names: build(cfg.CsEngineer)},
 			{key: "usage_metrics_viewer", names: build(cfg.UsageMetricsViewer)},
 			{key: "timecard_approver", names: build(cfg.TimecardApprover)},
+			{key: "approver", names: build(cfg.Approver)},
 			{key: "dashboard_designer", names: build(cfg.DashboardDesigner)},
 			{key: "admin", names: build(cfg.Admin)},
 			{key: "sales_solutions", names: build(cfg.SalesSolutions)},
@@ -531,9 +647,11 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			{key: "announcement_creator", names: build(cfg.AnnouncementCreator)},
 			{key: "comment_updater", names: build(cfg.CommentUpdater)},
 			{key: "onboarding_lead", names: build(cfg.OnboardingLead)},
-			{key: "product_catalog_manager", names: build(cfg.ProductCatalogManager)},
 			{key: "cs_lead", names: build(cfg.CsLead)},
+			{key: "project_state_manager", names: build(cfg.ProjectStateManager)},
+			{key: "product_catalog_manager", names: build(cfg.ProductCatalogManager)},
 			{key: "security_team", names: build(cfg.SecurityTeam)},
+			{key: "product_team", names: build(cfg.ProductTeam)},
 		},
 		allowed: map[Permission]map[string]struct{}{
 			PermView: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
@@ -575,7 +693,11 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// doc comment.
 			PermUsageMetricsViewer: build(cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin),
 			PermUsePlg:             build(cfg.CsEngineer, cfg.Admin),
-			PermManagePlaybooks:    build(cfg.Admin),
+			// Every PermView holder: the Overview is the one PLG page open to them.
+			PermViewPlgOverview: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
+				cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin, cfg.TimecardApprover, cfg.DashboardDesigner,
+				cfg.SecurityTeam),
+			PermManagePlaybooks: build(cfg.Admin),
 			// The route-level floor for POST /cases/{id}/comments -- see
 			// PermCreateWorkNote's own doc comment for the in-handler
 			// narrowing that keeps a WorknoteCreator-only caller from
@@ -598,18 +720,43 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			// onboarding_lead and admin only -- cs_engineer deliberately does
 			// NOT hold it. See PermManageOnboarding's own doc comment.
 			PermManageOnboarding: build(cfg.OnboardingLead, cfg.Admin),
+			// project_state_manager and admin only -- see
+			// PermManageProjectClosureState's own doc comment.
+			PermManageProjectClosureState: build(cfg.ProjectStateManager, cfg.Admin),
 			// The route-level floor for PATCH /projects/{id} -- see
 			// PermUpdateProject's own doc comment for the in-handler checks
 			// that narrow what each holder may actually set.
-			PermUpdateProject: build(cfg.CsEngineer, cfg.Admin, cfg.OnboardingLead),
+			PermUpdateProject:      build(cfg.CsEngineer, cfg.Admin, cfg.OnboardingLead, cfg.ProjectStateManager),
+			PermViewTimeCardTotals: build(cfg.CsEngineer, cfg.Admin),
 			// product_catalog_manager and admin only -- cs_engineer
 			// deliberately does NOT hold it. See PermManageProductCatalog's
 			// own doc comment.
 			PermManageProductCatalog: build(cfg.ProductCatalogManager, cfg.Admin),
-			PermViewTimeCardTotals:   build(cfg.CsEngineer, cfg.Admin),
 			// cs_lead and admin only. See PermViewProductDiscussionDashboard's own
 			// doc comment.
 			PermViewProductDiscussionDashboard: build(cfg.CsLead, cfg.Admin),
+			// Identical to PermViewOperations' own set, plus product_team --
+			// see PermViewIncidents' own doc comment.
+			PermViewIncidents: build(cfg.CsEngineer, cfg.Admin, cfg.SecurityTeam, cfg.ProductTeam),
+			// Every PermView holder, plus product_team -- see
+			// PermViewSmeSchedule's own doc comment.
+			PermViewSmeSchedule: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
+				cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin, cfg.TimecardApprover, cfg.DashboardDesigner,
+				cfg.SecurityTeam, cfg.ProductTeam),
+			// The route-level floor for POST /incidents/{id}/comments -- see
+			// PermCreateIncidentComment's own doc comment.
+			PermCreateIncidentComment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
+			// Route floors for PATCH /incidents/{id} and the attachment upload
+			// routes -- see PermAssignIncident's and PermUploadAttachment's own
+			// doc comments for the in-handler narrowing for product_team.
+			PermAssignIncident:   build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
+			PermUploadAttachment: build(cfg.ProductTeam, cfg.CsEngineer, cfg.Admin),
+			// approver and admin only -- see PermApproveRequest's own doc comment.
+			PermApproveRequest: build(cfg.Approver, cfg.Admin),
+			// Every PermView holder plus approver -- see PermViewApprovals' own doc comment.
+			PermViewApprovals: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
+				cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin, cfg.TimecardApprover, cfg.DashboardDesigner,
+				cfg.SecurityTeam, cfg.Approver),
 		},
 	}
 }

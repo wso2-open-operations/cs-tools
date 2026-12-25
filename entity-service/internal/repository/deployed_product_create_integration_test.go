@@ -45,7 +45,10 @@ const (
 	dpcOtherProductID = "a4000000-0000-0000-0000-000000000002"
 	dpcOtherVersionID = "a6000000-0000-0000-0000-000000000002" // a version of dpcOtherProductID
 	dpcSyncedDPID     = "a5000000-0000-0000-0000-0000000000c1"
-	dpcSyncedNumber   = 9999990 // far above anything a real database holds
+	dpcSyncedNumber   = 9999990                                // far above anything a real database holds
+	dpcInternalAppID  = "a4000000-0000-0000-0000-000000000003" // an INTERNAL_APP product
+	dpcServiceID      = "a4000000-0000-0000-0000-000000000004" // a SERVICE (cloud) product with no version
+	dpcServiceVerID   = "a6000000-0000-0000-0000-000000000003" // a version of dpcServiceID
 	dpcActor          = "dpc-actor@test.local"
 	dpcCollider       = "dpc-collider@test.local" // rows that take a number between advance and insert
 )
@@ -62,8 +65,10 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 
 	cleanup := func() {
 		_, _ = scoped.Exec(sys, `DELETE FROM deployed_product WHERE created_by IN ($1, $2, $3)`, depCreatedBy, dpcActor, dpcCollider)
-		_, _ = pool.Exec(sys, `DELETE FROM product_version WHERE id IN ($1, $2)`, dpcVersionID, dpcOtherVersionID)
-		_, _ = pool.Exec(sys, `DELETE FROM product WHERE id = $1`, dpcOtherProductID)
+		_, _ = pool.Exec(sys, `UPDATE project SET project_type_id = NULL WHERE id = $1`, depProjectOne)
+		_, _ = pool.Exec(sys, `DELETE FROM project_type WHERE created_by = 'dpc-test'`)
+		_, _ = pool.Exec(sys, `DELETE FROM product_version WHERE id IN ($1, $2, $3)`, dpcVersionID, dpcOtherVersionID, dpcServiceVerID)
+		_, _ = pool.Exec(sys, `DELETE FROM product WHERE id IN ($1, $2, $3)`, dpcOtherProductID, dpcInternalAppID, dpcServiceID)
 	}
 	// Registered before the fixture's own cleanup runs (LIFO), so the rows
 	// referencing the fixture's product and deployments go first.
@@ -76,6 +81,12 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 	}
 	mustExec(`INSERT INTO product (id, created_on, updated_on, created_by, updated_by, manufacturer, category, name)
 		VALUES ($1, $2, $2, 'test', 'test', 'WSO2', 'SOFTWARE', 'DPC Other Product')`, dpcOtherProductID, now)
+	mustExec(`INSERT INTO product (id, created_on, updated_on, created_by, updated_by, manufacturer, category, name)
+		VALUES ($1, $2, $2, 'test', 'test', 'WSO2', 'INTERNAL_APP', 'DPC Internal App')`, dpcInternalAppID, now)
+	mustExec(`INSERT INTO product (id, created_on, updated_on, created_by, updated_by, manufacturer, category, name)
+		VALUES ($1, $2, $2, 'test', 'test', 'WSO2', 'SERVICE', 'DPC Cloud Service')`, dpcServiceID, now)
+	mustExec(`INSERT INTO product_version (id, created_on, updated_on, created_by, updated_by, version, product_id)
+		VALUES ($1, $2, $2, 'test', 'test', 'dpc-svc-1', $3)`, dpcServiceVerID, now, dpcServiceID)
 	mustExec(`INSERT INTO product_version (id, created_on, updated_on, created_by, updated_by, version, product_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'dpc-1.0', $3)`, dpcVersionID, now, depProductID)
 	mustExec(`INSERT INTO product_version (id, created_on, updated_on, created_by, updated_by, version, product_id)
@@ -141,6 +152,40 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("an internal project takes an INTERNAL_APP product without a version and refuses software", func(t *testing.T) {
+		if _, err := pool.Exec(sys, `UPDATE account SET is_internal = TRUE WHERE id = (SELECT account_id FROM project WHERE id = $1)`, depProjectOne); err != nil {
+			t.Fatalf("mark project internal: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(sys, `UPDATE account SET is_internal = FALSE WHERE id = (SELECT account_id FROM project WHERE id = $1)`, depProjectOne)
+		})
+		created, err := repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, dpcInternalAppID, ""), dpcActor)
+		if err != nil {
+			t.Fatalf("CreateDeployedProduct(INTERNAL_APP): %v", err)
+		}
+		var version *string
+		if err := scoped.QueryRow(sys, `SELECT version_id::text FROM deployed_product WHERE id = $1`, created.ID).Scan(&version); err != nil {
+			t.Fatalf("read row: %v", err)
+		}
+		if version != nil {
+			t.Errorf("version_id = %q, want NULL", *version)
+		}
+		_, err = repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, depProductID, dpcVersionID), dpcActor)
+		var ve *apierror.ValidationError
+		if !errors.As(err, &ve) {
+			t.Errorf("software in an internal project: err = %v, want a validation error", err)
+		}
+	})
+
+	createdByActor := func(t *testing.T) int {
+		t.Helper()
+		var n int
+		if err := scoped.QueryRow(sys, `SELECT count(*) FROM deployed_product WHERE created_by = $1`, dpcActor).Scan(&n); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return n
+	}
+
 	t.Run("a customer creates in their own project", func(t *testing.T) {
 		if _, err := repo.CreateDeployedProduct(member, req(depProjectOne, depDeployOne, depProductID, dpcVersionID), dpcActor); err != nil {
 			t.Fatalf("CreateDeployedProduct as a member: %v", err)
@@ -154,6 +199,8 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 		"deployment of another project (internal caller)": {internal, req(depProjectOne, depDeployTwo, depProductID, dpcVersionID)},
 		"version of another product":                      {internal, req(depProjectOne, depDeployOne, depProductID, dpcOtherVersionID)},
 		"deployment that does not exist":                  {internal, req(depProjectOne, "a3000000-0000-0000-0000-0000000000ff", depProductID, dpcVersionID)},
+		"INTERNAL_APP product in an ordinary project":     {internal, req(depProjectOne, depDeployOne, dpcInternalAppID, "")},
+		"software product without a version":              {internal, req(depProjectOne, depDeployOne, depProductID, "")},
 		"customer, another project's deployment":          {member, req(depProjectTwo, depDeployTwo, depProductID, dpcVersionID)},
 	}
 	for name, c := range refused {
@@ -188,14 +235,6 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 			t.Fatalf("take number %d: %v", next, err)
 		}
 		return next
-	}
-	createdByActor := func(t *testing.T) int {
-		t.Helper()
-		var n int
-		if err := scoped.QueryRow(sys, `SELECT count(*) FROM deployed_product WHERE created_by = $1`, dpcActor).Scan(&n); err != nil {
-			t.Fatalf("count: %v", err)
-		}
-		return n
 	}
 
 	t.Run("a number taken before the insert is retried once and succeeds", func(t *testing.T) {
@@ -235,6 +274,76 @@ func TestDeployedProductCreateIntegration(t *testing.T) {
 		}
 		if after := createdByActor(t); after != before {
 			t.Errorf("a refused create wrote %d row(s)", after-before)
+		}
+	})
+
+	// The cloud-project cases come last: each successful create takes a number,
+	// and the collision cases above assume the series is still short of the
+	// point where IBITM numbers gain a digit.
+	// setProjectType points the fixture project at the project_type of this name,
+	// creating the row when the database has none (a migrated database has no
+	// "Cloud Support": those type rows come from synced reference data).
+	setProjectType := func(t *testing.T, name string) {
+		t.Helper()
+		mustExec(`INSERT INTO project_type (id, created_on, updated_on, created_by, updated_by, name, description, is_active)
+			VALUES (gen_random_uuid(), $1, $1, 'dpc-test', 'dpc-test', $2, 'test', TRUE) ON CONFLICT (name) DO NOTHING`, now, name)
+		mustExec(`UPDATE project SET project_type_id = (SELECT id FROM project_type WHERE name = $1) WHERE id = $2`, name, depProjectOne)
+	}
+	versionOf := func(t *testing.T, id string) *string {
+		t.Helper()
+		var v *string
+		if err := scoped.QueryRow(sys, `SELECT version_id::text FROM deployed_product WHERE id = $1`, id).Scan(&v); err != nil {
+			t.Fatalf("read row: %v", err)
+		}
+		return v
+	}
+
+	for _, typeName := range []string{"Cloud Support", "Cloud Evaluation Support"} {
+		t.Run("a "+typeName+" project takes a SERVICE product without a version", func(t *testing.T) {
+			setProjectType(t, typeName)
+			created, err := repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, dpcServiceID, ""), dpcActor)
+			if err != nil {
+				t.Fatalf("CreateDeployedProduct(SERVICE, no version): %v", err)
+			}
+			if v := versionOf(t, created.ID); v != nil {
+				t.Errorf("version_id = %q, want NULL", *v)
+			}
+			// A version of the product is still accepted, as before.
+			created, err = repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, dpcServiceID, dpcServiceVerID), dpcActor)
+			if err != nil {
+				t.Fatalf("CreateDeployedProduct(SERVICE, its version): %v", err)
+			}
+			if v := versionOf(t, created.ID); v == nil || *v != dpcServiceVerID {
+				t.Errorf("version_id = %v, want %s", v, dpcServiceVerID)
+			}
+			// A version of another product is not.
+			_, err = repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, dpcServiceID, dpcVersionID), dpcActor)
+			var ve *apierror.ValidationError
+			if !errors.As(err, &ve) {
+				t.Errorf("SERVICE with another product's version: err = %v, want a validation error", err)
+			}
+			// Software still needs its version here.
+			_, err = repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, depProductID, ""), dpcActor)
+			if !errors.As(err, &ve) {
+				t.Errorf("software without a version in a cloud project: err = %v, want a validation error", err)
+			}
+		})
+	}
+
+	t.Run("a project of another type still needs a version for a SERVICE product", func(t *testing.T) {
+		setProjectType(t, "Managed Cloud Subscription")
+		before := createdByActor(t)
+		_, err := repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, dpcServiceID, ""), dpcActor)
+		var ve *apierror.ValidationError
+		if !errors.As(err, &ve) {
+			t.Fatalf("SERVICE without a version in another type: err = %v, want a validation error", err)
+		}
+		// With its version it is accepted, as before this rule.
+		if _, err := repo.CreateDeployedProduct(internal, req(depProjectOne, depDeployOne, dpcServiceID, dpcServiceVerID), dpcActor); err != nil {
+			t.Fatalf("SERVICE with its version in another type: %v", err)
+		}
+		if after := createdByActor(t); after != before+1 {
+			t.Errorf("rows written = %d, want 1", after-before)
 		}
 	})
 }

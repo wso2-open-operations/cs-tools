@@ -132,6 +132,20 @@ vi.mock("@features/csm-cases/components/ProjectSelectionField", () => ({
     </div>
   ),
 }));
+// The watch list pre-fills from the project's contacts; none here.
+vi.mock("@features/csm-projects/api/useSearchProjectContacts", () => ({
+  useSearchProjectContacts: (projectId: string | undefined) => ({
+    data: projectId ? [] : undefined,
+    isLoading: false,
+    isSuccess: !!projectId,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@api/useSearchUsersByName", () => ({
+  useSearchInternalUsersByName: () => ({ data: [], isFetching: false, isError: false }),
+}));
 // The page imports BackendApiError from the real client, which reads
 // window.config at module load; a real class keeps `instanceof` working.
 vi.mock("@api/backend/client", () => ({

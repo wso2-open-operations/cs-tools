@@ -50,6 +50,7 @@ import {
   UserCog,
   Users,
   UsersRound,
+  Wrench,
 } from "@wso2/oxygen-ui-icons-react";
 import type { ComponentType } from "react";
 import type { PortalAccess } from "@context/current-user/portalAccess";
@@ -256,7 +257,12 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     id: "operations",
     label: "Operations",
     href: "/operations",
-    requires: "canUseOperations",
+    // Widened from "canUseOperations" so a product_team-only caller
+    // can reach the section at all -- every child below except Incidents
+    // names its own narrower "canUseOperations" so it doesn't inherit this
+    // wider gate (see each child's own `requires`). Incidents itself has no
+    // override and inherits this section-level "canViewIncidents".
+    requires: "canViewIncidents",
     icon: Cog,
     children: [
       {
@@ -265,6 +271,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=service_requests",
         tab: "service_requests",
         routes: ["/operations/service-requests"],
+        requires: "canUseOperations",
         icon: ClipboardList,
       },
       {
@@ -305,6 +312,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
             },
           },
         },
+        requires: "canUseOperations",
         icon: GitPullRequest,
       },
       {
@@ -323,6 +331,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
             href: "/operations?tab=alerts",
             tab: "alerts",
             routes: ["/operations/alerts"],
+            requires: "canUseOperations",
             icon: BellRing,
           },
         ],
@@ -334,6 +343,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         tab: "alert_mute_rules",
         routes: ["/operations/alert-mute-rules"],
         railParent: "operations.incidents",
+        requires: "canUseOperations",
         icon: BellOff,
       },
       {
@@ -342,6 +352,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=problems",
         tab: "problems",
         routes: ["/operations/problems"],
+        requires: "canUseOperations",
         icon: AlertOctagon,
       },
       {
@@ -350,6 +361,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         href: "/operations?tab=outages",
         tab: "outages",
         routes: ["/operations/outages"],
+        requires: "canUseOperations",
         icon: Megaphone,
       },
       {
@@ -357,6 +369,11 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         label: "Runbooks",
         href: "/operations?tab=runbooks",
         tab: "runbooks",
+        // Without this, `/operations/runbooks` matched only the parent
+        // section, whose wider `canViewIncidents` gate let a product_team
+        // caller straight onto a tab this node's own `requires` denies.
+        routes: ["/operations/runbooks"],
+        requires: "canUseOperations",
         icon: ScrollText,
       },
     ],
@@ -378,6 +395,12 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     label: "Announcements",
     href: "/announcements",
     icon: Megaphone,
+  },
+  {
+    id: "approvals",
+    label: "Approvals",
+    href: "/approvals",
+    icon: ClipboardList,
   },
   {
     id: "security-center",
@@ -530,6 +553,14 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     icon: Award,
   },
   {
+    id: "tools",
+    label: "Tools",
+    href: "/tools",
+    // Encoders, decoders, formatters and generators that run in the browser on
+    // pasted text. They read no platform data, so there is nothing to gate.
+    icon: Wrench,
+  },
+  {
     id: "customer-health",
     label: "Customer Health",
     href: "/customer-health",
@@ -567,7 +598,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     children: [
       {
         id: "admin.user-management",
-        label: "User management",
+        label: "User Management",
         href: "/admin/user-management",
         // cs_engineer/admin only -- see canViewSettings's own doc comment.
         requires: "canViewSettings",
@@ -600,7 +631,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
           // any case besides the leads of the case's own ABT team.
           {
             id: "admin.user-management.escalation-access",
-            label: "Escalation access",
+            label: "Escalation Access",
             href: "/admin/user-management/escalation-access",
             icon: ArrowUpRight,
             requires: "isAdmin",
@@ -657,9 +688,18 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
       // here and in entity-service (see apps/csm-portal/backend's own CLAUDE.md).
       {
         id: "admin.audit-log",
-        label: "Audit log",
+        label: "Audit Log",
         href: "/admin/audit-log",
         icon: History,
+        requires: "isAdmin",
+      },
+      // Admin only: creates accounts and projects with no Salesforce record and
+      // invites people to them (PermAdmin on every route).
+      {
+        id: "admin.internal-accounts",
+        label: "Internal Accounts",
+        href: "/admin/internal-accounts",
+        icon: Building2,
         requires: "isAdmin",
       },
       // The product catalogue behind the public Support Matrix and Release
@@ -718,7 +758,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
       { id: "help.customers", label: "Customers", href: "/help#customers" },
       {
         id: "help.products",
-        label: "Product catalogue",
+        label: "Product Catalogue",
         href: "/help#products",
         // Follows the page it documents: catalogue managers only.
         requires: "canManageProductCatalog",
@@ -801,8 +841,18 @@ export function navNodeById(id: string): CsmNavNode | undefined {
   return flattenNavNodes().find((node) => node.id === id);
 }
 
+/**
+ * Whether `pathname` is `prefix` or sits beneath it. Case-insensitive because
+ * the router matches route paths case-insensitively: if this lookup were
+ * case-sensitive, a differently-cased URL (`/OPERATIONS/incidents`) would find
+ * no nav node, read as enabled, and escape the feature gate while the router
+ * still rendered the page. The comparison is lower-cased locally; neither
+ * argument is altered.
+ */
 function matchesPrefix(pathname: string, prefix: string): boolean {
-  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+  const path = pathname.toLowerCase();
+  const route = prefix.toLowerCase();
+  return path === route || path.startsWith(`${route}/`);
 }
 
 /** A nav node together with the route prefix of its that `pathname` matched. */

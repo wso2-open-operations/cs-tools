@@ -146,7 +146,8 @@ func TestOnlyTheFieldsUsedAreRequested(t *testing.T) {
 	want := "request.time,action_name,user_id,company_id,metadata.initiating_product,metadata.product," +
 		"metadata.utm_source,metadata.utm_medium,metadata.utm_campaign," +
 		"metadata.initial_utm_source,metadata.initial_utm_medium,metadata.initial_utm_campaign," +
-		"metadata.referring_domain,metadata.initial_referring_domain,metadata.sign_in_method,metadata.preferred_language"
+		"metadata.referring_domain,metadata.initial_referring_domain,metadata.sign_in_method,metadata.preferred_language,metadata.region," +
+		"request.geo_ip.country_name"
 	if got != want {
 		t.Errorf("fields = %s", got)
 	}
@@ -220,7 +221,7 @@ func TestVisitAndUTMMetadataIsSentWithTheRegistration(t *testing.T) {
 	h.Source["metadata"] = map[string]any{
 		"initiating_product": "api-platform", "utm_source": "google", "utm_medium": "cpc",
 		"utm_campaign": "spring-launch", "initial_utm_source": "newsletter",
-		"referring_domain": "example.com", "preferred_language": "en-GB", "sign_in_method": "github",
+		"referring_domain": "example.com", "preferred_language": "en-GB", "sign_in_method": "github", "region": " eu-west ",
 	}
 	ent := &fakeEntity{}
 	if err := run(&fakeSearcher{hits: []moesif.Hit{h, registration("2", "c-2", "core")}}, ent); err != nil {
@@ -230,7 +231,7 @@ func TestVisitAndUTMMetadataIsSentWithTheRegistration(t *testing.T) {
 	m := got[0].Metadata
 	if m == nil || m.UTMSource != "google" || m.UTMMedium != "cpc" || m.UTMCampaign != "spring-launch" ||
 		m.InitialUTMSource != "newsletter" || m.ReferringDomain != "example.com" ||
-		m.PreferredLanguage != "en-GB" || m.SignInMethod != "github" {
+		m.PreferredLanguage != "en-GB" || m.Region != "eu-west" || m.SignInMethod != "github" {
 		t.Errorf("metadata = %+v", m)
 	}
 	if got[1].Metadata != nil {
@@ -250,6 +251,53 @@ func TestMetadataPrefixIsTrimmed(t *testing.T) {
 	} {
 		if got := metadataPrefix(in); got != want {
 			t.Errorf("metadataPrefix(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRegionAloneIsMetadataAndBlankRegionIsNot(t *testing.T) {
+	only := registration("1", "c-1", "api-platform")
+	only.Source["metadata"] = map[string]any{"initiating_product": "api-platform", "region": "us-east"}
+	blank := registration("2", "c-2", "api-platform")
+	blank.Source["metadata"] = map[string]any{"initiating_product": "api-platform", "region": "  "}
+	ent := &fakeEntity{}
+	if err := run(&fakeSearcher{hits: []moesif.Hit{only, blank, registration("3", "c-3", "api-platform")}}, ent); err != nil {
+		t.Fatal(err)
+	}
+	var got []Registration
+	for _, b := range ent.batches {
+		got = append(got, b...)
+	}
+	if got[0].Metadata == nil || got[0].Metadata.Region != "us-east" || *got[0].Metadata != (Metadata{Region: "us-east"}) {
+		t.Errorf("region-only metadata = %+v", got[0].Metadata)
+	}
+	if got[1].Metadata != nil || got[2].Metadata != nil {
+		t.Errorf("blank/absent region produced %+v / %+v", got[1].Metadata, got[2].Metadata)
+	}
+}
+
+// The country is read from request.geo_ip.country_name (the name, not its code), trimmed, and a blank one is not sent.
+func TestTheCountryIsReadFromTheRequestGeoObject(t *testing.T) {
+	for name, tc := range map[string]struct {
+		geo  map[string]any
+		want string
+	}{
+		"a country":     {map[string]any{"geo_ip": map[string]any{"country_name": " Sri Lanka ", "country_code2": "LK"}}, "Sri Lanka"},
+		"blank":         {map[string]any{"geo_ip": map[string]any{"country_name": "  "}}, ""},
+		"no geo object": {nil, ""},
+	} {
+		h := registration("g", "c-g", "api-platform")
+		req := map[string]any{"time": "2026-11-09T11:00:00.000"}
+		for k, v := range tc.geo {
+			req[k] = v
+		}
+		h.Source["request"] = req
+		ent := &fakeEntity{}
+		if err := run(&fakeSearcher{hits: []moesif.Hit{h}}, ent); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(ent.batches) != 1 || len(ent.batches[0]) != 1 || ent.batches[0][0].CountryName != tc.want {
+			t.Errorf("%s: batches = %+v, want country %q", name, ent.batches, tc.want)
 		}
 	}
 }

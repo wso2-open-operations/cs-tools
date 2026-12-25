@@ -34,7 +34,7 @@ import {
   type LexicalNode,
 } from "lexical";
 import Editor from "./Editor";
-import { inlineImageMaxBytes } from "@config/attachmentLimitsConfig";
+import { BYTES_PER_MB, DEFAULT_INLINE_IMAGE_MAX_MB } from "@config/attachmentLimitsConfig";
 import { hasCommentContent, preprocessCommentBodyHtml, trimTrailingLineBreaks } from "../../features/csm-cases/utils/commentContent";
 import { sanitizeRichTextHtml } from "@utils/sanitizeHtml";
 import { htmlToPdfPlainText } from "@utils/pdfReportKit";
@@ -692,12 +692,46 @@ describe("image paste", () => {
         "keep",
       );
       const html = m.html();
-      expect(html).not.toMatch(/<img/);
       expect(html).not.toContain("data:image");
       expect(html).not.toContain("javascript:");
       expect(html).toMatch(/<a href="https:\/\/x.com\/?"[^>]*>badge<\/a>/);
-      expect(html).toContain("inline");
+      if (cfg === "reply") {
+        // With an uploader the base64 image is uploaded like a pasted file, not embedded.
+        expect(m.onImageUpload).toHaveBeenCalledTimes(1);
+        expect(imgs()).toHaveLength(1);
+        expect(imgs()[0].getAttribute("src")).toMatch(/^blob:/);
+      } else {
+        // Without one it is its alt text.
+        expect(html).not.toMatch(/<img/);
+        expect(html).toContain("inline");
+      }
       expect(html).toMatch(/<a href="https:\/\/i.com\/noalt.png"[^>]*>https:\/\/i.com\/noalt.png<\/a>/);
+    });
+    it.runIf(cfg === "reply")("Keep Formatting uploads each foreign base64 image; one matching a clipboard file is dropped (that file is stored on its own)", async () => {
+      const A = "data:image/png;base64,iVBORw0KGgo="; // 8 bytes: the clipboard file below
+      const B = "data:image/png;base64,AAAAAAAAAAAAAAAA"; // 12 bytes: only in the HTML
+      const m = mount(cfg);
+      await pasteAnd(
+        m,
+        { "text/html": `<p>See <img src="${A}" alt="a"> and <img src="${B}" alt="b"></p>`, "text/plain": "See and" },
+        "keep",
+        [new File([new Uint8Array(8)], "a.png", { type: "image/png" })],
+      );
+      const uploadedSizes = m.onImageUpload.mock.calls.map((call) => (call[0] as File).size).sort((x, y) => x - y);
+      // The clipboard file itself (8) plus the HTML-only image (12): the HTML copy of the file is not uploaded again.
+      expect(uploadedSizes).toEqual([8, 12]);
+      expect(m.html()).not.toContain("data:image");
+      expect(imgs()).toHaveLength(2);
+    });
+    it.runIf(cfg === "reply")("Keep Formatting: an oversize foreign base64 image becomes its alt text and the user is told", async () => {
+      const big = `data:image/png;base64,${"A".repeat(Math.ceil(((DEFAULT_INLINE_IMAGE_MAX_MB * BYTES_PER_MB + 1024) * 4) / 3))}`;
+      const m = mount(cfg);
+      await pasteAnd(m, { "text/html": `<p>See <img src="${big}" alt="shot"> here</p>`, "text/plain": "See here" }, "keep");
+      expect(m.onImageUpload).not.toHaveBeenCalled();
+      expect(imgs()).toHaveLength(0);
+      expect(m.html()).toContain("shot");
+      expect(m.html()).not.toContain("data:image");
+      expect(m.onPasteError).toHaveBeenCalledWith("size");
     });
     it("Remove Formatting drops the image and keeps the text", async () => {
       const m = mount(cfg);
@@ -847,18 +881,24 @@ describe.each(CONFIGS)("[%s] Keep Formatting of an image copied out of an editor
   const PNG = "data:image/png;base64,AAAA";
 
   it("an older draft's data: image stays an image only when the editor payload of the clipboard holds that exact src", async () => {
-    expect((await keep(IN_APP(PNG), withImages(PNG))).m.html()).toContain(`src="${PNG}"`);
+    const own = await keep(IN_APP(PNG), withImages(PNG));
+    expect(own.m.html()).toContain(`src="${PNG}"`);
+    // This app's own image is kept as it is, never re-uploaded.
+    expect(own.m.onImageUpload).not.toHaveBeenCalled();
     cleanup();
-    const foreign = (await keep(IN_APP(PNG), false)).m.html();
-    expect(foreign).not.toContain("<img");
-    expect(foreign).not.toContain("data:image");
+    // A foreign base64 image is never embedded: with an uploader it is uploaded (a blob: preview).
+    const foreign = await keep(IN_APP(PNG), false);
+    expect(foreign.m.html()).not.toContain("data:image");
+    expect(foreign.m.onImageUpload).toHaveBeenCalledTimes(1);
+    expect(imgs().map((i) => i.getAttribute("src"))).toEqual([expect.stringMatching(/^blob:/)]);
   });
 
   it("a forged editor marker does not make a data: image ours (empty, malformed, or another image's payload)", async () => {
     for (const forged of [true, "not json", withImages("data:image/png;base64,BBBB"), withImages("/0b9f3c1e-aaaa-4bbb-8ccc-1234567890ab")]) {
-      const out = (await keep(IN_APP(PNG), forged)).m.html();
-      expect(out, String(forged)).not.toContain("<img");
-      expect(out, String(forged)).not.toContain("data:image");
+      const { m } = await keep(IN_APP(PNG), forged);
+      expect(m.html(), String(forged)).not.toContain("data:image");
+      // Treated as foreign: uploaded, not kept as the embedded original.
+      expect(m.onImageUpload, String(forged)).toHaveBeenCalledTimes(1);
       cleanup();
     }
   });
@@ -871,7 +911,7 @@ describe.each(CONFIGS)("[%s] Keep Formatting of an image copied out of an editor
   });
 
   it("a data: image over the size limit becomes its alt text and the user is told", async () => {
-    const big = `data:image/png;base64,${"A".repeat(Math.ceil(((inlineImageMaxBytes() + 1024) * 4) / 3))}`;
+    const big = `data:image/png;base64,${"A".repeat(Math.ceil(((DEFAULT_INLINE_IMAGE_MAX_MB * BYTES_PER_MB + 1024) * 4) / 3))}`;
     const { m } = await keep(IN_APP(big), withImages(big));
     expect(m.html()).not.toContain("<img");
     expect(m.html()).toContain("pic");

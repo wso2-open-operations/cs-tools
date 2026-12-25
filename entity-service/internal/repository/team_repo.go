@@ -156,7 +156,9 @@ func (r *teamRepo) SearchTeams(ctx context.Context, searchQuery string, limit, o
 
 	dataArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := r.db.Query(ctx, fmt.Sprintf(
-		`SELECT id::text, name, type FROM team%s ORDER BY name, id LIMIT $%d OFFSET $%d`,
+		`SELECT id::text, name, type,
+		        EXISTS (SELECT 1 FROM account a WHERE a.cre_team_id = team.id OR a.sre_team_id = team.id)
+		 FROM team%s ORDER BY name, id LIMIT $%d OFFSET $%d`,
 		where, len(args)+1, len(args)+2), dataArgs...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("query teams: %w", err)
@@ -166,7 +168,7 @@ func (r *teamRepo) SearchTeams(ctx context.Context, searchQuery string, limit, o
 	teams := make([]domain.Team, 0, limit)
 	for rows.Next() {
 		var t domain.Team
-		if err := rows.Scan(&t.ID, &t.Name, &t.Type); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Type, &t.HasAccounts); err != nil {
 			return nil, 0, fmt.Errorf("scan team: %w", err)
 		}
 		teams = append(teams, t)
@@ -255,8 +257,25 @@ func (r *teamRepo) SetChatWebhookURL(ctx context.Context, teamID string, url *st
 	return nil
 }
 
-// AssignTeamLead implements TeamRepository.
+// AssignTeamLead implements TeamRepository. A transaction Postgres aborts as
+// a deadlock victim is run again from the start (pagingChainTxAttempts tries):
+// it locks the new lead's memberships, then steps the previous lead down, so it
+// can cross a responder write that locks them the other way round.
 func (r *teamRepo) AssignTeamLead(ctx context.Context, teamID, userID string) error {
+	var err error
+	for attempt := 1; attempt <= pagingChainTxAttempts; attempt++ {
+		err = r.assignTeamLeadOnce(ctx, teamID, userID)
+		if !isDeadlock(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	if isDeadlock(err) {
+		return &apierror.ConflictError{Msg: "someone else changed this team at the same time; reload and try again"}
+	}
+	return err
+}
+
+func (r *teamRepo) assignTeamLeadOnce(ctx context.Context, teamID, userID string) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("assign team lead: begin: %w", err)
@@ -287,6 +306,12 @@ func (r *teamRepo) AssignTeamLead(ctx context.Context, teamID, userID string) er
 		return &apierror.ValidationError{Msg: "userId does not refer to an existing user"}
 	}
 
+	// A lent responder slot the new lead holds for this team goes: a team's
+	// lead is never also its responder.
+	if err := clearLentSlotOnPromotion(ctx, tx, userID, teamID, ""); err != nil {
+		return fmt.Errorf("assign team lead: %w", err)
+	}
+
 	// Demote whoever else currently holds 'lead' on this team -- never
 	// touches userID's own row, which the next step either updates or
 	// inserts as the new lead.
@@ -306,7 +331,9 @@ func (r *teamRepo) AssignTeamLead(ctx context.Context, teamID, userID string) er
 	switch {
 	case err == nil:
 		if _, err := tx.Exec(ctx,
-			`UPDATE team_member SET role = 'lead', updated_on = NOW() WHERE id = $1::uuid`,
+			// A lead holds no responder slot (team_member_alert_tier_not_lead):
+			// the row's own tier or one lent to another team goes with the promotion.
+			`UPDATE team_member SET role = 'lead', alert_tier = NULL, alert_tier_team_id = NULL, updated_on = NOW() WHERE id = $1::uuid`,
 			existingMemberID,
 		); err != nil {
 			return fmt.Errorf("assign team lead: promote existing member: %w", err)

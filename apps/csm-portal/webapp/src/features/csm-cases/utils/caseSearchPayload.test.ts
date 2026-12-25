@@ -155,11 +155,9 @@ describe("buildCaseSearchFilters — new advanced-filter fields", () => {
   });
 
   // Unlike `state`/`tag`, `projectOnboardingStatus` has no `excludeOnboarding
-  // Statuses` field/op:notIn entry of its own -- its domain is the 4 fixed
-  // values in `onboardingStatus.ts`, so a dashboard widget's `notIn` filter
-  // is folded into `onboardingStatuses`' own complement at the translation
-  // boundary (`translateCaseDashboardFilters`), and this builder only ever
-  // sees (and only ever emits) an `in` entry for it.
+  // Statuses` field/op:notIn entry of its own, so this builder only ever
+  // emits an `in` entry for it (a dashboard widget's `notIn` is not
+  // translated into it).
   it("emits projectOnboardingStatus as a single op:in entry, never notIn", () => {
     const filters: CasesFilters = {
       ...DEFAULT_CASES_FILTERS,
@@ -591,5 +589,19 @@ describe("resolveCaseFilterDates", () => {
     expect(out.advancedFilters[0].values[0]).toBe(
       resolveRelativeDatePlaceholder("__today__", "gte", now),
     );
+  });
+});
+
+describe("buildCaseSearchFilters — searchQuery length cap", () => {
+  it("caps a 250 character free-text query at 200 characters", () => {
+    const result = buildCaseSearchFilters(DEFAULT_CASES_FILTERS, "word ".repeat(50), undefined);
+    expect(result.searchQuery).toHaveLength(199);
+    expect(("word ".repeat(50)).startsWith(result.searchQuery as string)).toBe(true);
+  });
+
+  it("sends a 200 character free-text query unchanged", () => {
+    const q = "w".repeat(100) + " " + "x".repeat(99);
+    expect(q).toHaveLength(200);
+    expect(buildCaseSearchFilters(DEFAULT_CASES_FILTERS, q, undefined).searchQuery).toBe(q);
   });
 });

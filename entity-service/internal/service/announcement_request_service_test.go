@@ -471,21 +471,17 @@ func TestAnnouncementRequestService_MarkPublished(t *testing.T) {
 		}
 	})
 
-	// TestAnnouncementRequestService_MarkPublished/rejects_a_non-creator_actor
-	// locks in that publish -- unlike approve, which anyone can still do for
-	// now (see Approve's own tests) -- is restricted to the request's own
-	// creator: an approver's job is only to approve, per Danidu's explicit
-	// instruction that the person accepting an announcement must not also be
-	// the one who can send it.
-	t.Run("rejects a non-creator actor", func(t *testing.T) {
+	// Publishing is open to anyone the portal backend admits to the route, not
+	// only the request's creator: the approval is what authorises the send.
+	t.Run("lets someone other than the creator publish", func(t *testing.T) {
 		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{
 			State:     domain.AnnouncementRequestStateApproved,
 			CreatedBy: "user-1",
 		}}
 		svc := NewAnnouncementRequestService(repo, nil, nil)
 		_, err := svc.MarkPublished(context.Background(), "req-1", "user-3", "user-3@example.com", []string{"case-1"})
-		if _, ok := err.(*apierror.ForbiddenError); !ok {
-			t.Fatalf("expected *apierror.ForbiddenError, got %T: %v", err, err)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
@@ -563,15 +559,15 @@ func TestAnnouncementRequestService_Schedule(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects a non-creator actor", func(t *testing.T) {
+	t.Run("lets someone other than the creator schedule", func(t *testing.T) {
 		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{
 			State:     domain.AnnouncementRequestStateApproved,
 			CreatedBy: "user-1",
 		}}
 		svc := NewAnnouncementRequestService(repo, nil, nil)
 		_, err := svc.Schedule(context.Background(), "req-1", "user-3", "user-3@example.com", &future)
-		if _, ok := err.(*apierror.ForbiddenError); !ok {
-			t.Fatalf("expected *apierror.ForbiddenError, got %T: %v", err, err)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
@@ -1457,7 +1453,7 @@ func TestAnnouncementRequestService_RecordDeliveries(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects a non-creator actor", func(t *testing.T) {
+	t.Run("lets someone other than the creator record deliveries", func(t *testing.T) {
 		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{
 			State:              domain.AnnouncementRequestStateApproved,
 			CreatedBy:          "user-1",
@@ -1468,8 +1464,8 @@ func TestAnnouncementRequestService_RecordDeliveries(t *testing.T) {
 		_, err := svc.RecordDeliveries(context.Background(), "req-1", "user-3", []domain.RecordAnnouncementRequestDeliveryInput{
 			{ProjectID: "proj-1", CaseID: &caseID, Status: domain.AnnouncementRequestDeliveryStatusSucceeded},
 		})
-		if _, ok := err.(*apierror.ForbiddenError); !ok {
-			t.Fatalf("expected *apierror.ForbiddenError, got %T: %v", err, err)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 

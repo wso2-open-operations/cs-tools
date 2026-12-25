@@ -40,6 +40,9 @@ describe("accentOf", () => {
   it("takes a dark chip's fill, since its text is white", () => {
     expect(accentOf("PM")).toBe("var(--pm-bg, var(--faint))");
   });
+  it("takes the year-end vacation's teal fill, since its text is white", () => {
+    expect(accentOf("VAC")).toBe("var(--vac-bg, var(--faint))");
+  });
   it("falls back when there is no token", () => {
     expect(accentOf(undefined)).toBe("var(--faint)");
   });

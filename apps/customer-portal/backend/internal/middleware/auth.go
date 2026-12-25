@@ -53,11 +53,10 @@ type UserInfo struct {
 	UserID string
 	// Groups is the token's "groups" claim -- distinct from the business
 	// roles RoleResolver.GetRoles resolves from entity-service's GetMe.
-	// Consumed by CachedRoleResolver.IsInternalWriteBlocked: an INTERNAL-type
-	// user may only reach a write path if they belong to one of the
-	// configured write-access groups, since an INTERNAL classification alone
-	// grants much broader access on entity-service than before (see that
-	// service's own CLAUDE.md, AccessService.ResolveScope). This is the
+	// Consumed by CachedRoleResolver.IsInternalNonStaff: an INTERNAL-type
+	// user outside the configured staff groups is scoped to their own
+	// projects (see that service's own CLAUDE.md,
+	// AccessService.ResolveScope). This is the
 	// claim the customer portal's own OAuth app is provisioned to emit (the
 	// deprecated v1 Ballerina backend only ever read groups/email/userid too
 	// -- there has never been a roles claim on this app's tokens).
@@ -176,11 +175,9 @@ func AuthWithValidator(v *TokenValidator) func(http.Handler) http.Handler {
 			}
 
 			ctx := context.WithValue(r.Context(), userInfoKey, info)
-			userIDToken := r.Header.Get("x-user-id-token")
-			if userIDToken == "" {
-				userIDToken = tokenStr
-			}
-			ctx = entity.WithUserIDToken(ctx, userIDToken)
+			// The gateway assertion is the only caller token: it is what
+			// identifies the caller here and what entity-service receives.
+			ctx = entity.WithUserIDToken(ctx, tokenStr)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

@@ -334,5 +334,11 @@ export function useWidgetData({
     // be closed over here instead of threaded through react-query itself.
     retry: (failureCount, error) => shouldRetryWidgetFetch(failureCount, error, isTeamIndependent),
     staleTime: 300_000,
+    // Coming back to an idle tab: the portal turns window-focus refetch off
+    // globally, so a count older than `staleTime` stayed on screen while the
+    // list behind its click-through was fetched fresh (tile says 6, list shows
+    // 5, and the tile only catches up after leaving and returning). Refetch a
+    // stale tile on return; a fresh one is left alone.
+    refetchOnWindowFocus: true,
   });
 }

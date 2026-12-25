@@ -303,11 +303,57 @@ export interface SchedulePublicHoliday {
   country: string;
   /** EMPLOYEE: the person's own location; TEAM: their team's country. */
   countrySource: "EMPLOYEE" | "TEAM";
+  /** What the day is; absent from an older server, read as a public holiday. */
+  kind?: HolidayKind;
 }
 
 export interface SchedulePublicHolidaysResponse {
   holidays: SchedulePublicHoliday[];
   count: number;
+}
+
+/** A stored day's kind: a public holiday (the PH tag) or the company's
+ *  year-end vacation (the YE-VAC tag), entity migration 0390. */
+export type HolidayKind = "PUBLIC_HOLIDAY" | "YEAR_END_VACATION";
+
+/** One stored holiday day, as the holiday editor lists it. */
+export interface StoredPublicHoliday {
+  country: string;
+  /** YYYY-MM-DD. */
+  date: string;
+  title: string;
+  /** CALENDAR: the daily refresh; MANUAL: added in the portal. */
+  source: "CALENDAR" | "MANUAL";
+  /** What the day is; absent from an older server, read as a public holiday. */
+  kind?: HolidayKind;
+  /** Who added or last changed a manual day (an email). */
+  updatedBy?: string;
+  /** That person's name, when they are a known user. */
+  updatedByName?: string;
+}
+
+/** GET /team-schedule/public-holidays. */
+export interface PublicHolidaysList {
+  holidays: StoredPublicHoliday[];
+  /** Every stored country plus Sri Lanka and India. */
+  countries: string[];
+  /** Whether the reader may add or remove holidays (a portal or rota admin). */
+  canEdit: boolean;
+}
+
+/** One day of an add. */
+export interface ManualPublicHoliday {
+  date: string;
+  title: string;
+}
+
+/** POST /team-schedule/public-holidays. */
+export interface AddPublicHolidaysPayload {
+  country: string;
+  /** A day already stored takes this kind. Absent: it keeps its own, and a new
+   *  day is a PUBLIC_HOLIDAY. */
+  kind?: HolidayKind;
+  holidays: ManualPublicHoliday[];
 }
 
 export interface SearchSchedulePublicHolidaysPayload {
@@ -401,6 +447,12 @@ export interface PagingChainMember {
   role: string;
   /** 1, 2 or 3 for the team's 1st, 2nd or 3rd responder (Tier 1); 0 for none. */
   responderRank: number;
+  /** Set on a person a rotation (the Brazil rotation) moves onto this team
+   *  who is not its member: their own team, whose membership `membershipId`
+   *  is. They may be picked as this team's responder only; a pick sends
+   *  `teamKey` so it is held for this team. */
+  homeTeamKey?: string;
+  homeTeamName?: string;
   /** Whether the reader may change or remove this person's paging number. */
   canEditPhone?: boolean;
   pagingPhone?: PagingPhone | null;
@@ -435,7 +487,7 @@ export type PagingRole =
 
 /** Exactly one change to one membership. */
 export type PagingMemberChange =
-  | { membershipId: string; responderRank: number }
+  | { membershipId: string; responderRank: number; teamKey?: string }
   | { membershipId: string; role: PagingRole };
 
 /** The paging chains the readiness check answers for. */
@@ -479,7 +531,7 @@ export interface PagingReadinessResponse {
 }
 
 /**
- * The Rota access tab: who may change the rotas beyond the team leads.
+ * The Rota Settings tab: who may change the rotas beyond the team leads.
  *
  * A rota admin edits every team in one family. A rota marker edits one team's
  * rota -- rotations, leave and allocations -- and nothing else. canManage is
@@ -497,6 +549,10 @@ export interface RotaAccess {
     /** The families whose teams' members the reader may add and remove (the
      *  same rule as markerFamilies). Absent from an older server. */
     memberFamilies?: RotaFamily[];
+    /** The teams whose members the reader may add and remove as their lead
+     *  (the SME teams they lead), beyond memberFamilies. Absent from an older
+     *  server. */
+    memberTeams?: string[];
   };
   rotaAdmins: RotaAdminGrant[];
   markers: RotaMarkerGrant[];
@@ -780,6 +836,12 @@ export type SaveRotaReminderSettings = {
    * before it existed.
    */
   inviteCopyTo?: string[];
+  /**
+   * Copied (Cc) on the rota-mark warning only: the "weekday rota is not
+   * complete" email to the rota admins. Absent on settings saved before it
+   * existed.
+   */
+  markCheckCopyTo?: string[];
 };
 
 /** The saved settings of one group, with who last changed them. */
@@ -824,53 +886,67 @@ export type RotaReminderRequest = {
  */
 export type SendRotaReminder = { kind: RotaReminderKind; test: boolean };
 
-/** A CRE member a Public holiday tag was placed for, on that day. */
-export interface HolidayAvailabilityMember {
-  userId: string;
+/** An alert an ABT case alert space can take. */
+export type ABTAlertKind =
+  | "case_new"
+  | "case_wow"
+  | "case_severity_changed"
+  | "case_sla"
+  | "security_report_new"
+  | "security_report_wow"
+  | "security_report_sla"
+  | "escalation";
+
+export type ABTAlertSeverity = "S0" | "S1" | "S2" | "S3" | "S4";
+
+/** Percent of an SLA clock, a multiple of 5 from 10 to 100 (SLA_LEVEL_CHOICES). */
+export type ABTAlertSLALevel = number;
+
+export interface ABTAlertTeam {
+  key: string;
   name: string;
-  email?: string;
-  /** TAGGED: off for the holiday. AVAILABLE: the tag was removed; works.
-   *  AWAY: another tag (leave) that day. */
-  status: "TAGGED" | "AVAILABLE" | "AWAY";
-  /** The Public holiday tag, while TAGGED. */
-  absenceId?: string;
-  awayKind?: string;
 }
 
-/** A rota turn that day with nobody available on it. */
-export interface HolidayAvailabilityTurn {
-  shiftCode: string;
-  shiftLabel: string;
-  userId: string;
-  name: string;
+/** One alert a space takes. Severities (empty is every severity) apply to
+ *  case alerts only; SLA levels to SLA alerts only. */
+export interface ABTAlertOption {
+  kind: ABTAlertKind;
+  severities: ABTAlertSeverity[];
+  slaLevels: ABTAlertSLALevel[];
 }
 
-export type HolidayAvailabilityStatus =
-  | "NEEDS_MARKING"
-  | "AWAITING_CONFIRMATION"
-  | "CONFIRMED"
-  | "NEEDS_ATTENTION";
-
-/** One CRE team's availability on one public holiday. */
-export interface HolidayAvailability {
-  teamKey: string;
-  teamName: string;
-  date: string;
-  titles: string[];
-  countries: string[];
-  status: HolidayAvailabilityStatus;
-  /** Every turn covered and confirmed: the reminders stop. */
-  fullyMarked: boolean;
-  members: HolidayAvailabilityMember[];
-  turns: number;
-  uncovered: HolidayAvailabilityTurn[];
-  confirmedBy?: string;
-  confirmedOn?: string;
-  /** Whether the reader may confirm or withdraw (and make members available). */
-  canConfirm: boolean;
+/** A Google Chat space that gets one ABT's cases, every ABT's, or those of
+ *  cases with no ABT. The webhook URL is write-only; only its hint comes back. */
+export interface ABTAlertRule {
+  id: string;
+  /** The ABT whose cases it gets; null is every ABT (or none, with noAbt). */
+  team: ABTAlertTeam | null;
+  /** True for the space of cases with no ABT team ("No ABT assigned"); team is
+   *  then null. Absent from an older entity-service. */
+  noAbt?: boolean;
+  options: ABTAlertOption[];
+  hasWebhook: boolean;
+  webhookHint?: string;
+  webhookSetAt?: string;
+  webhookSetBy?: string;
+  lastTestAt?: string;
+  lastTestStatus?: "delivered" | "failed";
+  updatedBy: string;
+  updatedOn: string;
+  /** Whether the reader may change, remove or test it: false for an ABT's
+   *  Team lead on a space that is not their own ABT's. */
+  canEdit: boolean;
 }
 
-export interface HolidayAvailabilityResponse {
-  holidays: HolidayAvailability[];
-  count: number;
+/** The ABT case alert spaces: all of them, for whoever manages CRE's alert
+ *  settings, the Team lead of any CRE ABT, and the America and Americas
+ *  Team leads. An ABT's Team lead may change only their own ABT's. */
+export interface ABTAlertRules {
+  /** False for a reader who may not manage the spaces (the lists are empty). */
+  canView?: boolean;
+  rules: ABTAlertRule[];
+  /** The ABTs the reader may add a space for. */
+  abtTeams: ABTAlertTeam[];
+  /** Whether the reader may add or change a space for every ABT. */
+  canManageEveryAbt: boolean;
 }

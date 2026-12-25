@@ -21,6 +21,7 @@ import {
   Chip,
   IconButton,
   Skeleton,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -46,6 +47,8 @@ import {
 import DirectoryEntityChip from "@features/csm-admin/components/DirectoryEntityChip";
 import QueryErrorState from "@components/QueryErrorState";
 import SalesforceResyncDialog from "@features/csm-admin/salesforce-resync/SalesforceResyncDialog";
+import SalesforceIdLink from "@components/SalesforceIdLink";
+import ClosureStateChip from "@features/csm-projects/components/ClosureStateChip";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 // Unused while EscalationsSection below is commented out — see that
@@ -102,14 +105,6 @@ function MetaCell({
   );
 }
 
-function Mono({ children }: { children: ReactNode }): JSX.Element {
-  return (
-    <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
-      {children}
-    </Typography>
-  );
-}
-
 function BackButton({ onClick }: { onClick: () => void }): JSX.Element {
   return (
     <Button
@@ -144,6 +139,7 @@ function ProjectsSection({ accountId }: { accountId: string }): JSX.Element {
               <TableCell>Project key</TableCell>
               <TableCell>Subscription</TableCell>
               <TableCell>End date</TableCell>
+              <TableCell>State</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -154,11 +150,12 @@ function ProjectsSection({ accountId }: { accountId: string }): JSX.Element {
                   <TableCell><Skeleton variant="rounded" width="50%" height={18} /></TableCell>
                   <TableCell><Skeleton variant="rounded" width={90} height={22} /></TableCell>
                   <TableCell><Skeleton variant="rounded" width={80} height={18} /></TableCell>
+                  <TableCell><Skeleton variant="rounded" width={70} height={22} /></TableCell>
                 </TableRow>
               ))
             ) : isError ? (
               <TableRow>
-                <TableCell colSpan={4} align="center">
+                <TableCell colSpan={5} align="center">
                   <QueryErrorState
                     message={error instanceof Error && error.message.trim() ? error.message : "Failed to load projects."}
                     error={error}
@@ -167,7 +164,7 @@ function ProjectsSection({ accountId }: { accountId: string }): JSX.Element {
               </TableRow>
             ) : projects.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} align="center" sx={{ py: 4 }}>
+                <TableCell colSpan={5} align="center" sx={{ py: 4 }}>
                   <Typography variant="body2" color="text.secondary">
                     No projects found for this account.
                   </Typography>
@@ -203,6 +200,9 @@ function ProjectsSection({ accountId }: { accountId: string }): JSX.Element {
                     />
                   </TableCell>
                   <TableCell>{formatDate(p.endDate)}</TableCell>
+                  <TableCell>
+                    <ClosureStateChip closureState={p.closureState} emptyFallback="—" />
+                  </TableCell>
                 </TableRow>
               ))
             )}
@@ -353,6 +353,9 @@ export default function CsmAccountDetailPage(): JSX.Element {
   const resolvedBackPath = fromListState?.from ?? "/customers/accounts";
   const { data, isLoading, isError } = useGetAccount(id);
   const patchAccountTeams = usePatchAccountTeams(id);
+  // Its own instance, so a failed switch is never shown as a teams-dialog error and
+  // the other way round.
+  const patchAiToolUsage = usePatchAccountTeams(id);
   const [editTeamsOpen, setEditTeamsOpen] = useState(false);
   // Client-side affordance only — the backend enforces the actual admin gate
   // on PATCH /accounts/{id}; hiding the control here just avoids offering an
@@ -412,9 +415,6 @@ export default function CsmAccountDetailPage(): JSX.Element {
             variant="outlined"
           />
         )}
-        {deactivationState === "past" && (
-          <Chip size="small" label="Deactivated" color="default" variant="outlined" />
-        )}
         {/* UX nicety only: the backend enforces the admin gate and a 403 is
             shown inside the dialog. */}
         {canCompareWithSalesforce && (
@@ -456,7 +456,7 @@ export default function CsmAccountDetailPage(): JSX.Element {
             <Typography variant="body2">{a.country || "—"}</Typography>
           </MetaCell>
           <MetaCell label="Salesforce ID">
-            <Mono>{a.sfId || "—"}</Mono>
+            <SalesforceIdLink sfId={a.sfId} salesforceUrl={a.salesforceUrl} mono />
           </MetaCell>
           <MetaCell label="Account Manager">
             <Typography variant="body2">{a.accountManager?.name ?? "—"}</Typography>
@@ -537,6 +537,33 @@ export default function CsmAccountDetailPage(): JSX.Element {
               color={a.hasKbReferences ? "success" : "default"}
               label={a.hasKbReferences ? "Enabled" : "Disabled"}
             />
+          </MetaCell>
+          <MetaCell label="AI Tool Usage">
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <Chip
+                size="small"
+                variant="outlined"
+                color={a.isAiUseEnabled !== false ? "success" : "default"}
+                label={a.isAiUseEnabled !== false ? "Enabled" : "Disabled"}
+              />
+              {isAdmin && (
+                <Switch
+                  size="small"
+                  className="csm-print-hide"
+                  checked={a.isAiUseEnabled !== false}
+                  disabled={patchAiToolUsage.isPending}
+                  onChange={(e) => patchAiToolUsage.mutate({ isAiUseEnabled: e.target.checked })}
+                  slotProps={{ input: { "aria-label": "AI tool usage" } }}
+                />
+              )}
+            </Box>
+            {patchAiToolUsage.isError && (
+              <Typography variant="caption" color="error" role="alert">
+                {patchAiToolUsage.error instanceof BackendApiError && patchAiToolUsage.error.status === 403
+                  ? "Only an admin can change this."
+                  : "Could not update the AI tool setting. Try again."}
+              </Typography>
+            )}
           </MetaCell>
           <MetaCell label="Created on">
             <Typography variant="body2">{formatDate(a.createdOn)}</Typography>

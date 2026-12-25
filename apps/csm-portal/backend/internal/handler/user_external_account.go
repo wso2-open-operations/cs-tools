@@ -25,9 +25,9 @@ import (
 
 // wso2EmailDomain is WSO2's own corporate domain. The SCIM "external" org can
 // never contain such an account -- it's reserved for WSO2 staff -- so a
-// wso2.com email skips the lookup even when ServiceNow tags the row with a
-// non-"internal" userType/role (e.g. a wso2.com contact recorded under a
-// customer-facing role like snc_external for testing).
+// wso2.com email skips the lookup even when the row carries a non-"internal"
+// userType/role (e.g. a wso2.com contact recorded under a customer-facing
+// role for testing).
 const wso2EmailDomain = "@wso2.com"
 
 func isWso2Email(email string) bool {
@@ -98,7 +98,8 @@ type entityUserIdentity struct {
 // the SCIM "internal" org, which this lookup does not query. Best-effort like
 // every other enrichment on this profile: any failure (decode, lookup,
 // re-encode) is logged and the response returned unchanged, never failing
-// the request.
+// the request. The account's Asgardeo UUID rides along as asgardeoUserId when
+// the lookup found one, so the profile can show it for support to copy.
 func (h *UsersHandler) withExternalAccountStatus(ctx context.Context, raw []byte, callerID string) []byte {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &envelope); err != nil {
@@ -134,6 +135,11 @@ func (h *UsersHandler) withExternalAccountStatus(ctx context.Context, raw []byte
 		return raw
 	}
 	envelope["externalAccount"] = encoded
+	if info.ID != "" {
+		if encodedID, err := json.Marshal(info.ID); err == nil {
+			envelope["asgardeoUserId"] = encodedID
+		}
+	}
 
 	out, err := json.Marshal(envelope)
 	if err != nil {

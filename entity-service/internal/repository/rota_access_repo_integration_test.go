@@ -250,7 +250,11 @@ func TestScheduleIntegration_TeamMemberAddAndRemove(t *testing.T) {
 		t.Fatalf("history rows for the removed turn = %d, want 1", n)
 	}
 
-	// A responder tier keeps them on.
+	// A responder tier keeps them on. The removal above took the membership,
+	// so put the person back first: the tier is set on a membership row.
+	if added, err := access.AddTeamMember(ctx, schedOutsiderID, schedTeamKey, schedMarkerActor); err != nil || !added {
+		t.Fatalf("add back after the removal = %v, %v; want added", added, err)
+	}
 	mustExec(t, pool, `UPDATE team_member m SET alert_tier = 'T3' FROM team t
 		WHERE t.id = m.team_id AND t.key = $1 AND m.user_id = $2`, schedTeamKey, schedOutsiderID)
 	if res, err := access.RemoveTeamMember(ctx, schedOutsiderID, schedTeamKey, schedMarkerActor, true); err != nil || res.Removed || res.AlertTier != "T3" {

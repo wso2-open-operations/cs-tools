@@ -36,8 +36,15 @@ type scimSearchResponse struct {
 // literal key "urn:scim:wso2:schema", which Go handles with a JSON struct tag.
 type scimUser struct {
 	ID           string      `json:"id"`
+	Name         *scimName   `json:"name,omitempty"`
 	PhoneNumbers []scimPhone `json:"phoneNumbers,omitempty"`
 	SchemaScope  *scimSchema `json:"urn:scim:wso2:schema,omitempty"`
+}
+
+// scimName mirrors the SCIM core schema's "name" attribute.
+type scimName struct {
+	GivenName  string `json:"givenName,omitempty"`
+	FamilyName string `json:"familyName,omitempty"`
 }
 
 type scimPhone struct {
@@ -63,6 +70,8 @@ type scimPhonePayload struct {
 // UserInfo holds the SCIM-derived fields for a user, already in
 // portal-appropriate shape — no further mapping layer is needed for these.
 type UserInfo struct {
+	FirstName              string
+	LastName               string
 	PhoneNumber            *string
 	LastPasswordUpdateTime *string
 }

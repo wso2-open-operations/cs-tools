@@ -69,14 +69,14 @@ export function applicablePlaybookTypes(h: HealthState): PlaybookType[] {
 }
 
 /**
- * The four tiers, in commercial order: arrive, try, try a bit longer, pay.
+ * The tiers, in commercial order: arrive, try, try a bit longer, lapse (the trial
+ * ended and nothing was bought), pay, and a negotiated contract.
  *
- * ENTERPRISE is gone. It described how a contract was signed rather than what
- * the customer pays, and nothing branched on it. TRIAL_EXTENDED took its place
- * because that IS a state the portal acts on — it has its own end date, and a
- * customer sitting in it has had their trial rescued once already.
+ * TRIAL_EXTENDED is a state the portal acts on: it has its own end date, and a
+ * customer sitting in it has had their trial rescued once already. SUSPENDED and
+ * ENTERPRISE have no dates, like PAYG.
  */
-export const SUBSCRIPTION_TIERS = ["FREE", "TRIAL", "TRIAL_EXTENDED", "PAYG"] as const;
+export const SUBSCRIPTION_TIERS = ["FREE", "TRIAL", "TRIAL_EXTENDED", "SUSPENDED", "PAYG", "ENTERPRISE"] as const;
 export type SubscriptionTier = (typeof SUBSCRIPTION_TIERS)[number];
 
 /** Tiers that run out, and therefore have a date to record. */
@@ -224,6 +224,7 @@ export interface OrganizationSearchFilters {
   productCodes?: string[];
   lifecycleStages?: LifecycleStage[];
   subscriptionTiers?: SubscriptionTier[];
+  healthStates?: HealthState[];
   ownerIds?: string[];
   registeredFrom?: string | null;
   registeredTo?: string | null;
@@ -275,6 +276,8 @@ export interface RegistrationMetadata {
   initialReferringDomain: string | null;
   signInMethod: string | null;
   preferredLanguage: string | null;
+  /** Where the signup came from; null when not recorded. */
+  region?: string | null;
 }
 
 export interface OrganizationDetail {
@@ -478,7 +481,7 @@ export interface ProductDetail {
   trialExtendedDate: string | null;
   /**
    * Whichever of the two dates the CURRENT tier makes live — resolved by the
-   * database so the rule has one home. Null on FREE and PAYG, which do not end.
+   * database so the rule has one home. Null on FREE, SUSPENDED and PAYG, which do not end.
    */
   currentPeriodEndDate: string | null;
 
@@ -698,17 +701,69 @@ export interface DashboardAnalytics {
   registrationsByLifecycleStage: CountByLabel[];
   subscriptionMix: CountByLabel[];
   registrationsOverTime: TimeSeries;
-  /** By utm_source; NOT_RECORDED when none. */
-  utmSources: CountByLabel[];
+  /** Organisations that first opened each product's console in the period. */
+  activationsByProduct: CountByLabel[];
+  /** By utm_campaign; NOT_RECORDED when none. */
+  utmCampaigns: CountByLabel[];
+  /** By signup region; NOT_RECORDED when none, OTHER the folded remainder. */
+  registrationsByRegion: CountByLabel[];
   /** By email class; NOT_CLASSIFIED until set. */
   emailClassification: CountByLabel[];
   /** By eligibility outcome; NOT_ASSESSED until set. */
   qualificationOverview: CountByLabel[];
-  /** Eligibility outcomes per utm_source, busiest first. */
-  qualifiedByUtm: UtmQualification[];
+  /** Eligibility outcomes per utm_campaign, busiest first. */
+  qualifiedByCampaign: CampaignQualification[];
 }
 
-export interface UtmQualification {
+/** The clickable overview charts; the wire names of a drill-down's `dimension`. */
+export type DrilldownDimension =
+  | "region"
+  | "entryProduct"
+  | "activatedProduct"
+  | "utmCampaign"
+  | "emailClassification"
+  | "qualification"
+  | "qualifiedByCampaign"
+  | "registrationTrend";
+
+/**
+ * The registrations behind one chart segment. `label` is the segment's raw label
+ * as the dashboard returned it (not the humanised one on screen); `outcome`
+ * narrows qualifiedByCampaign; `series` narrows the trend to one region line.
+ */
+export interface DashboardDrilldownRequest {
+  dimension: DrilldownDimension;
+  label: string;
+  outcome?: string;
+  series?: string;
+  from?: string;
+  to?: string;
+  pagination: { limit: number; offset: number };
+}
+
+/** One drill-down row. No name or email: those are revealed per organisation, as in the registrations list. */
+export interface DrilldownRegistration {
+  orgPlatformId: string;
+  organizationId: string;
+  moesifCompanyId: string | null;
+  product: { id: string; code: string; name: string };
+  registeredOn: string;
+  lifecycleStage: LifecycleStage;
+  stageName: string;
+  region: string | null;
+  utmCampaign: string | null;
+  emailClassification: string | null;
+  eligibilityOutcome: string | null;
+}
+
+export interface DashboardDrilldownResponse {
+  registrations: DrilldownRegistration[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface CampaignQualification {
   label: string;
   eligible: number;
   monitor: number;

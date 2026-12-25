@@ -43,7 +43,8 @@ const (
 	SmartOutcomeFailed = "FAILED"
 )
 
-// Smart window analysis statuses.
+// Smart window analysis statuses. FALLBACK is an analysis that was unavailable (the AI service failed, refused, or
+// the window had too many alert types): the window raises no smart incident and is left to the default flow.
 const (
 	SmartAnalysisOK       = "OK"
 	SmartAnalysisFallback = "FALLBACK"
@@ -77,6 +78,9 @@ type SmartWindow struct {
 	OpenedOn    time.Time
 	ClosesOn    time.Time
 	Attempts    int
+	// ClaimedUntil is when the claim that returned this window runs out. It also names that claim: every write for the
+	// window carries it, and is refused once another claim has replaced it.
+	ClaimedUntil time.Time
 	// Plan is the window's grouping, stored before any incident is created (on), so a retry creates the same groups;
 	// nil until the window has been analysed.
 	Plan *SmartWindowPlan
@@ -139,7 +143,9 @@ type SmartWindowPlan struct {
 
 // SmartWindowResult closes a window.
 type SmartWindowResult struct {
-	WindowID       string
+	WindowID string
+	// ClaimedUntil is the claim's, from SmartWindow.
+	ClaimedUntil   time.Time
 	Outcome        string
 	AnalysisStatus string
 	Mode           SmartIncidentMode
@@ -159,7 +165,8 @@ type IncidentSmartIncident struct {
 }
 
 // SmartIncidentDetail is a smart incident's analysis. Summary, Reasoning and the root cause descriptions are the
-// AI's words when AIGenerated; a fallback group (analysis unavailable) has none.
+// AI's words when AIGenerated; a leftover group, or a fallback group raised before an unavailable analysis stopped
+// raising one, has none.
 type SmartIncidentDetail struct {
 	Title          string                   `json:"title"`
 	Summary        string                   `json:"summary"`

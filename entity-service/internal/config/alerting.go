@@ -120,9 +120,11 @@ type AlertingConfig struct {
 	// AlertSmartIncidentPollInterval is how often the worker assigns new alerts to windows and closes a due window
 	// (ALERT_SMART_INCIDENT_POLL_INTERVAL, default 15s, 1s to 5m).
 	AlertSmartIncidentPollInterval time.Duration
-	// AlertSmartIncidentPage lets a smart incident page like any other (ALERT_SMART_INCIDENT_PAGE, default false): off,
-	// its incident.created carries suppressPaging and csm-notification-service places no call.
-	AlertSmartIncidentPage bool
+	// AlertSmartIncidentByCall lets a smart incident place calls like any other incident (ALERT_SMART_INCIDENT_BY_CALL:
+	// on or off, true or false; default off). Off, its incident.created carries suppressPaging and
+	// csm-notification-service places no call. Kept as written (lower case) so Validate can refuse any other value;
+	// read it through SmartIncidentsByCall.
+	AlertSmartIncidentByCall string
 	// AlertSmartIncidentAIURL is csm-ai-integration-service's base URL (ALERT_SMART_INCIDENT_AI_URL); required in shadow
 	// and on. The token URL, client id and secret (ALERT_SMART_INCIDENT_AI_TOKEN_URL, _CLIENT_ID, _CLIENT_SECRET) are
 	// all or none; none sends no Authorization header (local use).
@@ -151,7 +153,7 @@ func loadAlertingConfig() AlertingConfig {
 		AlertSmartGroupWindow:            envDurationOrZero("ALERT_SMART_GROUP_WINDOW", 2*time.Minute),
 		AlertSmartIncidentMode:           SmartIncidentMode(strings.ToLower(strings.TrimSpace(getEnvOrDefault("ALERT_SMART_INCIDENT_MODE", string(SmartIncidentModeOff))))),
 		AlertSmartIncidentPollInterval:   envDurationOrZero("ALERT_SMART_INCIDENT_POLL_INTERVAL", 15*time.Second),
-		AlertSmartIncidentPage:           getBoolOrDefault("ALERT_SMART_INCIDENT_PAGE", false),
+		AlertSmartIncidentByCall:         strings.ToLower(strings.TrimSpace(os.Getenv("ALERT_SMART_INCIDENT_BY_CALL"))),
 		AlertSmartIncidentAIURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("ALERT_SMART_INCIDENT_AI_URL")), "/"),
 		AlertSmartIncidentAITokenURL:     strings.TrimSpace(os.Getenv("ALERT_SMART_INCIDENT_AI_TOKEN_URL")),
 		AlertSmartIncidentAIClientID:     strings.TrimSpace(os.Getenv("ALERT_SMART_INCIDENT_AI_CLIENT_ID")),
@@ -159,9 +161,14 @@ func loadAlertingConfig() AlertingConfig {
 	}
 }
 
-// SmartIncidentsEnabled reports whether the smart incident worker runs: a mode other than off, with the pipeline on.
+// SmartIncidentsEnabled reports whether the smart incident creator runs: a mode other than off, with the pipeline on.
 func (c *AlertingConfig) SmartIncidentsEnabled() bool {
 	return c.AlertConsumerEnabled() && (c.AlertSmartIncidentMode == SmartIncidentModeShadow || c.AlertSmartIncidentMode == SmartIncidentModeOn)
+}
+
+// SmartIncidentsByCall reports whether a smart incident places calls (ALERT_SMART_INCIDENT_BY_CALL on or true).
+func (c *AlertingConfig) SmartIncidentsByCall() bool {
+	return c.AlertSmartIncidentByCall == "on" || c.AlertSmartIncidentByCall == "true"
 }
 
 // envDurationOrZero reads a duration where 0 is a meaningful value. A value that does not parse, or a negative one,
@@ -285,6 +292,11 @@ func (c *Config) validateAlerting() error {
 // validateSmartIncidents checks the smart incident flow. Off checks nothing else. shadow needs the pipeline (hybrid or
 // v2), on needs it live (v2); both need a window to group by and the AI service.
 func (c *Config) validateSmartIncidents() error {
+	switch c.AlertSmartIncidentByCall {
+	case "", "off", "false", "on", "true":
+	default:
+		return fmt.Errorf("ALERT_SMART_INCIDENT_BY_CALL must be on or off (or true or false), got %q", c.AlertSmartIncidentByCall)
+	}
 	switch c.AlertSmartIncidentMode {
 	case "", SmartIncidentModeOff:
 		return nil

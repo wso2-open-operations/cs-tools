@@ -136,7 +136,9 @@ func TestCloudGrantIsNotInherited(t *testing.T) {
 	for _, k := range []string{"CLOUD_API_TOKEN_URL", "CLOUD_API_CLIENT_ID", "CLOUD_API_CLIENT_SECRET", "CLOUD_API_SCOPES"} {
 		t.Setenv(k, "")
 	}
-	t.Setenv("CLOUD_API_BASE_URL", "https://cloud.example/directory")
+	// A loopback base needs no grant, so the shared credentials show through
+	// only if they leak into it.
+	t.Setenv("CLOUD_API_BASE_URL", "http://localhost:9300")
 
 	cfg, err := LoadWith("does-not-exist.json", EntityDefaults{
 		BaseURL:      "https://entity.example",
@@ -154,6 +156,7 @@ func TestCloudGrantIsNotInherited(t *testing.T) {
 		t.Errorf("paths = %q, %q", cfg.Cloud.OrgPath, cfg.Cloud.UserEmailPath)
 	}
 
+	t.Setenv("CLOUD_API_BASE_URL", "https://cloud.example/directory")
 	t.Setenv("CLOUD_API_TOKEN_URL", "https://accounts.cloud.example/oauth2/token")
 	t.Setenv("CLOUD_API_CLIENT_ID", "CSM_PORTAL")
 	t.Setenv("CLOUD_API_CLIENT_SECRET", "cloud-secret")
@@ -185,6 +188,9 @@ func TestCloudBaseURLMustBeHTTPSUnlessLoopback(t *testing.T) {
 	for _, k := range []string{"CLOUD_API_TOKEN_URL", "CLOUD_API_CLIENT_ID", "CLOUD_API_CLIENT_SECRET", "CLOUD_API_SCOPES"} {
 		t.Setenv(k, "")
 	}
+	t.Setenv("CLOUD_API_TOKEN_URL", "https://accounts.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_CLIENT_ID", "CSM_PORTAL")
+	t.Setenv("CLOUD_API_CLIENT_SECRET", "cloud-secret")
 	for base, ok := range map[string]bool{
 		"https://cloud.example/directory":       true,
 		"http://localhost:9300":                 true,
@@ -200,6 +206,136 @@ func TestCloudBaseURLMustBeHTTPSUnlessLoopback(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), "pass") {
 			t.Errorf("%s: the error quotes the URL: %v", base, err)
+		}
+	}
+}
+
+// A remote Cloud base URL with no OAuth grant would fail every reveal with a
+// 401, so it is refused at startup, without quoting any value.
+func TestCloudBaseURLWithoutTheGrantIsRefused(t *testing.T) {
+	clearPLGEnv(t)
+	for _, k := range []string{"CLOUD_API_TOKEN_URL", "CLOUD_API_CLIENT_ID", "CLOUD_API_CLIENT_SECRET", "CLOUD_API_SCOPES"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLOUD_API_BASE_URL", "https://cloud.example/directory")
+	_, err := LoadWith("does-not-exist.json", EntityDefaults{BaseURL: "https://entity.example"})
+	if err == nil || !strings.Contains(err.Error(), "CLOUD_API_CLIENT_ID") {
+		t.Fatalf("err = %v, want a refusal naming the missing settings", err)
+	}
+}
+
+// A zero or negative timeout would mean no timeout in net/http: it is defaulted.
+func TestNonPositiveTimeoutsAreDefaulted(t *testing.T) {
+	clearPLGEnv(t)
+	t.Setenv("CLOUD_API_BASE_URL", "http://localhost:9300")
+	for _, v := range []string{"-1", "0"} {
+		t.Setenv("CLOUD_API_TIMEOUT_SECONDS", v)
+		cfg, err := LoadWith("does-not-exist.json", EntityDefaults{BaseURL: "https://entity.example"})
+		if err != nil || cfg.Cloud.TimeoutSeconds != 10 {
+			t.Errorf("CLOUD_API_TIMEOUT_SECONDS=%s: %d, %v; want 10", v, cfg.Cloud.TimeoutSeconds, err)
+		}
+	}
+}
+
+// The EU Cloud has its own base URL, token URL and secret and shares the US client id:
+// all three or none, and it needs the US Cloud (its fallback and client id) set too.
+func TestEUCloudNeedsItsSettingsTogether(t *testing.T) {
+	setUS := func() {
+		clearPLGEnv(t)
+		for _, k := range []string{"CLOUD_API_EU_BASE_URL", "CLOUD_API_EU_TOKEN_URL", "CLOUD_API_EU_CLIENT_SECRET"} {
+			t.Setenv(k, "")
+		}
+		t.Setenv("CLOUD_API_BASE_URL", "https://us.cloud.example/directory")
+		t.Setenv("CLOUD_API_TOKEN_URL", "https://accounts.us.cloud.example/oauth2/token")
+		t.Setenv("CLOUD_API_CLIENT_ID", "CSM_PORTAL")
+		t.Setenv("CLOUD_API_CLIENT_SECRET", "us-secret")
+	}
+	load := func() (*Config, error) {
+		return LoadWith("does-not-exist.json", EntityDefaults{BaseURL: "https://entity.example"})
+	}
+
+	setUS()
+	if cfg, err := load(); err != nil || cfg.Cloud.EU.Enabled() {
+		t.Fatalf("no EU settings: %+v, %v; want fine and off", cfg, err)
+	}
+
+	setUS()
+	t.Setenv("CLOUD_API_EU_BASE_URL", "https://eu.cloud.example/directory")
+	t.Setenv("CLOUD_API_EU_TOKEN_URL", "https://accounts.eu.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+	cfg, err := load()
+	if err != nil || !cfg.Cloud.EU.Enabled() {
+		t.Fatalf("full EU settings: %v; want accepted", err)
+	}
+	if g := cfg.Cloud.EUOAuth(); g.ClientID != "CSM_PORTAL" || g.ClientSecret != "eu-secret" || g.TokenURL != "https://accounts.eu.cloud.example/oauth2/token" {
+		t.Errorf("EU grant = %+v, want its own token URL and secret with the shared client id", g)
+	}
+	if red := cfg.Redacted(); red.Cloud.EU.ClientSecret != "********" || red.Cloud.OAuth.ClientSecret != "********" {
+		t.Errorf("a client secret survived redaction: %+v", red.Cloud)
+	}
+
+	for _, missing := range []string{"CLOUD_API_EU_BASE_URL", "CLOUD_API_EU_TOKEN_URL", "CLOUD_API_EU_CLIENT_SECRET"} {
+		setUS()
+		t.Setenv("CLOUD_API_EU_BASE_URL", "https://eu.cloud.example/directory")
+		t.Setenv("CLOUD_API_EU_TOKEN_URL", "https://accounts.eu.cloud.example/oauth2/token")
+		t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+		t.Setenv(missing, "")
+		if _, err := load(); err == nil || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), "eu-secret") {
+			t.Errorf("without %s: err = %v, want a refusal naming it", missing, err)
+		}
+	}
+
+	setUS()
+	t.Setenv("CLOUD_API_EU_BASE_URL", "http://eu.cloud.example/directory")
+	t.Setenv("CLOUD_API_EU_TOKEN_URL", "https://accounts.eu.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+	if _, err := load(); err == nil {
+		t.Error("a plaintext remote EU base URL was accepted")
+	}
+
+	// No US Cloud: the EU one has no fallback or client id to share.
+	setUS()
+	t.Setenv("CLOUD_API_BASE_URL", "")
+	t.Setenv("CLOUD_API_EU_BASE_URL", "https://eu.cloud.example/directory")
+	t.Setenv("CLOUD_API_EU_TOKEN_URL", "https://accounts.eu.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+	if _, err := load(); err == nil {
+		t.Error("an EU Cloud without the US one was accepted")
+	}
+}
+
+// A token URL can carry credentials (userinfo, a query token), and a configuration
+// error reaches the startup log, so no token URL error may quote the URL, for the US
+// and the EU Cloud alike.
+func TestTokenURLErrorsNeverQuoteTheURL(t *testing.T) {
+	clearPLGEnv(t)
+	for _, k := range []string{"CLOUD_API_EU_BASE_URL", "CLOUD_API_EU_TOKEN_URL", "CLOUD_API_EU_CLIENT_SECRET"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLOUD_API_BASE_URL", "https://us.cloud.example/directory")
+	t.Setenv("CLOUD_API_CLIENT_ID", "CSM_PORTAL")
+	t.Setenv("CLOUD_API_CLIENT_SECRET", "us-secret")
+	load := func() error {
+		_, err := LoadWith("does-not-exist.json", EntityDefaults{BaseURL: "https://entity.example"})
+		return err
+	}
+
+	// Plaintext to a remote host, and a URL that cannot be parsed, each carrying a credential.
+	for _, bad := range []string{"http://user:hunter2@accounts.cloud.example/oauth2/token", "ht tp://x:hunter2@%zz"} {
+		t.Setenv("CLOUD_API_TOKEN_URL", bad)
+		t.Setenv("CLOUD_API_EU_BASE_URL", "")
+		if err := load(); err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "accounts.cloud") {
+			t.Errorf("US token URL %q: err = %v, want a refusal that does not quote it", bad, err)
+		}
+	}
+
+	t.Setenv("CLOUD_API_TOKEN_URL", "https://accounts.us.cloud.example/oauth2/token")
+	t.Setenv("CLOUD_API_EU_BASE_URL", "https://eu.cloud.example/directory")
+	t.Setenv("CLOUD_API_EU_CLIENT_SECRET", "eu-secret")
+	for _, bad := range []string{"http://user:hunter2@accounts.eu.example/oauth2/token", "ht tp://x:hunter2@%zz"} {
+		t.Setenv("CLOUD_API_EU_TOKEN_URL", bad)
+		if err := load(); err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "accounts.eu") {
+			t.Errorf("EU token URL %q: err = %v, want a refusal that does not quote it", bad, err)
 		}
 	}
 }

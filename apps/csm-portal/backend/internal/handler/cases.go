@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
 
@@ -49,6 +50,17 @@ func stripField(body []byte, field string) ([]byte, error) {
 // matching the shape the entity service's reference-generic comment/attachment
 // endpoints expect. Used by non-case reference types (e.g. change request, incident)
 // whose BFF routes are scoped by URL path rather than by request body.
+//
+// Every caller-supplied spelling of either key is dropped first, not just the
+// exact one: entity-service decodes with encoding/json, which matches a key to
+// a struct field without regard to case and lets the LAST matching key win,
+// and Go marshals a map's keys in sorted byte order -- so a caller-sent
+// "referenceid" (lowercase) sorts after the injected "referenceId" and would
+// override it upstream. A caller could thereby post to the incident the URL
+// names while the comment actually lands on another one, walking around a
+// route-level check made against the URL's own id. The URL-derived values
+// must be the only ones that reach the entity service, whatever the body
+// spelled.
 func injectReferenceFields(body []byte, referenceID, referenceType string) ([]byte, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -56,6 +68,11 @@ func injectReferenceFields(body []byte, referenceID, referenceType string) ([]by
 	}
 	if m == nil {
 		m = map[string]json.RawMessage{}
+	}
+	for key := range m {
+		if strings.EqualFold(key, "referenceId") || strings.EqualFold(key, "referenceType") {
+			delete(m, key)
+		}
 	}
 	idJSON, err := json.Marshal(referenceID)
 	if err != nil {
@@ -105,6 +122,9 @@ type entityCaseClient interface {
 	CreateCaseProductWorkItem(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	AddCaseTag(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	RemoveCaseTag(ctx context.Context, caseID, tagID string) ([]byte, error)
+	// GetCatalogItemVariables lists a catalog item's questions; a Component
+	// Log Request's answers are matched to them by name.
+	GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string) ([]byte, error)
 	SearchTags(ctx context.Context, body []byte) ([]byte, error)
 	// GetUserMe resolves the caller's own platform user record — the same
 	// call that backs GET /users/me. Needed by the public-comment ownership
@@ -403,8 +423,8 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only a support case carries a watch list on create; the entity service
-	// decides who may be added. Other create types are forwarded untouched.
+	// A create may carry a watch list (every type but an announcement, which
+	// goes by contact role); the entity service decides who may be added.
 	body, err = normalizeCaseCreateWatchList(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
@@ -1295,7 +1315,8 @@ func (h *CaseHandler) forwardTagSearch(w http.ResponseWriter, r *http.Request, u
 }
 
 // PatchCase handles PATCH /cases/{id}.
-// Accepts state, severity, workState, watchList, assigneeEmail, or acknowledge and forwards
+// Accepts state, severity, workState, watchList, addWatchers/removeWatchers (the
+// stale-safe way to edit the watch list), assigneeEmail, or acknowledge and forwards
 // to the entity service. The body is forwarded verbatim, so fields with no local guard (like
 // acknowledge, whose first-write-wins semantics and role gate both live upstream) need no
 // handling here — only state and workState are pre-validated, because their guards depend on
@@ -1312,7 +1333,7 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Case ID cannot be empty!")
 		return
 	}
-	if strings.TrimSpace(r.Header.Get("x-user-id-token")) == "" && !uuidRe.MatchString(caseID) {
+	if strings.TrimSpace(entity.UserIDTokenFromContext(r.Context())) == "" && !uuidRe.MatchString(caseID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}
@@ -1676,7 +1697,7 @@ func (h *CaseHandler) GetCase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Case ID cannot be empty!")
 		return
 	}
-	if strings.TrimSpace(r.Header.Get("x-user-id-token")) == "" && !uuidRe.MatchString(caseID) {
+	if strings.TrimSpace(entity.UserIDTokenFromContext(r.Context())) == "" && !uuidRe.MatchString(caseID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}

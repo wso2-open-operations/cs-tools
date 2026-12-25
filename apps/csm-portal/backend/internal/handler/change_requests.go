@@ -442,7 +442,7 @@ func (h *ChangeRequestHandler) GetChangeRequestLinkOptions(w http.ResponseWriter
 // mapApprovalDecisionError is mapUpstreamErrorGeneric, except a 403 or a 409
 // that carries the entity service's own reason is shown to the caller. A
 // refusal to decide ("the creator of a change request cannot approve it",
-// "only active internal (WSO2) users can approve or reject the Peer Approval
+// "only active internal (Choreo Labs) users can approve or reject the Peer Approval
 // stage ...", or -- a 409 -- "this approval is no longer pending: the change
 // request is in Closed, but the Review stage can only be decided while it is in
 // Review") is only useful if the approver can read why; every other failure

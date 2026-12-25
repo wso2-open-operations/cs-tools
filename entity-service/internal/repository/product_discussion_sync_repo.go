@@ -38,7 +38,7 @@ import (
 // carry no webhook assumptions (source and dedupe key are arguments), so
 // reconciliation and backfill reuse them with their own.
 
-// Statuses and sources of work_item_status_event (migration 0312_product_discussions.sql).
+// Statuses and sources of work_item_status_event (migration 0383_product_discussions.sql).
 const (
 	StatusOther           = "OTHER"
 	StatusClosed          = "CLOSED"

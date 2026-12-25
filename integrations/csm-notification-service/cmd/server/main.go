@@ -31,16 +31,21 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/flows"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/abtalerts"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/dispatch"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/escalation"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/eventbus"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/events"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/inlineimages"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/mailpaging"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/middleware"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/notifications"
@@ -48,6 +53,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/recipientlinks"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/scim"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/slaengine"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/smegitissue"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/statuspage"
 )
 
@@ -359,8 +365,8 @@ func main() {
 
 	// SLA notification killswitch, same disable-entirely convention as
 	// EMAIL_SENDING_ENABLED/CALL_SENDING_ENABLED above. When false, NO
-	// SLA-related message is sent: the SLA breach Google Chat card (and any
-	// SLA breach email, which this service does not send today). The
+	// SLA-related message is sent: the SLA breach Google Chat card and the
+	// SLA breach emails (assignee, team or CRE head, Americas). The
 	// sla.tier_reached event is still published and tier tracking still
 	// advances. Non-SLA alerts are unaffected.
 	slaEmailSendingEnabled := envBool("SLA_EMAIL_SENDING_ENABLED", true)
@@ -393,9 +399,10 @@ func main() {
 	defaultCSMEmailCC := splitComma(os.Getenv("DEFAULT_CSM_EMAIL_CC"))
 
 	// Reads the images a comment or description references, so an email can show
-	// them (see internal/inlineimages). Nil, and logged, when storage is not
-	// configured or reachable: that only costs the pictures, never the email.
-	inlineImages := newInlineImageResolver(os.Getenv, customerEntityClient)
+	// them (see internal/inlineimages). Entity-service holds the files and returns an
+	// image only when it belongs to the record the email is about; an image it
+	// cannot return only costs the picture, never the email.
+	inlineImages := inlineimages.New(customerEntityClient)
 
 	dispatcher := dispatch.NewDispatcher(emailClient, googleChatClient, twilioClient, linkResolver, emailSendingEnabled, emailDebugMode, emailDebugRecipients, callSendingEnabled, defaultOnCallNumber, defaultCSMEmailCC).
 		WithOnboarding(loadOnboardingConfig(customerEntityClient, emailClient)).
@@ -414,6 +421,16 @@ func main() {
 		// The email goes only to the internal domains (ACP_INTERNAL_EMAIL_DOMAINS,
 		// default @wso2.com): it is an internal notice.
 		WithACPReactivation(acpReactivationCC(), acpInternalEmailDomains())
+
+	// ABT case alert rules (spec.md §2.1.9), loaded by their own loop below
+	// (abtalerts.Loader). On by default: with no rule saved nothing matches.
+	var abtAlertRules *abtalerts.Store
+	if envBool("ABT_CASE_ALERTS_ENABLED", true) && os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
+		abtAlertRules = &abtalerts.Store{}
+		dispatcher = dispatcher.WithABTAlerts(abtAlertRules)
+	} else {
+		slog.Info("ABT case alerts are off: ABT_CASE_ALERTS_ENABLED=false or CUSTOMER_ENTITY_BASE_URL unset")
+	}
 
 	// Status page webhooks (outage.status_page_due on sre-events): posted here
 	// the moment entity-service publishes them, reported back to
@@ -441,12 +458,7 @@ func main() {
 	} else {
 		dispatcher = dispatcher.WithStatusPage(nil, customerEntityClient)
 	}
-	// Assigned only when set: a nil *inlineimages.Resolver stored in the
-	// interface would be non-nil, and the dispatcher's own nil check would not
-	// catch it.
-	if inlineImages != nil {
-		dispatcher = dispatcher.WithInlineImages(inlineImages)
-	}
+	dispatcher = dispatcher.WithInlineImages(inlineImages)
 	// escalationClient is a *escalation.Client, not the escalationDetector
 	// interface itself -- passing it through WithFrustrationDetection
 	// unconditionally when nil would store a non-nil interface wrapping a
@@ -605,6 +617,10 @@ func main() {
 	// (rather than a block-local :=) so it's reachable from there; nil when
 	// Redis isn't configured, same as slaProducer above.
 	var slaEngine *slaengine.Engine
+	// slaCREHeadsEntity backs the SLA breach email's CRE head fallback; kept
+	// at this scope so the escalation block below can hand the engine the
+	// configured heads.cre once that configuration has loaded.
+	var slaCREHeadsEntity *paging.EntityClient
 	redisURL := os.Getenv("REDIS_URL")
 	redisAddr := os.Getenv("REDIS_ADDR")
 	if redisURL != "" || redisAddr != "" {
@@ -707,6 +723,22 @@ func main() {
 				// nothing to hold.
 				HoldIncidentTiersUntilRoutingReady()
 		}
+		// A case with no CRE team inbox (no ABT) sends its at-risk/breach
+		// email to the CRE head instead. Until the escalation configuration
+		// below loads (after the ticker starts), the head is looked up by the
+		// cre_head role in the leadership team; then heads.cre, when set,
+		// takes over -- the same order the CRE ladder's own head rung uses.
+		slaCREHeadsEntity = paging.NewEntityClient(paging.EntityConfig{
+			BaseURL:      mustEnv("CUSTOMER_ENTITY_BASE_URL"),
+			TokenURL:     mustEnv("OAUTH2_TOKEN_URL"),
+			ClientID:     mustEnv("OAUTH2_CLIENT_ID"),
+			ClientSecret: mustEnv("OAUTH2_CLIENT_SECRET"),
+			Scopes:       splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
+		})
+		slaEngine.SetCREHeads(paging.NewCREHeads(paging.LadderConfig{}, slaCREHeadsEntity))
+		if abtAlertRules != nil {
+			slaEngine.WithABTAlerts(abtAlertRules, googleChatClient)
+		}
 		dispatcher = dispatcher.WithSLAEngine(slaEngine)
 
 		// Durable record-level dedup, see dispatch.Dispatcher.redisDedup's
@@ -746,6 +778,22 @@ func main() {
 		// a near-zero load on Redis either way.
 		tickInterval := envDuration("SLA_TICK_INTERVAL", 5*time.Minute)
 		go slaEngine.RunTicker(ctx, tickInterval)
+
+		// ABT spaces' custom SLA levels: a separate check on the same interval
+		// that reads the engine's clocks without changing the engine; idle
+		// until a space saves a custom level. ABT_SLA_CUSTOM_LEVELS_ENABLED=false
+		// turns it off alone; ABT_CASE_ALERTS_ENABLED=false and
+		// SLA_EMAIL_SENDING_ENABLED=false turn it off with the rest.
+		if abtAlertRules != nil && envBool("ABT_SLA_CUSTOM_LEVELS_ENABLED", true) {
+			maxLookups := envInt("ABT_SLA_CUSTOM_LEVELS_MAX_LOOKUPS", slaengine.DefaultABTLevelMaxLookups)
+			abtLevels := slaengine.NewABTLevelChecker(
+				slaengine.NewStore(redisClient), slaEntityClient, abtAlertRules, googleChatClient,
+				linkResolver, slaEmailSendingEnabled, tickInterval, maxLookups,
+			)
+			go abtLevels.Run(ctx)
+		} else if abtAlertRules != nil {
+			slog.Info("ABT custom SLA levels are off: ABT_SLA_CUSTOM_LEVELS_ENABLED=false")
+		}
 	}
 
 	// Team-sourced Chat spaces: entity-service's "team" table
@@ -805,32 +853,35 @@ func main() {
 					slaEngine.SetTeamGroupEmails(groupEmails)
 					incidentLookups.groupEmailsLoaded()
 				}
+			}
 
-				// The SRE teams' incident SLA spaces: the same
-				// team.chat_webhook_url, keyed by team key (an incident's
-				// assignment group resolves to a key). Its own fetch, so the
-				// case spaces above are untouched by it. Only with incident
-				// SLA alerts on: off, nothing reads these spaces, so the
-				// request (and its 30 s budget on the initial load) is skipped.
-				if incidentSLAAlertsEnabled {
-					slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
-					byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
-					cancelSLASpaces()
-					if byKeyErr != nil {
-						slog.Error("slaengine: failed to refresh SRE team incident SLA chat spaces from entity-service; keeping the previous set", "err", byKeyErr)
-					} else {
-						googleChatClient.SetIncidentSLATeamSpaces(byKey)
-						incidentLookups.slaSpacesLoaded()
-					}
+			// team.chat_webhook_url keyed by team key, in its own fetch so
+			// the name-keyed spaces above are untouched by it. Two readers:
+			// the Americas audience's space (the team keyed
+			// chataudience.AmericasTeamKey, so a rename of that team cannot
+			// break it), and, with incident SLA alerts on, the SRE teams'
+			// incident SLA spaces (an incident's assignment group resolves
+			// to a key). A failure keeps the previous set of both.
+			slaSpacesCtx, cancelSLASpaces := context.WithTimeout(ctx, 30*time.Second)
+			byKey, byKeyErr := customerEntityClient.GetTeamChatWebhooksByKey(slaSpacesCtx)
+			cancelSLASpaces()
+			if byKeyErr != nil {
+				slog.Error("notifications: failed to refresh team chat webhooks by key from entity-service (Americas space, SRE incident SLA spaces); keeping the previous set", "err", byKeyErr)
+			} else {
+				googleChatClient.SetAmericasTeamSpace(byKey[chataudience.AmericasTeamKey])
+				if slaEngine != nil && incidentSLAAlertsEnabled {
+					googleChatClient.SetIncidentSLATeamSpaces(byKey)
+					incidentLookups.slaSpacesLoaded()
 				}
 			}
 
-			// The startup retry loop below only cares about the webhook
-			// fetch's own success (same contract as before this change) --
-			// team-routed Chat is the one dependency that gates it; a
-			// group-email hiccup is logged above and simply retried on the
-			// next ordinary ticker interval, same as any other refresh here.
-			return webhooksErr
+			// The startup retry loop below gates on the two Chat-space
+			// fetches (by name, and by key for the Americas space): either
+			// failing leaves some team-routed card with no space, which is
+			// dropped and never retried. A group-email hiccup is logged above
+			// and simply retried on the next ordinary ticker interval, same
+			// as any other refresh here.
+			return errors.Join(webhooksErr, byKeyErr)
 		}
 		// Retry the initial fetch, with backoff, before consumers start --
 		// not just one attempt. googlechat.go's own sendCardToAudience
@@ -887,6 +938,21 @@ func main() {
 				}
 			}
 		}()
+
+		// ABT case alert rules: their own loop, started after the startup
+		// fetch above and off the team-space ticker, so a slow or hung
+		// entity-service delays neither consumer startup nor the team-space
+		// refresh. Same interval (TEAM_CHAT_SPACES_REFRESH_INTERVAL, which
+		// the abt-e2e compose override shortens); each read is bounded by
+		// abtalerts.LoadTimeout, and the first is retried a few times.
+		if abtAlertRules != nil {
+			abtLoader := &abtalerts.Loader{
+				Store:     abtAlertRules,
+				Fetch:     customerEntityClient.GetABTAlertRules,
+				SetSpaces: googleChatClient.SetABTAlertSpaces,
+			}
+			go abtLoader.Run(ctx, teamChatSpacesInterval)
+		}
 	}
 
 	// Paging-number test calls (paging.test_call_requested, on this main
@@ -941,10 +1007,54 @@ func main() {
 				Scopes:       splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
 			})
 			mailPaging = mailpaging.NewEngine(mailCfg, mailpaging.NewRedisStore(redisClient), phones, twilioClient, callSendingEnabled)
-			dispatcher = dispatcher.WithMailAlertPaging(mailPaging)
+			dispatcher = dispatcher.WithMailAlertPaging(mailPaging).WithMailRuleStops(mailPaging)
 			go mailPaging.RunTicker(ctx, envDuration("MAIL_ESCALATION_TICK_INTERVAL", 5*time.Second))
 			slog.Info("mail alert paging is enabled", "rules", len(mailCfg.Rules), "sending", callSendingEnabled)
 		}
+	}
+
+	// SME calls for a P0 Git issue opened from a case (case.github_issue_opened,
+	// sre-events): rules from flows/sme.flow.yaml, teams, leads and saved
+	// settings from entity-service's Alert Settings SME tab. Needs Redis and
+	// CUSTOMER_ENTITY_BASE_URL; otherwise the event is logged and acknowledged.
+	// The stop check reads entity-service. Wired before the consumers start,
+	// like mail paging.
+	if redisClient != nil && os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
+		if flow, err := flows.LoadCaseGitIssues(); err != nil {
+			slog.Error("invalid flows/sme.flow.yaml; SME calls for case Git issues are off", "err", err)
+		} else {
+			smeEntity := paging.NewEntityClient(paging.EntityConfig{
+				BaseURL:        os.Getenv("CUSTOMER_ENTITY_BASE_URL"),
+				TokenURL:       os.Getenv("OAUTH2_TOKEN_URL"),
+				ClientID:       os.Getenv("OAUTH2_CLIENT_ID"),
+				ClientSecret:   os.Getenv("OAUTH2_CLIENT_SECRET"),
+				Scopes:         splitComma(os.Getenv("CUSTOMER_ENTITY_SCOPES")),
+				NoteActorEmail: os.Getenv("INCIDENT_ESCALATION_NOTE_ACTOR"),
+			})
+			// The stop check: entity-service, which keeps what GitHub's
+			// webhooks said about the issue (each SME repository's webhook
+			// sends Issues; the organization webhook sends Projects v2
+			// items). No GitHub token is read any more.
+			if os.Getenv("SME_GIT_ISSUE_GITHUB_TOKEN") != "" {
+				slog.Warn("SME_GIT_ISSUE_GITHUB_TOKEN is no longer read; the SME stop check reads entity-service")
+			}
+			checker := smegitissue.NewEntityIssueChecker(smeEntity)
+			// Channel "both" posts a Chat card per round to the SME team's own
+			// space (its team.chat_webhook_url, refreshed with the other team
+			// spaces); the case check stops the calls on a closed or solved case.
+			gitIssuePager := smegitissue.New(redisClient, smeEntity, twilioClient, checker, flow, callSendingEnabled).
+				WithChat(googleChatClient, linkResolver.CSMLink).
+				WithCaseState(smeEntity).
+				WithStopLink(func(id string) string {
+					return paging.PortalLinks{CSMBaseURL: csmPortalBaseURL}.StopLink(events.StopTargetGitIssue, id)
+				})
+			dispatcher = dispatcher.WithCaseGitIssuePager(gitIssuePager).WithGitIssueStops(gitIssuePager)
+			go gitIssuePager.RunTicker(ctx, smegitissue.TickInterval)
+			slog.Info("SME calls for case Git issues are wired (the Alert Settings SME tab switches them on)",
+				"sending", callSendingEnabled)
+		}
+	} else {
+		slog.Warn("SME calls for case Git issues need Redis and CUSTOMER_ENTITY_BASE_URL; case.github_issue_opened will be ignored")
 	}
 
 	// incident.special_ops_alert (sre-events) pages the SME through the SRE
@@ -1060,6 +1170,12 @@ func main() {
 		}
 		creCfg, creRunning := escalationCfg.For(paging.LadderKeyCRE)
 		sreCfg, sreRunning := escalationCfg.For(paging.LadderKeySRE)
+		// The SLA breach email's CRE head now follows heads.cre and
+		// teams.leadership too, whether or not the CRE ladder itself runs:
+		// the head is the same person either way.
+		if slaEngine != nil && cfgErr == nil {
+			slaEngine.SetCREHeads(paging.NewCREHeads(creCfg, slaCREHeadsEntity))
+		}
 		if cfgErr == nil {
 			applyIncidentRoutes(sreCfg, googleChatClient, incidentRoutes)
 		}
@@ -1254,6 +1370,14 @@ func main() {
 				{paging.LadderSRE, "escalation-sre", sreCfg, sreRunning,
 					envOrDefault("INCIDENT_ESCALATION_SRE_CONSUMER_GROUP", "csm-notification-service-escalation-sre")},
 			}
+			// The portal's Call alerts tab: every case and incident chain change
+			// is reported to entity-service, from one goroutine shared by both
+			// ladders. Needs the entity-service client the notes use.
+			var chainReporter *paging.ChainReporter
+			if escalationNotes != nil {
+				chainReporter = paging.NewChainReporter(escalationNotes)
+				go chainReporter.Run(ctx)
+			}
 			for _, l := range ladders {
 				if !l.running {
 					slog.Warn("incident call escalation ladder is disabled by configuration", "ladder", l.name)
@@ -1309,6 +1433,9 @@ func main() {
 					},
 				)
 				escalationEngine.WithCallOutcomeWatcher(callOutcomes)
+				if chainReporter != nil {
+					escalationEngine.WithChainReporter(chainReporter)
+				}
 
 				if l.kind == paging.LadderSRE && escalationCfg.SME.Enabled {
 					// The SME page runs on the dispatcher's sre-events
@@ -1451,6 +1578,19 @@ func main() {
 	}
 	for _, c := range escalationConsumers {
 		c.Close()
+	}
+	// ABT cards still being posted (case events' and SLA ones) get the same
+	// few seconds, side by side, then are cancelled, so a slow ABT space
+	// cannot hold up the shutdown. Both are no-ops with ABT alerts off.
+	{
+		abtCtx, abtCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		var abtStops sync.WaitGroup
+		abtStops.Go(func() { dispatcher.StopABTPosts(abtCtx) })
+		if slaEngine != nil {
+			abtStops.Go(func() { slaEngine.StopABTPosts(abtCtx) })
+		}
+		abtStops.Wait()
+		abtCancel()
 	}
 	if slaProducer != nil {
 		slaProducer.Close()

@@ -39,6 +39,7 @@ type fakeRotaAccessRepo struct {
 	internal     bool
 	portalAdmin  bool              // the caller holds the global admin role
 	teamFamily   map[string]string // rostered team -> family
+	productTeams map[string]bool   // Product SME (Git issue) teams
 	listedFamily []string
 	listedTeams  []string
 	listed       bool
@@ -134,11 +135,16 @@ func (f *fakeRotaAccessRepo) RosteredTeamFamily(_ context.Context, team string) 
 	return fam, ok, nil
 }
 
+func (f *fakeRotaAccessRepo) IsSMEGitIssueTeam(_ context.Context, team string) (bool, error) {
+	return f.productTeams[team], nil
+}
+
 // rotaAdminOf is a schedule repository whose caller runs the given families.
 type rotaAdminOf struct {
 	fakeScheduleRepo
 	families []string
 	led      []string // teams the caller leads
+	marked   []string // teams the caller is a Rota Manager (marker) of
 	member   bool
 }
 
@@ -151,6 +157,13 @@ func (r *rotaAdminOf) LeadTeamsFor(context.Context, string) ([]string, error) {
 		return []string{}, nil
 	}
 	return r.led, nil
+}
+
+func (r *rotaAdminOf) RotaMarkerTeamsFor(context.Context, string) ([]string, error) {
+	if r.marked == nil {
+		return []string{}, nil
+	}
+	return r.marked, nil
 }
 
 func (r *rotaAdminOf) RotaAdminFamilies(context.Context, string) ([]string, error) {
@@ -617,7 +630,9 @@ func TestMoveTeamMemberRefusals(t *testing.T) {
 		"a non-member":      {&fakeRotaAccessRepo{internal: true}, "iaas", "kiwi", someoneID, "notfound", ""},
 		"a lead":            {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, Role: "lead", Lead: true}}, "iaas", "kiwi", someoneID, "conflict", "lead"},
 		"a responder tier":  {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, Role: "engineer", AlertTier: "T3"}}, "iaas", "kiwi", someoneID, "conflict", "T3 responder"},
-		"on both teams":     {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, OnTarget: true}}, "iaas", "kiwi", someoneID, "conflict", "both"},
+		// A slot held for another team on a rotation (migration 0391) names that team.
+		"another team's slot": {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, Role: "engineer", AlertTier: "T1", AlertTierTeam: "lyra"}}, "iaas", "kiwi", someoneID, "conflict", "T1 responder of lyra"},
+		"on both teams":       {&fakeRotaAccessRepo{internal: true, move: domain.TeamMemberMove{OnSource: true, OnTarget: true}}, "iaas", "kiwi", someoneID, "conflict", "both"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.repo.teamFamily = teams

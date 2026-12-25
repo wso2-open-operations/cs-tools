@@ -22,7 +22,7 @@ import { useLogger } from "@hooks/useLogger";
 import { AUTH_NOT_READY_ERROR_MESSAGE } from "@constants/apiConstants";
 import { setUserPreferredTimeZone } from "@utils/dateTime";
 import { ApiError } from "@utils/ApiError";
-import { CORRELATION_ID_HEADER, newCorrelationId } from "@utils/correlationId";
+import { CORRELATION_ID_HEADER, newCorrelationId, getResponseReferenceId } from "@utils/correlationId";
 
 /**
  * Hook to get user details.
@@ -53,7 +53,9 @@ const useGetUserDetails = (): UseQueryResult<UserDetails, Error> => {
         const response = await authFetch(requestUrl, {
           method: "GET",
           cache: "no-store",
-          headers: { [CORRELATION_ID_HEADER]: correlationId },
+          headers: {
+            [CORRELATION_ID_HEADER]: correlationId,
+          },
         });
 
         logger.debug(`[useGetUserDetails] Response status: ${response.status}`);
@@ -73,7 +75,7 @@ const useGetUserDetails = (): UseQueryResult<UserDetails, Error> => {
             response.statusText,
             apiMessage ??
               `Error fetching user details: ${response.status} ${response.statusText}`,
-            response.headers.get(CORRELATION_ID_HEADER) ?? correlationId,
+            getResponseReferenceId(response, correlationId),
           );
         }
 

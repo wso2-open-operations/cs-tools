@@ -22,6 +22,9 @@
 //     person) and Evening windows, one email per window carrying its
 //     invitation. Runs Sunday to Thursday, so a Monday is announced on the
 //     Sunday before it.
+//   - MondayReminder: the coming Monday's windows again, on the Friday
+//     before, so a Monday is announced before the weekend as well as on the
+//     Sunday.
 //   - WeekendNotice: runs every morning from Monday to Thursday for the coming
 //     weekend. Once the weekend is fully marked (Config.Required: by default
 //     3 on LK Weekend and 1 on Americas Weekend, each day) it sends one summary
@@ -61,6 +64,7 @@ import (
 
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/schedule"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/teamschedule"
 )
 
@@ -90,6 +94,12 @@ type ReminderStore interface {
 	RotaAdmins(ctx context.Context, family string) ([]teamschedule.RotaAdmin, error)
 }
 
+// AdminReader is the subset of *teamschedule.Client that says who the
+// family's rota admins are, for copying them on the weekday reminders.
+type AdminReader interface {
+	RotaAdmins(ctx context.Context, family string) ([]teamschedule.RotaAdmin, error)
+}
+
 // Config is what both tasks are built from. Everything about who is reminded
 // of what is configuration, set in cmd/server/main.go from the environment.
 type Config struct {
@@ -110,6 +120,11 @@ type Config struct {
 	// invitation, a cancellation), and on no other. Never a guest of the
 	// event. Set on the Rota Access tab.
 	InviteCopy []string
+	// MarkCheckCopy is copied on the rota-mark warning (WeekdayMarkCheck's
+	// email to the rota admins) only, beside Copy: somebody who wants to know
+	// a weekday rotation is short, not every reminder. Set on the Rota Access
+	// tab.
+	MarkCheckCopy []string
 	// WeekendCopy is copied on the weekend summary email only, beside Copy:
 	// somebody who wants to know who is on the weekend, not every weekday
 	// reminder or invitation. Set on the Rota Access tab.
@@ -135,6 +150,19 @@ type Config struct {
 	// the weekend is announced ("CRE_WEEKEND" -> 3, "CRE_WEEKEND_NIGHT" -> 1).
 	// Only people on the shift itself count, not its on-call variant.
 	Required map[string]int
+	// WeekdayRequired is how many people each weekday shift needs
+	// ("CRE_EVENING" -> 7), checked the evening before the reminders by
+	// WeekdayMarkCheck. Only people on the shift itself count, not its
+	// on-call variant. Not changed by the saved settings.
+	WeekdayRequired map[string]int
+	// Admins, when set, is asked at every weekday reminder run who the
+	// family's rota admins are; they are copied (Cc) on every weekday
+	// reminder, the one carrying the invitation included, and are never a
+	// guest of the event. A failed read is logged and the reminders go
+	// without them.
+	Admins AdminReader
+	// AdminCopy is the rota admins' addresses Admins found for this run.
+	AdminCopy []string
 	// Support is another family's weekend turns the weekend summary also
 	// lists (the SRE people on the CRE weekend). They are added to the
 	// summary's recipients only: they are not counted for the minimums and
@@ -167,7 +195,8 @@ type Config struct {
 	// Now returns the current time; injected so tests are deterministic.
 	Now func() time.Time
 	// Anchor returns the scheduled firing time of the run being made (its
-	// ledger period key). The rota days are counted from it, not from Now: a
+	// ledger period key), used when the run's context carries no claimed
+	// period (schedule.PeriodFromContext). The rota days are counted from it, not from Now: a
 	// failed run is retried every tick until its next period, so a retry of
 	// Thursday's run on Friday must still announce Friday, and one of
 	// Friday's weekend notice on Saturday this weekend, not the next. Nil
@@ -193,13 +222,73 @@ func WeekdayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx co
 		if err != nil || !on {
 			return err
 		}
-		day := dayOf(cfg.anchor(), cfg.Zone)
+		cfg.AdminCopy = adminCopy(ctx, cfg)
+		day := dayOf(cfg.anchor(ctx), cfg.Zone)
 		return announce(ctx, rota, email, cfg, []time.Time{NextWorkingDay(day)})
 	}
 }
 
-// anchor is the moment the run's rota days are counted from (Config.Anchor).
-func (cfg Config) anchor() time.Time {
+// adminCopy is the rota admins' addresses to copy on this run's weekday
+// reminders. None for a test (nothing is copied) or without cfg.Admins. A
+// failed read is logged and none are copied: the reminder matters more than
+// the copy, and failing would hold it back.
+func adminCopy(ctx context.Context, cfg Config) []string {
+	if cfg.Admins == nil || cfg.Test {
+		return nil
+	}
+	admins, err := cfg.Admins.RotaAdmins(ctx, cfg.Family)
+	if err != nil {
+		slog.ErrorContext(ctx, "rota reminder: could not read the rota admins; the reminders go without copying them",
+			"family", cfg.Family, "err", err)
+		return nil
+	}
+	to, _ := adminAddresses(admins)
+	return to
+}
+
+// MondayReminder returns the handler that emails the coming Monday's weekday
+// windows ahead of the weekend: an extra reminder on top of Sunday's, which
+// WeekdayReminder still sends. It runs on Friday, so the email reads as an
+// advance notice; its invitation is the same event as Sunday's, which then
+// arrives as an update. The weekday switch on the Rota Access card turns it on
+// and off, as it does Sunday's. Like Sunday's, it copies the rota admins.
+func MondayReminder(rota RotaReader, email EmailSender, cfg Config) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		if !cfg.EmailsEnabled {
+			return nil
+		}
+		cfg, on, err := withSettings(ctx, cfg, false)
+		if err != nil || !on {
+			return err
+		}
+		cfg.AdminCopy = adminCopy(ctx, cfg)
+		day := dayOf(cfg.anchor(ctx), cfg.Zone)
+		return announce(ctx, rota, email, cfg, []time.Time{ComingMonday(day)})
+	}
+}
+
+// ComingMonday is the first Monday after today: from Friday three days on.
+// From a Monday it is next week's, since this one is already under way.
+func ComingMonday(today time.Time) time.Time {
+	ahead := (int(time.Monday) - int(today.Weekday()) + 7) % 7
+	if ahead == 0 {
+		ahead = 7
+	}
+	return today.AddDate(0, 0, ahead)
+}
+
+// anchor is the moment the run's rota days are counted from: for a scheduled
+// reminder the period the engine claimed for this run, when there is one,
+// since re-deriving it from the clock (Config.Anchor) after slow earlier
+// tasks in the same tick can already give the next period and announce the
+// wrong days under this claim. A "Send now" (Manual) keeps the anchor it was
+// given (from a Saturday, the Friday before, so it is this weekend), whatever
+// period the manual task claimed. Outside the engine (run-now, a tryout) it is
+// Config.Anchor, then Now.
+func (cfg Config) anchor(ctx context.Context) time.Time {
+	if p, ok := schedule.PeriodFromContext(ctx); ok && !cfg.Manual {
+		return p
+	}
 	if cfg.Anchor != nil {
 		return cfg.Anchor()
 	}
@@ -524,14 +613,16 @@ func groupWindows(rostered []teamschedule.Assignment, days map[string]time.Time)
 }
 
 // without returns the distinct addresses in list that are not in exclude, so
-// nobody is both a recipient and copied, or copied twice.
+// nobody is both a recipient and copied, or copied twice. Each address is
+// trimmed first, as a configured list can pad one, and a blank one dropped.
 func without(list, exclude []string) []string {
-	skip := map[string]bool{}
+	skip := map[string]bool{"": true}
 	for _, e := range exclude {
-		skip[strings.ToLower(e)] = true
+		skip[strings.ToLower(strings.TrimSpace(e))] = true
 	}
 	var out []string
 	for _, e := range list {
+		e = strings.TrimSpace(e)
 		if !skip[strings.ToLower(e)] {
 			out = append(out, e)
 			skip[strings.ToLower(e)] = true

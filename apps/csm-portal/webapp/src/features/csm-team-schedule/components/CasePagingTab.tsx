@@ -33,6 +33,7 @@ import type {
 import { mayManageChain, mayManageFamily } from "../utils/caseAlertChainSettings";
 import type { SettingsFamily } from "../utils/caseAlertDrafts";
 import type { CaseAlertChain } from "../utils/pagingChains";
+import ABTCaseAlertSpaces from "./ABTCaseAlertSpaces";
 import CaseAlertDraftsProvider from "./CaseAlertDraftsProvider";
 import CaseAlertSettings from "./CaseAlertSettings";
 import CasePagingPanel from "./CasePagingPanel";
@@ -40,6 +41,7 @@ import PagingReadinessStrip, {
   type PhoneGapAction,
 } from "./PagingReadinessStrip";
 import { CALLING_LABEL } from "./PhoneChip";
+import SmeGitIssueAlertsPanel, { useSmeSettingsState } from "./SmeGitIssueAlertsPanel";
 import { usePagingPhoneControls } from "./usePagingPhoneControls";
 
 /** The readiness gaps that are about one person's number. */
@@ -47,6 +49,11 @@ const PHONE_GAPS = new Set(["NO_PHONE", "PHONE_UNTESTED", "PHONE_TEST_FAILED"]);
 
 /** What a family's tab shows: who gets its alerts, or its settings. */
 type ChainView = "chain" | "settings";
+
+/** The family tabs: CRE and SRE (with their settings), and SME, the leads
+ *  called for a P0 Git issue opened from a CRE case (its own panel and
+ *  settings, not the paging file's). The incident SME chain stays on SRE. */
+type FamilyTab = SettingsFamily | "SME";
 
 /** Where the last choice is kept, for this browser. */
 const VIEW_KEY = "csm-ts.alert-settings.view";
@@ -174,15 +181,19 @@ function AlertTabs({
   // whoever caseAlertChainsFor gave it to (a CRE Team lead, rota admin,
   // America lead).
   const creChainShown = !visibleChains || visibleChains.includes("CRE");
-  const families: SettingsFamily[] = [
+  const families: FamilyTab[] = [
     ...(creChainShown || mayManageFamily("CRE", roomLadders) ? (["CRE"] as const) : []),
     ...(sreChains.length > 0 || mayManageFamily("SRE", roomLadders) ? (["SRE"] as const) : []),
+    // SME: for whoever is shown the SME chain on the SRE tab (their own, every
+    // chain, or one they may change). The entity service decides who may
+    // change the leads and settings.
+    ...(!visibleChains || visibleChains.includes("SME") || manages("SME") ? (["SME"] as const) : []),
   ];
   // The reader's pick, else their own family, else the first offered. A CSM
   // or portal admin belongs to no one family: they open on the first.
-  const [familyChoice, setFamily] = useState<SettingsFamily | undefined>(undefined);
-  const own: SettingsFamily = initialChain === "CRE" ? "CRE" : "SRE";
-  const family: SettingsFamily | undefined =
+  const [familyChoice, setFamily] = useState<FamilyTab | undefined>(undefined);
+  const own: FamilyTab = initialChain === "CRE" ? "CRE" : "SRE";
+  const family: FamilyTab | undefined =
     familyChoice && families.includes(familyChoice)
       ? familyChoice
       : managesBothLadders(alertSettings.data)
@@ -196,7 +207,11 @@ function AlertTabs({
     writeView(next);
   };
   const readiness = useGetPagingReadiness(PAGING_READINESS_DAYS);
-  const hasSettings = family !== undefined && mayManageFamily(family, roomLadders);
+  // The SME settings draft and its save live here, above the family switch,
+  // so switching to CRE or SRE does not drop an unsaved edit or a save in flight.
+  const smeSettings = useSmeSettingsState(family === "SME");
+  const settingsFamily: SettingsFamily | undefined = family === "SME" ? undefined : family;
+  const hasSettings = settingsFamily !== undefined && mayManageFamily(settingsFamily, roomLadders);
   const hasChains =
     family === "SRE" ? sreChains.length > 0 : family === "CRE" && creChainShown;
   const shown: ChainView = !hasChains ? "settings" : !hasSettings ? "chain" : view;
@@ -284,10 +299,12 @@ function AlertTabs({
           {subTabs}
         </div>
       ) : null}
-      {shown === "settings" ? (
+      {family === "SME" ? (
+        <SmeGitIssueAlertsPanel settingsState={smeSettings} />
+      ) : shown === "settings" && settingsFamily ? (
         <CaseAlertSettings
-          key={family}
-          family={family}
+          key={settingsFamily}
+          family={settingsFamily}
           teams={teams}
           moveTargetKeys={moveTargetKeys}
         />
@@ -361,6 +378,10 @@ function AlertTabs({
           );
         })
       )}
+      {/* An ABT's Team lead has no CRE Settings view: they manage the ABTs'
+          case alert spaces here, with their own Submit. Only once the settings
+          have loaded: until then hasSettings is false for everyone. */}
+      {family === "CRE" && alertSettings.isSuccess && !hasSettings ? <ABTCaseAlertSpaces standalone /> : null}
       {dialog}
     </>
   );

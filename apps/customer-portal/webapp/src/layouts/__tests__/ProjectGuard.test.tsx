@@ -16,10 +16,12 @@
 
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@utils/ApiError";
 import ProjectGuard from "@layouts/ProjectGuard";
 import { ErrorPageProvider } from "@context/error-page/ErrorPageContext";
-import { ApiError } from "@utils/ApiError";
+import LoggerProvider from "@context/logger/LoggerProvider";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockUseGetProjectDetails = vi.fn();
 
@@ -27,8 +29,10 @@ vi.mock("@api/useGetProjectDetails", () => ({
   default: () => mockUseGetProjectDetails(),
 }));
 
-vi.mock("@components/error/ErrorRecoveryAction", () => ({
-  default: () => <button type="button">Recovery action</button>,
+const mockUseGetUserDetails = vi.fn();
+
+vi.mock("@features/settings/api/useGetUserDetails", () => ({
+  default: () => mockUseGetUserDetails(),
 }));
 
 vi.mock("react-router", async (importOriginal) => {
@@ -40,6 +44,75 @@ vi.mock("react-router", async (importOriginal) => {
 });
 
 describe("ProjectGuard", () => {
+  beforeEach(() => {
+    mockUseGetUserDetails.mockReturnValue({ data: undefined });
+  });
+
+  const renderGuard = (): void => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/projects/proj/dashboard"]}>
+        <LoggerProvider config={{ level: "ERROR", prefix: "Test" }}>
+        <ErrorPageProvider>
+          <Routes>
+            <Route path="/projects/:projectId/*" element={<ProjectGuard />} />
+          </Routes>
+        </ErrorPageProvider>
+        </LoggerProvider>
+      </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it("tells an internal user a 404 project is one they are not a contact of", () => {
+    mockUseGetUserDetails.mockReturnValue({ data: { contactProjectIds: [] } });
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(404, "Not Found", "project not found"),
+      isLoading: false,
+    });
+    renderGuard();
+    expect(screen.getByText(/not a contact of this project/i)).toBeInTheDocument();
+    expect(screen.getByText(/use the CSM Portal/i)).toBeInTheDocument();
+  });
+
+  it("shows the server error state, not the 500 illustration, when project details fail with a 5xx", () => {
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(500, "Internal Server Error", "boom", "corr-1"),
+      isLoading: false,
+      refetch: vi.fn(),
+    });
+    renderGuard();
+    expect(screen.getByText("Something went wrong")).toBeInTheDocument();
+    expect(screen.getByText(/prevented this project from loading/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByAltText("500 server error illustration")).not.toBeInTheDocument();
+  });
+
+  it("keeps the existing error page for a non-5xx failure", () => {
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(429, "Too Many Requests", "slow down"),
+      isLoading: false,
+      refetch: vi.fn(),
+    });
+    renderGuard();
+    expect(screen.queryByText(/internal server error/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the generic message for a customer on a 404 project", () => {
+    mockUseGetProjectDetails.mockReturnValue({
+      data: undefined,
+      error: new ApiError(404, "Not Found", "project not found"),
+      isLoading: false,
+    });
+    renderGuard();
+    expect(screen.queryByText(/CSM Portal/i)).not.toBeInTheDocument();
+  });
+
   it("renders outlet when project loads successfully and is active", () => {
     mockUseGetProjectDetails.mockReturnValue({
       data: { id: "proj", name: "Project", closureState: "Active" },
@@ -149,51 +222,5 @@ describe("ProjectGuard", () => {
       </MemoryRouter>,
     );
     expect(screen.getByTestId("outlet")).toBeInTheDocument();
-  });
-
-  describe("error copy", () => {
-    const renderGuard = () =>
-      render(
-        <MemoryRouter initialEntries={["/projects/proj/dashboard"]}>
-          <ErrorPageProvider>
-            <Routes>
-              <Route path="/projects/:projectId/*" element={<ProjectGuard />} />
-            </Routes>
-          </ErrorPageProvider>
-        </MemoryRouter>,
-      );
-
-    it.each([
-      [403, "Forbidden"],
-      [404, "Not Found"],
-    ])("shows access copy and a recovery action for %i", (status, text) => {
-      mockUseGetProjectDetails.mockReturnValue({
-        data: undefined,
-        error: new ApiError(status, text, "backend reason that must not leak"),
-        isLoading: false,
-      });
-      renderGuard();
-
-      expect(
-        screen.getByText("You don't have access to this project, or it doesn't exist."),
-      ).toBeInTheDocument();
-      expect(screen.queryByText(/try again later/i)).not.toBeInTheDocument();
-      expect(screen.queryByText(/backend reason/)).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Recovery action" })).toBeInTheDocument();
-    });
-
-    it("keeps the try-again-later copy and no recovery action for 5xx", () => {
-      mockUseGetProjectDetails.mockReturnValue({
-        data: undefined,
-        error: new ApiError(500, "Server Error"),
-        isLoading: false,
-      });
-      renderGuard();
-
-      expect(
-        screen.getByText("Unable to load project details. Please try again later."),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    });
   });
 });

@@ -225,6 +225,29 @@ describe("resolveRelativeDateFilters", () => {
       ).toEqual({ productCodes: ["IAM"], registeredFrom: "2026-08-01", registeredTo: "2026-08-31" });
     });
 
+    it("resolves a project's licence download and usage day bounds against the UTC date", () => {
+      // The usage rows and the licence download time are kept by UTC day, so
+      // "today" is Aug 31 here even for a viewer already in Sep 1 locally.
+      expect(
+        resolveRelativeDateFilters(
+          {
+            usagePublished: true,
+            usagePublishedFrom: "__daysAgo:30__",
+            usagePublishedTo: "__today__",
+            licenseDownloadedFrom: "__startOfMonth:0__",
+            licenseDownloadedTo: "__today__",
+          },
+          new Date(Date.UTC(2026, 7, 31, 23, 30)),
+        ),
+      ).toEqual({
+        usagePublished: true,
+        usagePublishedFrom: "2026-08-01",
+        usagePublishedTo: "2026-08-31",
+        licenseDownloadedFrom: "2026-08-01",
+        licenseDownloadedTo: "2026-08-31",
+      });
+    });
+
     it("does not touch a case_feedback widget's own dateFrom / dateTo", () => {
       const filters = { dateFrom: "__daysAgo:7__", dateTo: "__today__" };
       expect(resolveRelativeDateFilters(filters, NOW)).toBe(filters);

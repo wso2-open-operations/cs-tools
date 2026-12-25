@@ -20,6 +20,7 @@ import {
   Button,
   Card,
   Chip,
+  IconButton,
   Skeleton,
   Table,
   TableBody,
@@ -29,10 +30,13 @@ import {
   TableRow,
   Typography,
 } from "@wso2/oxygen-ui";
-import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
+import { ArrowLeft, Pencil } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type JSX, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
+import CopyableValue from "@components/CopyableValue";
+import SalesforceIdLink from "@components/SalesforceIdLink";
+import { usePortalAccess, useSafeCurrentUserId } from "@context/current-user/usePortalAccess";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
@@ -44,7 +48,9 @@ import {
   projectContactRoleChipSx,
 } from "@features/csm-projects/utils/projectContactRoles";
 import { grantableRoleLabel } from "@features/csm-users/utils/grantableRoleLabels";
-import GrantUserRoleDialog from "@features/csm-users/components/GrantUserRoleDialog";
+import EditUserRolesDialog from "@features/csm-users/components/EditUserRolesDialog";
+import MakeUserInternalDialog from "@features/csm-users/components/MakeUserInternalDialog";
+import SetUserActiveDialog from "@features/csm-users/components/SetUserActiveDialog";
 import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
 import {
   INTERNAL_USER_ROLES,
@@ -119,11 +125,11 @@ const WSO2_EMAIL_DOMAIN = "@wso2.com";
  * True for a wso2.com email, regardless of `userType`/`roles`. The SCIM
  * "external" org can never contain such an account (reserved for WSO2
  * staff), so the External account field/alert are skipped for one even when
- * ServiceNow tags the row with a non-internal role -- e.g. a wso2.com
+ * the row is tagged with a non-internal role -- e.g. a wso2.com
  * contact recorded under a customer-facing role for testing. Narrower than
  * {@link isInternalUser}: it only gates the SCIM-sourced UI below, not the
  * page's broader internal/external framing (team vs. project access, etc.),
- * which ServiceNow's own `userType`/roles still own.
+ * which the row's own `userType`/roles still own.
  */
 function isWso2Email(email: string): boolean {
   return email.toLowerCase().endsWith(WSO2_EMAIL_DOMAIN);
@@ -338,7 +344,9 @@ function PlainChipCluster({
  * `GetUser`'s `csmPlatformRoles` field.
  */
 function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element {
-  const [grantDialogOpen, setGrantDialogOpen] = useState(false);
+  const [rolesDialogOpen, setRolesDialogOpen] = useState(false);
+  const [makeInternalDialogOpen, setMakeInternalDialogOpen] = useState(false);
+  const access = usePortalAccess();
   const { data: rolesData } = useSearchRoles({ pagination: { limit: BE_MAX_PAGE_LIMIT } });
   const roleNameById = useMemo(
     () => new Map((rolesData?.roles ?? []).map((r) => [r.id, r.name])),
@@ -375,10 +383,30 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
       <Typography variant="subtitle2">Permissions & assignments</Typography>
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
         <Box sx={{ flex: "1 1 260px", minWidth: 220, display: "flex", flexDirection: "column", gap: 1 }}>
-          <Typography variant="body2" sx={{ fontWeight: 600 }}>
-            {showCsmPlatformRoles ? "Customer Portal roles" : "Platform roles"} ({roleRows.length})
-          </Typography>
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              {showCsmPlatformRoles ? "Customer Portal roles" : "Platform roles"} ({roleRows.length})
+            </Typography>
+            {showCsmPlatformRoles && !internal && access.canMakeUserInternal && (
+              <IconButton
+                size="small"
+                aria-label="Make user internal"
+                className="csm-print-hide"
+                onClick={() => setMakeInternalDialogOpen(true)}
+              >
+                <Pencil size={14} />
+              </IconButton>
+            )}
+          </Box>
           <ChipCluster rows={roleRows} emptyMessage="No roles assigned." />
+          {showCsmPlatformRoles && (
+            <MakeUserInternalDialog
+              open={makeInternalDialogOpen}
+              onClose={() => setMakeInternalDialogOpen(false)}
+              userId={user.id}
+              userEmail={user.email}
+            />
+          )}
         </Box>
         {showCsmPlatformRoles && (
           <Box sx={{ flex: "1 1 260px", minWidth: 220, display: "flex", flexDirection: "column", gap: 1 }}>
@@ -386,17 +414,22 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
               <Typography variant="body2" sx={{ fontWeight: 600 }}>
                 CSM Platform roles{csmPlatformRolesAvailable ? ` (${csmPlatformRoleLabels.length})` : ""}
               </Typography>
-              <Button size="small" onClick={() => setGrantDialogOpen(true)}>
-                Grant role
-              </Button>
+              <IconButton
+                size="small"
+                aria-label="Edit roles"
+                className="csm-print-hide"
+                onClick={() => setRolesDialogOpen(true)}
+              >
+                <Pencil size={14} />
+              </IconButton>
             </Box>
             <PlainChipCluster
               labels={csmPlatformRoleLabels}
               emptyMessage={csmPlatformRolesAvailable ? "No CSM Platform roles assigned." : "Unavailable"}
             />
-            <GrantUserRoleDialog
-              open={grantDialogOpen}
-              onClose={() => setGrantDialogOpen(false)}
+            <EditUserRolesDialog
+              open={rolesDialogOpen}
+              onClose={() => setRolesDialogOpen(false)}
               userId={user.id}
               currentRoles={user.csmPlatformRoles ?? []}
             />
@@ -412,6 +445,52 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
         )}
       </Box>
     </Card>
+  );
+}
+
+/**
+ * The admin-only "Deactivate user" / "Activate user" button and its confirm
+ * dialog. Not offered on the signed-in admin's own profile: deactivating
+ * yourself would lock you out with no way to undo it from here (the backend
+ * refuses it regardless). Rendered keyed by `user.id` by the page, which stays
+ * mounted across a profile change, so one user's dialog state never carries
+ * over to the next.
+ */
+function ActiveToggle({ user }: { user: NormalizedUserDetail }): JSX.Element | null {
+  const [open, setOpen] = useState(false);
+  // The action the admin chose, fixed when the dialog opens. The profile
+  // refreshes after a successful change, so deriving it from `user.active`
+  // while the dialog is open would flip it and report the opposite result.
+  const [activate, setActivate] = useState(false);
+  const access = usePortalAccess();
+  const currentUserId = useSafeCurrentUserId();
+
+  if (!access.canSetUserActive || user.active === undefined || user.id === currentUserId) return null;
+  const nextActivate = !user.active;
+
+  return (
+    <>
+      <Button
+        size="small"
+        variant="outlined"
+        color={nextActivate ? "primary" : "error"}
+        className="csm-print-hide"
+        sx={{ ml: "auto" }}
+        onClick={() => {
+          setActivate(nextActivate);
+          setOpen(true);
+        }}
+      >
+        {nextActivate ? "Activate user" : "Deactivate user"}
+      </Button>
+      <SetUserActiveDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        userId={user.id}
+        userEmail={user.email}
+        activate={activate}
+      />
+    </>
   );
 }
 
@@ -656,6 +735,7 @@ export default function UserProfilePage(): JSX.Element {
               />
             )
           )}
+          <ActiveToggle key={user.id} user={user} />
         </Box>
         <Typography variant="body2" color="text.secondary">
           {user.email}
@@ -722,6 +802,20 @@ export default function UserProfilePage(): JSX.Element {
           {!internal && !isWso2Email(user.email) && (
             <ExternalAccountMetaCell status={user.externalAccount} />
           )}
+          <MetaCell label="Asgardeo ID">
+            {/* Keyed by the user: this page stays mounted across a profile change, and the copied tick must not carry over. */}
+            <CopyableValue key={user.id} label="Asgardeo ID" value={user.asgardeoUserId} />
+          </MetaCell>
+          {/* A customer contact's record in the external CRM; staff have none. */}
+          {!internal && (
+            <MetaCell label="Salesforce ID">
+              <SalesforceIdLink
+                sfId={user.sfId}
+                salesforceUrl={user.salesforceUrl}
+                mono
+              />
+            </MetaCell>
+          )}
           <MetaCell label="Created on">
             <Typography variant="body2">{formatDateTime(user.createdOn)}</Typography>
           </MetaCell>
@@ -731,7 +825,7 @@ export default function UserProfilePage(): JSX.Element {
         </Box>
       </Card>
 
-      <PermissionsCard user={user} />
+      <PermissionsCard key={user.id} user={user} />
 
       {!internal && <AccessibleProjectsCard user={user} />}
     </Box>

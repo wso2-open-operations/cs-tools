@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 import { type JSX, useMemo } from "react";
 import { Box, Button, Grid, Stack, Typography } from "@wso2/oxygen-ui";
 import { useParams } from "react-router";
@@ -68,6 +69,7 @@ import {
  */
 export default function OperationsPage(): JSX.Element {
   const navigate = useModifierAwareNavigate();
+  const { can } = useCustomerPermissions();
   const { projectId } = useParams<{ projectId: string }>();
   const {
     data: project,
@@ -425,7 +427,7 @@ export default function OperationsPage(): JSX.Element {
                   icon={FileText}
                   iconVariant={SupportOverviewIconVariant.Orange}
                   headerAction={
-                    isRestricted
+                    isRestricted || !can("cases", "create")
                       ? undefined
                       : {
                           label: OPERATIONS_HUB_HEADER_ACTION_CREATE_SR,

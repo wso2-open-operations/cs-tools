@@ -41,15 +41,20 @@ import AudienceScopeControls, {
 } from "@features/csm-announcements/components/AudienceScopeControls";
 import ResolvedAudienceList from "@features/csm-announcements/components/ResolvedAudienceList";
 import type { CustomerAudienceDefinition } from "@features/csm-announcements/types/announcementRequests";
+import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { hasVisibleContent } from "@utils/sanitizeHtml";
 
 /**
  * The two default exclusions offered for the "all customer projects" scope,
  * mirroring the ServiceNow flow conditions this replaces (see
- * AudienceScopeControls' own doc comment for the Account Life Cycle caveat).
+ * AudienceScopeControls' own doc comment for the Account Life Cycle caveat),
+ * plus an opt-in managed cloud exclusion and a default-on Internal App
+ * Support exclusion.
  */
 const CLOUD_SUBSCRIPTION_TYPES: BeSubscriptionType[] = ["cloud_support", "cloud_evaluation_support"];
+const MANAGED_CLOUD_SUBSCRIPTION_TYPES: BeSubscriptionType[] = ["managed_cloud_subscription"];
+const INTERNAL_APP_SUPPORT_SUBSCRIPTION_TYPES: BeSubscriptionType[] = ["internal_app_support"];
 const CLOSED_STATES: string[] = ["Restricted", "Suspended"];
 
 /**
@@ -104,6 +109,8 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
   const [scope, setScope] = useState<AnnouncementAudienceScope>("specific");
   const [projectIds, setProjectIds] = useState<string[]>([]);
   const [excludeCloudTypes, setExcludeCloudTypes] = useState(true);
+  const [excludeManagedCloud, setExcludeManagedCloud] = useState(false);
+  const [excludeInternalAppSupport, setExcludeInternalAppSupport] = useState(true);
   const [excludeClosedStates, setExcludeClosedStates] = useState(true);
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
@@ -111,6 +118,7 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
   const [savingDraft, setSavingDraft] = useState(false);
   const [submittingForApproval, setSubmittingForApproval] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
+  const [extraRecipients, setExtraRecipients] = useState<string[]>([]);
 
   const createDraft = useCreateAnnouncementRequest();
   const updateDraft = useUpdateAnnouncementRequest();
@@ -129,12 +137,21 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
     extraCanRun: !busy,
   });
 
+  const excludedSubscriptionTypes = useMemo<BeSubscriptionType[]>(
+    () => [
+      ...(excludeCloudTypes ? CLOUD_SUBSCRIPTION_TYPES : []),
+      ...(excludeManagedCloud ? MANAGED_CLOUD_SUBSCRIPTION_TYPES : []),
+      ...(excludeInternalAppSupport ? INTERNAL_APP_SUPPORT_SUBSCRIPTION_TYPES : []),
+    ],
+    [excludeCloudTypes, excludeManagedCloud, excludeInternalAppSupport],
+  );
+
   const audienceFilters = useMemo(
     () => ({
-      excludeSubscriptionTypes: excludeCloudTypes ? CLOUD_SUBSCRIPTION_TYPES : [],
+      excludeSubscriptionTypes: excludedSubscriptionTypes,
       excludeClosureStates: excludeClosedStates ? CLOSED_STATES : [],
     }),
-    [excludeCloudTypes, excludeClosedStates],
+    [excludedSubscriptionTypes, excludeClosedStates],
   );
   const resolvedAudience = useResolveAnnouncementAudience(scope === "all", audienceFilters);
   const excludedProjectKeysQuery = useAnnouncementExcludedProjectKeys();
@@ -155,9 +172,9 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
         : {
             scope: "all",
             excludeClosureStates: excludeClosedStates ? CLOSED_STATES : [],
-            excludeSubscriptionTypes: excludeCloudTypes ? CLOUD_SUBSCRIPTION_TYPES : [],
+            excludeSubscriptionTypes: excludedSubscriptionTypes,
           },
-    [scope, projectIds, excludeClosedStates, excludeCloudTypes],
+    [scope, projectIds, excludeClosedStates, excludedSubscriptionTypes],
   );
 
   const canSaveDraft = subject.trim().length > 0 && hasVisibleContent(description) && !busy;
@@ -233,7 +250,7 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
       }
 
       await recordDryRun.mutateAsync({ id, caseId: result.caseId });
-      await submitRequest.mutateAsync({ id });
+      await submitRequest.mutateAsync({ id, extraRecipients });
       navigate(PENDING_TARGET);
     } catch (error) {
       showError(
@@ -257,6 +274,10 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
             onProjectIdsChange={setProjectIds}
             excludeCloudTypes={excludeCloudTypes}
             onExcludeCloudTypesChange={setExcludeCloudTypes}
+            excludeManagedCloud={excludeManagedCloud}
+            onExcludeManagedCloudChange={setExcludeManagedCloud}
+            excludeInternalAppSupport={excludeInternalAppSupport}
+            onExcludeInternalAppSupportChange={setExcludeInternalAppSupport}
             excludeClosedStates={excludeClosedStates}
             onExcludeClosedStatesChange={setExcludeClosedStates}
             excludedProjectKeys={excludedProjectKeysQuery.data ?? []}
@@ -335,6 +356,13 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
           </Box>
         </Grid>
       </Grid>
+
+      <Box sx={{ mt: 2.5, maxWidth: 560 }}>
+        <ApprovalRecipientsField value={extraRecipients} onChange={setExtraRecipients} disabled={busy} />
+        <Typography variant="caption" color="text.secondary">
+          Added people are used when you submit for approval. They are not saved with a draft.
+        </Typography>
+      </Box>
 
       <Box
         sx={{

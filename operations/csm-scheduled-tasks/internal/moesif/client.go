@@ -15,7 +15,8 @@
 // under the License.
 // Package moesif reads events from Moesif's Management API. It is shared by
 // every sub-cron that reads Moesif, so the key, paging and error rules live in
-// one place. A response body is never logged or returned: it can carry
+// one place. A response body is never logged or returned (only the name of an
+// Elasticsearch error type, to tell a refused query from an outage): it can carry
 // personal data.
 package moesif
 
@@ -28,6 +29,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,7 +111,7 @@ func TermsFilter(field string, values []string) map[string]any {
 }
 
 // SearchEvents pages through the matching events. more is true when MaxPages
-// was reached before the window was exhausted.
+// was reached and a probe (size 1, after the last hit) finds another event.
 func (c *Client) SearchEvents(ctx context.Context, q Query) (hits []Hit, more bool, err error) {
 	size, pages := q.PageSize, q.MaxPages
 	if size <= 0 {
@@ -133,7 +136,12 @@ func (c *Client) SearchEvents(ctx context.Context, q Query) (hits []Hit, more bo
 			return hits, false, nil
 		}
 	}
-	return hits, true, nil
+	// The last allowed page was full: more only if one more event exists.
+	extra, err := c.searchPage(ctx, q, 1, after)
+	if err != nil {
+		return nil, false, err
+	}
+	return hits, len(extra) > 0, nil
 }
 
 type rawHit struct {
@@ -142,27 +150,35 @@ type rawHit struct {
 	Sort   []any          `json:"sort"`
 }
 
-func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any) ([]rawHit, error) {
-	body := map[string]any{
-		"post_filter": q.Filter,
-		"size":        size,
-		// _id breaks ties between events with the same millisecond, so search_after never skips one.
-		// Checked against Moesif's search: it accepts this sort and returns both keys for search_after.
-		"sort": []map[string]any{{"request.time": map[string]any{"order": "asc", "unmapped_type": "long"}}, {"_id": map[string]any{"order": "asc"}}},
+// AggregateEvents runs an aggregation over the events in [from, to) and returns Moesif's "aggregations" object
+// (numbers decoded as json.Number). No event is returned (size 0), so only what the aggregations compute leaves
+// Moesif. aggs is the Elasticsearch-style "aggs" body.
+func (c *Client) AggregateEvents(ctx context.Context, from, to time.Time, aggs map[string]any) (map[string]any, error) {
+	raw, err := c.search(ctx, from, to, map[string]any{"size": 0, "aggs": aggs})
+	if err != nil {
+		return nil, err
 	}
-	if len(q.Fields) > 0 {
-		body["_source"] = q.Fields
+	var parsed struct {
+		Aggregations map[string]any `json:"aggregations"`
 	}
-	if after != nil {
-		body["search_after"] = after
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil || parsed.Aggregations == nil {
+		return nil, errors.New("moesif: event aggregation response is unreadable")
 	}
+	return parsed.Aggregations, nil
+}
+
+// search posts one event-search body for [from, to) and returns the response,
+// which is never logged: it can carry personal data.
+func (c *Client) search(ctx context.Context, from, to time.Time, body map[string]any) ([]byte, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("moesif: encode query: %w", err)
 	}
 	endpoint := c.baseURL + "/v1/search/~/search/events?" + url.Values{
-		"from": {q.From.UTC().Format(timeLayout)},
-		"to":   {q.To.UTC().Format(timeLayout)},
+		"from": {from.UTC().Format(timeLayout)},
+		"to":   {to.UTC().Format(timeLayout)},
 	}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
 	if err != nil {
@@ -182,10 +198,65 @@ func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any)
 		return nil, fmt.Errorf("%w: read response: %v", ErrUnavailable, err)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
-		return nil, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
+		return nil, fmt.Errorf("%w: status %d%s", ErrUnavailable, resp.StatusCode, errorTypeSuffix(raw))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("moesif: event search returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("moesif: event search returned %d%s", resp.StatusCode, errorTypeSuffix(raw))
+	}
+	return raw, nil
+}
+
+// errorTypeRe is the shape of an Elasticsearch error type ("search_phase_execution_exception").
+var errorTypeRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// errorTypeSuffix names the Elasticsearch error type of a refused search (`error.type`, or the first
+// `error.root_cause[].type`), so a query Moesif does not support can be told apart from an outage. Only that name is
+// kept: the rest of the body can quote the query or the events, and is never logged or returned.
+func errorTypeSuffix(raw []byte) string {
+	var body struct {
+		Error struct {
+			Type      string `json:"type"`
+			RootCause []struct {
+				Type string `json:"type"`
+			} `json:"root_cause"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &body) != nil {
+		return ""
+	}
+	types := []string{body.Error.Type}
+	for _, c := range body.Error.RootCause {
+		types = append(types, c.Type)
+	}
+	var out []string
+	for _, t := range types {
+		if errorTypeRe.MatchString(t) && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(out, ", ") + ")"
+}
+
+func (c *Client) searchPage(ctx context.Context, q Query, size int, after []any) ([]rawHit, error) {
+	body := map[string]any{
+		"post_filter": q.Filter,
+		"size":        size,
+		// _id breaks ties between events with the same millisecond, so search_after never skips one.
+		// Checked against Moesif's search: it accepts this sort and returns both keys for search_after.
+		"sort": []map[string]any{{"request.time": map[string]any{"order": "asc", "unmapped_type": "long"}}, {"_id": map[string]any{"order": "asc"}}},
+	}
+	if len(q.Fields) > 0 {
+		body["_source"] = q.Fields
+	}
+	if after != nil {
+		body["search_after"] = after
+	}
+	raw, err := c.search(ctx, q.From, q.To, body)
+	if err != nil {
+		return nil, err
 	}
 
 	var parsed struct {

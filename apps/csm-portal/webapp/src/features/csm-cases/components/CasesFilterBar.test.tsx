@@ -757,7 +757,7 @@ describe("CasesFilterBar — 'Onboarding status' control", () => {
     postMock.mockReset();
   });
 
-  it("offers all 4 fixed projectOnboardingStatus choices", () => {
+  it("offers all 7 real projectOnboardingStatus choices", () => {
     renderBar({ ...DEFAULT_CASES_FILTERS });
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Onboarding status" }));
@@ -765,14 +765,15 @@ describe("CasesFilterBar — 'Onboarding status' control", () => {
     expect(screen.getByRole("option", { name: "Not started" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Completed" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Not applicable" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "On hold" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Expired" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Cancelled" })).toBeInTheDocument();
   });
 
   // The control edits the real `onboardingStatuses` (`in`) field directly —
-  // there is no separate exclude field/URL param for this control to write
-  // to. A dashboard widget's `projectOnboardingStatus notIn` filter is
-  // folded into this same field as its complement at the translation
-  // boundary (`translateCaseDashboardFilters`), specifically so this bar
-  // control's URL param never collides with a second, exclude-flavored one.
+  // there is no separate exclude field/URL param for it to write to (a
+  // dashboard widget's `projectOnboardingStatus notIn` is not translated into
+  // it, see `translateCaseDashboardFilters`).
   it("selecting a value sets onboardingStatuses to its raw backend token", () => {
     const { onChange } = renderBar({ ...DEFAULT_CASES_FILTERS });
 

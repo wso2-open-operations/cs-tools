@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { clampSearchQuery } from "@utils/searchQuery";
 import type { BackendApi } from "@api/backend/client";
 import {
   beStateFromUi,
@@ -91,6 +92,8 @@ export function buildCaseSearchFilters(
   options?: { forceFreeText?: boolean; alsoFreeText?: boolean },
 ): BeCaseSearchFilters {
   const fieldFilters: BeCaseFieldFilter[] = [];
+  // Never send a free-text query longer than the backend accepts.
+  search = clampSearchQuery(search);
   if (filters.severities.length > 0) {
     fieldFilters.push({
       field: "severity",
@@ -189,11 +192,10 @@ export function buildCaseSearchFilters(
   if (filters.excludeTags.length > 0) {
     fieldFilters.push({ field: "tag", op: "notIn", values: filters.excludeTags });
   }
-  // No `notIn` counterpart here (unlike `tags`/`excludeTags`): the domain is
-  // the 4 fixed values in `onboardingStatus.ts`, so a dashboard widget's
-  // `projectOnboardingStatus notIn` filter is folded into this same `in`
-  // list as its complement at the translation boundary
-  // (`translateCaseDashboardFilters`), never carried through as a second op.
+  // No `notIn` counterpart here (unlike `tags`/`excludeTags`). A dashboard
+  // widget's `projectOnboardingStatus notIn` is not translated into this list
+  // (it would drop projects with no onboarding status, which `notIn` keeps),
+  // so that click-through opens the exact-filter preview instead.
   if (filters.onboardingStatuses.length > 0) {
     fieldFilters.push({
       field: "projectOnboardingStatus",

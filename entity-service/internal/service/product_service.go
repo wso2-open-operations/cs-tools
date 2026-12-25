@@ -26,12 +26,13 @@ import (
 )
 
 // validProductClass enumerates the class values the products table accepts.
-// Unlike the ServiceNow-backed search, an empty Class here means "no
+// An empty Class here means "no
 // filter" — the products table already stores one row per distinct
 // product, so there is no version-duplication problem to default around.
 var validProductClass = map[domain.ProductClass]bool{
-	domain.ProductClassSoftware: true,
-	domain.ProductClassService:  true,
+	domain.ProductClassSoftware:    true,
+	domain.ProductClassService:     true,
+	domain.ProductClassInternalApp: true,
 }
 
 type productService struct {
@@ -57,6 +58,11 @@ func (s *productService) SearchProducts(ctx context.Context, req domain.SearchPr
 	}
 	if req.Class != "" && !validProductClass[domain.ProductClass(req.Class)] {
 		return domain.SearchProductsResponse{}, &apierror.ValidationError{Msg: "invalid class"}
+	}
+	for _, c := range req.Classes {
+		if !validProductClass[domain.ProductClass(c)] {
+			return domain.SearchProductsResponse{}, &apierror.ValidationError{Msg: "invalid class"}
+		}
 	}
 
 	products, total, err := s.repo.SearchProducts(ctx, req)

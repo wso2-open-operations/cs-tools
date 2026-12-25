@@ -113,6 +113,36 @@ func (c *Client) GetUserEmail(ctx context.Context, userID string) (*UserEmail, e
 	return &out, nil
 }
 
+// Regional sends each lookup to the Cloud of the organisation's region: the one
+// configured for it, else the default (US) one.
+type Regional struct {
+	fallback *Client
+	byRegion map[string]*Client
+}
+
+// NewRegional returns a Regional over the per-region clients (keys in lower case,
+// e.g. "eu"); a region with none, or no region, uses fallback.
+func NewRegional(fallback *Client, byRegion map[string]*Client) *Regional {
+	return &Regional{fallback: fallback, byRegion: byRegion}
+}
+
+func (r *Regional) client(region string) *Client {
+	if c := r.byRegion[strings.ToLower(strings.TrimSpace(region))]; c != nil {
+		return c
+	}
+	return r.fallback
+}
+
+// GetOrg reads one organisation from the region's Cloud.
+func (r *Regional) GetOrg(ctx context.Context, region, orgID string) (*Org, error) {
+	return r.client(region).GetOrg(ctx, orgID)
+}
+
+// GetUserEmail reads one user's email from the region's Cloud.
+func (r *Regional) GetUserEmail(ctx context.Context, region, userID string) (*UserEmail, error) {
+	return r.client(region).GetUserEmail(ctx, userID)
+}
+
 // get issues one GET into out; errors carry the call and status, never the body.
 func (c *Client) get(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)

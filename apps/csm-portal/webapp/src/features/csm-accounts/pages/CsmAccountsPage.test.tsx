@@ -94,6 +94,29 @@ describe("CsmAccountsPage — list states", () => {
     expect(screen.getByText("SF-1001")).toBeInTheDocument();
   });
 
+  it("links the SF ID without navigating the row when a URL is present", () => {
+    mockResult({
+      data: {
+        accounts: [{ ...ACCOUNT, salesforceUrl: "https://crm.example.test/rec/SF-1001" }],
+        total: 1,
+        limit: 20,
+        offset: 0,
+        hasMore: false,
+      },
+    });
+    render(<CsmAccountsPage />);
+    const link = screen.getByRole("link", { name: /SF-1001/ });
+    expect(link).toHaveAttribute("href", "https://crm.example.test/rec/SF-1001");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("does not link the SF ID when there is no URL", () => {
+    mockResult({ data: { accounts: [ACCOUNT], total: 1, limit: 20, offset: 0, hasMore: false } });
+    render(<CsmAccountsPage />);
+    expect(screen.queryByRole("link", { name: /SF-1001/ })).not.toBeInTheDocument();
+  });
+
   it("shows the empty state when there are no accounts", () => {
     mockResult({ data: { accounts: [], total: 0, limit: 20, offset: 0, hasMore: false } });
     render(<CsmAccountsPage />);

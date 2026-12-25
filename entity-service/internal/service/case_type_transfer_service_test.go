@@ -77,36 +77,6 @@ func (r *transferStubRepo) TransferCaseType(ctx context.Context, plan repository
 	return out, nil
 }
 
-// transferMirror is the ServiceNow-backed CaseService of the dual-write mode
-// with only UpdateCase implemented.
-type transferMirror struct {
-	CaseService
-	calls []domain.UpdateCaseRequest
-	resp  domain.UpdateCaseResponse
-	err   error
-	// onUpdate runs inside UpdateCase, e.g. to cancel the request as a timeout would.
-	onUpdate func()
-	// getCase answers the re-check after an ambiguous failure; getCalls counts them.
-	getCase  func(ctx context.Context, id string) (domain.CaseView, error)
-	getCalls int
-}
-
-func (m *transferMirror) UpdateCase(_ context.Context, req domain.UpdateCaseRequest) (domain.UpdateCaseResponse, error) {
-	m.calls = append(m.calls, req)
-	if m.onUpdate != nil {
-		m.onUpdate()
-	}
-	return m.resp, m.err
-}
-
-func (m *transferMirror) GetCaseByID(ctx context.Context, id string) (domain.CaseView, error) {
-	m.getCalls++
-	if m.getCase == nil {
-		return domain.CaseView{}, errors.New("not configured")
-	}
-	return m.getCase(ctx, id)
-}
-
 func newTransferStubRepo(result repository.CaseTypeTransferResult) *transferStubRepo {
 	r := &transferStubRepo{stubCaseRepo: &stubCaseRepo{}, result: result}
 	r.stubCaseRepo.recordCaseFieldChangeActivity = func(_ context.Context, caseID, field, oldValue, newValue, actorEmail string) error {
@@ -256,7 +226,7 @@ func TestCaseService_UpdateCase_TypeIsRefusedUntilTheTransferIsWired(t *testing.
 	svc := NewCaseService(&stubCaseRepo{}, stubUserRepo{}, nil, alwaysUnrestrictedAccess{}, nil)
 	_, err := svc.UpdateCase(context.Background(), engagementTransfer())
 	var ve *apierror.ValidationError
-	if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "only supported for the ServiceNow data source") {
+	if !errors.As(err, &ve) || !strings.Contains(ve.Msg, "are not supported") {
 		t.Fatalf("want the original refusal, got %v", err)
 	}
 }
@@ -277,9 +247,9 @@ func TestCaseService_UpdateCase_TypeTransferIsInternalOnly(t *testing.T) {
 	}
 }
 
-// Plain Postgres: no remote step, the transfer is recorded in the activity feed
+// The transfer is recorded in the activity feed
 // and the response carries what the portal reads next.
-func TestCaseService_UpdateCase_TransfersWithoutServiceNow(t *testing.T) {
+func TestCaseService_UpdateCase_Transfers(t *testing.T) {
 	updatedOn := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
 	repo := newTransferStubRepo(repository.CaseTypeTransferResult{
 		PreviousType: "case", UpdatedOn: updatedOn, State: transferState(domain.CaseStateWorkInProgress),
@@ -311,101 +281,10 @@ func TestCaseService_UpdateCase_TransfersWithoutServiceNow(t *testing.T) {
 	}
 }
 
-// Dual-write: ServiceNow is asked from inside the repository's transaction, with
-// the canonical type, and the state it reports is what Postgres is given.
-func TestCaseService_UpdateCase_AsksServiceNowInsideTheTransaction(t *testing.T) {
-	snState := domain.CaseStateOpen
-	mirror := &transferMirror{resp: domain.UpdateCaseResponse{
-		Message: "from servicenow",
-		Case:    domain.UpdatedCase{ID: transferCaseID, UpdatedBy: "sn-user", State: &snState},
-	}}
-	repo := newTransferStubRepo(repository.CaseTypeTransferResult{
-		PreviousType: "engagement", State: transferState(domain.CaseStateWorkInProgress), Severity: transferSev(domain.CaseSeverityLow),
-	})
-	svc := NewCaseServiceWithSNWriteback(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil, nil, mirror, nil, "")
-	svc = WithCaseTypeTransfer(svc, repo)
-
-	req := caseTransfer(domain.CaseSeverityLow)
-	req.Type = transferStr("default_case") // the portal's alias
-	resp, err := svc.UpdateCase(context.Background(), req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if len(mirror.calls) != 1 {
-		t.Fatalf("ServiceNow should be asked exactly once, got %d", len(mirror.calls))
-	}
-	if got := mirror.calls[0]; got.Type == nil || *got.Type != "case" || got.Severity == nil || *got.Severity != domain.CaseSeverityLow {
-		t.Errorf("ServiceNow was not handed the canonical request: %+v", got)
-	}
-	if !repo.remoteOK {
-		t.Errorf("the remote step did not run inside the repository transfer")
-	}
-	// ServiceNow's own receipt is kept, with the fields the portal reads next guaranteed.
-	if resp.Message != "from servicenow" || resp.Case.Type != "case" || resp.Case.State == nil || *resp.Case.State != domain.CaseStateOpen {
-		t.Errorf("unexpected response: %+v", resp)
-	}
-	if resp.Case.Severity == nil || *resp.Case.Severity != domain.CaseSeverityLow {
-		t.Errorf("severity should fall back to the transferred one, got %v", resp.Case.Severity)
-	}
-}
-
-// ServiceNow refusing the transfer must undo the Postgres side and report
-// nothing as done: no activity entry, no SLA change.
-func TestCaseService_UpdateCase_ServiceNowRefusalLeavesNothingBehind(t *testing.T) {
-	refusal := &apierror.ValidationError{Msg: "catalog item is not available"}
-	mirror := &transferMirror{err: refusal}
+// The service never calls the repository for a request it would reject anyway.
+func TestCaseService_UpdateCase_InvalidTransferNeverReachesPostgres(t *testing.T) {
 	repo := newTransferStubRepo(repository.CaseTypeTransferResult{PreviousType: "case"})
-	sla := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil, nil, mirror, sla, "")
-	svc = WithCaseTypeTransfer(svc, repo)
-
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
-	_, err := svc.UpdateCase(ctx, engagementTransfer())
-	if !errors.Is(err, refusal) {
-		t.Fatalf("want ServiceNow's refusal back, got %v", err)
-	}
-	if repo.remoteOK {
-		t.Errorf("remote step reported success")
-	}
-	if len(repo.activity) != 0 {
-		t.Errorf("an activity entry was written for a refused transfer: %v", repo.activity)
-	}
-	if len(sla.reviseCalls) != 0 {
-		t.Errorf("SLA clocks were touched for a refused transfer: %+v", sla.reviseCalls)
-	}
-}
-
-// ServiceNow moved the case but Postgres could not commit: the error reaches the
-// caller (the case is not usable in the portal as it stands) and nothing after
-// the commit runs.
-func TestCaseService_UpdateCase_PostgresFailureAfterServiceNowIsReported(t *testing.T) {
-	mirror := &transferMirror{resp: domain.UpdateCaseResponse{Case: domain.UpdatedCase{ID: transferCaseID}}}
-	repo := newTransferStubRepo(repository.CaseTypeTransferResult{PreviousType: "case"})
-	repo.err = &apierror.ConflictError{Msg: "this case has attachments"}
-	sla := &fakeSLAEngineService{}
-	svc := NewCaseServiceWithSNWriteback(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil, nil, mirror, sla, "")
-	svc = WithCaseTypeTransfer(svc, repo)
-
-	_, err := svc.UpdateCase(context.Background(), engagementTransfer())
-	var ce *apierror.ConflictError
-	if !errors.As(err, &ce) {
-		t.Fatalf("want the repository's ConflictError, got %v", err)
-	}
-	if len(mirror.calls) != 1 {
-		t.Errorf("ServiceNow should have been asked once before the Postgres failure, got %d", len(mirror.calls))
-	}
-	if len(sla.reviseCalls) != 0 || len(repo.activity) != 0 {
-		t.Errorf("post-commit effects ran after a failed transfer: sla=%+v activity=%v", sla.reviseCalls, repo.activity)
-	}
-}
-
-// The service never calls ServiceNow for a request it would reject anyway.
-func TestCaseService_UpdateCase_InvalidTransferNeverReachesServiceNowOrPostgres(t *testing.T) {
-	mirror := &transferMirror{}
-	repo := newTransferStubRepo(repository.CaseTypeTransferResult{PreviousType: "case"})
-	svc := NewCaseServiceWithSNWriteback(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil, nil, mirror, nil, "")
-	svc = WithCaseTypeTransfer(svc, repo)
+	svc := WithCaseTypeTransfer(NewCaseService(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil), repo)
 
 	// A case without an issue type (a Query or an Incident alike).
 	_, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: transferCaseID, Type: transferStr("case"), Severity: transferSev(domain.CaseSeverityLow)})
@@ -413,8 +292,8 @@ func TestCaseService_UpdateCase_InvalidTransferNeverReachesServiceNowOrPostgres(
 	if !errors.As(err, &ve) {
 		t.Fatalf("want a ValidationError, got %v", err)
 	}
-	if len(mirror.calls) != 0 || len(repo.plans) != 0 {
-		t.Errorf("an invalid request reached a backing store: mirror=%d repo=%d", len(mirror.calls), len(repo.plans))
+	if len(repo.plans) != 0 {
+		t.Errorf("an invalid request reached the repository: repo=%d", len(repo.plans))
 	}
 }
 
@@ -440,7 +319,7 @@ func TestCaseService_UpdateCase_SLAClocksFollowTheCasesSeverity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newTransferStubRepo(repository.CaseTypeTransferResult{PreviousType: tc.previousType, Severity: tc.resultSev, ProjectID: "proj-1"})
 			sla := &fakeSLAEngineService{}
-			svc := NewCaseServiceWithSNWriteback(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil, nil, &transferMirror{resp: domain.UpdateCaseResponse{Case: domain.UpdatedCase{ID: transferCaseID}}}, sla, "")
+			svc := WithSLAEngine(NewCaseService(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil), sla)
 			svc = WithCaseTypeTransfer(svc, repo)
 
 			if _, err := svc.UpdateCase(context.Background(), tc.req); err != nil {
@@ -464,146 +343,4 @@ func TestCaseService_UpdateCase_SLAClocksFollowTheCasesSeverity(t *testing.T) {
 			}
 		})
 	}
-}
-
-// ServiceNow can fail in a way that does not say whether it applied the transfer:
-// the request ran out of time, a connection dropped, a 5xx. Rolling Postgres back
-// on a transfer ServiceNow DID apply would leave the case a different type in
-// each store, so the service asks ServiceNow what it holds.
-func TestCaseService_UpdateCase_ServiceNowTimeoutAfterApplyingIsCompleted(t *testing.T) {
-	reqCtx, cancelRequest := context.WithCancel(contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com")))
-	defer cancelRequest()
-	snState := domain.CaseStateWorkInProgress
-	var recheckSawCancelledRequest bool
-	mirror := &transferMirror{
-		err: context.DeadlineExceeded,
-		// What a timeout does to the request: it is gone by the time the call returns.
-		onUpdate: cancelRequest,
-		getCase: func(ctx context.Context, _ string) (domain.CaseView, error) {
-			recheckSawCancelledRequest = ctx.Err() != nil
-			typ := "engagement"
-			return domain.CaseView{Type: &typ, State: &snState}, nil
-		},
-	}
-	committedOn := time.Date(2026, 10, 8, 14, 0, 0, 0, time.UTC)
-	ongoing := domain.CaseWorkStateOngoing
-	repo := newTransferStubRepo(repository.CaseTypeTransferResult{PreviousType: "case", UpdatedOn: committedOn, WorkState: &ongoing})
-	svc := NewCaseServiceWithSNWriteback(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil, nil, mirror, nil, "")
-	svc = WithCaseTypeTransfer(svc, repo)
-
-	resp, err := svc.UpdateCase(reqCtx, engagementTransfer())
-	if err != nil {
-		t.Fatalf("the transfer ServiceNow applied must complete, got %v", err)
-	}
-	if mirror.getCalls != 1 {
-		t.Errorf("ServiceNow should be asked once what it holds, got %d", mirror.getCalls)
-	}
-	if recheckSawCancelledRequest {
-		t.Errorf("the re-check ran on the cancelled request's context, so it could never succeed in the case it exists for")
-	}
-	if !repo.remoteOK {
-		t.Errorf("the transfer was not carried through in Postgres")
-	}
-	if resp.Case.Type != "engagement" || resp.Case.State == nil || *resp.Case.State != domain.CaseStateWorkInProgress {
-		t.Errorf("unexpected response: %+v", resp.Case)
-	}
-	if len(repo.activity) != 1 {
-		t.Errorf("the completed transfer should be in the activity feed, got %v", repo.activity)
-	}
-	// ServiceNow gave no receipt here, so the response is built from what Postgres committed.
-	if !resp.Case.UpdatedOn.Equal(committedOn) || resp.Case.UpdatedBy != "jane.doe@example.com" ||
-		resp.Case.WorkState == nil || *resp.Case.WorkState != domain.CaseWorkStateOngoing || resp.Message == "" {
-		t.Errorf("the response after a completed-after-timeout transfer is incomplete: %+v (message %q)", resp.Case, resp.Message)
-	}
-}
-
-func TestCaseService_UpdateCase_ServiceNowErrorWithoutApplyingIsReported(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		getCase func(context.Context, string) (domain.CaseView, error)
-	}{
-		{"it still holds the old type", func(context.Context, string) (domain.CaseView, error) {
-			typ := "case"
-			return domain.CaseView{Type: &typ}, nil
-		}},
-		{"it cannot be asked", func(context.Context, string) (domain.CaseView, error) {
-			return domain.CaseView{}, &apierror.ServiceUnavailableError{Msg: "down"}
-		}},
-		{"it answers without a type", func(context.Context, string) (domain.CaseView, error) { return domain.CaseView{}, nil }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			unavailable := &apierror.ServiceUnavailableError{Msg: "snclient: connection reset"}
-			mirror := &transferMirror{err: unavailable, getCase: tc.getCase}
-			repo := newTransferStubRepo(repository.CaseTypeTransferResult{PreviousType: "case"})
-			svc := NewCaseServiceWithSNWriteback(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil, nil, mirror, nil, "")
-			svc = WithCaseTypeTransfer(svc, repo)
-
-			_, err := svc.UpdateCase(contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com")), engagementTransfer())
-			if !errors.Is(err, unavailable) {
-				t.Fatalf("want ServiceNow's own error back, got %v", err)
-			}
-			if repo.remoteOK || len(repo.activity) != 0 {
-				t.Errorf("a transfer ServiceNow did not apply must leave nothing behind: remoteOK=%v activity=%v", repo.remoteOK, repo.activity)
-			}
-		})
-	}
-}
-
-// A refusal is definite: ServiceNow looked at the request and said no, so there
-// is nothing to re-check, and asking again would only be a wasted round trip.
-func TestCaseService_UpdateCase_ServiceNowRefusalIsNotRechecked(t *testing.T) {
-	for name, refusal := range map[string]error{
-		"400": &apierror.ValidationError{Msg: "no"}, "401": &apierror.UnauthorizedError{Msg: "no"},
-		"403": &apierror.ForbiddenError{Msg: "no"}, "404": &apierror.NotFoundError{Msg: "no"}, "409": &apierror.ConflictError{Msg: "no"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			mirror := &transferMirror{err: refusal}
-			repo := newTransferStubRepo(repository.CaseTypeTransferResult{PreviousType: "case"})
-			svc := NewCaseServiceWithSNWriteback(repo, transferUsers(), nil, alwaysUnrestrictedAccess{}, nil, nil, mirror, nil, "")
-			svc = WithCaseTypeTransfer(svc, repo)
-
-			if _, err := svc.UpdateCase(context.Background(), engagementTransfer()); !errors.Is(err, refusal) {
-				t.Fatalf("want the refusal back, got %v", err)
-			}
-			if mirror.getCalls != 0 {
-				t.Errorf("a definite refusal was re-checked %d time(s)", mirror.getCalls)
-			}
-		})
-	}
-}
-
-// The ServiceNow call is bounded so that, if it is slow, the request still has
-// time to ask whether it applied the transfer and to commit.
-func TestServiceNowTransferContext(t *testing.T) {
-	t.Run("a request with plenty of time leaves a margin after the call", func(t *testing.T) {
-		parent, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		ctx, cancelCall := serviceNowTransferContext(parent)
-		defer cancelCall()
-		deadline, ok := ctx.Deadline()
-		if !ok {
-			t.Fatal("no deadline on the call")
-		}
-		parentDeadline, _ := parent.Deadline()
-		if left := parentDeadline.Sub(deadline); left < serviceNowTransferMargin-time.Second || left > serviceNowTransferMargin+time.Second {
-			t.Errorf("call ends %s before the request's deadline, want about %s", left, serviceNowTransferMargin)
-		}
-	})
-	t.Run("a request with little time left is left alone", func(t *testing.T) {
-		parent, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		ctx, cancelCall := serviceNowTransferContext(parent)
-		defer cancelCall()
-		if ctx != parent {
-			t.Errorf("a request with only 10s left should not be given a shorter call")
-		}
-	})
-	t.Run("a request with no deadline is left alone", func(t *testing.T) {
-		parent := context.Background()
-		ctx, cancelCall := serviceNowTransferContext(parent)
-		defer cancelCall()
-		if ctx != parent {
-			t.Errorf("a context with no deadline should be returned as is")
-		}
-	})
 }

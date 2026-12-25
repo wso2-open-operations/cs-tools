@@ -638,7 +638,7 @@ func TestRenderProjectContactInvitedEmail_SignInButton(t *testing.T) {
 		"reminder": RenderProjectContactInvitedReminderEmail,
 	} {
 		got := render(ProjectContactInvitedEmailData{DisplayName: "jane", Email: "jane@acme.com", ProjectName: "Acme Cloud", ProjectKey: "ACMECLOUD", PortalURL: portal})
-		for _, want := range []string{`bgcolor="#FF6700"`, "background-color:#FF6700", "color:#000000", ">Sign in to Support Portal</a>", "Button not working? Use this link:", "Sign-in email", "mailto:support@wso2.com", "Cheers!<br>The WSO2 Team", "WSO2-Logo-White.png", "WSO2-Logo-Black.png"} {
+		for _, want := range []string{`bgcolor="#FF6700"`, "background-color:#FF6700", "color:#000000", ">Sign in to Support Portal</a>", "Button not working? Use this link:", "Sign-in email", "mailto:support@wso2.com", "Cheers!<br>The WSO2 Team", "choreo-labs-logo-light-400px.png", "choreo-labs-logo-navy-400px.png"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: rendered email does not contain %q", name, want)
 			}
@@ -972,4 +972,30 @@ func TestRenderSLABreachTeamEmail_OmitsPriorityRowWhenSeverityEmpty(t *testing.T
 			t.Error("rendered email is missing the Priority row/value")
 		}
 	})
+}
+
+// TestRenderProjectContactAddedInternalEmail checks the internal-member email
+// carries the same details and footer as the customer invitations.
+func TestRenderProjectContactAddedInternalEmail(t *testing.T) {
+	body := RenderProjectContactAddedInternalEmail(ProjectContactInvitedEmailData{
+		DisplayName: "Alex P", ProjectName: "People Ops", ProjectKey: "PEOPLE-OPS",
+		Roles: []string{"Admin"}, ProjectURL: "https://portal.example.com/projects/p-1",
+	})
+	for _, want := range []string{
+		"Welcome to Choreo Labs Support", "Hi Alex P,", "You can now access <b>People Ops</b> and create and manage cases.",
+		"PEOPLE-OPS", "Watch the getting-started video",
+		`href="https://portal.example.com/projects/p-1"`, ">Go to Support Portal</a>",
+		"mailto:support@wso2.com", "Cheers!<br>The Choreo Labs Team",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("internal-member email is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<!-- [") {
+		t.Error("internal-member email carries an unfilled placeholder")
+	}
+	// Internal projects carry no role: it is never shown, even when sent.
+	if strings.Contains(body, ">Your role<") || strings.Contains(body, "Admin") {
+		t.Error("the internal-member email should not show a role")
+	}
 }

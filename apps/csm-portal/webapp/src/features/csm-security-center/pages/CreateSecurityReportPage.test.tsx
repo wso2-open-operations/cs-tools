@@ -116,6 +116,22 @@ vi.mock("@components/rich-text-editor/Editor", () => ({
 // module, which reads window.config at module load and throws outside a
 // configured runtime. Mock it with a real class (so `instanceof` still
 // works), mirroring CreateChangeRequestPage.test.tsx.
+// Project contacts the watch list pre-fills from; set per test.
+let projectContacts: Array<Record<string, unknown>> = [];
+vi.mock("@features/csm-projects/api/useSearchProjectContacts", () => ({
+  useSearchProjectContacts: (projectId: string | undefined) => ({
+    data: projectId ? projectContacts : undefined,
+    isLoading: false,
+    isSuccess: !!projectId,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@api/useSearchUsersByName", () => ({
+  useSearchInternalUsersByName: () => ({ data: [], isFetching: false, isError: false }),
+}));
+
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class BackendApiError extends Error {
     status: number;
@@ -315,5 +331,23 @@ describe("CreateSecurityReportPage — files are chosen in the form and uploaded
     expect(reportUploadMock).not.toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /create security report/i })).toBeEnabled();
+  });
+
+  it("pre-fills every registered security contact and sends them as the watchList", async () => {
+    projectContacts = [
+      { name: "Sec", email: "sec@x.com", registrationState: "REGISTERED", roles: ["SECURITY_CONTACT"] },
+      { name: "Jane", email: "jane@x.com", registrationState: "REGISTERED", roles: ["PORTAL_USER"] },
+      { name: "Inv", email: "inv@x.com", registrationState: "INVITED", roles: ["SECURITY_CONTACT"] },
+    ];
+    postCaseMutateAsyncMock.mockResolvedValue({ id: "sra-1" });
+    render(<CreateSecurityReportPage />);
+    fillRequiredFieldsExceptAttachments();
+    await addAttachment("scan.txt");
+
+    fireEvent.click(screen.getByRole("button", { name: /create security report/i }));
+
+    await vi.waitFor(() => expect(navigateMock).toHaveBeenCalled());
+    expect(postCaseMutateAsyncMock.mock.calls[0][0].watchList).toEqual(["sec@x.com"]);
+    projectContacts = [];
   });
 });

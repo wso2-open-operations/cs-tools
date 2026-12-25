@@ -113,6 +113,23 @@ a low-traffic hour); override via `SUB_CRON_SCHEDULES` like any other task. `env
 (`cmd/server/main.go`) parses the retention setting as a plain integer number of days rather than
 requiring Go duration syntax (`"720h"`) — friendlier for a "how many days of history" knob.
 
+`housekeeping.CleanupAttachmentUploads`, registered as `"attachment_upload_cleanup"` (daily at 03:30), is a
+trigger only: it calls entity-service's `POST /attachments/uploads/cleanup`, which marks uploads that were never
+confirmed `FAILED` and removes unlinked comment images and report drafts from Azure itself. This component's
+client id must be in entity-service's `M2M_CLIENT_IDS` (the endpoint is internal-only). A file that could not be
+removed is logged as a warning and tried again next run; only a failed call fails the run.
+
+`housekeeping.ExpireClosedAttachments`, registered as `"attachment_retention_expire"` (daily at 04:00), removes the
+files of work items that have been closed for `ATTACHMENT_RETENTION_DAYS` (default 90, at least 30). It is a trigger
+only: it calls entity-service's `POST /attachments/retention/expire`, which removes the files from Azure and marks
+the rows `EXPIRED`. It deletes customers' files, so it is **off unless `ATTACHMENT_RETENTION_ENABLED=true`** and it
+**starts as a dry run** (`ATTACHMENT_RETENTION_DRY_RUN` defaults to `true`): read the `expired` count in the log,
+then set it to `false`. It asks for `ATTACHMENT_RETENTION_BATCH_SIZE` (default 100) at a time while entity-service
+says there are more, at most 20 pages a run, and stops at a page where nothing was removed. If any file could not
+be removed the run fails once the pages are done (so the ledger shows it); those files are tried again next run,
+behind the others. A value below 30 days refuses to start. A `TRYOUT_TASK=attachment_retention_expire` is always forced to a dry run. Deploy entity-service with
+migrations 0284 and 0285 first, and this component's client id must be in its `M2M_CLIENT_IDS`.
+
 Cron expressions have no timezone of their own — `internal/schedule.PeriodKey` interprets every
 schedule (this one included) in whatever `time.Time.Location()` the process's clock returns, i.e.
 the container's local time. "03:00" only means 03:00 UTC if the deployment actually runs with
@@ -135,7 +152,7 @@ below for why that's not a generic engine feature. It mails entity-service's lon
 and OAuth client credentials as the other entity-service clients, no extra env vars) and
 `notify.RenderLongOpenCasesReport` renders the result as two tables, in this order: "Ongoing cases"
 (the report's `cases`, projects that are not being onboarded) and "Ongoing cases on onboarding
-projects" (`onboardingCases`). Columns: Case, WSO2 Case ID, Integration CS Team, Assignee, State,
+projects" (`onboardingCases`). Columns: Case, Choreo Labs Case ID, Integration CS Team, Assignee, State,
 Severity (S0-S4), Last updated, Created. Which cases count as ongoing, the split between the tables, the
 oldest-first order and the per-table row cap all live in entity-service; this task only fetches,
 renders and sends. The 30-day window is a fixed constant (`staleCaseOlderThanDays` in
@@ -199,10 +216,10 @@ this component's own "Per-task report emails" below. `--run-now=open_cases_repor
 
 ## Rota reminders
 
-`internal/rotareminder`, registered as **`rota_weekday_reminder`**, **`rota_weekend_notice`**,
-**`rota_weekend_reminder`** and **`rota_manual_reminder`** (the Rota Access card's "Send now" and
+`internal/rotareminder`, registered as **`rota_weekday_reminder`**, **`rota_monday_reminder`**, **`rota_weekend_notice`**,
+**`rota_weekend_reminder`** and **`rota_manual_reminder`** (the Rota Settings tab's "Send now" and
 "Send a test to me"), emails the people rostered on a rotation shift in the Team Schedule, with a
-calendar invitation for their window. **Turned on and off only on the Rota Access tab** (the
+calendar invitation for their window. **Turned on and off only on the Rota Settings tab** (the
 "CRE rota reminders" card): nothing in this component's configuration switches them on. The tasks
 are registered whenever `EMAIL_BASE_URL` is set, so Send now and "Send a test to me" work without
 a redeploy; a family that has never saved the card gets no scheduled reminder
@@ -212,17 +229,19 @@ a redeploy; a family that has never saved the card gets no scheduled reminder
 | Task | Default schedule | Announces |
 |---|---|---|
 | `rota_weekday_reminder` | `30 3 * * 0-4` (09:00 Colombo, Sun–Thu) | the next working day's weekday rotations (`CRE_MORNING`, `CRE_MORNING_OC`, `CRE_EVENING`): always tomorrow, so **Monday from Sunday** |
+| `rota_monday_reminder` | `30 3 * * 5` (09:00 Colombo, Fri) | the coming Monday's weekday rotations again (`ComingMonday`), on top of Sunday's: an extra reminder before the weekend, worded as an advance notice. Same emails and invitations as Sunday's (same event ids, so Sunday's arrive as updates); follows the card's **weekday** switch; the rota admins are copied, as on Sunday's |
+| `rota_weekday_mark_check` | `30 11 * * 0-3,6` (17:00 Colombo, Sat–Wed) | nothing to the rota: the evening before each `rota_weekday_reminder` run, tells the rota admins when a weekday rotation of the day that run will announce is short (see "Weekday rota check" below) |
 | `rota_weekend_notice` | `30 3 * * 1-4` (09:00 Colombo, Mon–Thu) | the coming weekend (`CRE_WEEKEND`, `CRE_WEEKEND_NIGHT`, `CRE_WEEKEND_NIGHT_OC`), **once it is fully marked**: the summary and the invitations, sent once (on Monday when it is already marked); until then the rota admins are asked every morning |
 | `rota_weekend_reminder` | `30 3 * * 5` (09:00 Colombo, Fri) | this weekend again: the summary, the invitations as updates, cancellations, gaps listed |
-| `rota_manual_reminder` | `*/5 * * * *` (finer than the driver, so due at every run) | whatever was asked for on the Rota Access card since the last run: a Morning, Evening or weekend "Send now", or a test sent only to the person who asked (see "Send now" below) |
+| `rota_manual_reminder` | `*/5 * * * *` (finer than the driver, so due at every run) | whatever was asked for on the Rota Settings tab since the last run: a Morning, Evening or weekend "Send now", or a test sent only to the person who asked (see "Send now" below) |
 
 The schedule decides only *when* a task runs. Which days it announces comes from the day it runs
-(`NextWorkingDay`, `ComingWeekend`), counted in `ROTA_REMINDER_TIME_ZONE` (default
+(`NextWorkingDay`, `ComingMonday`, `ComingWeekend`), counted in `ROTA_REMINDER_TIME_ZONE` (default
 `Asia/Colombo`), so a schedule moved by `SUB_CRON_SCHEDULES` still announces sensible days. The
 schedules assume `TZ=UTC` like every other here.
 
 - **The rota comes from entity-service** (`internal/teamschedule`): `GET /team-schedule/catalogue`
-  for labels, windows and team names, and `POST /team-schedule/assignments/search` with
+  for labels, windows, team names and each team's leads, and `POST /team-schedule/assignments/search` with
   `excludeAbsent: true`, so **people on leave are left out by entity-service**, by the same rule
   the pager uses. An entity-service that predates `excludeAbsent` answers 400 (unknown field) and
   the task fails and alerts rather than reminding somebody on leave: deploy entity-service first.
@@ -260,16 +279,20 @@ schedules assume `TZ=UTC` like every other here.
 - **The CRE weekend summary also lists the SRE weekend people** (`Config.Support`,
   `rotareminder.SREWeekendSupport`, set in `main.go` when `ROTA_REMINDER_FAMILY` is CRE): a
   second `POST /team-schedule/assignments/search` with `family: "SRE"` reads `SRE_WE_TZ1`
-  ("SRE Weekend (TZ1 + TZ2)") and `SRE_TZ3` ("SRE Night (TZ3)") for the same two days. They
+  ("SRE Weekend (TZ1 + TZ2)") and `SRE_TZ3` ("SRE Night (TZ3)") for the same two days, and
+  the weekend Day/Night windows that replace them once switched on, `SRE_WE_DAY` ("SRE
+  Weekend (Day)") and `SRE_WE_NIGHT` ("SRE Night (Weekend Night)"). They
   are in each day's SRE Team column, each turn in the CRE window whose hours it overlaps most
   (SRE Weekend with LK, SRE Night with Americas; the nearest start when none overlaps): "Kim (L1)"
-  (name and the turn's `tier`), one per line, with the rotation's name up to its bracket and its
-  IST hours under them ("SRE Night, 09:00 PM – 06:00 AM IST"). No disclaimer (dropped as noise,
-  by request). They are added to the summary's To. That is all: they never count
+  (name and the turn's `tier`), one per line, with only the turn's IST hours under them
+  ("06:00 PM – 06:00 AM IST"): no rotation name, since the column is the SRE team's and the
+  tier and hours say which turn it is (by request). No disclaimer (dropped as noise, by request). They are added to the summary's To. That is all: they never count
   toward the weekend minimums, get no invitation or cancellation, and are not in the weekend
   record; IaaS and PaaS turns are not listed. The SRE read happens only when the summary is
   being sent, and a failed read is logged and the summary goes without the SRE column.
-- **Settings saved on the Rota Access tab win.** Every run first reads
+  The card's "Who gets it" preview lists the same codes (`SRE_WEEKEND` in the webapp's
+  `RotaReminderSendNow.tsx`): change both together.
+- **Settings saved on the Rota Settings tab win.** Every run first reads
   `GET /team-schedule/reminder-settings/{family}` (entity-service, migration 0242; the
   "CRE rota reminders" card, editable by a CSM admin or the CRE rota admin). When something
   is saved: `weekdayEnabled` / `weekendEnabled` turn that task off (the run succeeds and
@@ -290,7 +313,9 @@ schedules assume `TZ=UTC` like every other here.
   not on it get a separate copy without the invitation, `buildReminderCopy`, uncounted and never
   failing the run), `weekendCopyTo` (migration 0271) on the weekend summary only (`Config.WeekendCopy`: never on
   a weekday reminder, an invitation email or a cancellation), and `inviteCopyTo` (migration 0284) on
-  the emails carrying an invitation or a cancellation only (`Config.InviteCopy`; Cc, never a guest). So saving one field never replaces a deployment setting nobody changed. **Nothing
+  the emails carrying an invitation or a cancellation only (`Config.InviteCopy`; Cc, never a guest), and
+  `markCheckCopyTo` (migration 0310, "Cc on rota-mark warnings only") on the rota-mark warning only
+  (`Config.MarkCheckCopy`, beside `Config.Copy`). So saving one field never replaces a deployment setting nobody changed. **Nothing
   saved (a 404, also from an entity-service without the route) sends no scheduled reminder**:
   only the card's switches turn them on. Send now still goes out, with the environment's values.
   A failed read fails the run, so it is retried
@@ -324,6 +349,38 @@ schedules assume `TZ=UTC` like every other here.
   so a test event never stands in for or blocks the real one; and the weekend's send record is
   neither read nor written, so the real reminders are unaffected. Works in every environment,
   production included, and needs no `ROTA_REMINDER_REDIRECT_TO`.
+- **Weekday rota check, and the rota admins on every weekday reminder.** A weekday reminder is never
+  held back. `rota_weekday_mark_check` runs at 17:00 IST the evening before each
+  `rota_weekday_reminder` run and checks the day it will announce (`NextWorkingDay` of tomorrow:
+  Saturday checks Monday, Wednesday Friday). A shift with fewer people than
+  `ROTA_REMINDER_WEEKDAY_REQUIRED` (default `CRE_EVENING=7`; people on leave are not counted, the
+  on-call variant does not count, one person counts once) gets one email to the family's rota admins
+  (`GET /team-schedule/rota-admins/{family}`; the task's alert audience when there are none) with a
+  Day | Rotation | Marked | Needed table naming the reminder's own date, Cc the `copyTo` and
+  `markCheckCopyTo` lists (each address once, never anybody in To); a fully marked day sends
+  nothing. Only codes the weekday reminders announce are checked, and a retry that runs after the
+  09:00 reminder sends nothing (the admins are already copied on it). The weekday switch on the
+  card applies; the minimums are not on the card. Then every weekday reminder, scheduled and Send now,
+  copies (Cc) the rota admins, the email carrying the invitation included, and never makes them guests
+  of the event (`Config.Admins` / `AdminCopy`); the plain `copyTo` copy skips them. A failed admin read
+  is logged and the reminders go without the copy. "Send a test to me" copies nobody.
+- **The leads of the teams not marked are copied** on the weekday rota check
+  (`rota_weekday_mark_check`), for the Evening only (`rotareminder.teamsNotMarked`, `isEvening`):
+  each ABT team gives the Evening a person, while the Morning and the weekend are the rota admins'
+  to fill, so their rows and the weekend emails to the admins name no team and copy no lead (as
+  before). The Team Schedule keeps only a family-wide headcount per rotation, so the teams that
+  take the Evening are read from the rota itself: a second `POST /team-schedule/assignments/search`
+  over the eight weeks before the day checked, made only when the Evening is short. A team that had
+  somebody on it then and has nobody on it that day (people on leave do not count) is named in a
+  "Teams not marked" column, and its leads (the catalogue's `leads`, which keep a lead who holds a
+  management role on another team; from an entity-service that does not send it, `members` with
+  role `lead`, then `heads`) are Cc'd after the copy lists, each address once (trimmed), never
+  anybody in To. A lead or head
+  the catalogue marks `isActive: false` (somebody who left) is not copied; an entity-service that
+  does not send the field is read as active, so either can deploy first. A day whose Evening is
+  fully marked sends nothing, so no lead is told about a team that is simply light. A failed read
+  of the weeks before is logged and the email goes as before, with "-" in the column and no lead
+  copied. A redirected or test send copies nobody, as before.
 - **Only a fully marked weekend is announced.** `ROTA_REMINDER_WEEKEND_REQUIRED` (default
   `CRE_WEEKEND=3,CRE_WEEKEND_NIGHT=1`) is how many people each shift needs on each day; the on-call
   variant does not count. Until that holds, `rota_weekend_notice` emails the family's rota admins
@@ -367,10 +424,19 @@ schedules assume `TZ=UTC` like every other here.
   (`[CRE] Weekend Rotation – …`; a test adds `[Test] ` in front).
 - **A retry announces what its scheduled run would have.** The engine retries a failed run every
   tick until the next period, which for `rota_weekend_notice` is days later. So the rota days are
-  counted from the run's period key (`Config.Anchor`, from `schedule.PeriodKey`), not the clock:
+  counted from the period the engine claimed (`schedule.PeriodFromContext`; `Config.Anchor`, from
+  `schedule.PeriodKey`, only outside the engine), not the clock. A "Send now" (`Config.Manual`)
+  keeps its own anchor instead (from a Saturday, the Friday before, so it is this weekend):
   Thursday's run retried after midnight still announces Friday, not Monday, and Friday's weekend
   notice retried on Saturday announces this weekend, not the next. "Tomorrow" / "today" in the text
   are from the clock, as the reader sees them.
+- **A tryout of a rota task reaches only its `debug` list and changes nothing.** With
+  `TRYOUT_TASK` naming a rota task, `main.go` runs it as "Send a test to me" aimed at its `debug`
+  list (`rotareminder.AsTryout`): every email, alerts and the rota admins' included, goes there
+  with "[Test]", invitations carry test event ids, and the weekend send record is neither read nor
+  written. `holiday_availability_reminder`'s tryout sends to its `debug` list and records no stage
+  (`holidayreminder.Config.Tryout`). `rota_manual_reminder` cannot be tried out (`tryoutRefusal`):
+  it would claim real "Send now" requests and report them sent; use the card's test instead.
 - **A window that has started is not sent** (a late retry); it is logged. A weekend email
   retried on Saturday goes to the people on the windows still to come.
 - **The run fails only when no email went out.** The handler keeps no record of what it sent, so
@@ -396,23 +462,27 @@ schedules assume `TZ=UTC` like every other here.
 
 `internal/holidayreminder`, registered as **`holiday_availability_reminder`** (default
 `30 3 * * 1-5`, 09:00 Colombo on weekdays), emails each CRE team's leads and rota managers
-ahead of a public holiday so they mark who works that day. Registered with the rota reminders
-(whenever `EMAIL_BASE_URL` is set); `ALERTS_ENABLED=false` silences it.
+**one notice** ahead of a public holiday so they mark who works that day. Registered with the
+rota reminders (whenever `EMAIL_BASE_URL` is set); `ALERTS_ENABLED=false` silences it.
 
 - **The rule is entity-service's** (its CLAUDE.md, "Working on a public holiday"): a CRE member
   is tagged "Public holiday" for a holiday of their country, off the timesheet and the rota; a
-  lead removes the tag from whoever works and confirms the team. This task asks
+  lead removes the tag from whoever works. Nothing is confirmed. This task asks
   `POST /team-schedule/holiday-availability/reminders/due {today}` (today in
-  `ROTA_REMINDER_TIME_ZONE`, from the run's period key) which reminders are due -- 14 days
-  before (always), then 7 days, 2 and 1 working days before while the team is not fully marked
-  -- sends each, and records it (`PUT .../reminders/{teamKey}/{date}/{stage}`), so each goes once.
-  Every reminder day is a weekday (a weekend holiday gets no tag), hence Monday to Friday.
-- **To** the team's leads and rota managers; a team with neither goes to the CRE rota admins.
-  `ROTA_REMINDER_REDIRECT_TO` and `ROTA_REMINDER_SCHEDULE_URL` apply as for the rota reminders.
-  No new setting.
-- **A plain message**: the holiday, its date, the members with "Off (Public holiday)" /
-  "Working" / "Away", the rota turns with nobody, and what to do (remove the tag, then
-  "Confirm team availability").
+  `ROTA_REMINDER_TIME_ZONE`, from the run's period key) which notices are due -- one per team
+  and holiday, from 14 days before it (a holiday added later gets it on the next run) -- sends
+  each, and records it (`PUT .../reminders/{teamKey}/{date}/{stage}`), so it goes once. The
+  week / two-day / one-day follow-ups are gone; a follow-up stage an older entity-service still
+  returns reads as the notice. Deploy entity-service first.
+- **To** the team's leads and rota managers, **Cc the CRE rota admins**
+  (`GET /team-schedule/rota-admins/CRE`, read once per run), minus anyone already in To; a team
+  with neither leads nor rota managers goes To the rota admins. A failed admin read sends the
+  notice without the copy (as the weekday rota reminders do), but fails a team that only the
+  admins could receive. `ROTA_REMINDER_REDIRECT_TO` and `ROTA_REMINDER_SCHEDULE_URL` apply as for
+  the rota reminders (a redirected notice names its To and Cc and copies nobody). No new setting.
+- **A plain message**: the holiday, its date, how far off it is, the members with "Off (Public
+  holiday)" / "Working" / "Away", the rota turns with nobody, and what to do (remove the tag from
+  whoever works, keep every turn covered; no confirmation, no further notice).
 - **Failures.** A send that fails is not recorded and fails the run (retried next tick, which
   sends only what is still unrecorded). A send whose record fails also fails the run and goes
   once more. Deploy entity-service (migration 0283) first: against an older one the run fails
@@ -665,8 +735,46 @@ both places.
   notice is recorded as sent; once alerts are back, the next real run sends the notice due then.
   **Notices are not caught up**: only the narrowest window reached is sent (`closure.dueWindow`),
   so after a pause longer than a window a project that crossed the 15- and 7-day windows meanwhile
-  gets neither, and one whose end date passed gets the day-0 notice and is suspended in the same
-  run. Keep a pause short, or check which projects crossed a window during it.
+  gets neither, and one whose end date passed gets the overdue warning (see "Overdue warning") and is
+  suspended a grace period later. Keep a pause short, or check which projects crossed a window during it.
+- **Overdue warning.** ACP never suspends a project on the end-date track without a notice before it
+  (`sweep.gateOverdueSuspension`, all project types, whatever `ACP_EXCLUDED_PROJECT_TYPES` says). When the
+  decision is to suspend (the day after the end date) and no notice of window 7 or narrower is recorded:
+  - **Case A (first sight, past the end date).** The run sends an internal-only warning (Account Owner,
+    Renewal Manager, Technical Owner; never the customer, subject `[ACP] Overdue Project Warning of ...`,
+    saying the project is past its end date and will be suspended on or after a date) and records it in
+    `based_on_subscription_end_date` as `7_days_notice` plus `overdue_warned_on` (YYYY-MM-DD in the
+    operations zone). It does not suspend and does not email the customer. **The warning is recorded only if
+    it was delivered**: when it reached nobody (no usable internal recipient, or a notifier that only
+    logs: email sending off, a dry run) nothing is written, the next run tries again, and
+    `Result.ProjectsOverdueWarningUndelivered` counts it. So a project with no deliverable internal
+    recipient, or with email sending disabled, is **never suspended by ACP, by design**: it is never
+    suspended unless a warning was really delivered. `Result.ProjectsOverdueWarned` counts the delivered
+    ones; the "acp: finished" line carries both. `ProjectsActed` counts a warning only when it was
+    delivered, and does not count a project already closed.
+  - **Case B (a notice is recorded).** A `7_days_notice` carrying `overdue_warned_on` suspends only once
+    that date is at least `ACP_OVERDUE_GRACE_DAYS` calendar days ago; before that the run does nothing
+    (no repeat email). Then the existing day-0 path runs: the customer and internal suspension notices,
+    then the suspension. **Undated events are not made to wait**: a `7_days_notice` recorded on schedule
+    (before the end date, no `overdue_warned_on`) and a `suspend_notice` (a suspension being retried) behave
+    as before. The date field is what tells an overdue warning from a notice sent on schedule.
+  - `ACP_OVERDUE_GRACE_DAYS`: non-negative integer, unset or empty is 7, anything else refuses to start.
+    `0` means warn in one run and suspend in the next (a run never warns and suspends together).
+  - **Old projects are not emailed.** A project more than `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS`
+    calendar days past its end date (overdue days = `-DaysRemaining`, the value the decision used; strictly
+    more than the limit) is still suspended, with the internal suspension notice, but gets no customer notice
+    and no no-business-contact nudge (`applyCustomerEmailAgeLimit`). Unset or empty is 30, `0` is no limit,
+    a negative or non-numeric value refuses to start. The overdue warning (internal only) and the grace wait
+    come first as for any project. The notice record gains `actionSendCustomerNotification: "SKIPPED_OLD"`
+    (an optional string field readers ignore; the suspension record carries it over).
+    `Result.ProjectsCustomerEmailSkippedOld` counts these, on the "acp: finished" line; the limit is on the
+    "acp: starting" line. End-date track only.
+  - A project the other track already closed gets no warning. A renewal clears the warning only when the end
+    date moves out so far that more days remain than the recorded window (more than 7 days for a
+    `7_days_notice`, `movedOut`): the track is then reset to `open`. An end date moved to 7 days away or
+    less keeps the warning, and the project is suspended once the grace has passed and the date is overdue. A dry run records nothing, so it logs the
+    warning again every run. The invoice track is not changed: its notices and partner grace rules differ
+    and it still suspends from its own record.
 - **Testing.** A `debug` list for `acp_closure` in `SUB_CRON_RECIPIENTS` sends every notice there
   instead (`notify.ForReport`, `[Test copy]` subject), as for a report task. `ACP_TEST_PROJECT_ID`
   scopes a run to one CSM project. A `TRYOUT_TASK=acp_closure` is forced to a dry run unless
@@ -797,9 +905,15 @@ both places.
     entity-service that predates the field would otherwise put every exempted project back into the run.
     **Deploy order: entity-service with the field (and its migration) before this task runs**, else every
     project is skipped as unknown: safe, and visible in the count and the WARN;
-  - its `subscriptionType` is `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support` or
-    `internal` (`skipIneligible`, `Result.ProjectsFiltered`; decided from the project read, before the
-    Salesforce read);
+  - its `subscriptionType` is in the excluded list (`skipIneligible`, `Result.ProjectsFiltered`; decided
+    from the project read, before the Salesforce read). The list is `ACP_EXCLUDED_PROJECT_TYPES`, a
+    comma-separated list of entity-service `SubscriptionType` values (trimmed, lowercased, blanks and
+    duplicates dropped). **Unset** (variable absent) is the default `evaluation_subscription`,
+    `cloud_support`, `cloud_evaluation_support`, `internal`. **Set but empty** (or only spaces and commas)
+    excludes no type. An entry that is not a known `SubscriptionType` value refuses to start, naming it
+    (`sweep.ParseExcludedProjectTypes`; the known list is a copy of the enum, since this is a separate Go
+    module). A `ACP_TEST_PROJECT_ID` run uses the same list. The active list is on the "starting" line
+    and on the skip-counts line (`excludedProjectTypes`);
   - its account's status is not `Customer`, trimmed and case-insensitive (`Result.ProjectsFilteredStatus`).
     The status is the sales-entity `/customer-search` row's `status` (`salesentity.Customer.Status`; the
     live `isRealTime` query ACP uses selects the account status field), which is what CSM's account life
@@ -1001,7 +1115,9 @@ net for ACP suspensions: `POST /acp/reopen-check`, `{cursor, limit: 5}`, page af
 the answer says `more` (a page short of time stops early, after at least one project, with `more`
 set). entity-service checks every project ACP's record still shows suspended,
 reopens the ones whose renewal or payment an event missed, and finishes a project a person set back
-to Open (Salesforce Open, the "Back to Open state" email); see its CLAUDE.md, "ACP reopen". This task
+to Open (Salesforce Open, the "Back to Open state" email). A project an admin set to Open with the
+portal's "Edit closure state" dialog (overall state only, the track still suspended) is reopened
+once renewed or paid; one set by hand to anything else is left alone. See its CLAUDE.md, "ACP reopen". This task
 decides nothing itself. **Off unless `ACP_REOPEN_CHECK_ENABLED=true`**, and it needs entity-service
 with `CSM_ACP_REOPEN_ENABLED=true` (the route is not registered otherwise: the run fails with a 404
 and alerts). Whether anything is written is entity-service's `CSM_ACP_REOPEN_DRY_RUN`, so after that
@@ -1048,6 +1164,7 @@ task", and the message lists the registered names.
 | `--from-date=YYYY-MM-DD` `--to-date=YYYY-MM-DD` | Report an explicit inclusive window, plain dates in Asia/Colombo. Only `cs_worklogs_weekly_report` and `cs_worklogs_daily_report`. Both are required together, `--to-date` not before `--from-date`, at most 92 days (the entity-service cap), else a startup error. Weekly uses the range as is (any length up to 92 days); daily needs `--from-date` equal to `--to-date` |
 | `--recipients=a@x,b@y` `[--cc=c@x]` | **Replace** the report's whole audience for this one run (To and Cc both; see "Recipient override" below). Every report task takes it. Plain comma list, no spaces or display names; an empty entry, whitespace, or a malformed or dotless-domain address is a startup error. `--cc` needs `--recipients` |
 | `--project-key=KEY` `--to=a@x,b@y` `--cc=c@x` | **Only `time_card_report`** (see "Monthly time card report" below). `--project-key` runs one project, configured or not; `--to` replaces the project's derived contacts with your list (one mail, all in To); `--cc` adds copies. Same address rules as `--recipients`, at most 50 addresses per list, one bare key. `--to` and `--recipients` cannot be combined; every other task refuses `--to` and `--project-key` |
+| `--managers=a@x,b@y` | **Only `account_manager_product_usage_report`**: send only these account managers' emails, for real (see "Monthly account manager product usage emails"). At most 100 addresses, same address rules as `--recipients` |
 
 `--dry-run`, `--limit` and `--states` are valid only together with `--run-now`, and only for a task that
 implements the optional `registry.Task.RunNowNarrow` hook; any other task exits non-zero with `<flag> is not
@@ -1070,7 +1187,7 @@ csm-scheduled-tasks --run-now=cs_worklogs_weekly_report --from-date=2030-01-07 -
 
 **Recipient override (`--recipients`, `--cc`).** Valid for every report task: the two CS Worklogs reports,
 `migration_case_report`, `open_cases_report`, `stale_cases_report`, `unresolved_products_digest`, the three
-`product_regression_report_*`, `eol_product_usage_report` and the two `query_hours_*` tasks (`reportTaskNames` in `cmd/server/runnow.go`; startup
+`product_regression_report_*`, `eol_product_usage_report`, `deprecated_product_usage_report`, `account_manager_product_usage_report`, `plg_overview_report` (when enabled) and the two `query_hours_*` tasks (`reportTaskNames` in `cmd/server/runnow.go`; startup
 refuses to run if one of them is registered without the hook, `tasksMissingReportRunNow`). One mechanism: each task's
 `RunNowNarrow` is `reportRunNow(normal, raw, build)` (the CS Worklogs ones `worklogsRunNow`, which also takes the window
 flags), and `build` is the task's own handler constructor, so the scheduled `Handler` is untouched. With
@@ -1112,14 +1229,14 @@ reading the handlers' code and doc comments (a judgement, not a test):
   `cloud_status_webhooks` (a handled item leaves the due or pending set; documented idempotent per period);
   `rota_manual_reminder` (claims waiting requests, each reported once).
 - **Not idempotent (will send again):** the report and digest emails, whose handlers send a mail on every run:
-  `stale_cases_report`, `open_cases_report`, `migration_case_report`, `cs_worklogs_daily_report`,
+  `stale_cases_report`, `open_cases_report`, `plg_overview_report`, `migration_case_report`, `cs_worklogs_daily_report`,
   `cs_worklogs_weekly_report`, `query_hours_weekly_report`, the `product_regression_report_<key>` monthly reports,
   `eol_product_usage_report` (a run-now sends whatever the date),
   `time_card_report` (customer-facing: a repeat mails every contact of the project again).
   `unresolved_products_digest` also mails every run it finds anything.
 - **Not verified (handler not read for this):** `availability_recalculation` (a recompute sweep, likely safe, not
   confirmed), `query_hours_usage_notifications` (mails crossings it derives in process; whether a repeat re-sends
-  depends on stored state), `rota_weekday_reminder`, `rota_weekend_notice`, `rota_weekend_reminder` (the weekend
+  depends on stored state), `rota_weekday_reminder`, `rota_monday_reminder`, `rota_weekend_notice`, `rota_weekend_reminder` (the weekend
   notice records its send in entity-service, the weekday reminder was not checked for a repeat guard).
 
 When unsure, treat it as not idempotent.
@@ -1192,8 +1309,8 @@ registration, by company id, user id and product (the entry product),
 posted to entity-service's `POST /plg/registrations/ingest`. entity-service maps the product name to a
 portal product. The subscription events a signup also emits (one per product) are not read by default, so
 each organisation gets one registration; add `cloud-core.billing.select-subscription-plan` to
-`PLG_MOESIF_SYNC_EVENTS` to read them. The six Overview charts (trend, entry product, UTM, email,
-qualification, qualified by UTM) count each organisation once, by its earliest registration. The API's
+`PLG_MOESIF_SYNC_EVENTS` to read them. The Overview's charts (trend, entry product, UTM campaign, email,
+qualification, qualified by UTM campaign) count each organisation once, by its earliest registration; the seventh, Organisations by Activated Product, counts the activation time below. The API's
 summary total, registrations by product, lifecycle stage and subscription mix count registrations
 (pairings), so they also include pairings earlier syncs stored from subscription events until those are cleared. **Off unless `PLG_MOESIF_SYNC_ENABLED=true`**; `MOESIF_API_KEY` is then required.
 
@@ -1204,6 +1321,7 @@ summary total, registrations by product, lifecycle stage and subscription mix co
   refuses a window shorter than the schedule's longest gap between runs plus `DRIVER_INTERVAL`
   (`schedule.LongestGap`), since events in between would never be read, and a schedule limited to
   certain days of the month, months or years, whose gaps an eight-day sample cannot bound.
+- **Country.** Read from the event's `request.geo_ip.country_name` (the country's name; the geo object also holds the IP address and coordinates, which are never requested) and sent as `countryName`; entity-service stores it on the organisation, and the first country stored is kept: an event with none leaves it as it is, and a later event (a subscription event, say) never replaces it.
 - **Failures.** An event with no company id or product, or one entity-service rejects, is recorded in
   `plg_ingest_failure` under its Moesif event id, by ids only; entity-service keeps one open row per
   event id (a partial unique index, migration 0288), so later runs do not repeat it. Neither fails the
@@ -1263,6 +1381,211 @@ populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Man
 - **Failures**: Moesif or the queue failing fails the run. A failed write is logged and the others go
   on; the run then fails naming at most 10 pairing ids. A product without an active registration
   playbook is skipped with a warning.
+
+## PLG signups from Moesif
+
+**`plg_moesif_sync`** (default `*/15 * * * *`) lands WSO2 Cloud signups in the PLG portal. Moesif is the
+source of truth: a registration event (`metadata.initiating_product`, once per signup) becomes one
+registration, by company id, user id and product (the entry product),
+posted to entity-service's `POST /plg/registrations/ingest`. entity-service maps the product name to a
+portal product. The subscription events a signup also emits (one per product) are not read by default, so
+each organisation gets one registration; add `cloud-core.billing.select-subscription-plan` to
+`PLG_MOESIF_SYNC_EVENTS` to read them. The six Overview charts (trend, entry product, UTM, email,
+qualification, qualified by UTM) count each organisation once, by its earliest registration. The API's
+summary total, registrations by product, lifecycle stage and subscription mix count registrations
+(pairings), so they also include pairings earlier syncs stored from subscription events until those are cleared. **Off unless `PLG_MOESIF_SYNC_ENABLED=true`**; `MOESIF_API_KEY` is then required.
+
+- **Window, not a cursor.** Each run reads the last `PLG_MOESIF_SYNC_WINDOW_MINUTES` (default 2 ×
+  `DRIVER_INTERVAL`, at least 2 hours) of events, ending now. Ingest is idempotent, so the overlap only
+  refreshes what is stored, and a failed or superseded period is covered by the next run as long as the
+  outage is shorter than the window. The handler reads the wall clock, not the period start. Startup
+  refuses a window shorter than the schedule's longest gap between runs plus `DRIVER_INTERVAL`
+  (`schedule.LongestGap`), since events in between would never be read, and a schedule limited to
+  certain days of the month, months or years, whose gaps an eight-day sample cannot bound.
+- **Failures.** An event with no company id or product, or one entity-service rejects, is recorded in
+  `plg_ingest_failure` under its Moesif event id, by ids only; entity-service keeps one open row per
+  event id (a partial unique index, migration 0288), so later runs do not repeat it. Neither fails the
+  run, but a failure that cannot be recorded does, after every other failure was attempted. Moesif or entity-service unreachable,
+  or a window larger than `PLG_MOESIF_SYNC_MAX_PAGES` pages, fails it (retried and alerted as usual).
+- **Activations (`plg_product_activation`; optional, `PLG_MOESIF_SYNC_ACTIVATION_ENABLED=true`, off by default, needs the sync enabled).** Its own
+  task, **weekly by default** (`0 3 * * 1`, `plgsignups.DefaultActivationSchedule`; override with `SUB_CRON_SCHEDULES`; `--run-now=plg_product_activation`
+  runs it on demand), not part of the 15-minute sync: it reads the whole trial every run, so it needs no more often. It adds a product to an
+  organisation the first time its console is opened, and records when (entity-service's `plg_org_platform.activated_on`, which the Overview's activations chart counts). It does **not** read every console event: one Moesif aggregation
+  (`moesif.Client.FirstSeen`: the events of `PLG_MOESIF_SYNC_ACTIVATION_EVENTS`, grouped by `metadata.platform` and `company_id`, with the
+  minimum `request.time`) returns one row, the earliest event, per organisation and product. The default events are the Agent Manager and
+  Integration Platform `*.console.session.start`, the Identity Platform `*.organization.overview-view` under both its `iam-platform` and
+  `identity-platform` prefixes, and the API Platform's `apip.admin.landing-page-open` (its admin console's landing page). The product comes from the event's **`metadata.platform`** display name, mapped by
+  `PLG_MOESIF_SYNC_PLATFORM_PRODUCTS` (case-insensitive; the defaults cover all four, API Platform included). Setting `PLG_MOESIF_SYNC_ACTIVATION_EVENTS` replaces the default list, so a deployment that sets it must add `apip.admin.landing-page-open` itself. Each row is sent with `existingOrganizationOnly`, with **no user and no
+  metadata** (whoever opened a console is not necessarily the owner), and an activation never creates an organisation: entity-service
+  answers `skipped` for an unknown company. **A product that already has its pairing** (its entry product, or one an earlier activation added) is not added again: entity-service only records `activated_on` on it (status `updated`), and only ever earlier, so a repeat or an older event changes nothing (`unchanged`) and an activation is done once; a new product adds a pairing in Registration (shown in New Registrations), up to a week after the
+  console was opened, with the first event's time as its registration time. **The trial bounds it:** registering gives access to every product
+  for `PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS` (30), then access is read-only and nothing can be activated. So the read looks back that many days,
+  and each activation carries `activationTrialDays`; entity-service answers `expired` for an event later than the organisation's registration
+  plus that (checked on the time it would store, after its clamps), so a read-only visit after the trial never activates anything. There is no cursor, so startup refuses a trial shorter than the
+  schedule's longest gap plus `DRIVER_INTERVAL` (a missed run would lose activations; a week is far inside 30 days, so one missed run is covered).
+  **Backfill.** The read looks back over the trial, so activations from before the task ran are missed unless one run reads further: set `PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM=YYYY-MM-DD` (the oldest PLG registration; the earliest event Moesif still keeps bounds it) and run `--run-now=plg_product_activation`, then unset it (a malformed date refuses to start; startup warns while it is set). The read still returns each organisation's earliest event, and entity-service still ignores one later than that organisation's own trial, so an organisation that activated in its trial is dated correctly however long ago; nothing is lost by repeating it. Raise `PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS` for it: a product over the cap fails the run after sending what it read. The "done" line counts `activated` (a product added or its time recorded), `alreadyMarked`, `skippedNotRegistered` and `afterTheTrial`; an unmapped platform is warned about by name. A
+  product with more organisations in the window than `PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS` (5000), or more than 100 distinct platform names in it, fails the run after sending what it read (Moesif reports the cut-off groups, so a configured product is never silently skipped). A pairing an activation adds is validated like any other (the entity-service queue also reaches recently stored rows).
+- **Visit and UTM metadata.** Each registration also carries the event's `utm_source` / `utm_medium` /
+  `utm_campaign` (the landing URL of the visit that led to the signup), `initial_utm_*` (the first visit,
+  kept across visits only with Targeting cookie consent), `referring_domain`, `initial_referring_domain`,
+  `sign_in_method`, `preferred_language` and `region`, read from `metadata.<name>` (`PLG_MOESIF_SYNC_METADATA_PREFIX`,
+  `-` for top-level fields) and sent as `metadata`; entity-service stores them per pairing.
+- **Personal data.** Only time, action, user id, company id, the product fields and that marketing
+  metadata (no names or emails) are requested from Moesif; names and emails are never read. `internal/moesif` never logs or returns a response body.
+- **`internal/moesif`** is the shared Management API client (event search with `search_after` paging, sorted on `request.time` then `_id` so same-millisecond events are not skipped at a page edge).
+  Later Moesif sub-crons (activity data) reuse it and `MOESIF_API_KEY`; keep their runs bounded, since
+  sub-crons run one after another.
+
+## Weekly PLG overview report
+
+`internal/plgoverview.SendReport`, registered as **`plg_overview_report`**, mails the PLG Overview's charts for the
+last week and a table of the corporate, eligible registrations in it. **Off unless `PLG_OVERVIEW_REPORT_ENABLED=true`**
+(default false); its audience is only its own `SUB_CRON_RECIPIENTS` entry (`{"plg_overview_report": {"to": [...], "cc": [...]}}`),
+unrelated to `ALERT_RECIPIENTS`, and with no `to` (or `ALERTS_ENABLED=false`) it sends nothing and succeeds. It needs the shared `OAUTH2_*`
+client in entity-service's `M2M_CLIENT_IDS`, and entity-service with `POST /plg/analytics/eligible-corporate-registrations`
+(deploy it first: against an older one the run fails with a 404 and alerts).
+
+- **When.** Default `30 3 * * 1`: Monday 09:00 Colombo (03:30 UTC), after the activation task's 03:00 run so the week's
+  activations are in. Cron is read in the container's time zone (`TZ=UTC`, as for every task), and the schedule is
+  changed by `SUB_CRON_SCHEDULES` (`{"plg_overview_report": "<cron>"}`) without a code change.
+- **Period.** The `PLG_OVERVIEW_REPORT_DAYS` (default 7) days before the run's date, up to now, so a Monday run covers the
+  week since the last one with a few hours' overlap and never a gap. Both reads take the same `from`. The period's end is the run's claimed period (`schedule.PeriodFromContext`), not the clock, so a late retry still covers the days it was due for; both reads then also send `to` (the day after the period's date, which entity-service reads as that midnight) so nothing registered after the period's day is in it (the trend drops the extra day entity-service buckets for that `to`). The Registrations headline is the dashboard summary's total (the trend leaves out registrations with no region); a cancelled run stops before the next owner lookup.
+- **Body: HTML with the charts as inline images, no file attached.** A one-line description of the report (its period), then two headline tiles (registrations and
+  Corporate Registrations, the corporate and eligible ones; there is no activations total, the chart shows each product's own), then the Overview's cards drawn in Go as PNGs
+  (`plgoverview/charts.go`, on the standard library and `golang.org/x/image`'s vector rasteriser, OpenType reader and the Go
+  fonts it ships: pure Go, no cgo, no headless browser, and no dependency outside the Go project). Each is a rounded card on the
+  chart surface, drawn at twice its shown size so it stays sharp on a dense screen and reads the same when a client darkens the
+  page. The look follows the data-visualisation rules, except that the bars are big, by request: 30px bars (and trend columns that fill their
+  slot) with only a 2px gap of surface between neighbours, so a ranking reads as one block, each with a rounded tip and a square base,
+  a hairline grid, one colour for the trend line, one colour within a chart, and some charts with a colour of their own (regions orange, entry products aqua, UTM campaigns violet; the trend and activated products stay blue; no pink), a 2px gap (not an outline) between touching marks, ink for text and the data colour only on marks, the validated
+  categorical palette (blue, orange, aqua, yellow, magenta, violet) and the status colours for the outcomes. The daily trend (a line: 2px, round joins, a faint wash under it, a dot on every day and that day's count on its dot) and the regions (a column per region with its count on top) are side by side, drawn the same height; the email-class and qualification donuts are side by side, drawn the same height, with the total in the ring and a legend (a donut keeps at most six parts, the rest one "Other", because a
+  part-to-whole ring is for a handful); entry and activated products are ranked bars side by side (the activation chart's subtitle
+  says it is created by tracking console access events); UTM campaigns are ranked bars, not a ring of eleven parts, beside the outcomes per
+  campaign as stacked bars (drawn the same height so the two cards line up). A bar chart lists at most 12 bars (the Overview's ten busiest, "Other" and one more).
+  They go as inline attachments (`notify.Attachment` `Inline` + `ContentID`, sent as `inline`/`contentId`, which the email service's
+  `POST /send-email` takes; `notify.redirected` passes them through a debug or run-now redirect) and the HTML refers to each as
+  `cid:plg-overview-<name>@report`, never a `data:` URI or SVG, which Gmail drops. Each image has alt text carrying its figures, for a
+  client that blocks images, and a sender that cannot attach files sends the email without them. Cards in a row are separated by
+  spacer cells, so each is exactly as wide as its neighbours, and a row stacks on a narrow screen. Then the Corporate Registrations table:
+  organisation id, region, email, registered, entry product and UTM campaign (the owner's user id is used to look the email up but is not
+  shown, and neither is the tier). Signed "Best regards, PLG CS Team". The body text is set in Inter (Google Fonts, as the other reports load their font) with Segoe UI, the system font and Arial as the fallback for a client that does not load web fonts; the charts are images, in the Go font. `notify.RenderPlgOverviewReport`, template
+  `plg_overview_report.html` (listed in `logoTemplates()`). It is sent even when the table is empty: the charts are the report. The
+  eight images are about 0.5 MB together.
+- **The email is masked here.** entity-service stores no email: a row carries the owner's Cloud user id, and the task
+  looks each one up in the Cloud Directory of the organisation's signup region (`CLOUD_API_*`, the registration
+  validation's client, so US by default and EU with its own three settings) and shows only the domain,
+  `***@example.com` (`MaskEmail`; anything that is not one plain address shows a dash). The address is never logged or
+  put in the mail, and a lookup that fails leaves that row's email a dash and does not fail the run (a note says how many).
+  Without `CLOUD_API_BASE_URL` the table goes without emails and says so.
+- **Rows.** At most `PLG_OVERVIEW_REPORT_MAX_ROWS` (default 200), newest first, with "Showing the newest N of TOTAL"
+  above it when the period holds more (entity-service caps a request at 1000).
+- **Not idempotent** (a repeat sends again): `--run-now=plg_overview_report` takes `--recipients`/`--cc` like every report.
+
+## PLG registration validation
+
+**`plg_registration_validation`** (default `20 * * * *`) fills each product's registration playbook from
+its Moesif activity. **Off unless `PLG_REGISTRATION_VALIDATION_ENABLED=true`**, and a dry run (derive and
+log, write nothing) until `PLG_REGISTRATION_VALIDATION_DRY_RUN=false`. A registration
+is the entry product (`WSO2_CLOUD`, `AGENT_PLATFORM`, `IAM`, `API_PLATFORM` or `INTEGRATION_PLATFORM`, all five by
+default) and is checked against **every** platform, not only its own, so a Cloud signup, which has no platform of
+its own, is validated by its work on any of them. `plgvalidation.Platforms` lists the Moesif `metadata.platform`
+values read: `Agent Manager`, `Identity Platform`, `API Platform`, `Integration Platform`. Each product needs an
+active registration playbook in entity-service, or it is skipped with a warning. Every
+product's action is read from the event's `action_name` (`plgvalidation.ActionField`), the one property
+populated in all of them: `amp.console.onboarding.wizard-step-viewed` (Agent Manager),
+`identity-platform.organization.overview-view`, `apip.admin.landing-page-open`,
+`integration-platform.console.navigation.page-view`.
+
+- **Each run**: `POST /plg/registrations/validation-queue` lists the product's REGISTRATION pairings signed
+  up within `WINDOW_HOURS` (12) plus `GRACE_HOURS` (24); Moesif is read for 50 companies per query
+  (company id, time and `action_name` only); `internal/plgactivity` counts the user's actions in the first
+  `WINDOW_HOURS` after signup; one `PUT /plg/pairings/{id}/registration-validation` per pairing writes the
+  summary and values. entity-service attaches the playbook, never overwrites an engineer's value,
+  closes and abandons the pairing when the outcome is EXCLUDED, and closes it and moves it to the
+  PLG CS Eligible stage when the outcome is ELIGIBLE (`promote`; see "Promotion" below). This client's id must be in
+  entity-service's `M2M_CLIENT_IDS`.
+- **Rules**: the onboarding tasks are not derived, they are left to the engineer.
+  An action is any platform action, deletions and page views included (the dotted names above count; an
+  action starting `cloud-core.` is an account event and does not); `registered-gateway` and
+  `rotated-gateway-token` are not (the platform emits them minutes after signup), nor are account events
+  such as `Select Subscription Plan`. `ELIGIBLE_ACTIONS` (10) or more is ELIGIBLE and HIGH;
+  `MODERATE_ACTIONS` (5) or more is MODERATE, fewer LOW, none NONE, all MONITOR. A CORPORATE email is
+  ELIGIBLE; INTERNAL or DISPOSABLE is EXCLUDED.
+- **Email classification**, when the pairing has none (an UNKNOWN answer is final: the AI service does not cache it, so asking again every run would repeat the model call; an engineer can set it): the owner's email is read from the
+  Cloud Directory API (`CLOUD_API_*`), kept in memory only, and reduced to its domain and a role-mailbox
+  flag (`admin@`, `test+1@`). Only the domain goes to the CSM AI service's
+  `POST /ai/email-domains/classify`; a PERSONAL domain with a role mailbox becomes DISPOSABLE. A Directory
+  or AI failure leaves it unset for the next run; the AI reply must be one of CORPORATE, PERSONAL,
+  DISPOSABLE, INTERNAL, UNKNOWN (trimmed, upper-cased), anything else is an error and nothing is written.
+  A 429 (`ErrThrottled`) stops all classification for the rest of the run: one warning, no retry, the rest
+  count as `classifySkipped`. **A dry run does not classify** (no Directory read, no AI call, no cap spent). Off, with a warning at start, unless
+  `CSM_AI_SERVICE_BASE_URL` and `CLOUD_API_BASE_URL` are both set. Never log the email or the domain. Each run's "done" line counts the Directory reads it made (`classifyAttempts`) and the pairings left unclassified by the cap (`classifySkipped`).
+  **Capped per run**: `PLG_REGISTRATION_VALIDATION_CLASSIFY_MAX_PER_RUN` (default 200, at least 1) limits classification attempts (Directory read plus AI call) across all products in one run; once reached, the remaining pairings are still validated and written without a new classification, are retried next run, and one info line logs the count skipped.
+- **Region picks the Cloud.** The queue item carries the organisation's signup region (`us`, `eu`; its
+  earliest registration that has one), and the owner's email is read from that region's Directory:
+  the `CLOUD_API_*` settings are the **US** Cloud and the default, for an organisation with no region
+  or one that is neither us nor eu; the **EU** Cloud has its own `CLOUD_API_EU_BASE_URL`,
+  `CLOUD_API_EU_TOKEN_URL` and `CLOUD_API_EU_CLIENT_SECRET` (the client id and scopes are shared). The three EU
+  settings come together or not at all (a partial set refuses to start); with none, EU organisations are
+  looked up on the US Cloud and a warning says so at start. The classification itself is region-free (only the domain goes to the AI service).
+- **Promotion.** An ELIGIBLE outcome sends `promote`; entity-service writes the run's close task and moves the pairing from
+  REGISTRATION to PLG_CS_ELIGIBLE with a history row, so it leaves the queue and is no longer re-assessed (a MONITOR one still is).
+  Not while the owner's email is still to be classified (a failed or capped lookup, retried next run): an internal or disposable
+  owner must still be excluded, and a promoted pairing is never looked at again. An UNKNOWN answer counts as classified (it is final). An
+  engineer's own outcome or close, or a classification an engineer has set to an excluding one, keeps it where it is. A dry run logs `promote`
+  and writes nothing. `choreolabs.com` counts as internal like `wso2.com` (the AI service's rule).
+- **Queue order**: pairings never validated come first, then the least recently validated, so a
+  queue over `QueueLimit` (1000) cannot starve the same pairings every run.
+- **Stale exclusions**: entity-service abandons only when the classification the run will hold still
+  excludes (an engineer may have changed it since the queue was read). Otherwise it writes nothing and
+  answers `stale`; the job counts it and the next run decides again. A zero `WINDOW_HOURS` fails the run.
+- **Overflow splits, never fails**: a batch of companies whose events exceed `MAX_PAGES` pages is split in
+  half by company and each half read (recursively) down to one company. A single company that still
+  overflows is logged as a warning with its company id only and its pairings are written from the partial
+  read (oldest events first, so a lower bound for actions, events, first event and first session); the done
+  line counts them as `partial`. `more` is reported only if a probe after the last allowed page finds
+  another event, so exactly pages*size events is not an overflow. Raise `PLG_REGISTRATION_VALIDATION_MAX_PAGES`
+  for a complete read.
+- **Startup checks** (`validatePLGConfig`, `cmd/server/plg_config.go`): the process refuses to start when
+  `WINDOW_HOURS`, `ELIGIBLE_ACTIONS`, `MODERATE_ACTIONS`, `CLASSIFY_MAX_PER_RUN`, `MAX_PAGES`, `PLG_MOESIF_SYNC_MAX_PAGES`
+  or `PLG_MOESIF_SYNC_BATCH_SIZE` is set but not a whole number of at least 1, or `GRACE_HOURS` is not a whole
+  number of at least 0 (unset keeps the default; no silent fallback), when `MODERATE_ACTIONS` exceeds `ELIGIBLE_ACTIONS`, or when `PRODUCTS` is empty after
+  trimming or names an unknown product. Each task's settings are checked only when that task is on.
+- **Failures**: Moesif or the queue failing fails the run. A failed write is logged and the others go
+  on; the run then fails naming at most 10 pairing ids. A product without an active registration
+  playbook is skipped with a warning.
+
+## WSO2 Cloud monthly active users
+
+**`wso2_cloud_mau`** (default `0 2 * * *`, `internal/cloudmau`) counts each WSO2 Cloud org's monthly active users
+for the CSM portal's org page: the different Moesif user ids with at least one console action (an event with a
+`company_id`, a `user_id` and an `action_name`) in the calendar month (UTC), leaving out the platform's automatic
+actions (`WSO2_CLOUD_MAU_EXCLUDED_ACTIONS`, default `registered-gateway,rotated-gateway-token`, as
+`internal/plgactivity`). MAU means the org's console users, not end users of their apps. **Off unless
+`WSO2_CLOUD_MAU_ENABLED=true`**, and a dry run (count and log totals, store nothing) until
+`WSO2_CLOUD_MAU_DRY_RUN=false`.
+
+- **Counts only.** One Moesif aggregation per month (`moesif.Client.AggregateEvents`, `size: 0`): a `filter`
+  aggregation (Elasticsearch ignores `post_filter` for aggregations) over `terms` on `company_id.raw` with a
+  `cardinality` of `user_id.raw` (`precision_threshold` 40000, near exact below it). No event and no user id comes
+  back; logs carry totals only, not org ids.
+- **Each run** counts the previous month (late events) and the current month so far, and posts them to
+  entity-service's `POST /wso2-cloud/monthly-active-users` in batches of 500 (one empty batch for a month with no
+  activity, so the month reads 0 rather than unknown). A month's last batch carries `final: true`, and
+  entity-service reads a month only once one has arrived, so a run that fails part way leaves a new month unknown
+  rather than 0. Both months are always tried: one failing does not stop the other, and the run's error joins
+  both. There is no retry inside a run: a failed run is retried on the engine's next tick (`RetryBackoff`). Org ids are lower-cased; a key that is not an org id is
+  skipped and counted in the log. Two keys that differ only in case keep the larger count, which may undercount
+  (Moesif returns counts, not users); the log's `caseVariantOrgIds` says how often that happened.
+- **Too many orgs.** If Moesif reports orgs left out (`sum_other_doc_count`), the run fails before storing that
+  month: raise `WSO2_CLOUD_MAU_PARTITIONS` (the terms `include` partitions) or `WSO2_CLOUD_MAU_MAX_ORGS`.
+- **Its own Moesif timeout.** A month's aggregation is far heavier than a PLG page, so the task uses a Moesif client of
+  its own with `WSO2_CLOUD_MAU_MOESIF_TIMEOUT` (default `2m`), not `MOESIF_TIMEOUT`. A refused or failed aggregation
+  names the status and Elasticsearch's `error.type` (only that name; the body is never logged), so an unsupported
+  query can be told from an outage.
+- **Excluded actions are matched literally**: `\`, `*` and `?` are escaped before they go into the `wildcard` pattern
+  that matches the end of a dotted name.
+- **Not yet checked against real Moesif** (needs the Dev key): that it accepts these aggregations and field names.
 
 ## Unresolved products digest
 
@@ -1355,22 +1678,22 @@ Every email this component sends — `internal/notify`'s eight report/alert temp
 name, mirroring `integrations/csm-notification-service`'s own equivalent config.
 `EMAIL_LOGO_DARK_URL`/`EMAIL_TEMPLATE_COMPANY_NAME` are the same env var names that service uses,
 reusable verbatim across a deployment; `EMAIL_LOGO_LIGHT_URL` is this component's own name for its
-equivalent of that service's `EMAIL_LOGO_WHITE_URL`. Unset keeps every built-in default (`WSO2`,
-the existing logo URLs) exactly as it was before this config existed.
+equivalent of that service's `EMAIL_LOGO_WHITE_URL`. Unset keeps every built-in default: the company name `Choreo Labs`,
+a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 
 - **`EMAIL_LOGO_LIGHT_URL`** overrides `internal/notify.SetLogoURL` — all eight of that package's
-  templates share one orange header, so they all need the same light-colored logo.
+  templates share one dark navy header, so they all need the same light-colored logo.
   **`EMAIL_LOGO_DARK_URL`** overrides `internal/acp/notify.SetLogoURL` — all five of that package's
   templates share one light background, so they need a dark-colored logo instead. The two are
   deliberately separate env vars, not one shared value, since the two packages' templates need
   opposite logo colors.
 - **`EMAIL_TEMPLATE_COMPANY_NAME`** overrides both packages' `SetCompanyName` with the same value —
   it is the same real-world company name regardless of which package sends the email. Replaces the
-  literal word "WSO2" in: the copyright line and the "WSO2 Case Id"/"WSO2 Case ID"/"WSO2 ID"/"WSO2
-  Product" report column headers (`internal/notify`); the footer disclaimer ("sent by WSO2's
+  default name "Choreo Labs" in: the copyright line and the "Choreo Labs Case Id"/"Choreo Labs Case
+  ID"/"Choreo Labs ID"/"Choreo Labs Product" report column headers (`internal/notify`); the footer disclaimer ("sent by Choreo Labs's
   support system") and logo alt text, across all five ACP templates (`internal/acp/notify`); and
-  the plain-text ACP suspension/invoice notice bodies' own "WSO2 Team" signoffs and "WSO2
-  subscription"/"WSO2 Account Manager"/"WSO2 services" body copy (`internal/acp/sweep`'s
+  the plain-text ACP suspension/invoice notice bodies' own "Choreo Labs Team" signoffs and "Choreo Labs
+  subscription"/"Choreo Labs Account Manager"/"Choreo Labs services" body copy (`internal/acp/sweep`'s
   `sweep.go`/`invoice.go`, which call `notify.CompanyName()` — note this is `internal/acp/notify`'s
   `CompanyName`, not `internal/notify`'s own same-named function; the two packages are independent
   and only share the config value, never package state).
@@ -1380,6 +1703,15 @@ the existing logo URLs) exactly as it was before this config existed.
   `time_card_report.html` (the one genuinely customer-facing email in this component) and the rota
   reminder emails carry no logo or company name at all, by design — see "Monthly time card report"
   and "Rota reminders" above.
+- **Gmail dark mode.** Gmail ignores `prefers-color-scheme` and recolours emails itself, which turned the navy
+  header and its white title grey. Each template's header band and title cell therefore carry the navy as
+  `background-image: linear-gradient(...)` as well as `background-color`, the white title and the worklogs
+  figures sit in a span with the white gradient clipped to the text (`-webkit-background-clip: text`, transparent
+  fill), and a `.headerBand` rule pins the band in the dark-mode block. The span is wrapped in `[if !mso]`
+  comments because Outlook desktop ignores the clip and would show an invisible title; there the cell's own white
+  applies. Reuse this for any new white-on-navy text.
+- A template baked with `bakeLogo` must also be listed in `logoTemplates()` (internal/notify), or neither
+  override reaches it; `TestLogoTemplates_ListsEveryBakedTemplate` fails when one is missing.
 - Wired once, unconditionally, in `cmd/server/main.go`, right after `loadDotEnv`/the logger setup —
   before anything else in `main` constructs an email client or renders a template.
 
@@ -1404,6 +1736,7 @@ the existing logo URLs) exactly as it was before this config existed.
 | `ROTA_REMINDER_COPY_TASK_RECIPIENTS` | No (default `false`) | Also copies each task's `SUB_CRON_RECIPIENTS` on every reminder |
 | `ROTA_REMINDER_INVITES_ENABLED` | No (default `true`) | Attaches each window's calendar invitation; off when `EMAIL_FROM_ADDRESS` is unset or holds no address (`Name <address>` is fine) |
 | `ROTA_REMINDER_WEEKEND_REQUIRED` | No (default `CRE_WEEKEND=3,CRE_WEEKEND_NIGHT=1`) | `CODE=N` pairs: how many people each weekend shift needs on each day before the weekend is announced |
+| `ROTA_REMINDER_WEEKDAY_REQUIRED` | No (default `CRE_EVENING=7`) | `CODE=N` pairs: how many people each weekday shift needs; `rota_weekday_mark_check` tells the rota admins the evening before when one is short |
 | `ROTA_REMINDER_FAMILY` / `ROTA_REMINDER_WEEKDAY_SHIFTS` / `ROTA_REMINDER_WEEKEND_SHIFTS` | No (defaults `CRE` and the codes in "Rota reminders") | Which rota, and which shifts each task announces as `CODE=Name` pairs (the name the email shows) |
 | `ROTA_REMINDER_WINDOWS` | No (default `CRE_WEEKEND_NIGHT=08:00-18:00 America/Los_Angeles,CRE_WEEKEND_NIGHT_OC=08:00-18:00 America/Los_Angeles`) | A rotation's hours on its own clock, used in the emails and invitations instead of the Team Schedule's (`CODE=HH:MM-HH:MM Zone`, comma-separated). The Americas Weekend and the Americas On-call that covers it are 08:00-18:00 Pacific time, so it moves an hour in UTC and IST when US daylight saving changes; the weekend summary says so when a change is within five weeks. A malformed value stops startup |
 | `ROTA_REMINDER_TIME_ZONE` | No (default `Asia/Colombo`) | The calendar "tomorrow" and "the coming weekend" are counted in |
@@ -1413,7 +1746,12 @@ the existing logo URLs) exactly as it was before this config existed.
 | `ACP_REPAIR` / `ACP_REPAIR_MAX_EVENTS` | No (defaults `on` / `200`) | Repair of CSM's copy by synthetic Salesforce events during a live pass; `off` or `0` posts nothing; malformed refuses to start — see "ACP closure" above |
 | `ACP_DAILY_LIMIT` | No (default `0` = no cap) | Most projects one `acp_closure` run acts on, most overdue first; malformed or negative refuses to start — see "ACP closure" above |
 | `ACP_STANDING_CC_RECIPIENTS` / `ACP_TEST_PROJECT_ID` / `ACP_EXCLUDED_PROJECT_IDS` | No | Distribution lists on every notice; one CSM project to scope a run to; CSM project ids to skip |
+| `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` | No (default `30`) | A project more than this many calendar days past its end date is suspended without the customer notice (internal notice only); `0` is no limit; malformed or negative refuses to start — see "Overdue warning" above |
+| `ACP_OVERDUE_GRACE_DAYS` | No (default `7`) | Calendar days between the internal overdue warning (a project found past its end date with no 7-day notice) and its suspension; `0` suspends in the next run; malformed or negative refuses to start — see "Overdue warning" above |
+| `ACP_EXCLUDED_PROJECT_TYPES` | No (unset = `evaluation_subscription,cloud_support,cloud_evaluation_support,internal`) | Project (subscription) types a run skips; set but empty excludes none; an unknown value refuses to start — see "Selection filter" above |
 | `ACP_SALES_ENTITY_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` | When `ACP_ENABLED=true` (scopes optional, space-separated) | sales-entity-service (Salesforce) and its own client credentials |
+| `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED` | No (default `false`) | Registers `acp_excluded_projects_report`, see "Weekly excluded-projects report" |
+| `ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the project links in the excluded-projects report (`<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
 | `ACP_REOPEN_CHECK_ENABLED` | No (default `false`) | Registers `acp_reopen_check`, entity-service's daily ACP reopen check — see "ACP reopen check" above |
 | `PRODUCT_DISCUSSION_WEBHOOK_REDELIVERY_ENABLED` | No (default `false`) | Registers `product_discussion_webhook_redelivery` (see "Product discussion webhook redelivery") |
 | `PRODUCT_DISCUSSION_RECONCILE_ENABLED` | No (default `false`) | Registers `product_discussion_reconcile` when `true`, entity-service's hourly reconciliation of linked product discussions with GitHub; needs entity-service with `GIT_INTERNALS_ENABLED=true` — see "Product discussion reconcile" above |
@@ -1422,19 +1760,29 @@ the existing logo URLs) exactly as it was before this config existed.
 | `PRODUCT_DISCUSSION_REPORT_LINK_BASE_URL` | No | https base of the portal; links the dashboard and cases in those reports, plain text when unset |
 | `PRODUCT_DISCUSSION_REPORT_LEAD_DOMAINS` | No (default `@wso2.com`) | Domains a product lead may be mailed at; others are skipped — see "Product discussion reports" |
 | `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset renders plain text |
+| `ATTACHMENT_RETENTION_ENABLED` / `ATTACHMENT_RETENTION_DAYS` / `ATTACHMENT_RETENTION_DRY_RUN` / `ATTACHMENT_RETENTION_BATCH_SIZE` | No (defaults `false` / `90` / `true` / `100`) | Registers and tunes the `attachment_retention_expire` sub-cron — see "Housekeeping" above |
+| `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the deprecated product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
+| `DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No | Comma-separated email domains (e.g. `wso2.com`); the deprecated product usage report adds an account's manager or technical owner to To only when the address is in one of them. Unset applies no domain check; malformed addresses are always left out |
 | `HOUSEKEEPING_RETENTION_DAYS` | No (default `30`) | Plain integer number of days of resolved history the `housekeeping_cleanup` sub-cron keeps — see "Housekeeping" above |
 | `AUDIT_LOG_MAINTENANCE_ENABLED` | No (default `false`) | Registers the `audit_log_maintenance` sub-cron — see "Audit log maintenance" above |
 | `INCIDENT_AUTOCLOSE_ENABLED` / `INCIDENT_AUTOCLOSE_DAYS` / `INCIDENT_AUTOCLOSE_DRY_RUN` / `INCIDENT_AUTOCLOSE_DAILY_LIMIT` / `INCIDENT_AUTOCLOSE_SCHEDULED` | No (defaults `false` / `14` / `false` / `0` / `true`) | Registers and tunes the `incident_autoclose` sub-cron — see "Incident auto-close" above |
 | `USAGE_ROLLUP_ENABLED` | No (default `false`) | Registers the `usage_rollup_daily` and `usage_rollup_monthly` sub-crons — see "Usage rollups" above |
 | `USAGE_ROLLUP_DAILY_LOOKBACK_DAYS` | No (default `2`) | Plain integer number of days before today the daily rollup rebuilds each run |
 | `PLG_MOESIF_SYNC_ENABLED` / `MOESIF_API_KEY` / `MOESIF_BASE_URL` / `MOESIF_TIMEOUT` / `PLG_MOESIF_SYNC_*` | No (default `false`; the key is required, and a secret, once enabled) | Registers and tunes `plg_moesif_sync` — see "PLG signups from Moesif" above |
-| `PLG_REGISTRATION_VALIDATION_ENABLED` / `_DRY_RUN` / `_PRODUCTS` / `_WINDOW_HOURS` / `_GRACE_HOURS` / `_ELIGIBLE_ACTIONS` / `_MODERATE_ACTIONS` / `_MAX_PAGES` | No (defaults `false` / `true` / `WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM` / `12` / `24` / `10` / `5` / `100`) | Registers and tunes `plg_registration_validation` — see "PLG registration validation" above |
+| `PLG_REGISTRATION_VALIDATION_ENABLED` / `_DRY_RUN` / `_PRODUCTS` / `_WINDOW_HOURS` / `_GRACE_HOURS` / `_ELIGIBLE_ACTIONS` / `_MODERATE_ACTIONS` / `_MAX_PAGES` / `_CLASSIFY_MAX_PER_RUN` | No (defaults `false` / `true` / `WSO2_CLOUD,AGENT_PLATFORM,IAM,API_PLATFORM,INTEGRATION_PLATFORM` / `12` / `24` / `10` / `5` / `100` / `200`) | Registers and tunes `plg_registration_validation` — see "PLG registration validation" above |
+| `WSO2_CLOUD_MAU_ENABLED` / `_DRY_RUN` / `_EXCLUDED_ACTIONS` / `_MAX_ORGS` / `_PARTITIONS` / `_MOESIF_TIMEOUT` | No (defaults `false` / `true` / `registered-gateway,rotated-gateway-token` / `10000` / `1` / `2m`) | Registers and tunes `wso2_cloud_mau` — see "WSO2 Cloud monthly active users" above |
 | `CSM_AI_SERVICE_BASE_URL` / `CSM_AI_SERVICE_SCOPES` | No | The CSM AI service, called with the shared `OAUTH2_*` credentials, for the registration validation's email classification |
-| `CLOUD_API_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` / `_USER_EMAIL_PATH` | With `CLOUD_API_BASE_URL` (path default `/users/{userId}/email`) | The Cloud Directory API (the CSM portal's Directory client) for the owner's email. The secret is a Choreo secret: never commit it |
+| `CLOUD_API_BASE_URL` / `_TOKEN_URL` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPES` / `_USER_EMAIL_PATH` | With `CLOUD_API_BASE_URL` (path default `/users/{userId}/email`) | The US (default) Cloud Directory API (the CSM portal's Directory client) for the owner's email. The secret is a Choreo secret: never commit it |
+| `CLOUD_API_EU_BASE_URL` / `_EU_TOKEN_URL` / `_EU_CLIENT_SECRET` | No; all three or none | The EU Cloud Directory API, used for an organisation whose signup region is `eu` (client id, scopes and path are the shared ones above). Without them EU organisations are looked up on the US Cloud. The secret is a Choreo secret |
+| `PLG_OVERVIEW_REPORT_ENABLED` / `_DAYS` / `_MAX_ROWS` | No (default `false` / `7` / `200`) | Registers and tunes `plg_overview_report` (its audience is its `SUB_CRON_RECIPIENTS` entry; the owners' emails need `CLOUD_API_*`) — see "Weekly PLG overview report" above |
 | `MIGRATION_CASE_REPORT_OLDER_THAN_DAYS` | No (default `180`) | Plain integer number of days a migration must have been open before the `migration_case_report` sub-cron lists it — see "Per-task report emails" below |
 | `TIME_CARD_REPORT_PROJECT_KEYS` | No (default empty) | Comma-separated project keys the `time_card_report` sub-cron mails each month (spaces trimmed, empties and duplicates dropped). Empty or unset: the task is registered but does nothing, with a log line, so a deployment sends nothing until it names its projects. Needs `EMAIL_BASE_URL` when set (checked at startup) — see "Monthly time card report" below |
 | `MIGRATION_CASE_REPORT_LINK_BASE_URL` | No | The support portal's case page prefix (https), for the links in the migration case scan (`<prefix>/<case UUID>`). Unset renders plain text |
 | `EOL_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the EOL product usage report (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset renders plain text |
+| `EOL_USAGE_REPORT_PORTAL_BASE_URL` | No | The CSM portal's base URL (https), for the account and project links in the EOL product usage report and the account manager emails (`<base>/customers/accounts/<id>`, `<base>/customers/projects/<id>`). Unset uses `CSM_PORTAL_WEB_BASE_URL`; with neither set, plain text |
+| `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | No | Comma-separated email domains (e.g. `wso2.com`); the EOL product usage report adds an account's manager or technical owner to To only when the address is in one of them. The account manager emails fall back to it when `ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` is unset. Unset applies no domain check; malformed addresses are always left out |
+| `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS` | To run `account_manager_product_usage_report` | Comma-separated addresses that get the monthly email listing the customer accounts with no usable account manager (and the partial-failure notice); nobody else is on it. Unset, the task does nothing — see "Monthly account manager product usage emails" |
+| `ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` | When the task is on (or `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS`) | Comma-separated email domains; an account manager outside them is never mailed and their accounts go in the no-AM email. Unset uses `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS`; with neither, startup refuses (fail closed) |
 
 No app-level execution timeout is configured here — Choreo's own Scheduled Task execution-time
 limit already bounds how long one invocation can run. `cmd/server/main.go` instead cancels its
@@ -1460,8 +1808,8 @@ no EOL date yet shows "Not set". It has the same structure and behaviour as the 
 version rule differs. A deprecated version whose EOL date has passed is in both reports, on purpose.
 
 - **When.** Default schedule `30 4 * * 1`: every Monday at 10:00 India Standard Time, in UTC (same `TZ=UTC` caveat
-  as "Housekeeping"). Cron cannot say "the first Monday", so the handler takes its run's Monday in Asia/Colombo and
-  sends only when it is the 1st to the 7th; a later Monday succeeds without fetching anything. That Monday is the
+  as "Housekeeping"). Cron cannot say "the first Monday", so the handler takes its run's date in Asia/Colombo and
+  sends only when it is a Monday from the 1st to the 7th; any other date succeeds without fetching anything. That Monday is the
   run's claimed period (`schedule.PeriodFromContext`; `Options.Anchor` only outside the engine), not the clock: the engine retries a
   failed run on every tick until the next Monday, and a retry on the 8th or later must still send the month's report.
   A month is lost only when every retry fails for the whole week; each failure alerts `ALERT_RECIPIENTS`, and the
@@ -1474,6 +1822,9 @@ version rule differs. A deprecated version whose EOL date has passed is in both 
   the first Monday" check uses the period key. (The EOL report differs on purpose: its date drives its query.)
 - **One report for everyone.** Every recipient gets the whole report, all regions, not only their own accounts: the
   audience agreed with CS. It is internal only.
+- **Subject.** `deprecatedusagescan.SubjectFor`: the report name and the month it runs, e.g. "Deprecated Product Version
+  Usage Monthly Report - December 2026" (the report is dated the day it runs), on the report and on the "no usage" note,
+  so each month's mail is its own thread. A run-now or debug copy keeps its "[Test copy]" prefix.
 - **Audience.** To is the task's own `SUB_CRON_RECIPIENTS` "to" (the CS leadership group) plus every listed
   account's manager and technical owner, each address once (ignoring case); Cc is its "cc", minus anyone already in
   To. With no "to" the task skips its query and succeeds, as the regression reports do. Its `registry.Task` leaves
@@ -1482,7 +1833,15 @@ version rule differs. A deprecated version whose EOL date has passed is in both 
 - **No deprecated usage.** An empty report **is sent**: a short "no customers are using deprecated product
   versions" note to the configured to/cc only, so the leadership group knows the report ran.
 - `DEPRECATED_USAGE_REPORT_PORTAL_BASE_URL` optionally links account and project names to their CSM portal pages;
-  unset keeps plain text, and a non-https value refuses to start.
+  unset, the report uses `CSM_PORTAL_WEB_BASE_URL` (the portal URL the other reports link to), and with neither set
+  names stay plain text. A non-https value refuses to start.
+- **An empty `to` only switches the report off for a plain sender.** With a debug list (debug mail mode) or a run-now
+  recipient override, `notify.Redirects` is true and both monthly reports still build and send, to the redirect only;
+  configuring a debug list without a `to` is how a report is tried without its real recipients.
+- **Same checks as the EOL report.** A scheduled run sends only when its date is a Monday from the 1st to the 7th, and
+  `Audience` adds an account manager or technical owner only when it is a single plain address (`net/mail`) and, when
+  `DEPRECATED_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` is set, in one of those domains; the rest are dropped and counted
+  in a warning. Keep the two tasks' rules the same when changing either.
 
 ## Monthly product regression reports
 
@@ -1508,10 +1867,11 @@ the reports have always arrived, in UTC (same `TZ=UTC` caveat as "Housekeeping" 
 reported is decided by entity-service in Asia/Colombo (the same +05:30), so a retry later in the
 month still reports the same month.
 
-Two behaviours are ServiceNow's, reproduced on purpose: a report whose month has no regression
-cases is **not sent** (the scheduled reports had "Omit if no records" ticked), and the audience is
-**only** the task's own `SUB_CRON_RECIPIENTS` entry, as the address lists were fixed per report
-there. With no `to`, the task skips its query and succeeds, like the stale and open case reports.
+A month with no regression cases is **still mailed**, as a short good-news note (subject
+`<report subject> - No Regressions`, no table or action items; the template's `IF_NONE` region):
+the ServiceNow reports omitted themselves when empty, which readers could not tell from a task that
+had not run. The audience is **only** the task's own `SUB_CRON_RECIPIENTS` entry, reproduced from
+ServiceNow, where the address lists were fixed per report. With no `to`, the task skips its query and succeeds, like the stale and open case reports.
 Each `registry.Task` leaves `To`/`Cc` nil, as `migration_case_report` does: the audience is business
 unit mail groups, and a failed period is retried on every tick, so failure alerts go to
 `ALERT_RECIPIENTS` only.
@@ -1552,6 +1912,133 @@ spanning its versions.
   product versions" note to the configured to/cc only, so the leadership group knows the report ran.
 - `EOL_USAGE_REPORT_PORTAL_BASE_URL` optionally links account and project names to their CSM portal pages; unset
   keeps plain text, and a non-https value refuses to start.
+
+## Monthly EOL product usage report
+
+`internal/eolusagescan.SendReport`, registered as **`eol_product_usage_report`**, is the port of the previous system's *EOL
+Product Version Usage Monthly Report*: the customers still running a product version past its EOL date in an active
+Primary Production deployment, mailed to the people who should act on it. entity-service builds the list (`GET
+/reports/eol-product-usage?asOf=YYYY-MM-DD`, client in `internal/eolusagereport`; the joins and the EOL rule live
+there) and this task mails it through its own template (`internal/notify/templates/eol_product_usage_report.html`,
+`notify.RenderEolProductUsageReport`): the introduction the previous mail carried, then one table per region, each
+account's cells (account, CS ABT, account manager, technical owner) spanning its rows; there is no Region column, as each region has its own heading and table and each project's cell
+spanning its versions.
+
+- **When.** Default schedule `30 4 * * 1`: every Monday at 10:00 India Standard Time, in UTC (same `TZ=UTC` caveat
+  as "Housekeeping"). Cron cannot say "the first Monday", so the handler takes its run's date in Asia/Colombo and
+  sends only when it is a Monday from the 1st to the 7th; any other date succeeds without fetching anything. That Monday is the
+  run's claimed period (`schedule.PeriodFromContext`; `Options.Anchor` only outside the engine), not the clock: the engine retries a
+  failed run on every tick until the next Monday, and a retry on the 8th or later must still send the month's report.
+  A month is lost only when every retry fails for the whole week; each failure alerts `ALERT_RECIPIENTS`, and the
+  report can then be sent by hand with `--run-now=eol_product_usage_report`. A `--run-now` sends whatever
+  the date (`Options.AnyDay`). A `TRYOUT_TASK` runs the scheduled handler, so it sends only in the first week; use
+  `--run-now` with `--recipients` to test on another day.
+- **Report date.** The report is fetched as of the run's Monday in Asia/Colombo, so a retry later in the week lists
+  the same versions.
+- **One report for everyone.** Every recipient gets the whole report, all regions, not only their own accounts: the
+  audience agreed with CS (account managers, technical owners and leadership see the same list). It is internal
+  only.
+- **Subject.** `eolusagescan.SubjectFor`: the report name and the report date's month (the run's first Monday), e.g.
+  "EOL Product Version Usage Monthly Report - December 2026", on the report and on the "no usage" note, so each month's
+  mail is its own thread; a retry later in the week keeps the month. A run-now or debug copy keeps its "[Test copy]"
+  prefix.
+- **Audience.** To is the task's own `SUB_CRON_RECIPIENTS` "to" (the CS leadership group) plus every listed
+  account's manager and technical owner, each address once (ignoring case); Cc is its "cc", minus anyone already in
+  To. With no "to" the task skips its query and succeeds, as the regression reports do. Its `registry.Task` leaves
+  `To`/`Cc` nil for the same reason as theirs: failures go to `ALERT_RECIPIENTS` alone, never to every account
+  manager on each retry; `eolUsageTaskWithRecipients` carries its audience to the startup `EMAIL_BASE_URL` check.
+- **No EOL usage.** Unlike the regression reports, an empty report **is sent**: a short "no customers are using EOL
+  product versions" note to the configured to/cc only, so the leadership group knows the report ran.
+- `EOL_USAGE_REPORT_PORTAL_BASE_URL` optionally links account and project names to their CSM portal pages; unset,
+  the report uses `CSM_PORTAL_WEB_BASE_URL` (the portal URL the other reports link to), and with neither set names
+  stay plain text. A non-https value refuses to start.
+- **Account contacts are checked before they are mailed.** The report names customers, projects and versions, and the
+  manager and owner addresses come from user rows. `Audience` adds one only when it is a single plain address
+  (`net/mail`) and, when `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` is set, in one of those domains; the rest are
+  dropped and counted in a warning. The configured to/cc are taken as given.
+- **First Monday, checked on the run's own date.** A scheduled run sends only when its date (the claimed period, so a
+  retry later in the week still counts) is a Monday from the 1st to the 7th, so a schedule overridden to fire daily
+  does not mail the report seven times.
+
+## Monthly account manager product usage emails
+
+`internal/amusagescan.SendReport`, registered as **`account_manager_product_usage_report`**, sends each account
+manager only their own customer accounts from the two full reports above: entity-service's EOL and deprecated usage
+reports (the same two endpoints and clients, so the same Customer-only rule and filters; no entity-service change),
+regrouped by `internal/amusagereport.Group` and rendered by `notify.RenderAccountManagerUsageReport`
+(`templates/account_manager_product_usage_report.html`): an EOL section and a Deprecated section (a section with
+nothing is left out), columns Account, Project, Product Version, Support Status, EOL Date, Technical Owner (no CS
+ABT, no Account Manager, no region split). A deprecated version past its EOL date is in both sections, as in the
+full reports. The wording (intro, call to action, section notes) is the text agreed with CS; change it there first.
+
+- **When.** Default `0 5 * * 1` (10:30 IST), half an hour after the full reports, with their rules: first Monday
+  only, dated from the claimed period, both reports fetched as of that Monday, `--run-now` sends any day.
+- **Audience.** A run sends many emails: one per account manager in the reports (matched by email ignoring case),
+  subject "EOL and Deprecated Product Usage - Your Accounts - <Month YYYY>", To the manager plus the task's optional
+  `SUB_CRON_RECIPIENTS` "to", Cc its optional "cc". The accounts with no account manager, or one whose address is
+  malformed or outside `ACCOUNT_MANAGER_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` (the guardrail against mailing a
+  customer list to an outside party; unset, the EOL report's `EOL_USAGE_REPORT_ALLOWED_RECIPIENT_DOMAINS` applies),
+  go in one more email, "... - Customer Accounts Without an Account Manager - <Month YYYY>", each with a reason under
+  its name ("No account manager set" / "Account manager address not allowed"),
+  to `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS` only (no "to", no "cc"). That variable is also the switch:
+  unset, and no redirect, no run. Links use the EOL report's portal base.
+  `registry.Task.To`/`Cc` stay nil: failures alert `ALERT_RECIPIENTS` only.
+- **Fails closed.** With the task on and no domain list (neither variable), startup refuses: an outside address on a
+  CSM user row would otherwise receive customer data. A quoted local part (`"a@x"@domain`) is rejected too.
+- **Only this task checks addresses.** `notify.Client` passes To/Cc to the email service as given, and nothing
+  here relies on the email service to refuse an outside address. The configured lists (no-AM recipients, "to",
+  "cc") are not filtered: whoever deploys the task sets them.
+- **Nothing listed sends nothing.** Unlike the full reports there is no "no usage" note; the full reports already
+  say so to leadership.
+- **Failures.** A fetch failure fails the run. Each email is sent on its own, and a retry would re-send all of them,
+  so the run fails only when every email failed; when only some did, it succeeds and sends a `[PARTLY FAILED]`
+  notice to `ACCOUNT_MANAGER_USAGE_REPORT_NO_AM_RECIPIENTS` naming the managers not reached, with the exact
+  `--run-now=account_manager_product_usage_report --managers=...` command that re-sends theirs. The notice has its own
+  30-second context, so it goes out even when the run's context is ending. If the notice itself fails, the run fails
+  (alert, and a retry that re-sends every email, accepted for that double failure). A cancelled context stops the
+  loop and fails the run. Errors carry counts only: the engine logs them and stores them in the ledger.
+- **`--managers=a@x,b@y`** (run-now only, this task only, at most 100) sends just those managers' emails, for real,
+  dated today: no no-AM email, no notice, and any failure or a listed manager with nothing to send fails the run.
+  Combined with `--recipients`, those emails go to the override as test copies instead.
+- **Testing.** A `debug` list or `--recipients` redirects every email of the run (one per manager) there, each
+  `[Test copy]`-prefixed with its real To named in the body.
+
+## Weekly excluded-projects report
+
+`internal/acpexcludedscan.SendReport`, registered as **`acp_excluded_projects_report`**, mails the ACP standing recipients
+a table of every project whose automatic-closure exclusion flag (`suspensionProcessOverridden`, the portal's "Exclude
+this project from automatic closure") is set, asking them to review and turn the exclusion off when it is ready. The
+data side is `internal/acpexcludedreport` (paging, the guard, the reason derivation); the mail is
+`notify.RenderAcpExcludedProjectsReport` over `internal/notify/templates/acp_excluded_projects_report.html`.
+
+- **Off unless `ACP_EXCLUDED_PROJECTS_REPORT_ENABLED=true`.** Independent of `ACP_ENABLED`. Deploy entity-service's
+  `suspensionProcessOverridden` project-search filter first. An older build ignores the unknown body field and returns
+  every project; `acpexcludedreport.Fetch` drops any project whose flag is not true (and logs a warning), so the
+  report never lists an unflagged project, at the price of paging through all of them.
+- **When.** Default schedule `0 5 * * 1`: Monday 05:00 UTC (10:30 in Colombo), after that day's reopen check and
+  `acp_closure`. Override with `SUB_CRON_SCHEDULES`.
+- **Selection.** The flag alone, no closure-state condition: an open flagged project is never suspended and a reopened
+  one is never suspended again, so all flagged projects need review. `POST /projects/search`, limit 50 (the maximum; a
+  larger limit is a validation error), offset increasing until `hasMore` is false, capped at 200 pages.
+- **Columns.** Project key, Project name, Suspended reason. Key and name both link to
+  `<portal base>/customers/projects/<path-escaped id>` (`ACP_EXCLUDED_PROJECTS_REPORT_PORTAL_BASE_URL`, else
+  `CSM_PORTAL_WEB_BASE_URL`; neither leaves plain text). Everything is HTML-escaped.
+- **Suspended reason** is derived (`acpexcludedreport.Reason`; the mapping is in its doc comment), never stored, and
+  is the LAST suspension in the closure process record whatever the project's state now (an Open project reopened
+  after a suspension still shows it; `closureState` is not read). A track (subscription end date, unpaid invoice,
+  compliance) is suspended when its `suspensionProcessState` section has `event_type` `suspend` or
+  `actionSuspendProject` `SUCCESSFUL`, or its per-track closure state is Suspended or Closed. The text is
+  "Suspended: " plus the suspended tracks in that order; among tracks with a `suspended_on` date only the latest
+  is kept (undated ones stay). No suspended track: "Never suspended" when the record is a non-empty JSON object,
+  "Reason not recorded" when it is empty, `{}`, null or unparseable.
+- **Audience.** To is `ACP_STANDING_CC_RECIPIENTS`, kept to `@wso2.com` unless `ACP_ALLOW_NON_WSO2_RECIPIENTS=true`
+  (the ACP safeguard; `acpExcludedRecipients`). A `SUB_CRON_RECIPIENTS` `to` for the task replaces it, its `cc` is the
+  Cc, its `debug` list redirects the mail. `registry.Task.To`/`Cc` stay nil: failures alert `ALERT_RECIPIENTS` alone.
+  An empty audience succeeds with a log line and does not call entity-service.
+- **Nothing flagged sends nothing** (a log line), unlike the usage reports' "no usage" note: there is nothing to
+  review, so a weekly all-clear mail would only be ignored.
+- **Run now.** Takes `--recipients` and `--cc` like every report (`--run-now=acp_excluded_projects_report`), and is a
+  required report task at startup only while the task is enabled.
 
 ## Monthly time card report
 

@@ -33,6 +33,10 @@ func validateUUID(field, value string) error {
 	return nil
 }
 
+// ValidateUUID is validateUUID for a caller outside the package that must refuse a
+// bad id before it spends anything on the request.
+func ValidateUUID(field, value string) error { return validateUUID(field, value) }
+
 func validateEnum[T ~string](name string, value *T, valid map[T]bool) error {
 	if value == nil {
 		return nil
@@ -69,6 +73,9 @@ func validateSearchFilters(f *domain.OrganizationSearchFilters) error {
 		return err
 	}
 	if err := validateEnums("subscriptionTier", f.SubscriptionTiers, domain.ValidSubscriptionTier); err != nil {
+		return err
+	}
+	if err := validateEnums("healthState", f.HealthStates, domain.ValidHealthState); err != nil {
 		return err
 	}
 	if f.RegisteredFrom != nil && f.RegisteredTo != nil && f.RegisteredTo.Before(*f.RegisteredFrom) {

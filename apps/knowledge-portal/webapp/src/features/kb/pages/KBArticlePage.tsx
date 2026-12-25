@@ -401,7 +401,7 @@ function ArticleView({ article, knowledgeBaseTitle, relatedArticles }: ArticleVi
               className="kb-no-print"
             >
               <Typography variant="body2" color="text.secondary">
-                {knowledgeBaseTitle ? `Part of the ${knowledgeBaseTitle} knowledge base.` : "Part of the WSO2 Knowledge Base."}
+                {knowledgeBaseTitle ? `Part of the ${knowledgeBaseTitle} knowledge base.` : "Part of the Choreo Labs Knowledge Base."}
               </Typography>
               <Button
                 component={Link}

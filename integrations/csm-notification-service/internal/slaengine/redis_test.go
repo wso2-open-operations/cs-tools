@@ -18,10 +18,17 @@ package slaengine
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net"
 	"os"
+	"reflect"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -303,7 +310,7 @@ func TestStore_ShiftWake_MovesOnlyMembersStillInTheIndex(t *testing.T) {
 	// member100 is deliberately never added -- standing in for a tier
 	// already alerted on and removed from the index.
 
-	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 5400); err != nil {
+	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 5400, time.Time{}); err != nil {
 		t.Fatalf("ShiftWake() error = %v", err)
 	}
 
@@ -348,11 +355,11 @@ func TestStore_ShiftWake_StaleBaselineShiftsNothing(t *testing.T) {
 	if err := store.AddWake(ctx, member50, originalDue); err != nil {
 		t.Fatalf("AddWake() error = %v", err)
 	}
-	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 1800); err != nil {
+	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 1800, time.Time{}); err != nil {
 		t.Fatalf("first ShiftWake() error = %v", err)
 	}
-	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 1800); err != nil {
-		t.Fatalf("second ShiftWake() error = %v", err)
+	if err := store.ShiftWake(ctx, caseID, ClockResponse, 1800, 0, 1800, time.Time{}); !errors.Is(err, errBaselineMoved) {
+		t.Fatalf("second ShiftWake() error = %v, want errBaselineMoved", err)
 	}
 	score, err := store.rdb.ZScore(ctx, wakeKey, member50).Result()
 	if err != nil {
@@ -402,4 +409,1015 @@ func TestStore_WipeAll_ClearsWakeClocksAndClaims(t *testing.T) {
 		t.Error("ClaimTier() after WipeAll = false, want true -- the prior claim should have been deleted")
 	}
 	_ = store.ReleaseTier(ctx, caseID, ClockResponse, 50, startedAt)
+}
+
+// GetClocks reads each clock exactly as GetClock does, across pipeline
+// chunks, with a missing clock found=false and a failed read failing only
+// its own entry.
+func TestStore_GetClocksMatchesGetClock(t *testing.T) {
+	store, closeStore := testStore(t)
+	defer closeStore()
+	ctx := context.Background()
+	caseID := testCaseID(t)
+	started := time.Now().Truncate(time.Millisecond)
+	clocks := map[string]ClockMeta{
+		ClockResponse: {CaseNumber: "CS0001", WSO2CaseID: "WSO2-1", CaseTitle: "Down", CaseType: "CASE",
+			EngagementType: "", Product: "API Manager", Team: "Draco", Priority: "CRITICAL",
+			StartedAt: started, Schedule: "24 x 7", SLAID: "sla-r"},
+		ClockWorkaround: {CaseNumber: "CS0001", Priority: "HIGH", StartedAt: started.Add(-time.Hour),
+			Schedule: "WSO2 Business days", SLAID: "sla-w", EngagementType: "migration"},
+		ClockResolution: {CaseNumber: "CS0001", StartedAt: started.Add(-2 * time.Hour)},
+	}
+	var cleanup []string
+	defer func() { _ = store.rdb.Del(ctx, cleanup...) }()
+	for ct, m := range clocks {
+		cleanup = append(cleanup, clockKey(caseID, ct))
+		if err := store.SetClock(ctx, caseID, ct, m); err != nil {
+			t.Fatalf("SetClock(%s) error = %v", ct, err)
+		}
+	}
+	if _, err := store.SetPaused(ctx, caseID, ClockWorkaround, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AdvanceAlertedTier(ctx, caseID, ClockResponse, 75, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetShiftedPauseSeconds(ctx, caseID, ClockWorkaround, 420); err != nil {
+		t.Fatal(err)
+	}
+	// A key of the wrong type fails its own read only.
+	wrongID := caseID + "-wrong|" + ClockResponse
+	cleanup = append(cleanup, clockKeyPrefix+wrongID)
+	if err := store.rdb.Set(ctx, clockKeyPrefix+wrongID, "x", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing clocks pad the list past two chunk boundaries, with the real
+	// ones spread over the chunks.
+	var ids []string
+	for i := 0; i < 2*getClocksChunk+3; i++ {
+		ids = append(ids, caseID+"-missing-"+strconv.Itoa(i)+"|"+ClockResponse)
+	}
+	ids[0] = caseID + "|" + ClockResponse
+	ids[getClocksChunk-1] = wrongID
+	ids[getClocksChunk] = caseID + "|" + ClockWorkaround
+	ids[len(ids)-1] = caseID + "|" + ClockResolution
+
+	got := store.GetClocks(ctx, ids)
+	if len(got) != len(ids) {
+		t.Fatalf("GetClocks returned %d results for %d ids", len(got), len(ids))
+	}
+	for i, id := range ids {
+		cid, ct, _ := splitClockKey(id)
+		meta, found, err := store.GetClock(ctx, cid, ct)
+		if id == wrongID {
+			if got[i].Err == nil || err == nil {
+				t.Errorf("wrong-type key: GetClocks err = %v, GetClock err = %v, want both failed", got[i].Err, err)
+			}
+			continue
+		}
+		if err != nil || got[i].Err != nil {
+			t.Fatalf("%s: GetClock err = %v, GetClocks err = %v", id, err, got[i].Err)
+		}
+		if got[i].Found != found || !reflect.DeepEqual(got[i].Meta, meta) {
+			t.Errorf("%s: GetClocks = (%+v, %v), GetClock = (%+v, %v)", id, got[i].Meta, got[i].Found, meta, found)
+		}
+	}
+	for _, i := range []int{0, getClocksChunk, len(ids) - 1} {
+		if !got[i].Found {
+			t.Errorf("%s not found", ids[i])
+		}
+	}
+	if w := got[getClocksChunk].Meta; !w.Paused || w.ShiftedPauseSeconds != 420 || w.EngagementType != "migration" {
+		t.Errorf("workaround clock = %+v, want paused, 420s shifted, migration", w)
+	}
+	if r := got[0].Meta; r.AlertedTier != 75 || !r.StartedAt.Equal(started) || r.Team != "Draco" {
+		t.Errorf("response clock = %+v, want tier 75, its startedAt and team", r)
+	}
+	if got[1].Found || got[1].Err != nil {
+		t.Errorf("missing clock = %+v, want not found, no error", got[1])
+	}
+}
+
+// miniredisStore is a Store over an in-process Redis that runs the real Lua
+// scripts, so the race tests below exercise the claim scripts themselves and
+// need no external Redis.
+func miniredisStore(t *testing.T) *Store {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	return NewStore(rdb)
+}
+
+// wakeScore reads one tier's wake score back as a time.
+func wakeScore(t *testing.T, store *Store, caseID, clockType string, tier int) time.Time {
+	t.Helper()
+	score, err := store.rdb.ZScore(context.Background(), wakeKey, wakeMember(caseID, clockType, tier)).Result()
+	if err != nil {
+		t.Fatalf("ZScore(%d%%) error = %v", tier, err)
+	}
+	return time.Unix(int64(score), 0)
+}
+
+// hookedEntity answers like fakeEntityClockStatus and runs onCall once, right
+// after the answer is computed: the point in a tick between its clock read and
+// its wake write.
+type hookedEntity struct {
+	*fakeEntityClockStatus
+	onCall func()
+}
+
+func (h *hookedEntity) GetClockState(ctx context.Context, caseID, clockType, slaID string) (clockState, error) {
+	state, err := h.fakeEntityClockStatus.GetClockState(ctx, caseID, clockType, slaID)
+	if h.onCall != nil {
+		hook := h.onCall
+		h.onCall = nil
+		hook()
+	}
+	return state, err
+}
+
+// TestStore_ResumeMidShift_RealignmentWaitsInsteadOfDoubleShifting is the
+// regression test for a resume and a realignment racing. A resume is two
+// Redis steps: move the baseline 0 -> 10h, then shift the wake scores by 10h.
+// A tick between them reads the already-moved baseline, so its realignment's
+// baseline claim succeeded and wrote the wakes at 22h/28h/34h, and the
+// pending shift then added another 10h (32h/38h/44h). The in-flight stamp
+// makes the realignment back off, leaving the shift to land alone.
+func TestStore_ResumeMidShift_RealignmentWaitsInsteadOfDoubleShifting(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	pause := 10 * time.Hour
+	key := clockKey(caseID, ClockWorkaround)
+
+	if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: "24 x 7"}); err != nil {
+		t.Fatalf("SetClock() error = %v", err)
+	}
+	for _, tier := range tierSequence {
+		if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier))); err != nil {
+			t.Fatalf("AddWake() error = %v", err)
+		}
+	}
+
+	// The resume's first step, as ShiftWake makes it.
+	outcome, heldUntil, err := store.claimBaseline(ctx, key, 0, int64(pause.Seconds()), startedOn)
+	if err != nil || outcome != claimWon {
+		t.Fatalf("resume claimBaseline() = (%v, %v), want claimWon", outcome, err)
+	}
+
+	// A tick finds the 50% wake due (the shift has not landed) while
+	// entity-service already reports the 10h pause.
+	chat := &fakeChat{}
+	e := newTestEngine(store, chat, &fakePublisher{})
+	e.entity = &fakeEntityClockStatus{states: map[string]clockState{
+		caseID + "|workaround": {
+			Found: true, IsActive: true, Stage: "IN_PROGRESS",
+			StartedOn: &startedOn, DurationSeconds: int64(duration.Seconds()),
+			PauseDurationSeconds: int64(pause.Seconds()),
+		},
+	}}
+	if err := e.Tick(ctx, weekdayDaytime); err != nil {
+		t.Fatalf("Tick() error = %v", err)
+	}
+	if len(chat.calls) != 0 {
+		t.Fatalf("chat calls = %+v, want none", chat.calls)
+	}
+
+	// The resume's second step.
+	if err := store.shiftAndEndClaim(ctx, key, caseID, ClockWorkaround, int64(pause.Seconds()), 0, int64(pause.Seconds()), heldUntil, startedOn); err != nil {
+		t.Fatalf("shiftAndEndClaim() error = %v", err)
+	}
+	for _, tier := range tierSequence {
+		want := startedOn.Add(tierFraction(duration, tier) + pause)
+		if got := wakeScore(t, store, caseID, ClockWorkaround, tier); !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want %v (shifted by the pause once)", tier, got, want)
+		}
+	}
+	meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
+	if meta.ShiftedPauseSeconds != int64(pause.Seconds()) {
+		t.Errorf("ShiftedPauseSeconds = %d, want %d", meta.ShiftedPauseSeconds, int64(pause.Seconds()))
+	}
+
+	// With the resume done the stamp is cleared: a realignment goes through.
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn.Add(30 * time.Hour)}, int64(pause.Seconds()), int64(pause.Seconds()), startedOn); err != nil {
+		t.Fatalf("SetWakeAbsolute() after the resume error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(30*time.Hour); !got.Equal(want) {
+		t.Errorf("50%% wake after a realignment with no resume in flight = %v, want %v", got, want)
+	}
+}
+
+// TestStore_ReplacedClock_StaleRealignmentWritesNothing is the regression test
+// for a realignment overwriting a replacement clock. The tick reads the clock,
+// the clock is then replaced (a new startedAt; the wake member names are
+// reused and both baselines are 0), and the tick's write used to pass the
+// baseline claim and put the old clock's wakes and baseline on the new one.
+// The claim now carries the incarnation the tick read.
+func TestStore_ReplacedClock_StaleRealignmentWritesNothing(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13 * time.Hour)
+	newStart := weekdayDaytime.Add(-time.Hour)
+	duration := 24 * time.Hour
+	pause := 10 * time.Hour
+
+	register := func(startedOn time.Time) {
+		if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: "24 x 7"}); err != nil {
+			t.Fatalf("SetClock() error = %v", err)
+		}
+		for _, tier := range tierSequence {
+			if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier))); err != nil {
+				t.Fatalf("AddWake() error = %v", err)
+			}
+		}
+	}
+	register(oldStart)
+
+	chat := &fakeChat{}
+	e := newTestEngine(store, chat, &fakePublisher{})
+	e.entity = &hookedEntity{
+		fakeEntityClockStatus: &fakeEntityClockStatus{states: map[string]clockState{
+			caseID + "|workaround": {
+				Found: true, IsActive: true, Stage: "IN_PROGRESS",
+				StartedOn: &oldStart, DurationSeconds: int64(duration.Seconds()),
+				PauseDurationSeconds: int64(pause.Seconds()),
+			},
+		}},
+		onCall: func() { register(newStart) },
+	}
+	if err := e.Tick(ctx, weekdayDaytime); err != nil {
+		t.Fatalf("Tick() error = %v", err)
+	}
+	if len(chat.calls) != 0 {
+		t.Fatalf("chat calls = %+v, want none", chat.calls)
+	}
+
+	for _, tier := range tierSequence {
+		want := newStart.Add(tierFraction(duration, tier))
+		if got := wakeScore(t, store, caseID, ClockWorkaround, tier); !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want the replacement's own %v", tier, got, want)
+		}
+	}
+	meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
+	if meta.ShiftedPauseSeconds != 0 {
+		t.Errorf("ShiftedPauseSeconds = %d, want 0 (the replacement's, not the old clock's %d)", meta.ShiftedPauseSeconds, int64(pause.Seconds()))
+	}
+}
+
+// replyLostHook runs every script that names the wake index to completion on
+// the server and then reports a client-side error, the shape of a timeout or
+// a lost reply: the write happened, the caller cannot tell.
+type replyLostHook struct{}
+
+func (replyLostHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (replyLostHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (replyLostHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		if args := cmd.Args(); err == nil && len(args) > 3 && args[3] == wakeKey {
+			return errors.New("i/o timeout")
+		}
+		return err
+	}
+}
+
+// TestStore_WakeWriteReplyLost_KeepsTheClaimedBaseline is the regression test
+// for restoring the baseline after an ambiguous failure. The wake write ran
+// but its reply was lost; putting the baseline back over scores that already
+// carry the pause made the next resume shift them by the whole pause again.
+func TestStore_WakeWriteReplyLost_KeepsTheClaimedBaseline(t *testing.T) {
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	pause := int64((10 * time.Hour).Seconds())
+	for name, write := range map[string]func(*Store) error{
+		"ShiftWake": func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, pause, 0, pause, startedOn)
+		},
+		"SetWakeAbsolute": func(s *Store) error {
+			return s.SetWakeAbsolute(context.Background(), caseID, ClockWorkaround,
+				map[int]time.Time{50: startedOn.Add(22 * time.Hour)}, 0, pause, startedOn)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := miniredisStore(t)
+			ctx := context.Background()
+			if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn}); err != nil {
+				t.Fatalf("SetClock() error = %v", err)
+			}
+			if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, 50), startedOn.Add(12*time.Hour)); err != nil {
+				t.Fatalf("AddWake() error = %v", err)
+			}
+			store.rdb.AddHook(replyLostHook{})
+
+			if err := write(store); err == nil {
+				t.Fatal("write error = nil, want the lost-reply error")
+			}
+			if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(22*time.Hour); !got.Equal(want) {
+				t.Fatalf("50%% wake = %v, want %v (the write did run)", got, want)
+			}
+			meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
+			if meta.ShiftedPauseSeconds != pause {
+				t.Errorf("ShiftedPauseSeconds = %d, want %d: the scores carry the pause, so the baseline must too", meta.ShiftedPauseSeconds, pause)
+			}
+		})
+	}
+}
+
+// registerFenced writes a clock the way registration does: hash, fence, then
+// the three tier wakes at their unshifted instants.
+func registerFenced(t *testing.T, store *Store, caseID string, startedOn time.Time, duration time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn, Schedule: "24 x 7"}); err != nil {
+		t.Fatalf("SetClock() error = %v", err)
+	}
+	if err := store.SetFence(ctx, caseID, ClockWorkaround, startedOn); err != nil {
+		t.Fatalf("SetFence() error = %v", err)
+	}
+	for _, tier := range tierSequence {
+		if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier))); err != nil {
+			t.Fatalf("AddWake() error = %v", err)
+		}
+	}
+}
+
+// TestStore_DelayedShift_AfterARealignment_MovesNothing is the regression test
+// for a resume's wake write that starts after its in-flight stamp expired. A
+// realignment claims the same baseline, writes absolute scores that already
+// include the pause, and the late shift used to add the pause again
+// (32h/38h/44h). The scores carry the pause they include (base member), so
+// the late shift's delta is zero.
+func TestStore_DelayedShift_AfterARealignment_MovesNothing(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	pause := 10 * time.Hour
+	secs := int64(pause.Seconds())
+	key := clockKey(caseID, ClockWorkaround)
+	registerFenced(t, store, caseID, startedOn, duration)
+
+	outcome, heldUntil, err := store.claimBaseline(ctx, key, 0, secs, startedOn)
+	if err != nil || outcome != claimWon {
+		t.Fatalf("resume claimBaseline() = (%v, %v), want claimWon", outcome, err)
+	}
+	// The resume stalls past its stamp.
+	if err := store.rdb.HSet(ctx, key, "claimHeldUntil", "1").Err(); err != nil {
+		t.Fatalf("HSet() error = %v", err)
+	}
+	realigned := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		realigned[tier] = startedOn.Add(tierFraction(duration, tier) + pause)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, realigned, secs, secs, startedOn); err != nil {
+		t.Fatalf("SetWakeAbsolute() error = %v", err)
+	}
+
+	if err := store.shiftAndEndClaim(ctx, key, caseID, ClockWorkaround, secs, 0, secs, heldUntil, startedOn); err != nil {
+		t.Fatalf("late shiftAndEndClaim() error = %v", err)
+	}
+	for _, tier := range tierSequence {
+		if got, want := wakeScore(t, store, caseID, ClockWorkaround, tier), realigned[tier]; !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want %v (the late shift must add nothing)", tier, got, want)
+		}
+	}
+
+	// A later 2h segment shifts from what the scores include, not from zero.
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 2*3600, secs, secs+2*3600, startedOn); err != nil {
+		t.Fatalf("ShiftWake() error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), realigned[50].Add(2*time.Hour); !got.Equal(want) {
+		t.Errorf("50%% wake after the next resume = %v, want %v", got, want)
+	}
+}
+
+// beforeWakeWrite runs fn once, just before the first command that names the
+// wake index as its first key (the wake-index script call of a claimed write).
+type beforeWakeWrite struct{ fn func() }
+
+func (h *beforeWakeWrite) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *beforeWakeWrite) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (h *beforeWakeWrite) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if args := cmd.Args(); h.fn != nil && len(args) > 3 && args[3] == wakeKey {
+			fn := h.fn
+			h.fn = nil
+			fn()
+		}
+		return next(ctx, cmd)
+	}
+}
+
+// TestStore_ReplacementBetweenClaimAndScoreWrite_IsNotOverwritten is the
+// regression test for a stale score write landing on a replacement clock. The
+// baseline claim checks the incarnation, but the replacement registers after
+// it and before the score write; only the write itself can refuse. The fence
+// member in the wake index is checked inside the write script.
+func TestStore_ReplacementBetweenClaimAndScoreWrite_IsNotOverwritten(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13 * time.Hour)
+	newStart := weekdayDaytime.Add(-time.Hour)
+	duration := 24 * time.Hour
+	secs := int64((10 * time.Hour).Seconds())
+	registerFenced(t, store, caseID, oldStart, duration)
+	store.rdb.AddHook(&beforeWakeWrite{fn: func() { registerFenced(t, store, caseID, newStart, duration) }})
+
+	stale := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		stale[tier] = oldStart.Add(tierFraction(duration, tier) + 10*time.Hour)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, stale, 0, secs, oldStart); err != nil {
+		t.Fatalf("SetWakeAbsolute() error = %v", err)
+	}
+
+	for _, tier := range tierSequence {
+		if got, want := wakeScore(t, store, caseID, ClockWorkaround, tier), newStart.Add(tierFraction(duration, tier)); !got.Equal(want) {
+			t.Errorf("%d%% wake = %v, want the replacement's own %v", tier, got, want)
+		}
+	}
+	wantSec, wantNs := fenceArgs(newStart)
+	if sec, err := store.rdb.ZScore(ctx, wakeKey, fenceMember(caseID, ClockWorkaround)).Result(); err != nil || strconv.FormatInt(int64(sec), 10) != wantSec {
+		t.Errorf("fence seconds = (%v, %v), want the replacement's %s", sec, err, wantSec)
+	}
+	if ns, err := store.rdb.ZScore(ctx, wakeKey, fenceNsMember(caseID, ClockWorkaround)).Result(); err != nil || strconv.FormatInt(int64(ns), 10) != wantNs {
+		t.Errorf("fence nanoseconds = (%v, %v), want the replacement's %s", ns, err, wantNs)
+	}
+	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 5 {
+		t.Errorf("wake index holds %d members, want 5 (three tiers and the two fence members): a refused write must not add a base member", n)
+	}
+	if meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround); meta.ShiftedPauseSeconds != 0 {
+		t.Errorf("ShiftedPauseSeconds = %d, want 0: the refused claim must not leave its baseline on the replacement", meta.ShiftedPauseSeconds)
+	}
+}
+
+// TestStore_ClockWithoutBookkeepingMembers_ShiftsAndRealignsAsBefore covers a
+// clock registered before the fence and base members existed: no fence means
+// no refusal, no base member means the caller's delta is used, and the first
+// write creates the base member for the next one.
+func TestStore_ClockWithoutBookkeepingMembers_ShiftsAndRealignsAsBefore(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn}); err != nil {
+		t.Fatalf("SetClock() error = %v", err)
+	}
+	for _, tier := range tierSequence {
+		if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier))); err != nil {
+			t.Fatalf("AddWake() error = %v", err)
+		}
+	}
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 3600, 0, 3600, startedOn); err != nil {
+		t.Fatalf("ShiftWake() error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(13*time.Hour); !got.Equal(want) {
+		t.Fatalf("50%% wake after an unfenced shift = %v, want %v", got, want)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn.Add(20 * time.Hour)}, 3600, 7200, startedOn); err != nil {
+		t.Fatalf("SetWakeAbsolute() error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(20*time.Hour); !got.Equal(want) {
+		t.Fatalf("50%% wake after an unfenced realignment = %v, want %v", got, want)
+	}
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 3600, 7200, 10800, startedOn); err != nil {
+		t.Fatalf("second ShiftWake() error = %v", err)
+	}
+	if got, want := wakeScore(t, store, caseID, ClockWorkaround, 50), startedOn.Add(21*time.Hour); !got.Equal(want) {
+		t.Errorf("50%% wake after the next shift = %v, want %v (one more hour)", got, want)
+	}
+}
+
+// TestStore_BookkeepingMembers_AreNeverDueNeverMalformedAndGoWithTheLastTier
+// pins how fence and base members coexist with the tier members in the index.
+func TestStore_BookkeepingMembers_AreNeverDueNeverMalformedAndGoWithTheLastTier(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	registerFenced(t, store, caseID, startedOn, 24*time.Hour)
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn.Add(time.Hour)}, 0, 3600, startedOn); err != nil {
+		t.Fatalf("SetWakeAbsolute() error = %v", err)
+	}
+	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 6 {
+		t.Fatalf("wake index holds %d members, want 6 (three tiers, two fence members, base)", n)
+	}
+
+	due, err := store.DueMembers(ctx, weekdayDaytime.AddDate(50, 0, 0))
+	if err != nil {
+		t.Fatalf("DueMembers() error = %v", err)
+	}
+	for _, m := range due {
+		if isBookkeepingMember(m) {
+			t.Errorf("DueMembers returned bookkeeping member %q", m)
+		}
+	}
+	if len(due) != 3 {
+		t.Errorf("DueMembers returned %d members, want the 3 tiers", len(due))
+	}
+
+	e := newTestEngine(store, &fakeChat{}, &fakePublisher{})
+	for _, m := range []string{fenceMember(caseID, ClockWorkaround), fenceNsMember(caseID, ClockWorkaround), baseMember(caseID, ClockWorkaround)} {
+		if err := e.processDueMember(ctx, m); err != nil {
+			t.Fatalf("processDueMember(%q) error = %v", m, err)
+		}
+	}
+	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 6 {
+		t.Fatalf("wake index holds %d members after processing bookkeeping members, want 6 (none dropped)", n)
+	}
+
+	for _, tier := range tierSequence {
+		if err := store.RemoveWake(ctx, wakeMember(caseID, ClockWorkaround, tier)); err != nil {
+			t.Fatalf("RemoveWake() error = %v", err)
+		}
+	}
+	if n, _ := store.rdb.ZCard(ctx, wakeKey).Result(); n != 0 {
+		t.Errorf("wake index holds %d members after the clock's tiers were removed, want 0 (fence and base go with the last tier)", n)
+	}
+}
+
+// TestStore_Claim_SeparatesAMovedBaselineFromAReplacedClock: a moved baseline
+// is retryable (errBaselineMoved), a replaced clock is a final no-op (nil).
+func TestStore_Claim_SeparatesAMovedBaselineFromAReplacedClock(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	registerFenced(t, store, caseID, startedOn, 24*time.Hour)
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 3600, 0, 3600, startedOn); err != nil {
+		t.Fatalf("ShiftWake() error = %v", err)
+	}
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 7200, 0, 7200, startedOn); !errors.Is(err, errBaselineMoved) {
+		t.Errorf("ShiftWake() from a moved baseline = %v, want errBaselineMoved", err)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn}, 0, 7200, startedOn); !errors.Is(err, errBaselineMoved) {
+		t.Errorf("SetWakeAbsolute() from a moved baseline = %v, want errBaselineMoved", err)
+	}
+	other := startedOn.Add(time.Hour)
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, 7200, 3600, 7200, other); err != nil {
+		t.Errorf("ShiftWake() for a replaced clock = %v, want nil (final, not retried)", err)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, map[int]time.Time{50: startedOn}, 3600, 7200, other); err != nil {
+		t.Errorf("SetWakeAbsolute() for a replaced clock = %v, want nil (final, not retried)", err)
+	}
+}
+
+// lostReplyHook loses, at the connection layer, the reply to the first command
+// that names target as its first key: the server runs the command, the client
+// reads EOF and go-redis's own retry loop sends it again on a new connection.
+// A hook that returned the error after that loop (replyLostHook) never
+// exercises the repeat.
+type lostReplyHook struct {
+	mu      sync.Mutex
+	target  string
+	current string
+	armed   bool
+	// onDrop, when set, runs as the reply is lost, before the client retries:
+	// the test makes the server answer the retry with an error reply.
+	onDrop func()
+	// afterError runs when a command finally fails, so a test can lift the
+	// server error before the caller's cleanup commands.
+	afterError func()
+}
+
+func (h *lostReplyHook) arm(target string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.target, h.armed = target, true
+}
+
+func (h *lostReplyHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := next(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &lostReplyConn{Conn: conn, h: h}, nil
+	}
+}
+func (h *lostReplyHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (h *lostReplyHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		h.mu.Lock()
+		h.current = ""
+		if args := cmd.Args(); len(args) > 3 {
+			h.current, _ = args[3].(string)
+		}
+		mine := h.current == h.target
+		h.mu.Unlock()
+		err := next(ctx, cmd)
+		if err != nil && mine && h.afterError != nil {
+			h.afterError()
+		}
+		return err
+	}
+}
+
+type lostReplyConn struct {
+	net.Conn
+	h *lostReplyHook
+}
+
+func (c *lostReplyConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.h.mu.Lock()
+	drop := c.h.armed && c.h.current == c.h.target
+	if drop {
+		c.h.armed = false
+	}
+	c.h.mu.Unlock()
+	if drop && err == nil {
+		if c.h.onDrop != nil {
+			c.h.onDrop()
+		}
+		_ = c.Conn.Close()
+		return 0, io.EOF
+	}
+	return n, err
+}
+
+// TestStore_WakeWrites_SurviveAClientRetryAfterALostReply is the regression
+// test for go-redis re-sending a command whose reply was lost (its default is
+// three retries on EOF), which runs the script a second time. A repeated claim
+// used to find its own baseline move and answer "moved", so the resume failed
+// with the scores unshifted; a repeated score write must leave the scores as
+// the first run did. Each case loses the reply once, at the connection.
+func TestStore_WakeWrites_SurviveAClientRetryAfterALostReply(t *testing.T) {
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	pause := 10 * time.Hour
+	secs := int64(pause.Seconds())
+	clockKeyName := clockKey(caseID, ClockWorkaround)
+	absolute := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		absolute[tier] = startedOn.Add(tierFraction(duration, tier) + pause)
+	}
+	for name, tc := range map[string]struct {
+		lose  string
+		fence bool
+		write func(*Store) error
+	}{
+		"ShiftWake, claim reply lost": {lose: clockKeyName, fence: true, write: func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, secs, 0, secs, startedOn)
+		}},
+		"ShiftWake, score write reply lost": {lose: wakeKey, fence: true, write: func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, secs, 0, secs, startedOn)
+		}},
+		"ShiftWake on a clock without fence or base members, score write reply lost": {lose: wakeKey, fence: false, write: func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, secs, 0, secs, startedOn)
+		}},
+		"SetWakeAbsolute, claim reply lost": {lose: clockKeyName, fence: true, write: func(s *Store) error {
+			return s.SetWakeAbsolute(context.Background(), caseID, ClockWorkaround, absolute, 0, secs, startedOn)
+		}},
+		"SetWakeAbsolute, score write reply lost": {lose: wakeKey, fence: true, write: func(s *Store) error {
+			return s.SetWakeAbsolute(context.Background(), caseID, ClockWorkaround, absolute, 0, secs, startedOn)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			hook := &lostReplyHook{}
+			rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			rdb.AddHook(hook)
+			t.Cleanup(func() { _ = rdb.Close() })
+			store := NewStore(rdb)
+			ctx := context.Background()
+			if tc.fence {
+				registerFenced(t, store, caseID, startedOn, duration)
+			} else {
+				if err := store.SetClock(ctx, caseID, ClockWorkaround, ClockMeta{CaseNumber: "CS0001", StartedAt: startedOn}); err != nil {
+					t.Fatalf("SetClock() error = %v", err)
+				}
+				for _, tier := range tierSequence {
+					if err := store.AddWake(ctx, wakeMember(caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier))); err != nil {
+						t.Fatalf("AddWake() error = %v", err)
+					}
+				}
+			}
+			// Scripts loaded, so each call is one EVALSHA and the loss lands on it.
+			for _, sc := range []*redis.Script{claimBaselineScript, shiftWakeScript, setWakeAbsoluteScript, endClaimScript} {
+				if err := sc.Load(ctx, rdb).Err(); err != nil {
+					t.Fatalf("Script.Load() error = %v", err)
+				}
+			}
+			hook.arm(tc.lose)
+
+			if err := tc.write(store); err != nil {
+				t.Fatalf("write error = %v, want nil: the client's retry must not turn a won write into a failure", err)
+			}
+			for _, tier := range tierSequence {
+				if got, want := wakeScore(t, store, caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier)+pause); !got.Equal(want) {
+					t.Errorf("%d%% wake = %v, want %v (shifted by the pause exactly once)", tier, got, want)
+				}
+			}
+			meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
+			if meta.ShiftedPauseSeconds != secs {
+				t.Errorf("ShiftedPauseSeconds = %d, want %d", meta.ShiftedPauseSeconds, secs)
+			}
+			if hook.armed {
+				t.Error("the reply was never lost: the test did not reach the command it targets")
+			}
+		})
+	}
+}
+
+// TestStore_ReplacementInTheSameMillisecond_StaleWritesAreRefused: two
+// incarnations a nanosecond apart share a millisecond, which an
+// epoch-millisecond fence could not tell apart. The fence holds seconds and
+// the nanosecond remainder, so a score write for the older one is refused for
+// both writes.
+func TestStore_ReplacementInTheSameMillisecond_StaleWritesAreRefused(t *testing.T) {
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13*time.Hour + 100*time.Nanosecond)
+	newStart := oldStart.Add(time.Nanosecond)
+	duration := 24 * time.Hour
+	secs := int64((10 * time.Hour).Seconds())
+	if oldStart.UnixMilli() != newStart.UnixMilli() {
+		t.Fatal("fixture error: the two incarnations must share a millisecond")
+	}
+	stale := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		stale[tier] = oldStart.Add(tierFraction(duration, tier) + 10*time.Hour)
+	}
+	for name, write := range map[string]func(*Store) error{
+		"SetWakeAbsolute": func(s *Store) error {
+			return s.SetWakeAbsolute(context.Background(), caseID, ClockWorkaround, stale, 0, secs, oldStart)
+		},
+		"ShiftWake": func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, secs, 0, secs, oldStart)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := miniredisStore(t)
+			registerFenced(t, store, caseID, oldStart, duration)
+			store.rdb.AddHook(&beforeWakeWrite{fn: func() { registerFenced(t, store, caseID, newStart, duration) }})
+
+			if err := write(store); err != nil {
+				t.Fatalf("write error = %v", err)
+			}
+			for _, tier := range tierSequence {
+				if got, want := wakeScore(t, store, caseID, ClockWorkaround, tier), newStart.Add(tierFraction(duration, tier)).Truncate(time.Second); !got.Equal(want) {
+					t.Errorf("%d%% wake = %v, want the replacement's own %v", tier, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestStore_RestoreAfterReplacement_DoesNotTouchTheReplacementsBaseline: a
+// refused write puts its claimed baseline back only while the claim still owns
+// its token. A replacement that cleared the token and stored its own baseline,
+// equal by chance to the claimed one, keeps it.
+func TestStore_RestoreAfterReplacement_DoesNotTouchTheReplacementsBaseline(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13 * time.Hour)
+	newStart := weekdayDaytime.Add(-time.Hour)
+	secs := int64(3600)
+	key := clockKey(caseID, ClockWorkaround)
+	registerFenced(t, store, caseID, oldStart, 24*time.Hour)
+
+	outcome, token, err := store.claimBaseline(ctx, key, 0, secs, oldStart)
+	if err != nil || outcome != claimWon {
+		t.Fatalf("claimBaseline() = (%v, %v)", outcome, err)
+	}
+	registerFenced(t, store, caseID, newStart, 24*time.Hour)
+	if err := store.SetShiftedPauseSeconds(ctx, caseID, ClockWorkaround, secs); err != nil {
+		t.Fatalf("SetShiftedPauseSeconds() error = %v", err)
+	}
+
+	store.restoreBaseline(ctx, key, token, 0, secs)
+
+	if meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround); meta.ShiftedPauseSeconds != secs {
+		t.Errorf("ShiftedPauseSeconds = %d, want %d: the replacement's own baseline", meta.ShiftedPauseSeconds, secs)
+	}
+}
+
+// TestStore_StaleAbsoluteWrite_IsRejectedAfterANewerShift: a realignment
+// claims 10h and stalls past its stamp, a resume applies 11h, and the delayed
+// realignment must write nothing (it used to put every pending score and the
+// applied marker back to 10h). A fresh realignment at 11h then goes through.
+func TestStore_StaleAbsoluteWrite_IsRejectedAfterANewerShift(t *testing.T) {
+	store := miniredisStore(t)
+	ctx := context.Background()
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	ten, eleven := int64((10 * time.Hour).Seconds()), int64((11 * time.Hour).Seconds())
+	key := clockKey(caseID, ClockWorkaround)
+	registerFenced(t, store, caseID, startedOn, duration)
+	store.rdb.AddHook(&beforeWakeWrite{fn: func() {
+		if err := store.rdb.HSet(ctx, key, "claimHeldUntil", "1").Err(); err != nil {
+			t.Errorf("HSet() error = %v", err)
+		}
+		if err := store.ShiftWake(ctx, caseID, ClockWorkaround, eleven, ten, eleven, startedOn); err != nil {
+			t.Errorf("resume ShiftWake() error = %v", err)
+		}
+	}})
+
+	older := map[int]time.Time{}
+	newer := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		older[tier] = startedOn.Add(tierFraction(duration, tier) + 10*time.Hour)
+		newer[tier] = startedOn.Add(tierFraction(duration, tier) + 11*time.Hour)
+	}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, older, 0, ten, startedOn); !errors.Is(err, errBaselineMoved) {
+		t.Fatalf("delayed SetWakeAbsolute() error = %v, want errBaselineMoved", err)
+	}
+	for _, tier := range tierSequence {
+		if got := wakeScore(t, store, caseID, ClockWorkaround, tier); !got.Equal(newer[tier]) {
+			t.Errorf("%d%% wake = %v, want %v (the resume's 11h, untouched)", tier, got, newer[tier])
+		}
+	}
+	if meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround); meta.ShiftedPauseSeconds != eleven {
+		t.Errorf("ShiftedPauseSeconds = %d, want %d", meta.ShiftedPauseSeconds, eleven)
+	}
+
+	// A repeat of the current write (equal baseline) and a fresh one both pass.
+	fresh := map[int]time.Time{50: startedOn.Add(30 * time.Hour)}
+	if err := store.SetWakeAbsolute(ctx, caseID, ClockWorkaround, fresh, eleven, eleven, startedOn); err != nil {
+		t.Fatalf("fresh SetWakeAbsolute() error = %v", err)
+	}
+	if got := wakeScore(t, store, caseID, ClockWorkaround, 50); !got.Equal(fresh[50]) {
+		t.Errorf("50%% wake = %v, want %v", got, fresh[50])
+	}
+}
+
+// TestStore_LostReplyThenErrorReply_KeepsTheClaimedBaseline: the score write
+// runs, its reply is lost at the connection, and go-redis's retry then gets an
+// error reply from Redis. The final error says nothing about the first attempt,
+// which applied the write, so the baseline must stay with the scores.
+func TestStore_LostReplyThenErrorReply_KeepsTheClaimedBaseline(t *testing.T) {
+	const caseID = "case-1"
+	startedOn := weekdayDaytime.Add(-13 * time.Hour)
+	duration := 24 * time.Hour
+	pause := 10 * time.Hour
+	secs := int64(pause.Seconds())
+	absolute := map[int]time.Time{}
+	for _, tier := range tierSequence {
+		absolute[tier] = startedOn.Add(tierFraction(duration, tier) + pause)
+	}
+	for name, write := range map[string]func(*Store) error{
+		"ShiftWake": func(s *Store) error {
+			return s.ShiftWake(context.Background(), caseID, ClockWorkaround, secs, 0, secs, startedOn)
+		},
+		"SetWakeAbsolute": func(s *Store) error {
+			return s.SetWakeAbsolute(context.Background(), caseID, ClockWorkaround, absolute, 0, secs, startedOn)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			hook := &lostReplyHook{
+				onDrop:     func() { mr.SetError("ERR simulated failure") },
+				afterError: func() { mr.SetError("") },
+			}
+			rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			rdb.AddHook(hook)
+			t.Cleanup(func() { _ = rdb.Close() })
+			store := NewStore(rdb)
+			ctx := context.Background()
+			registerFenced(t, store, caseID, startedOn, duration)
+			for _, sc := range []*redis.Script{claimBaselineScript, shiftWakeScript, setWakeAbsoluteScript, endClaimScript} {
+				if err := sc.Load(ctx, rdb).Err(); err != nil {
+					t.Fatalf("Script.Load() error = %v", err)
+				}
+			}
+			hook.arm(wakeKey)
+
+			err := write(store)
+			var serverErr redis.Error
+			if !errors.As(err, &serverErr) {
+				t.Fatalf("write error = %v, want the Redis error reply of the retry", err)
+			}
+			for _, tier := range tierSequence {
+				if got, want := wakeScore(t, store, caseID, ClockWorkaround, tier), startedOn.Add(tierFraction(duration, tier)+pause); !got.Equal(want) {
+					t.Errorf("%d%% wake = %v, want %v (the first attempt applied)", tier, got, want)
+				}
+			}
+			if meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround); meta.ShiftedPauseSeconds != secs {
+				t.Errorf("ShiftedPauseSeconds = %d, want %d: the scores carry the pause, so the baseline must too", meta.ShiftedPauseSeconds, secs)
+			}
+		})
+	}
+}
+
+// flakyRegistrationStore fails SetFence and/or SetClock on demand over a real
+// Store, so a replacement can fail half way against an existing clock.
+type flakyRegistrationStore struct {
+	*Store
+	failFence bool
+	failClock bool
+}
+
+func (f *flakyRegistrationStore) SetFence(ctx context.Context, caseID, clockType string, incarnation time.Time) error {
+	if f.failFence {
+		return errors.New("set fence failed")
+	}
+	return f.Store.SetFence(ctx, caseID, clockType, incarnation)
+}
+
+func (f *flakyRegistrationStore) SetClock(ctx context.Context, caseID, clockType string, meta ClockMeta) error {
+	if f.failClock {
+		return errors.New("set clock failed")
+	}
+	return f.Store.SetClock(ctx, caseID, clockType, meta)
+}
+
+// TestReplacement_FenceWriteFails_LeavesThePreviousClockConsistent: an old
+// incarnation exists with its hash, fence and wakes. A replacement whose fence
+// write fails must replace nothing: with the hash replaced and the old fence
+// left, every later resume or realignment for the new clock was refused by the
+// old fence and nothing scheduled a repair. Both registration and reconcile.
+func TestReplacement_FenceWriteFails_LeavesThePreviousClockConsistent(t *testing.T) {
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13 * time.Hour)
+	newStart := weekdayDaytime.Add(-time.Hour)
+	duration := 24 * time.Hour
+	secs := int64((10 * time.Hour).Seconds())
+
+	for name, replace := range map[string]func(*Engine){
+		"reconcile": func(e *Engine) {
+			ok := e.reconcileClock(context.Background(), activeSLAClock{
+				CaseID: caseID, ClockType: ClockWorkaround, Priority: "LOW",
+				StartedOn: timePtr(newStart), DurationSeconds: int64(duration.Seconds()),
+			}, newStart)
+			if ok {
+				t.Error("reconcileClock() = true, want false so the repair pass retries it")
+			}
+		},
+		"registration": func(e *Engine) {
+			e.entity = &fakeEntityClockStatus{states: map[string]clockState{
+				caseID + "|workaround": {Found: true, IsActive: true, Stage: "IN_PROGRESS", StartedOn: &newStart, DurationSeconds: int64(duration.Seconds())},
+			}}
+			e.RegisterClocks(context.Background(), caseID, "CATASTROPHIC", newStart, "CS0001", "WSO2-1", "Title", "CASE", "", "API Manager", "Team Nova")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &flakyRegistrationStore{Store: miniredisStore(t), failFence: true}
+			ctx := context.Background()
+			registerFenced(t, store.Store, caseID, oldStart, duration)
+			e := newTestEngine(store, &fakeChat{}, &fakePublisher{})
+
+			replace(e)
+
+			meta, _, _ := store.GetClock(ctx, caseID, ClockWorkaround)
+			if !meta.StartedAt.Equal(oldStart) {
+				t.Fatalf("clock StartedAt = %v, want the previous incarnation's %v: nothing may be replaced when the fence cannot be written", meta.StartedAt, oldStart)
+			}
+			if err := store.ShiftWake(ctx, caseID, ClockWorkaround, secs, 0, secs, oldStart); err != nil {
+				t.Fatalf("ShiftWake() error = %v", err)
+			}
+			if got, want := wakeScore(t, store.Store, caseID, ClockWorkaround, 50), oldStart.Add(12*time.Hour+10*time.Hour); !got.Equal(want) {
+				t.Errorf("50%% wake = %v, want %v: the previous clock must still accept its writes", got, want)
+			}
+		})
+	}
+}
+
+// TestReplacement_ClockWriteFailsAfterTheFence_RetryRecovers: the reverse
+// failure. The fence is the replacement's and the hash write fails; the
+// retry (the next reconcile) completes the replacement and its writes apply.
+func TestReplacement_ClockWriteFailsAfterTheFence_RetryRecovers(t *testing.T) {
+	const caseID = "case-1"
+	oldStart := weekdayDaytime.Add(-13 * time.Hour)
+	newStart := weekdayDaytime.Add(-time.Hour)
+	duration := 24 * time.Hour
+	secs := int64((10 * time.Hour).Seconds())
+	store := &flakyRegistrationStore{Store: miniredisStore(t), failClock: true}
+	ctx := context.Background()
+	registerFenced(t, store.Store, caseID, oldStart, duration)
+	e := newTestEngine(store, &fakeChat{}, &fakePublisher{})
+	clock := activeSLAClock{
+		CaseID: caseID, ClockType: ClockWorkaround, Priority: "LOW",
+		StartedOn: timePtr(newStart), DurationSeconds: int64(duration.Seconds()),
+	}
+
+	if e.reconcileClock(ctx, clock, newStart) {
+		t.Fatal("reconcileClock() = true, want false while the clock write fails")
+	}
+	store.failClock = false
+	if !e.reconcileClock(ctx, clock, newStart) {
+		t.Fatal("retried reconcileClock() = false, want true")
+	}
+	if err := store.ShiftWake(ctx, caseID, ClockWorkaround, secs, 0, secs, newStart); err != nil {
+		t.Fatalf("ShiftWake() for the replacement error = %v", err)
+	}
+	if got, want := wakeScore(t, store.Store, caseID, ClockWorkaround, 50), newStart.Add(12*time.Hour+10*time.Hour); !got.Equal(want) {
+		t.Errorf("50%% wake = %v, want %v: the replacement's writes must apply", got, want)
+	}
 }

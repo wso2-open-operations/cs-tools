@@ -34,7 +34,11 @@
 // here.
 package events
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+	"time"
+)
 
 // Type identifies which of the event types below Envelope.Payload holds.
 type Type string
@@ -147,6 +151,14 @@ const (
 	// one short call and PUTs the outcome back to entity-service.
 	TypePagingTestCallRequested Type = "paging.test_call_requested"
 
+	// TypePagingStopRequested is published by entity-service, on the main
+	// shared topic, when an admin or lead stops a call alert by hand
+	// (POST /call-alert-stops). Each engine stops what it runs for the
+	// target: the CRE and SRE engines a case's or an incident's chain (and an
+	// incident's SME pages), the dispatcher an SME Git issue's calls or an
+	// alert email's ladders. Only the running chain stops.
+	TypePagingStopRequested Type = "paging.stop_requested"
+
 	// TypeProjectContactRegistered is published by entity-service when a
 	// membership moves into REGISTERED; dispatch sends the Welcome email.
 	TypeProjectContactRegistered Type = "project_contact.registered"
@@ -170,6 +182,14 @@ const (
 	// re-sync this engine's own Redis-held clock tracking with
 	// entity-service's now-revised state.
 	TypeCaseTypeChanged Type = "case.type_changed"
+
+	// TypeApprovalRequested is published by entity-service when a banner or an
+	// announcement is put up for approval; dispatch emails the approvers.
+	// Keyed by the approval request id.
+	TypeApprovalRequested Type = "approval.requested"
+	// TypeApprovalDecided is published when an approver approves or rejects
+	// that request; dispatch emails the requester.
+	TypeApprovalDecided Type = "approval.decided"
 )
 
 // KnownTypes lists every Type this service accepts, in the order they're
@@ -180,6 +200,7 @@ var KnownTypes = []Type{
 	TypeIncidentAcknowledged, TypeIncidentPriorityElevated, TypeIncidentCommentAdded, TypeIncidentAssigned,
 	TypeIncidentSpecialOpsAlert,
 	TypePagingTestCallRequested,
+	TypePagingStopRequested,
 	TypeSLATierReached,
 	TypeSLARecalculationRequested,
 	TypeCRApprovalRequested, TypeCRPlanDateNotice,
@@ -189,6 +210,8 @@ var KnownTypes = []Type{
 	TypeCaseEscalated,
 	TypeMailAlertReceived,
 	TypeCaseTypeChanged,
+	TypeCaseGitHubIssueOpened,
+	TypeApprovalRequested, TypeApprovalDecided,
 }
 
 // Envelope is the wire shape of every record on the event bus: Payload's
@@ -267,6 +290,14 @@ type CaseCreatedPayload struct {
 	// displayed in Chat cards; purely a display value, no routing role
 	// (unlike Product).
 	Team string `json:"team,omitempty"`
+	// ABTTeam and NoABT are read only by ABT case alert rules (sent with the
+	// other ABT fields): ABTTeam is the case's CRE team name, which
+	// entity-service fills from its database when its case view left Team
+	// out; NoABT is true only when it confirmed the account has no CRE team.
+	// Strict decode: deploy this service before an entity-service that sends
+	// them.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 	// SRETeamID/SRETeamName are the account's SRE team; an S0 case's SRE ladder pages it, and none means every team on the default rota.
 	SRETeamID   string `json:"sreTeamId,omitempty"`
 	SRETeamName string `json:"sreTeamName,omitempty"`
@@ -289,6 +320,14 @@ type CaseCreatedPayload struct {
 	DescriptionTruncated      bool     `json:"descriptionTruncated,omitempty"`
 	IncidentImpactDescription string   `json:"incidentImpactDescription,omitempty"`
 	Recipients                []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs maps a recipient's email (lowercased) to their
+	// entity-service user id, for the send log, which names who was emailed by
+	// id and never by address. Recipients entity-service has no user for are
+	// absent. Used only with CustomerRecipients; otherwise the ids come from
+	// the role lookup.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// ProjectOnboardingStatus/IsEvaluationAccount are deprecated and unused
 	// — a since-reverted feature briefly routed this event's Chat alert by
 	// team/audience and needed these two facts; case.created is back to
@@ -341,6 +380,15 @@ type CommentAddedPayload struct {
 	// format recipients are already used to.
 	IsInternalNote bool     `json:"isInternalNote,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// CustomerRecipients is the part of Recipients entity-service found to be
+	// REGISTERED contacts of the case's project (and not default watchers):
+	// they are sent the customer-portal link, whatever their user type, and
+	// everyone else the CSM-portal link, with no role lookup. A pointer so an
+	// empty list ("nobody is a contact") reads differently from an absent
+	// field (an older publisher), for which recipients are classified by role.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// AuthorEmail is the comment author's own resolved email, added so
 	// dispatch.handleCommentAdded can classify the author as internal/
 	// external (the same role-then-domain classification
@@ -409,6 +457,25 @@ type StatusChangedPayload struct {
 	// dispatch.handleStatusChanged.
 	PreviousStatus string   `json:"previousStatus,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
+	// Team through ProjectName are optional, read only by ABT case alert
+	// rules. Team and Product are as on CaseCreatedPayload; Severity ("HIGH")
+	// and CaseType ("CASE") are raw uppercase. Strict decode: deploy this
+	// service before an entity-service that sends them.
+	Team        string `json:"team,omitempty"`
+	Severity    string `json:"severity,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	Product     string `json:"product,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
+	// ABTTeam and NoABT are read only by ABT case alert rules (sent with the
+	// other ABT fields): ABTTeam is the case's CRE team name, which
+	// entity-service fills from its database when its case view left Team
+	// out; NoABT is true only when it confirmed the account has no CRE team.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // CaseAssignedPayload is TypeCaseAssigned's payload. See CaseCreatedPayload's
@@ -424,6 +491,10 @@ type CaseAssignedPayload struct {
 	// CaseTitle — see StatusChangedPayload's own doc comment.
 	CaseTitle  string   `json:"caseTitle,omitempty"`
 	Recipients []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 }
 
 // CaseAcknowledgedPayload is TypeCaseAcknowledged's payload — Chat-only,
@@ -506,6 +577,10 @@ type SeverityChangedPayload struct {
 	SRETeamID   string   `json:"sreTeamId,omitempty"`
 	SRETeamName string   `json:"sreTeamName,omitempty"`
 	Recipients  []string `json:"recipients"`
+	// CustomerRecipients: see CommentAddedPayload's own doc comment.
+	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
+	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
+	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
 	// ChangedAt is when the severity changed (RFC 3339, UTC). The paging
 	// engine uses it to recognise a replay of a change it already handled.
 	// Empty from older publishers.
@@ -515,6 +590,19 @@ type SeverityChangedPayload struct {
 	// decode-compatibility pair exists.
 	ProjectOnboardingStatus string `json:"projectOnboardingStatus,omitempty"`
 	IsEvaluationAccount     bool   `json:"isEvaluationAccount,omitempty"`
+	// ProjectName and CaseType ("ENGAGEMENT") are optional, read only by ABT
+	// case alert rules. Strict decode: deploy this service before an
+	// entity-service that sends them.
+	ProjectName string `json:"projectName,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	// ABTTeam and NoABT are read only by ABT case alert rules (sent with the
+	// other ABT fields): ABTTeam is the case's CRE team name, which
+	// entity-service fills from its database when its case view left Team
+	// out; NoABT is true only when it confirmed the account has no CRE team.
+	// Strict decode: deploy this service before an entity-service that sends
+	// them.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // CaseTypeChangedPayload is TypeCaseTypeChanged's payload -- see that
@@ -633,7 +721,7 @@ type IncidentCreatedPayload struct {
 	Environment string `json:"environment,omitempty"`
 
 	// SuppressPaging is set by entity-service on a smart incident (one incident per root-cause group of a window of
-	// SRE alerts) while ALERT_SMART_INCIDENT_PAGE is off: its alerts' own incidents already paged. No call is placed
+	// SRE alerts) while ALERT_SMART_INCIDENT_BY_CALL is off: its alerts' own incidents already paged. No call is placed
 	// and no ladder starts; the Chat card and the SLA clocks are unchanged. A later priority elevation still pages.
 	SuppressPaging bool `json:"suppressPaging,omitempty"`
 }
@@ -731,6 +819,51 @@ type PagingTestCallRequestedPayload struct {
 	Phone       string `json:"phone"`
 	RequestedBy string `json:"requestedBy"`
 	RequestedAt string `json:"requestedAt"`
+}
+
+// Stop targets, PagingStopRequestedPayload.TargetType.
+const (
+	StopTargetCase      = "case"
+	StopTargetIncident  = "incident"
+	StopTargetGitIssue  = "git_issue"
+	StopTargetMailAlert = "mail_alert"
+)
+
+// PagingStopRequestedPayload is TypePagingStopRequested's payload, mirroring
+// entity-service's field for field. The envelope's entityId is TargetID.
+type PagingStopRequestedPayload struct {
+	// TargetType is one of the StopTarget* values.
+	TargetType string `json:"targetType"`
+	// TargetID is the case or incident id, the Git issue as owner/repo#n
+	// (lower case), or the alert-email rule name.
+	TargetID string `json:"targetId"`
+	// Reason is why, as typed; shown on the stopped card and the note.
+	Reason string `json:"reason"`
+	// RequestedBy is who stopped it, a name, never an email.
+	RequestedBy string `json:"requestedBy"`
+	// RequestedAt is when, RFC3339, with its fraction of a second from
+	// entity-service, in whole seconds from an older one. Read it through
+	// Cutoff.
+	RequestedAt string `json:"requestedAt"`
+}
+
+// Cutoff is the last instant the stop covers: what started at or before it
+// stops, what started after it keeps running. A RequestedAt with a fraction of
+// a second is the cutoff as sent. One in whole seconds (an older
+// entity-service, or a stop made exactly on the second, which RFC3339Nano
+// prints without a fraction) covers its whole second, so the cutoff is that
+// second's last nanosecond. The format is read from the text, never from the
+// parsed value: a fraction that rounds away elsewhere must not turn an exact
+// stop into a whole-second one. ok is false when RequestedAt does not parse.
+func (p PagingStopRequestedPayload) Cutoff() (time.Time, bool) {
+	at, err := time.Parse(time.RFC3339Nano, p.RequestedAt)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if !strings.Contains(p.RequestedAt, ".") {
+		at = at.Add(time.Second - time.Nanosecond)
+	}
+	return at, true
 }
 
 // MailAlertReceivedPayload is TypeMailAlertReceived's payload, mirroring
@@ -926,6 +1059,14 @@ type ProjectContactInvitedPayload struct {
 	// nothing about whether the account was just created — see
 	// dispatch.handleProjectContactInvited.
 	IsResend bool `json:"isResend,omitempty"`
+	// ProjectID is the project's id, so the email can link to it in the
+	// Customer Portal. Set only for an internal member.
+	ProjectID string `json:"projectId,omitempty"`
+	// IsInternalMember marks a person added to an internal project (one with no
+	// Salesforce record). They already have an account and are REGISTERED when
+	// added, so no identity is provisioned and the email only says they were
+	// added. Omitted on every other invitation.
+	IsInternalMember bool `json:"isInternalMember,omitempty"`
 }
 
 // ProjectContactRegisteredPayload is TypeProjectContactRegistered's payload.

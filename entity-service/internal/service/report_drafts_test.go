@@ -70,21 +70,3 @@ func TestValidateReportDrafts_SecurityReportNeedsAFile(t *testing.T) {
 		}
 	})
 }
-
-func TestLinkReportDrafts_LinksOnlyWhenThereAreFiles(t *testing.T) {
-	repo := newFakeStoredRepo()
-	repo.reportLinkWant = []string{saReportA}
-	svc := newStoredSvc(repo)
-
-	linkReportDrafts(context.Background(), svc, saParentID, srReq(), saEmail)
-	if repo.reportLinkCall.calls != 0 {
-		t.Error("nothing to link, nothing should be called")
-	}
-	linkReportDrafts(context.Background(), svc, saParentID, srReq(saReportA), saEmail)
-	if c := repo.reportLinkCall; c.calls != 1 || c.workItem != saParentID || c.email != saEmail {
-		t.Errorf("repo call = %+v, want one link to the new record as the author", c)
-	}
-	// A failure is logged, never panics or returns: the record already exists.
-	repo.reportLinkWant = nil
-	linkReportDrafts(context.Background(), svc, saParentID, srReq(saReportA), saEmail)
-}

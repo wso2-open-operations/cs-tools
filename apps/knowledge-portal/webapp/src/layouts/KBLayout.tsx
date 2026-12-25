@@ -175,7 +175,7 @@ export default function KBLayout(): JSX.Element {
             to="/"
             underline="none"
             color="inherit"
-            aria-label="WSO2 Knowledge Base home"
+            aria-label="Choreo Labs Knowledge Base home"
             sx={{ display: "inline-flex", flexShrink: 0 }}
           >
             <HeaderUI.Brand sx={{ flexShrink: 0, gap: { xs: 0.75, sm: 1, md: 1.5 } }}>
@@ -186,7 +186,7 @@ export default function KBLayout(): JSX.Element {
                   component="img"
                   key={logoSrc}
                   src={logoSrc}
-                  alt="WSO2"
+                  alt="Choreo Labs"
                   sx={{ height: BRAND_LOGO_HEIGHT, width: "auto", display: "block" }}
                 />
               </HeaderUI.BrandLogo>
@@ -243,10 +243,10 @@ export default function KBLayout(): JSX.Element {
           >
             <Stack spacing={0.5} sx={{ minWidth: 0 }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                WSO2 Knowledge Base
+                Choreo Labs Knowledge Base
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Troubleshooting guides, how-tos and answers for WSO2 products.
+                Troubleshooting guides, how-tos and answers for Choreo Labs products.
               </Typography>
               <Typography variant="caption" color="text.secondary" sx={{ pt: 1 }}>
                 ©{new Date().getFullYear()} Choreo Labs LLC

@@ -28,7 +28,7 @@
 //
 // # WHY THIS EXISTS
 //
-// POST /incidents returns 503 on DATA_SOURCE=postgres - creating an incident
+// POST /incidents returns 503 - creating an incident
 // needs work_item.number, which has no sequence - so a local stack cannot
 // produce this event the way production does. Everything downstream of the
 // publish is nonetheless real and running, and had never been exercised:

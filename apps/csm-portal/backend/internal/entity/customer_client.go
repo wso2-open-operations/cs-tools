@@ -95,7 +95,12 @@ type CustomerEntityClient struct {
 	// streamHTTP shares http's OAuth2 transport but has no Timeout, which would
 	// cut a streamed body; callers bound a streamed call with a context deadline.
 	streamHTTP *http.Client
-	baseURL    string
+	// fileHTTP carries the attachment files. It has no total timeout (a 100 MiB
+	// download on a slow link outlasts any fixed one); each file call is bounded by
+	// a deadline its caller puts on the context. It signs in with the same token
+	// source as http.
+	fileHTTP *http.Client
+	baseURL  string
 }
 
 // NewCustomerEntityClient constructs a CustomerEntityClient that authenticates
@@ -124,9 +129,16 @@ func NewCustomerEntityClient(cfg CustomerEntityConfig) *CustomerEntityClient {
 	streamClient := *httpClient
 	streamClient.Timeout = 0
 
+	// The OAuth2 helper copies the token fetch's own short timeout onto the client it
+	// returns, so it is cleared here: it must not cut off a large file. (The token
+	// fetch keeps it: that client is the one the token source was built with.)
+	fileClient := cc.Client(tokenCtx)
+	fileClient.Timeout = 0
+
 	return &CustomerEntityClient{
 		http:       httpClient,
 		streamHTTP: &streamClient,
+		fileHTTP:   fileClient,
 		baseURL:    strings.TrimRight(cfg.BaseURL, "/"),
 	}
 }
@@ -138,6 +150,14 @@ func NewCustomerEntityClient(cfg CustomerEntityConfig) *CustomerEntityClient {
 // bytes a long validation message was cut mid-string, failed to parse, and
 // reached the portal as the generic "Invalid request payload." instead.
 const maxEntityErrBody = 4096
+
+// Health calls the entity service's own dependency-free GET /health (served on
+// its main port) and returns an error unless it answers 2xx. Used by the
+// portal's aggregating dependency health check, never on the request path.
+func (c *CustomerEntityClient) Health(ctx context.Context) error {
+	_, err := c.do(ctx, http.MethodGet, "/health", nil)
+	return err
+}
 
 // do executes an authenticated HTTP request against the entity service and
 // returns the raw JSON response body. The caller owns the returned slice.

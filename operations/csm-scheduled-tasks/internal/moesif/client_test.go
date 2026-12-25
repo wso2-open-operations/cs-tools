@@ -135,9 +135,23 @@ func TestSearchEventsCursorCarriesTheTiebreaker(t *testing.T) {
 	}
 }
 
-func TestSearchEventsReportsMoreAtThePageLimit(t *testing.T) {
+// Pages*size events exactly: the last page is full, but the probe finds nothing.
+func TestSearchEventsExactlyAtThePageLimitIsNotMore(t *testing.T) {
 	full := hit("1", 1) + "," + hit("2", 2)
-	hits, more, err := serve(t, 200, []string{full, full}, nil).SearchEvents(context.Background(), query())
+	var queries []map[string]any
+	hits, more, err := serve(t, 200, []string{full, full}, &queries).SearchEvents(context.Background(), query())
+	if err != nil || more || len(hits) != 4 {
+		t.Fatalf("hits = %d, more = %v, err = %v", len(hits), more, err)
+	}
+	if len(queries) != 3 || queries[2]["size"] != float64(1) || queries[2]["search_after"] == nil {
+		t.Fatalf("want one size-1 probe with search_after, got %d queries", len(queries))
+	}
+}
+
+// One event past pages*size: the probe finds it, but it is not returned.
+func TestSearchEventsOneOverThePageLimitIsMore(t *testing.T) {
+	full := hit("1", 1) + "," + hit("2", 2)
+	hits, more, err := serve(t, 200, []string{full, full, hit("3", 3)}, nil).SearchEvents(context.Background(), query())
 	if err != nil || !more || len(hits) != 4 {
 		t.Fatalf("hits = %d, more = %v, err = %v", len(hits), more, err)
 	}
@@ -174,6 +188,88 @@ func TestTextAndParseTime(t *testing.T) {
 	for _, s := range []string{"2026-11-08T15:27:33.928", "2026-11-08T15:27:33.928Z"} {
 		if got, ok := ParseTime(s); !ok || !got.Equal(time.Date(2026, 11, 8, 15, 27, 33, 928e6, time.UTC)) {
 			t.Errorf("ParseTime(%q) = %v, %v", s, got, ok)
+		}
+	}
+}
+
+func TestAggregateEventsSendsSizeZeroAndReturnsTheAggregations(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/search/~/search/events" || r.URL.Query().Get("to") != "2026-11-09T00:00:00.000Z" {
+			t.Errorf("url = %s", r.URL)
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &got)
+		_, _ = io.WriteString(w, `{"hits":{"total":5,"hits":[]},"aggregations":{"orgs":{"buckets":[{"key":"c1","users":{"value":3}}]}}}`)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewClient(Config{BaseURL: srv.URL, APIKey: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aggs := map[string]any{"orgs": map[string]any{"terms": map[string]any{"field": "company_id.raw"}}}
+	out, err := c.AggregateEvents(context.Background(), from, to, aggs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["size"] != float64(0) || got["aggs"] == nil || got["_source"] != nil || got["post_filter"] != nil {
+		t.Errorf("body = %v, want size 0 and the aggs only", got)
+	}
+	buckets := out["orgs"].(map[string]any)["buckets"].([]any)
+	value := buckets[0].(map[string]any)["users"].(map[string]any)["value"]
+	if value != json.Number("3") {
+		t.Errorf("value = %#v, want json.Number 3", value)
+	}
+}
+
+func TestAggregateEventsRefusalsKeepTheBodyOut(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+	}{{503, "secret-body"}, {400, "secret-body"}, {200, `{"hits":{"hits":[]}}`}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		c, _ := NewClient(Config{BaseURL: srv.URL, APIKey: "k"})
+		_, err := c.AggregateEvents(context.Background(), from, to, map[string]any{})
+		srv.Close()
+		if err == nil || strings.Contains(err.Error(), "secret-body") {
+			t.Errorf("status %d: err = %v, want an error without the body", tc.status, err)
+		}
+		if tc.status == 503 && !errors.Is(err, ErrUnavailable) {
+			t.Errorf("503: err = %v, want ErrUnavailable", err)
+		}
+	}
+}
+
+func TestAggregateEventsRefusalNamesOnlyTheErrorType(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{400, `{"error":{"type":"search_phase_execution_exception","reason":"secret-body","root_cause":[{"type":"illegal_argument_exception","reason":"secret-body"}]}}`,
+			"(search_phase_execution_exception, illegal_argument_exception)"},
+		{502, `{"error":{"type":"secret body with spaces"}}`, ""},
+		{400, `not json secret-body`, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		c, _ := NewClient(Config{BaseURL: srv.URL, APIKey: "k"})
+		_, err := c.AggregateEvents(context.Background(), from, to, map[string]any{})
+		srv.Close()
+		if err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("status %d: err = %v, want an error without the body", tc.status, err)
+			continue
+		}
+		if tc.want != "" && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("status %d: err = %v, want it to name %s", tc.status, err, tc.want)
+		}
+		if tc.want == "" && strings.Contains(err.Error(), "(") {
+			t.Errorf("status %d: err = %v, want no error type", tc.status, err)
 		}
 	}
 }

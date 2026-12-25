@@ -77,8 +77,8 @@ func TestValidateProjectContact_PortalContactsOnNewAddress(t *testing.T) {
 	if f.memberships.validateReq != want {
 		t.Errorf("validate body = %+v, want %+v", f.memberships.validateReq, want)
 	}
-	if len(f.legacy.calls) != 0 || f.resolver.calls != 0 {
-		t.Errorf("legacy calls = %v, GetProject calls = %d; want none", f.legacy.calls, f.resolver.calls)
+	if len(f.legacy.calls) != 0 || f.resolver.calls > 1 {
+		t.Errorf("legacy calls = %v, GetProject calls = %d; want no legacy call and at most the one project-type read", f.legacy.calls, f.resolver.calls)
 	}
 }
 

@@ -22,6 +22,19 @@ import "time"
 // public holiday of their country (migration 0283).
 const HolidayTagKindCode = "PH"
 
+// YearEndVacationTagKindCode is the tag placed on a CRE member for a year-end
+// vacation day of their country (migration 0390).
+const YearEndVacationTagKindCode = "YE-VAC"
+
+// HolidayTagKindCodeFor is the tag placed for a stored day of the given kind:
+// YE-VAC for a year-end vacation day, PH for anything else.
+func HolidayTagKindCodeFor(kind string) string {
+	if kind == PublicHolidayKindYearEndVacation {
+		return YearEndVacationTagKindCode
+	}
+	return HolidayTagKindCode
+}
+
 // HolidayTagActor is who the Team Schedule records as placing (and, when a
 // holiday is cancelled, removing) a public holiday tag.
 const HolidayTagActor = "team-schedule-holidays"
@@ -52,12 +65,14 @@ const (
 	HolidayMemberAway = "AWAY"
 )
 
-// Holiday availability reminder stages, in the order they fall due.
+// Holiday availability reminder stages. Only the notice is sent (from 14 days
+// before the holiday, once); the other three are no longer due but stay valid
+// to record, as rows written before the change carry them.
 const (
-	HolidayReminderNotice  = "notice"   // 14 days before, always
-	HolidayReminderWeek    = "week"     // 7 days before, while not fully marked
-	HolidayReminderTwoDays = "two_days" // 2 working days before, ditto
-	HolidayReminderOneDay  = "one_day"  // 1 working day before, ditto
+	HolidayReminderNotice  = "notice"
+	HolidayReminderWeek    = "week"
+	HolidayReminderTwoDays = "two_days"
+	HolidayReminderOneDay  = "one_day"
 )
 
 // HolidayTagPlacement is one tag the daily run wants to place.
@@ -67,6 +82,9 @@ type HolidayTagPlacement struct {
 	Date    string
 	Country string
 	Title   string
+	// Kind is the stored day's kind (PUBLIC_HOLIDAY or YEAR_END_VACATION);
+	// "" reads as PUBLIC_HOLIDAY.
+	Kind string
 }
 
 // HolidayTagPlacementResult reports one placement run.
@@ -75,7 +93,8 @@ type HolidayTagPlacementResult struct {
 	// Skipped: the person already had a tag that day (leave wins), or a
 	// tag was placed for them before.
 	Skipped int `json:"skipped"`
-	// Removed: tags of holidays the calendar no longer has, still untouched.
+	// Removed: untouched tags of holidays the calendar no longer has, or of a
+	// country that is no longer the person's (or of somebody no longer in CRE).
 	Removed int `json:"removed"`
 }
 
@@ -116,7 +135,10 @@ type HolidayAvailability struct {
 	Date      string   `json:"date"`
 	Titles    []string `json:"titles"`
 	Countries []string `json:"countries"`
-	Status    string   `json:"status"`
+	// Kind is PUBLIC_HOLIDAY when any tag that day was placed for a public
+	// holiday, else YEAR_END_VACATION.
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
 	// FullyMarked is Status == CONFIRMED: the reminders stop.
 	FullyMarked bool                        `json:"fullyMarked"`
 	Members     []HolidayAvailabilityMember `json:"members"`
@@ -192,6 +214,8 @@ type HolidayPlacedRow struct {
 	Date     string
 	Country  string
 	Title    string
+	// Kind is the kind of day the tag was placed for.
+	Kind string
 	// AbsenceID is set while the placed tag still stands.
 	AbsenceID string
 	// OtherKind is another tag's code on that day, "" when none.

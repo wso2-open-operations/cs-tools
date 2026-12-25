@@ -46,6 +46,7 @@ import {
   Link as LinkIcon,
   ListChecks,
   MessageSquarePlus,
+  BellRing,
   Paperclip,
   PauseCircle,
   Phone,
@@ -167,6 +168,9 @@ import { scrollToFragmentWithRetry } from "@features/csm-cases/utils/permalinkSc
 import CaseMetaBand from "@features/csm-cases/components/CaseMetaBand";
 import RefreshButton from "@components/RefreshButton";
 import ExportPdfButton from "@components/ExportPdfButton";
+import CallAlertsTab from "@features/csm-operations/components/CallAlertsTab";
+import CallAlertsPermissionError from "@features/csm-operations/components/CallAlertsPermissionError";
+import { useCallAlertStopPermission } from "@features/csm-operations/api/useCallAlertStops";
 import {
   AttachmentsWidget,
   CustomerContextWidget,
@@ -339,6 +343,7 @@ type CaseTabId =
   | "attachments"
   | "time"
   | "call-requests"
+  | "call-alerts"
   | "tasks";
 
 // Paused product-wide pending an upstream Task data-model decision. Flip to
@@ -375,6 +380,9 @@ const TAB_DEFS: Array<{
   { id: "attachments", label: "Attachments", icon: <Paperclip size={16} /> },
   { id: "time", label: "Time tracking", icon: <Layers size={16} /> },
   { id: "call-requests", label: "Call requests", icon: <Phone size={16} /> },
+  // Shown only to the people who may stop calls (`canStop`), the same people
+  // the backend lets read the call chains; never on an announcement.
+  { id: "call-alerts", label: "Call alerts", icon: <BellRing size={16} /> },
   // Hidden from the tab bar for now (review follow-up) — the underlying
   // tasks feature (data, hooks, widget, create-task action) is untouched, and
   // the tab's content section still renders if `activeTab` is ever "tasks";
@@ -650,7 +658,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // Skipped for announcements (undefined caseId disables the query) since
   // neither tab is shown there, and for a caller without canViewSlaTab, since
   // the tab itself is hidden for them.
-  const { data: slaList } = useGetWorkItemSlas(
+  const { data: slaList, isLoading: isSlasLoading, isError: isSlasError } = useGetWorkItemSlas(
     isAnnouncement || !canViewSlaTab ? undefined : caseId,
   );
   const {
@@ -768,6 +776,14 @@ export default function CsmCaseDetailPage(): JSX.Element {
     caseTabIds,
     "activities",
   );
+  // The Call alerts tab is for the people who may stop calls. While the answer
+  // loads a `?tab=call-alerts` link selects nothing; once it is "no" (or fails)
+  // the "force to Activities" effect below falls back.
+  const callAlertPermission = useCallAlertStopPermission("case");
+  const canSeeCallAlerts = callAlertPermission.data === true;
+  // A failed check (after its retries) is not a "no": the tab stays, with a retry.
+  const callAlertsCheckFailed = callAlertPermission.isError;
+  const callAlertsRefused = !callAlertsCheckFailed && callAlertPermission.isSuccess && !canSeeCallAlerts;
   // Permalink fragment (`/cases/:id#<entry-id>`), consumed by the scroll and
   // highlight effect further down. Hoisted up here because two render-time
   // state adjustments below both need it: the per-case reset and the
@@ -974,14 +990,16 @@ export default function CsmCaseDetailPage(): JSX.Element {
           activeTab === "sla" ||
           activeTab === "time" ||
           activeTab === "call-requests" ||
+          activeTab === "call-alerts" ||
           activeTab === "tasks")) ||
       (activeTab === "time" && !canUseTimeCardsAndUpdates) ||
       (activeTab === "sla" && !canViewSlaTab) ||
-      (activeTab === "product-discussions" && pdHidden)
+      (activeTab === "product-discussions" && pdHidden) ||
+      (activeTab === "call-alerts" && callAlertsRefused)
     ) {
       setActiveTab("activities");
     }
-  }, [isAnnouncement, activeTab, setActiveTab, canUseTimeCardsAndUpdates, canViewSlaTab, pdHidden]);
+  }, [isAnnouncement, activeTab, setActiveTab, canUseTimeCardsAndUpdates, canViewSlaTab, pdHidden, callAlertsRefused]);
 
   // Watchers used to be a tab. An old `?tab=watchers` link opens Details and
   // scrolls to the Watchers card, which is the last card there. The raw `tab`
@@ -1951,18 +1969,16 @@ export default function CsmCaseDetailPage(): JSX.Element {
   );
 
   // Watchers are edited inline in the Watchers card (Details tab; the Watchers
-  // tab with git internals off). There is no
-  // add-one/remove-one endpoint: `PATCH /cases/{id}` takes the *whole*
-  // `watchList` as user UUIDs and replaces what is stored. WatchersWidget
-  // computes that replacement list (add and remove alike) and hands it over
-  // finished, so this page only forwards it — see WatchersWidget's doc
-  // comment for why the last watcher on a case can't be removed. Supported by
-  // one data source only; the backend rejects it on the others and the error
-  // surfaces via showError.
-  const onReplaceWatchers = useCallback(
-    (nextWatcherIds: string[], action: "add" | "remove") => {
+  // tab with git internals off). Each add or remove goes
+  // as a delta (`addWatchers` / `removeWatchers`), which the backend applies
+  // against the list stored at that moment: sending the whole `watchList`
+  // instead would overwrite a watcher another engineer added after this page
+  // loaded. PostgreSQL data source only; the backend rejects it on the others
+  // and the error surfaces via showError.
+  const onChangeWatchers = useCallback(
+    ({ userId, action }: { userId: string; action: "add" | "remove" }) => {
       patchCase.mutate(
-        { watchList: nextWatcherIds },
+        action === "add" ? { addWatchers: [userId] } : { removeWatchers: [userId] },
         {
           onSuccess: () =>
             setFeedback({
@@ -2595,23 +2611,25 @@ export default function CsmCaseDetailPage(): JSX.Element {
         >
           Back
         </Button>
-        {canWrite && (
-          <ExportPdfButton
-            onExport={handleExportCasePdf}
-            disabled={
-              isCommentsLoading ||
-              isActivityLoading ||
-              isAttachmentsLoading ||
-              isFeedbackLoading ||
-              isChatLoading ||
-              isCommentsError ||
-              isActivityError ||
-              isAttachmentsError ||
-              isFeedbackError ||
-              isChatError
-            }
-          />
-        )}
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          {canWrite && (
+            <ExportPdfButton
+              onExport={handleExportCasePdf}
+              disabled={
+                isCommentsLoading ||
+                isActivityLoading ||
+                isAttachmentsLoading ||
+                isFeedbackLoading ||
+                isChatLoading ||
+                isCommentsError ||
+                isActivityError ||
+                isAttachmentsError ||
+                isFeedbackError ||
+                isChatError
+              }
+            />
+          )}
+        </Box>
       </Box>
 
       <Box
@@ -2843,7 +2861,13 @@ export default function CsmCaseDetailPage(): JSX.Element {
 
       <Box className="csm-print-hide" sx={{ borderBottom: 1, borderColor: "divider" }}>
         <Tabs
-          value={activeTab === "product-discussions" && pdHidden ? false : activeTab}
+          value={
+            activeTab === "product-discussions" && pdHidden
+              ? false
+              : activeTab === "call-alerts" && !canSeeCallAlerts && !callAlertsCheckFailed
+                ? false
+                : activeTab
+          }
           onChange={(_, v) => setActiveTab(v as CaseTabId)}
           variant="scrollable"
           scrollButtons="auto"
@@ -2855,12 +2879,14 @@ export default function CsmCaseDetailPage(): JSX.Element {
               (t.id !== "sla" || canViewSlaTab) &&
               (t.id !== "product-discussions" || !pdHidden) &&
               (t.id !== "watchers" || !gitInternals) &&
+              (t.id !== "call-alerts" || canSeeCallAlerts || callAlertsCheckFailed) &&
               (!isAnnouncement ||
                 (t.id !== "related" &&
                   t.id !== "watchers" &&
                   t.id !== "sla" &&
                   t.id !== "time" &&
-                  t.id !== "call-requests")),
+                  t.id !== "call-requests" &&
+                  t.id !== "call-alerts")),
           ).map((t) => {
             // Counts shown only where the tab IS the list (unambiguous), or
             // where the parent case-detail object already has the list in
@@ -3216,9 +3242,11 @@ export default function CsmCaseDetailPage(): JSX.Element {
           <Box ref={watchersCardRef} id="case-watchers" tabIndex={-1} sx={{ outline: "none" }}>
             <WatchersWidget
               entityKind="case"
+              projectId={c.projectId}
+              includeSecurityContacts={isSecurityReport}
               watchers={c.watchers}
               showCount
-              onReplace={canWrite ? onReplaceWatchers : undefined}
+              onChange={canWrite ? onChangeWatchers : undefined}
               isSaving={patchCase.isPending}
               onRefresh={() => void refetchCaseDetail()}
               isRefreshing={isFetchingCaseDetail}
@@ -3378,8 +3406,10 @@ export default function CsmCaseDetailPage(): JSX.Element {
               "Manage watchers…" in the action bar just jumps to this tab. */}
           <WatchersWidget
             entityKind="case"
+            projectId={c.projectId}
+            includeSecurityContacts={isSecurityReport}
             watchers={c.watchers}
-            onReplace={canWrite ? onReplaceWatchers : undefined}
+            onChange={canWrite ? onChangeWatchers : undefined}
             isSaving={patchCase.isPending}
             onRefresh={() => void refetchCaseDetail()}
             isRefreshing={isFetchingCaseDetail}
@@ -3433,6 +3463,10 @@ export default function CsmCaseDetailPage(): JSX.Element {
             onRetry={() => void refetchActivities()}
             openedAt={c?.createdAt}
             currentState={c?.state}
+            closedAt={c?.closedAt}
+            slas={slaList?.slas}
+            isSlasLoading={isSlasLoading}
+            isSlasError={isSlasError}
           />
         </>
       )}
@@ -3485,6 +3519,13 @@ export default function CsmCaseDetailPage(): JSX.Element {
             onEditTimeCard={setEditTimeCard}
           />
         </Box>
+      )}
+
+      {activeTab === "call-alerts" && canSeeCallAlerts && !isAnnouncement && c.id && (
+        <CallAlertsTab key={c.id} targetType="case" targetId={c.id} noun="case" />
+      )}
+      {activeTab === "call-alerts" && callAlertsCheckFailed && !canSeeCallAlerts && !isAnnouncement && (
+        <CallAlertsPermissionError onRetry={() => void callAlertPermission.refetch()} />
       )}
 
       {activeTab === "call-requests" && caseId && (
@@ -3734,7 +3775,6 @@ export default function CsmCaseDetailPage(): JSX.Element {
           caseNumber={c.caseNumber ?? c.id}
           caseSeverity={c.severity}
           caseType={c.caseType}
-          engagementPaymentType={c.engagementPaymentType}
           projectId={c.projectId}
           projectName={c.projectName}
           editingCard={editTimeCard ?? undefined}

@@ -31,6 +31,7 @@ export enum ProjectType {
   SUBSCRIPTION = "Subscription",
   DEVELOPMENT_SUPPORT = "Development Support",
   PROFESSIONAL_SERVICES = "Professional Services",
+  INTERNAL_APP_SUPPORT = "Internal App Support",
 }
 
 /** Optional inputs when resolving permissions from project features API. */

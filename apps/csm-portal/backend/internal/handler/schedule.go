@@ -38,6 +38,9 @@ type entityScheduleClient interface {
 	SearchScheduleAbsences(ctx context.Context, body []byte) ([]byte, error)
 	SearchScheduleEngagementAllocations(ctx context.Context, body []byte) ([]byte, error)
 	SearchSchedulePublicHolidays(ctx context.Context, body []byte) ([]byte, error)
+	ListPublicHolidays(ctx context.Context, from, to, country string) ([]byte, error)
+	AddPublicHolidays(ctx context.Context, body []byte) ([]byte, error)
+	DeletePublicHoliday(ctx context.Context, country, date, kind string) ([]byte, error)
 	SearchHolidayAvailability(ctx context.Context, body []byte) ([]byte, error)
 	ConfirmHolidayAvailability(ctx context.Context, teamKey, date string) ([]byte, error)
 	WithdrawHolidayAvailability(ctx context.Context, teamKey, date string) ([]byte, error)
@@ -78,6 +81,10 @@ type ScheduleHandler struct {
 	// phones adds "hasProfilePhone" to the paging chain's members; nil leaves
 	// the chain as entity-service sent it.
 	phones *PagingPhoneChecker
+	// access and me narrow the reads for a caller limited to their own SME
+	// teams -- see WithSmeScope. Nil means no caller is narrowed.
+	access *AccessGuard
+	me     userMeGetter
 }
 
 // NewScheduleHandler creates a ScheduleHandler backed by the given entity client.
@@ -130,11 +137,23 @@ func (h *ScheduleHandler) GetScheduleCatalogue(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	scope, restricted, ok := h.smeScopeFor(w, r, user)
+	if !ok {
+		return
+	}
+
 	result, err := h.entity.GetScheduleCatalogue(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetScheduleCatalogue failed", "userID", user.UserID, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to load the schedule catalogue.")
 		return
+	}
+	if restricted {
+		if result, err = filterCatalogue(result, scope); err != nil {
+			slog.ErrorContext(r.Context(), "narrowing the schedule catalogue failed", "userID", user.UserID, "err", err)
+			writeError(w, http.StatusBadGateway, "Failed to load the schedule catalogue.")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusOK, result)
@@ -142,7 +161,7 @@ func (h *ScheduleHandler) GetScheduleCatalogue(w http.ResponseWriter, r *http.Re
 
 // SearchScheduleAssignments handles POST /team-schedule/assignments/search.
 func (h *ScheduleHandler) SearchScheduleAssignments(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := readScheduleBody(w, r)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowAssignmentsSearchBody)
 	if !ok {
 		return
 	}
@@ -159,7 +178,7 @@ func (h *ScheduleHandler) SearchScheduleAssignments(w http.ResponseWriter, r *ht
 
 // SearchScheduleAbsences handles POST /team-schedule/absences/search.
 func (h *ScheduleHandler) SearchScheduleAbsences(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := readScheduleBody(w, r)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowAbsencesSearchBody)
 	if !ok {
 		return
 	}
@@ -180,7 +199,7 @@ func (h *ScheduleHandler) SearchScheduleAbsences(w http.ResponseWriter, r *http.
 // read-only on the schedule. The body (userIds, from, to) is validated by
 // entity-service and forwarded unchanged; the response is returned as sent.
 func (h *ScheduleHandler) SearchScheduleEngagementAllocations(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := readScheduleBody(w, r)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowUserIDsBody)
 	if !ok {
 		return
 	}
@@ -200,7 +219,7 @@ func (h *ScheduleHandler) SearchScheduleEngagementAllocations(w http.ResponseWri
 // holidays (Sri Lanka, India, or their own location's) over a date window,
 // for the roster to shade. Proxied unchanged.
 func (h *ScheduleHandler) SearchSchedulePublicHolidays(w http.ResponseWriter, r *http.Request) {
-	body, userID, ok := readScheduleBody(w, r)
+	body, userID, ok := h.readScopedScheduleBody(w, r, narrowUserIDsBody)
 	if !ok {
 		return
 	}
@@ -213,6 +232,70 @@ func (h *ScheduleHandler) SearchSchedulePublicHolidays(w http.ResponseWriter, r 
 	}
 
 	writeJSON(w, http.StatusOK, result)
+}
+
+// ListPublicHolidays handles GET /team-schedule/public-holidays?from&to&country:
+// the stored days for the holiday editor, with their source, the countries in
+// use and whether the caller may edit. Proxied unchanged; a 400 keeps
+// entity-service's reason (the window).
+func (h *ScheduleHandler) ListPublicHolidays(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	q := r.URL.Query()
+	result, err := h.entity.ListPublicHolidays(r.Context(), q.Get("from"), q.Get("to"), strings.TrimSpace(q.Get("country")))
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity ListPublicHolidays failed", "userID", user.UserID, "err", err)
+		mapScheduleRefusalError(w, err, "Failed to load public holidays.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// AddPublicHolidays handles POST /team-schedule/public-holidays: a portal or
+// rota admin adding one country's holidays by hand. entity-service decides who
+// may (403) and checks every day; its 400 names the day that is wrong, so the
+// editor can show it (mapScheduleRefusalError, as for adding a tag).
+func (h *ScheduleHandler) AddPublicHolidays(w http.ResponseWriter, r *http.Request) {
+	body, userID, ok := readScheduleBody(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.entity.AddPublicHolidays(r.Context(), body)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity AddPublicHolidays failed", "userID", userID, "err", err)
+		mapScheduleRefusalError(w, err, "Failed to add the public holidays.")
+		return
+	}
+	writeJSON(w, http.StatusCreated, result)
+}
+
+// DeletePublicHoliday handles DELETE /team-schedule/public-holidays/{country}/{date}:
+// a portal or rota admin removing one stored day. An optional ?kind= is passed on
+// (entity-service checks it, 400): a day that is another kind now is a 404.
+func (h *ScheduleHandler) DeletePublicHoliday(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	country, date := strings.TrimSpace(r.PathValue("country")), r.PathValue("date")
+	if country == "" {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	if _, err := h.entity.DeletePublicHoliday(r.Context(), country, date, strings.TrimSpace(r.URL.Query().Get("kind"))); err != nil {
+		slog.ErrorContext(r.Context(), "entity DeletePublicHoliday failed", "userID", user.UserID, "err", err)
+		mapScheduleRefusalError(w, err, "Failed to remove the public holiday.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // SearchHolidayAvailability handles
@@ -883,12 +966,24 @@ func (h *ScheduleHandler) GetScheduleEditMarkers(w http.ResponseWriter, r *http.
 		return
 	}
 
+	scope, restricted, ok := h.smeScopeFor(w, r, user)
+	if !ok {
+		return
+	}
+
 	q := r.URL.Query()
 	result, err := h.entity.GetScheduleEditMarkers(r.Context(), q.Get("from"), q.Get("to"))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetScheduleEditMarkers failed", "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to load who changed the rota.")
 		return
+	}
+	if restricted {
+		if result, err = filterEditMarkers(result, scope); err != nil {
+			slog.ErrorContext(r.Context(), "narrowing the edit markers failed", "err", err)
+			writeError(w, http.StatusBadGateway, "Failed to load who changed the rota.")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusOK, result)

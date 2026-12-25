@@ -15,7 +15,7 @@ For where this service sits in the platform, see the
   - [Tech stack](#tech-stack)
   - [Code layout](#code-layout)
   - [Request flow](#request-flow)
-  - [Pluggable data sources](#pluggable-data-sources)
+  - [Data source](#data-source)
   - [Authentication and access scoping](#authentication-and-access-scoping)
   - [API contracts](#api-contracts)
   - [Health probes](#health-probes)
@@ -97,26 +97,18 @@ HTTP request
                                 └── Repository (SQL under the caller's scope) → PostgreSQL
 ```
 
-### Pluggable data sources
+### Data source
 
-Each entity is served through a service interface, and `routes.go` chooses the implementation
-from configuration:
-
-| `DATA_SOURCE`                      | Behavior |
-| ---------------------------------- | -------- |
-| `postgres` (default)               | PostgreSQL is the system of record for reads and writes. |
-| `servicenow`                       | Reads and writes for the migrated entities go to an external ticketing system through an integration service. PostgreSQL is optional and only backs the side tables that have no external equivalent. |
-| `postgres-servicenow-dual-write`   | PostgreSQL stays authoritative for every read and write. Selected writes are mirrored afterwards to the external system on a best-effort basis, and failures are recorded rather than surfaced. |
-
-`SLA_DATA_SOURCE` (`postgres` or `servicenow`) overrides the choice for SLA reads, so a
-deployment can move that one resource at a time. Attachments have no setting: their files are in
-Azure Blob Storage and their metadata is always read from PostgreSQL. The `servicenow` values are the literal configuration
-spellings of "use the external ticketing system adapter"; the credentials for that adapter are
-the `SERVICENOW_INTEGRATION_SERVICE_*` variables in the [configuration reference](#configuration-reference).
+PostgreSQL is the system of record for every entity and the only supported data source. Each
+entity is served through a service interface that `routes.go` wires to its PostgreSQL-backed
+implementation. The earlier `servicenow` and `postgres-servicenow-dual-write` modes (an external
+ticketing system reached through an integration service, with or without PostgreSQL mirroring)
+were removed, along with the `DATA_SOURCE` and `SLA_DATA_SOURCE` settings; a value left in the
+environment is ignored. Attachment files are in Azure Blob Storage and their metadata is always
+read from PostgreSQL.
 
 Features that exist only in the new platform (team schedules, the event outbox, scheduled-task
-claim state, SLA status, and similar) are always stored in PostgreSQL, whatever the data source. They
-are registered only when a database is configured.
+claim state, SLA status, and similar) are stored in PostgreSQL as well.
 
 ### Authentication and access scoping
 
@@ -124,7 +116,7 @@ The service sits behind an API gateway and never handles credentials. It validat
 gateway forwards and then decides what the caller may see from data in PostgreSQL:
 
 - `x-user-id-token` carries the end user's ID token. It is verified against the issuer's JWKS
-  (`AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_USER_TOKEN_AUDIENCES`). Validation is always on. A token
+  (`AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_USER_TOKEN_AUDIENCES`, or the optional `AUTH_ISSUERS` list when more than one issuer is trusted). Validation is always on. A token
   that is present but invalid is a 401 on every route.
 - The calling application is identified by the client id in the `x-jwt-assertion` token (decoded,
   not re-verified here, because the gateway has already validated it).
@@ -175,8 +167,8 @@ on shutdown. Most are off unless configured:
 | ------ | --------- | ------------ |
 | Incident report drainer | A database is configured | Reads incident changes from the `event_outbox` table and creates incident report tasks. Interval: `INCIDENT_REPORT_POLL_INTERVAL`. |
 | Change-request notice drainer | `CR_NOTICES_ENABLED=true`, a database, and event publishing configured | Publishes change-request notices to the event bus. Interval: `CR_NOTICE_POLL_INTERVAL`. |
-| Outage notice drainer | A database (not `servicenow` data source), event publishing configured, and at least one of the outage recipient lists set | Publishes the two outage emails. Woken by a PostgreSQL `NOTIFY`, with `OUTAGE_NOTICE_POLL_INTERVAL` as the fallback poll. |
-| Cloud status drainer | `CLOUD_STATUS_DRAINER_ENABLED=true`, `CLOUD_STATUS_SERVICE_IDS` set, not the `servicenow` data source | Records outage transitions and updates the cloud monitor status. Interval: `CLOUD_STATUS_POLL_INTERVAL`. |
+| Outage notice drainer | A database, event publishing configured, and at least one of the outage recipient lists set | Publishes the two outage emails. Woken by a PostgreSQL `NOTIFY`, with `OUTAGE_NOTICE_POLL_INTERVAL` as the fallback poll. |
+| Cloud status drainer | `CLOUD_STATUS_DRAINER_ENABLED=true`, `CLOUD_STATUS_SERVICE_IDS` set | Records outage transitions and updates the cloud monitor status. Interval: `CLOUD_STATUS_POLL_INTERVAL`. |
 | GitHub outbound worker | `GITHUB_INTEGRATION_ENABLED=true`, a token, `GITHUB_INTEGRATION_LOGIN`, and a database | Drains the outbound queue and pushes change-request activity to the linked issue. Interval: `GITHUB_OUTBOUND_INTERVAL`. |
 | Sales-record ingest retry worker | The membership ingest is enabled with its prerequisites (see `routes.go`) and `SALESFORCE_INGEST_RETRY_INTERVAL` is above zero | Re-runs ingests that failed because a parent record was not yet present. Interval: `SALESFORCE_INGEST_RETRY_INTERVAL`; `0` disables it. |
 
@@ -435,30 +427,22 @@ group marked "together" must be all set or all unset.
 | `DB_POOL_MAX_CONN_LIFETIME` | No | `30m` | Maximum connection lifetime. | `30m` |
 | `DB_POOL_MAX_CONN_IDLE_TIME` | No | `5m` | Maximum connection idle time. | `5m` |
 
-Note: `DB_USER`, `DB_PASSWORD` and `DB_NAME` are required when `DATA_SOURCE` is `postgres` or
-`postgres-servicenow-dual-write`, and must be set together or not at all in every mode. With
-`DATA_SOURCE=servicenow` they may all be omitted, in which case no pool is opened and PostgreSQL-only
-features are not registered. `make migrate` also accepts `DATABASE_URL`, which the service itself
+Note: `DB_USER`, `DB_PASSWORD` and `DB_NAME` are all required; startup fails without them.
+`make migrate` also accepts `DATABASE_URL`, which the service itself
 does not read.
 
-### Data sources and the external ticketing adapter
+### Data source
 
 | Variable | Required | Default | Description | Example |
 | -------- | -------- | ------- | ----------- | ------- |
-| `DATA_SOURCE` | No | `postgres` | `postgres`, `servicenow` or `postgres-servicenow-dual-write`. See [Pluggable data sources](#pluggable-data-sources). | `postgres` |
-| `SLA_DATA_SOURCE` | No | `postgres` | `postgres` or `servicenow`; overrides the source for SLA reads. | `postgres` |
-| `SERVICENOW_INTEGRATION_SERVICE_BASE_URL` | Conditional | none | Base URL of the adapter's integration service. Required when any of the three data-source variables above selects the external system (including dual-write). | `https://adapter.example.com` |
-| `SERVICENOW_INTEGRATION_SERVICE_TOKEN_URL` | Conditional | none | OAuth2 token endpoint for the adapter. Required under the same condition. | `https://idp.example.com/oauth2/token` |
-| `SERVICENOW_INTEGRATION_SERVICE_CLIENT_ID` | Conditional | none | OAuth2 client id. Required under the same condition. | `<adapter-client-id>` |
-| `SERVICENOW_INTEGRATION_SERVICE_CLIENT_SECRET` | Conditional | none | OAuth2 client secret. Secret. Required under the same condition. | `<adapter-client-secret>` |
-| `SERVICENOW_INTEGRATION_SERVICE_SCOPES` | No | none | Space-separated OAuth2 scopes. | `<scopes>` |
 
 ### Authentication and caller trust
 
 | Variable | Required | Default | Description | Example |
 | -------- | -------- | ------- | ----------- | ------- |
-| `AUTH_ISSUER` | Yes | none | Issuer URL tokens must carry. | `https://idp.example.com/oauth2/token` |
-| `AUTH_JWKS_URL` | Yes | none | JWKS endpoint for signature verification. It must load at startup or the process exits. | `https://idp.example.com/oauth2/jwks` |
+| `AUTH_ISSUER` | Yes, unless `AUTH_ISSUERS` is set | none | Issuer URL tokens must carry. | `https://idp.example.com/oauth2/token` |
+| `AUTH_JWKS_URL` | Yes, unless `AUTH_ISSUERS` is set | none | JWKS endpoint for signature verification. It must load at startup or the process exits. | `https://idp.example.com/oauth2/jwks` |
+| `AUTH_ISSUERS` | No | none | JSON array of `{"issuer","jwksUrl","bindByClientId"}` objects naming every trusted token issuer; each is verified only against its own JWKS and every JWKS must load at startup. An unknown key in an entry (a typo such as `bindByClient`) is rejected at startup. When unset, the single `AUTH_ISSUER`/`AUTH_JWKS_URL` pair is used. A token with an `aud` must name one of `AUTH_USER_TOKEN_AUDIENCES`. A token with no `aud` is accepted only from an entry with `bindByClientId` true, and only when its `client_id` or `azp` is one of them. List each issuer once; put every accepted client id (for example both webapps) in `AUTH_USER_TOKEN_AUDIENCES` rather than repeating an issuer, which is rejected at startup. | `[{"issuer":"<issuer>","jwksUrl":"<jwks-url>"}]` |
 | `AUTH_USER_TOKEN_AUDIENCES` | Yes | none | Comma-separated client ids an ID token's `aud` must contain to count as a user token. | `<webapp-client-id>` |
 | `AUTH_CLOCK_SKEW` | No | `30s` | Leeway when checking token expiry. An invalid or non-positive value falls back to the default. | `30s` |
 | `AUTH_ADMIN_ROLES` | No | none | Comma-separated token roles that make a caller a portal admin for the team-schedule admin actions and case-alert settings. Use the same value as the CSM portal backend. Unset means nobody is an admin. | `<admin-role>` |
@@ -466,7 +450,6 @@ does not read.
 | `CSM_PORTAL_BACKEND_CLIENT_ID` | No | none | Client id of the internal portal backend. Unrestricted only when the forwarded user's email is in `CSM_PORTAL_USER_DOMAIN`; otherwise refused (403). Set together with `CSM_PORTAL_USER_DOMAIN`. Must differ from `CUSTOMER_PORTAL_BACKEND_CLIENT_ID`. | `<portal-backend-client-id>` |
 | `CSM_PORTAL_USER_DOMAIN` | No | none | Email domain for internal users (a leading `@` is stripped). Set together with `CSM_PORTAL_BACKEND_CLIENT_ID`. | `example.com` |
 | `CUSTOMER_PORTAL_BACKEND_CLIENT_ID` | No | none | Client id of the customer portal backend. Always resolved from the forwarded user token and never trusted unconditionally. Do not also list it in `M2M_CLIENT_IDS`. | `<customer-portal-client-id>` |
-| `CUSTOMER_ROLES` | No | none | Comma-separated role names whose holders' comments count as customer replies (external-system data source only). Unset disables that transition. | `<customer-role>` |
 | `CS_ENGINEER_ROLE` | No | none | Role name marking a comment author as a support engineer, used to complete the response SLA. Unset skips that check. | `<engineer-role>` |
 
 ### Caching
@@ -498,7 +481,7 @@ synchronous with a bounded timeout, and failures are recorded in `event_publish_
 | `OUTAGE_EVENT_HUB_TOPIC` | No | `outage-events` | Topic for outage emails. | `outage-events` |
 | `INCIDENT_EVENT_HUB_TOPIC` | No | unset (incident events use `EVENT_HUB_TOPIC`) | Dedicated topic for incident events. | `incident-events` |
 | `SRE_EVENT_HUB_TOPIC` | No | none | When set, overrides both `CR_EVENT_HUB_TOPIC` and `OUTAGE_EVENT_HUB_TOPIC`; also enables special-operations incident alerts. | `sre-events` |
-| `CASE_ESCALATION_NOTICES_ENABLED` | No | on (PostgreSQL data sources) | `false` turns off publishing the case escalation email event. Only `true`, `false` or unset are valid. | `true` |
+| `CASE_ESCALATION_NOTICES_ENABLED` | No | on | `false` turns off publishing the case escalation email event. Only `true`, `false` or unset are valid. | `true` |
 
 ### Change requests, outages, incidents and service requests
 
@@ -532,7 +515,8 @@ synchronous with a bounded timeout, and failures are recorded in `event_publish_
 | `ESCALATION_EL2_PRODUCT_EMAIL_DEFAULT` | No | none | Single EL2 recipient for any other product. | `<email>` |
 | `CASE_ALERTS_SECRET_KEY` | No | none | Base64 of 32 bytes. Only needed to open chat-room URLs saved sealed by an earlier migration. Secret. | `<base64-32-bytes>` |
 | `CASE_ALERTS_SECRET_KEY_ID` | No | `1` | Key id stored beside each sealed URL. | `1` |
-| `CASE_ALERTS_RUNTIME_CLIENT_IDS` | No | none | Comma-separated service client ids allowed to read case alert settings including webhook URLs. Unset means any internal service client may. | `<service-client-id>` |
+| `CASE_ALERTS_RUNTIME_CLIENT_IDS` | No | none | Comma-separated service client ids allowed to read case alert settings including webhook URLs. Unset means any internal service client may. `GET /team-schedule/abt-alerts/runtime` (ABT case alert spaces) is stricter: unset, no client may read it. | `<service-client-id>` |
+| `CASE_EVENTS_ABT_FIELDS_ENABLED` | No | `false` | ABT case alert fields: team, severity, case type, product and project on `case.status_changed`, `case.severity_changed` and `case.escalated`, and `abtTeam`/`noAbt` on those three and `case.created`; only `true` turns them on. Turn on once a csm-notification-service that decodes them is live (an older build dead-letters those events and their emails). To roll that service back: set this `false`, restart entity-service, let the new csm-notification-service drain the main topic and its DLQ (events already queued keep the fields), then roll it back. Status-change (WoW), severity-change and escalation ABT cards need it on, and the no-ABT spaces and the CRE-team fallback from Postgres need it on for new-case cards too; off, new-case cards still route on `case.created`'s existing `team`, and SLA cards (from `GET /sla-status/clock-state`) are not affected. | `true` |
 | `CASE_ALERTS_ENVIRONMENT` | No | none | Label shown in the alert settings UI. | `staging` |
 
 ### GitHub integration (optional)
@@ -549,7 +533,6 @@ inbound webhook signature is checked by a separate component, so no webhook secr
 | `GITHUB_REPO_TOKENS` | Conditional | none | One-line JSON mapping `owner/repo` (or `owner`) to a token. Falls back to `GITHUB_TOKEN`. Malformed JSON stops startup. Secret. | `{"<owner>/<repo>":"<token>"}` |
 | `GITHUB_INTEGRATION_LOGIN` | Conditional | none | The integration's own GitHub login; its events are ignored. | `<bot-login>` |
 | `GITHUB_REPO_CONFIG_PATH` | No | built-in path | File in each repository that maps it to an account and project. | `<path-in-repo>` |
-| `GITHUB_SR_SERVICENOW_FIRST` | No | `false` | `true` (dual-write data source only) creates service requests raised from issues in the external system first. | `false` |
 | `GITHUB_OUTBOUND_INTERVAL` | No | `15s` | Outbound queue drain interval when the last pass came back short. | `15s` |
 | `GITHUB_LABEL_TYPE_INCIDENT` | No | from `.github/labels.yml` | Override label. | `<label>` |
 | `GITHUB_LABEL_TYPE_SERVICE_REQUEST` | No | from `.github/labels.yml` | Override label. | `<label>` |
@@ -584,7 +567,7 @@ and for writes a complete connection) before its routes are registered.
 | `CSM_MIGRATION_SALESFORCE_PROJECT_INSERT_ENABLED` | No | on | Let the project ingest insert projects that do not exist yet. | `false` |
 | `CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED` | No | on | Refresh partner account relationships. | `false` |
 | `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` | No | on | Register `POST /users/me/memberships/register`. | `false` |
-| `CSM_MIGRATION_PORTAL_WRITES_ENABLED` | No | on | Register the portal membership write endpoints; also requires a PostgreSQL-authoritative data source and a complete sales-record connection. | `false` |
+| `CSM_MIGRATION_PORTAL_WRITES_ENABLED` | No | on | Register the portal membership write endpoints; also requires a complete sales-record connection. | `false` |
 | `CSM_MIGRATION_CUSTOMER_ENGAGEMENT_INGEST_ENABLED` | No | on | Register `POST /customer-engagements/allocation-events`. | `false` |
 | `CUSTOMER_ENGAGEMENT_FIREFIGHTING_TYPE_ID` | No | none | 32-character lowercase hex id of the firefighting engagement type; unset skips creating those engagements. | `<32-hex-chars>` |
 

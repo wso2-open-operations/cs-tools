@@ -24,9 +24,7 @@ import (
 )
 
 // GroupDetailService reads one group and its members -- what the portal opens
-// from an approval stage's assignment group. Postgres only: like TeamService
-// there is no ServiceNow-backed counterpart, so under DATA_SOURCE=servicenow
-// the route is not registered at all.
+// from an approval stage's assignment group.
 type GroupDetailService interface {
 	// GetGroupDetail returns the group (name, description, email, manager) and
 	// its active internal members. A NotFoundError is returned when no group has this

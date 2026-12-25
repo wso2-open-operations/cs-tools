@@ -31,8 +31,9 @@ import type {
   ScheduleTier,
   RotaFamily,
   SchedulePublicHoliday,
+  StoredPublicHoliday,
 } from "../types";
-import { addDays, initialsOf, isRotationShift, kindsOfferedOn, mondayOf, movesOfferedOn, toIsoDate, zoneColumnOf, zoneDisplayName, zoneLabelOn, type RosterSpan } from "../utils/rota";
+import { addDays, initialsOf, isRotationShift, kindsOfferedOn, mondayOf, movesOfferedOn, toIsoDate, weekendZoneTitle, zoneColumnOf, zoneDisplayName, zoneLabelOn, type RosterSpan } from "../utils/rota";
 import {
   ENGAGEMENTS_FAILED_NOTE,
   ENGAGEMENT_MARK_LEGEND_ITEM,
@@ -44,7 +45,7 @@ import {
   dayMarkerTitle,
 } from "../utils/engagementAllocations";
 import { ordinaryDayCode, REGULAR_HOURS_CODE } from "../utils/standingDay";
-import { holidaysByPersonAndDay, PUBLIC_HOLIDAY_KIND, withHolidayNote } from "../utils/publicHolidays";
+import { dayHolidayBadge, dayHolidayColour, dayHolidayNote, HOLIDAY_TAG_KINDS, holidaysByDay, holidaysByPersonAndDay, withHolidayNote } from "../utils/publicHolidays";
 import { useTeamColour, useTeamName } from "../utils/teamColourContext";
 import { useSpecialDay } from "../utils/specialDayContext";
 import { OFF_TIMESHEET_NOTE, tagHoverText, tagSideText } from "../utils/tagHover";
@@ -86,6 +87,15 @@ interface MonthRosterProps {
   /** Public holidays of the people on screen: the day is shaded and named on
    *  hover, for those it applies to only. Not leave; changes no shift. */
   publicHolidays?: SchedulePublicHoliday[];
+  /** The public holidays stored over the days shown, every country: the day's
+   *  header is marked PH and names them on hover, whoever is on screen. */
+  dayHolidays?: readonly StoredPublicHoliday[];
+  /** Given (with edit mode on) to a reader who may add and remove holidays: a
+   *  day header then opens that day's holidays to mark or clear one. */
+  onDayHoliday?: (target: {
+    date: string;
+    anchor: { top: number; left: number; bottom: number; right: number };
+  }) => void;
   /** The first day drawn with the time-zone chips (ZONE_CHIPS_FROM unless
    *  given); a day before it keeps LK, IND or NLK. */
   zoneChipsFrom?: string;
@@ -300,6 +310,8 @@ export default function MonthRoster({
   engagementAllocations,
   engagementsFailed = false,
   publicHolidays,
+  dayHolidays,
+  onDayHoliday,
   zoneChipsFrom = ZONE_CHIPS_FROM,
   assignments,
   absences,
@@ -374,6 +386,10 @@ export default function MonthRoster({
   );
   /** Public holidays, `${userId}|${day}`. */
   const holidayByPerson = useMemo(() => holidaysByPersonAndDay(publicHolidays ?? []), [publicHolidays]);
+  /** Stored holidays by day, every country, for the day header. */
+  const holidayByDay = useMemo(() => holidaysByDay(dayHolidays ?? []), [dayHolidays]);
+  /** A day header opens its holidays only in edit mode, as a cell does. */
+  const marksHolidays = editing && Boolean(onDayHoliday);
   /** The 1st of each month after the first: where the grid draws a month rule
    *  and names the month, so ninety columns still read as three months. */
   const opensMonth = (d: Date): boolean => d.getDate() === 1 && d.getTime() !== days[0].getTime();
@@ -743,10 +759,10 @@ export default function MonthRoster({
           // turn that day shows on its own. Moves to another team are not
           // allocations here and keep their own rule above.
           if (kind?.bucket === "ALLOCATION" && !kind.movesToTeamKey && weekendDay) continue;
-          // Leave, and the Public holiday tag, take the person off the rota:
+          // Leave, and the Public holiday and Year-end vacation tags, take the person off the rota:
           // the tag is the cell and a turn under it is uncovered. Any other
           // allocation is drawn beside the turn, which the person still works.
-          const offRota = kind?.bucket === "LEAVE" || ab.kindCode === PUBLIC_HOLIDAY_KIND;
+          const offRota = kind?.bucket === "LEAVE" || HOLIDAY_TAG_KINDS.has(ab.kindCode);
           const target =
             kind?.bucket === "ALLOCATION" && !offRota && holdsTurn(row, iso) ? row.allocs : row.days;
           if (offRota && iso >= ab.startsOn && !row.clash.has(iso)) {
@@ -968,6 +984,12 @@ export default function MonthRoster({
     const put = (it: LegendItem): void => {
       if (!out.has(it.key)) out.set(it.key, it);
     };
+    // SME always has three levels: all are listed, on screen or not, ahead of the rest.
+    if (family === "SME") {
+      for (const tier of ["L1", "L2", "L3"] as const) {
+        put({ key: `t|${tier}`, group: "Rota", code: tier, token: tier, label: `${tier} level` });
+      }
+    }
     const fromCell = (c: Cell, iso: string): void => {
       if (c.quiet) return;
       const kind = c.absenceKindCode ? kindByCode.get(c.absenceKindCode) : undefined;
@@ -987,7 +1009,7 @@ export default function MonthRoster({
         return;
       }
       if (c.tier) {
-        put({ key: `t|${c.tier}`, group: "Rota", code: c.tier, token: c.token, label: `${c.tier} escalation tier` });
+        put({ key: `t|${c.tier}`, group: "Rota", code: c.tier, token: c.token, label: family === "SME" ? `${c.tier} level` : `${c.tier} escalation tier` });
         return;
       }
       const code = chipCodeOn(c, iso, zoneChipsFrom);
@@ -1709,7 +1731,12 @@ export default function MonthRoster({
         ref={wrapRef}
         onScroll={() => (touched.current = true)}
       >
-        <table className={`tw roster${split ? " split" : ""}`} onKeyDown={editing ? onGridKey : undefined}>
+        <table
+          className={`tw roster${split ? " split" : ""}${
+            split && days.some((d) => holidayByDay.has(toIsoDate(d))) ? " hasph" : ""
+          }`}
+          onKeyDown={editing ? onGridKey : undefined}
+        >
           <thead>
             <tr>
               {/* Spans the zone row too on a split day, so the heading sits in
@@ -1720,16 +1747,11 @@ export default function MonthRoster({
               {days.map((d) => {
                 const iso = toIsoDate(d);
                 const weekend = d.getDay() === 0 || d.getDay() === 6;
-                return (
-                  <th
-                    key={iso}
-                    colSpan={split ? zonesFor(iso, weekend).length : undefined}
-                    className={`day ${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""} ${
-                      iso === selectedIso ? "sel" : ""
-                    } ${d.getDay() === 1 ? "wkstart" : ""}${opensMonth(d) ? " mstart" : ""}${weekMarks(iso)}`}
-                    aria-current={iso === selectedIso ? "date" : undefined}
-                    title={d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}
-                  >
+                const dayName = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+                const holidays = holidayByDay.get(iso);
+                const note = holidays ? dayHolidayNote(holidays) : undefined;
+                const dayHeader = (
+                  <>
                     <span className="d">{d.getDate()}</span>
                     {/* The month is named where it starts, and on the first
                         column too: a window opening on the 14th still has to
@@ -1738,6 +1760,50 @@ export default function MonthRoster({
                       <span className="mo">{d.toLocaleDateString(undefined, { month: "short" })}</span>
                     ) : null}
                     <span className="w">{d.toLocaleDateString(undefined, { weekday: "short" })}</span>
+                    {holidays ? (
+                      <span className={`phb ${dayHolidayColour(holidays)}`} aria-hidden={marksHolidays ? true : undefined}>
+                        {dayHolidayBadge(holidays)}
+                      </span>
+                    ) : null}
+                  </>
+                );
+                const open = (el: HTMLElement): void => {
+                  const r = el.getBoundingClientRect();
+                  onDayHoliday?.({ date: iso, anchor: { top: r.top, left: r.left, bottom: r.bottom, right: r.right } });
+                };
+                return (
+                  <th
+                    key={iso}
+                    colSpan={split ? zonesFor(iso, weekend).length : undefined}
+                    className={`day ${weekend ? "wknd" : ""} ${iso === todayIso ? "today" : ""} ${
+                      iso === selectedIso ? "sel" : ""
+                    } ${d.getDay() === 1 ? "wkstart" : ""}${opensMonth(d) ? " mstart" : ""}${weekMarks(iso)}${
+                      holidays ? ` phd${dayHolidayColour(holidays) === "VAC" ? " vac" : ""}` : ""
+                    }${marksHolidays ? " phedit" : ""}`}
+                    aria-current={iso === selectedIso ? "date" : undefined}
+                    title={
+                      marksHolidays
+                        ? `${note ? `${dayName} · ${note}` : dayName} · Click to mark or clear a public holiday`
+                        : note
+                          ? `${dayName} · ${note}`
+                          : dayName
+                    }
+                  >
+                    {/* The header stays a column header; in edit mode the day
+                        inside it is a real button, so a screen reader keeps
+                        the date headings. */}
+                    {marksHolidays ? (
+                      <button
+                        type="button"
+                        className="phbtn"
+                        aria-label={note ? `Holiday on ${dayName}: ${note}` : `Mark a holiday on ${dayName}`}
+                        onClick={(e) => open(e.currentTarget.closest("th") ?? e.currentTarget)}
+                      >
+                        {dayHeader}
+                      </button>
+                    ) : (
+                      dayHeader
+                    )}
                   </th>
                 );
               })}
@@ -1745,7 +1811,9 @@ export default function MonthRoster({
 
             {/* The zone row. A weekend has two columns rather than three
                 because TZ1 and TZ2 are one crew at the weekend ("TZ1+2") and
-                TZ3 is as it is -- the catalogue says so, and this follows it. */}
+                TZ3 is as it is -- or, once the weekend is Day/Night, the Day
+                (in TZ1) and the Night (in TZ3). The catalogue says so, and
+                this follows it. */}
             {split ? (
               <tr className="zrow">
                 {days.map((d) => {
@@ -1767,13 +1835,14 @@ export default function MonthRoster({
                           ? `${zoneDisplayName(z)}: a turn set before the special rotation; clear it or regenerate the month`
                           : special
                             ? "Special rotation"
-                            : zoneLabelOn(shifts, z, weekend) === zoneLabelOn(shifts, z, false)
-                              ? undefined
-                              : `${zoneLabelOn(shifts, z, weekend)}: TZ1 and TZ2 are one crew at the weekend`
+                            : weekend
+                              ? weekendZoneTitle(shifts, z)
+                              : undefined
                       }
                     >
-                      {/* "TZ1+2" at the weekend and on a special day, when TZ1 and TZ2 are one crew. */}
-                      {leftover ? zoneDisplayName(z) : zoneLabelOn(shifts, z, weekend, special)}
+                      {/* "TZ1+2" at the weekend and on a special day, when TZ1 and TZ2 are one crew;
+                          "Day" / "Night" once SaaS SRE's weekend is Day/Night. */}
+                      {leftover ? zoneDisplayName(z) : zoneLabelOn(shifts, z, weekend, specialDay(iso, z))}
                     </th>
                     );
                   });
@@ -1786,7 +1855,7 @@ export default function MonthRoster({
       </div>
 
       {rows.length === 0 ? (
-        <div className="offnone">
+        <div className="emptystate">
           {q ? (
             <>No engineer matches “{query}”.</>
           ) : monthCount > 1 ? (

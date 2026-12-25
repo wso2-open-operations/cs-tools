@@ -75,8 +75,8 @@ export interface InfiniteUserSearch {
  * {@link InfiniteUserSearch.fetchNextPage} (wired to the listbox scroll). An
  * empty query lists the directory a page at a time; a typed query sends
  * `searchQuery` to `POST /users/search` so anyone is findable, not just the
- * first page of users. The `oneOf` PG/SN response is normalized so the picker
- * never branches on the live data source. An optional {@link UserSearchScope}
+ * first page of users. The response is normalized so the picker
+ * never branches on the row shape. An optional {@link UserSearchScope}
  * narrows the search server-side (e.g. internal-only, active-only) for a
  * caller that should never offer, say, a customer contact — left unset, the
  * search stays unscoped.

@@ -34,6 +34,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/handler"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/middleware"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-integration-service/internal/productapi"
 )
 
 func main() {
@@ -56,8 +57,8 @@ func main() {
 	// UMT_INTEGRATION_ACTOR_EMAIL is this service's own trusted M2M actor
 	// identity, asserted on POST /cases/{id}/comments (CreateCaseComment)
 	// and POST /cases/{id}/tags (AddCaseTag), as entity-service's
-	// actorEmail field. It must match an entry in entity-service's
-	// M2M_TRUSTED_ACTOR_EMAILS allowlist or every call needing it 403s.
+	// actorEmail field. entity-service honors it only when this service's
+	// client id is in its M2M_CLIENT_IDS, or every call needing it 403s.
 	// Optional here at startup by design: an empty/unset value is a
 	// deploy-time misconfiguration, not something this service validates
 	// defensively -- the resulting entity-service 403 surfaces normally.
@@ -76,6 +77,7 @@ func main() {
 	caseHandler := handler.NewCaseHandler(entityClient, umtActorEmail, markFixIssuedActorEmails)
 	opportunityHandler := handler.NewOpportunityHandler(entityClient)
 	invoiceHandler := handler.NewInvoiceHandler(entityClient)
+	outageHandler := handler.NewOutageHandler(entityClient)
 	projectOpportunityLinkHandler := handler.NewProjectOpportunityLinkHandler(entityClient)
 	incidentHandler := handler.NewIncidentHandler(entityClient)
 	itServiceHandler := handler.NewITServiceHandler(entityClient)
@@ -132,6 +134,12 @@ func main() {
 	mux.HandleFunc("GET /opportunities/{id}", opportunityHandler.GetOpportunity)
 	mux.HandleFunc("POST /invoices/search", invoiceHandler.SearchInvoices)
 	mux.HandleFunc("GET /invoices/{id}", invoiceHandler.GetInvoice)
+	// Outage reads make extra upstream calls, so keep them under the WriteTimeout.
+	withDeadline := func(h http.HandlerFunc) http.Handler {
+		return middleware.Deadline(productapi.RequestBudget, h)
+	}
+	mux.Handle("POST /outages/search", withDeadline(outageHandler.SearchOutages))
+	mux.Handle("GET /outages/{id}", withDeadline(outageHandler.GetOutage))
 	mux.HandleFunc("POST /project-opportunity-links/search", projectOpportunityLinkHandler.SearchProjectOpportunityLinks)
 	mux.HandleFunc("POST /incidents", incidentHandler.CreateIncident)
 	mux.HandleFunc("PATCH /incidents/{id}", incidentHandler.PatchIncident)
@@ -155,6 +163,9 @@ func main() {
 	mux.HandleFunc("GET /product-dashboard/overview", productDashboardHandler.GetOverview)
 	mux.HandleFunc("GET /product-dashboard/timeseries", productDashboardHandler.GetTimeseries)
 	mux.HandleFunc("GET /product-dashboard/items", productDashboardHandler.GetItems)
+	// The CSM Product API (its own Choreo endpoint and contract, product-api.openapi.yaml)
+	// under /product-api; see productapi.Mount.
+	productapi.Mount(mux, productapi.NewProductAPIHandler(entityClient), productapi.RequestBudget)
 
 	addr := ":" + envOrDefault("PORT", "8080")
 

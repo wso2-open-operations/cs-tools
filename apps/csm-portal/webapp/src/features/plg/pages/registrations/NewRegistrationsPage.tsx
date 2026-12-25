@@ -5,7 +5,6 @@ import {
   Chip,
   FormControlLabel,
   Grid,
-  MenuItem,
   Stack,
   Switch,
   Table,
@@ -22,12 +21,14 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
 
-import { useAcknowledge, useProducts, useRegistrations } from "@features/plg/api/hooks";
-import type { RegistrationItem } from "@features/plg/api/types";
+import { useAcknowledge, useRegistrations } from "@features/plg/api/hooks";
+import type { HealthState, LifecycleStage, RegistrationItem, SubscriptionTier } from "@features/plg/api/types";
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader } from "@features/plg/components/common";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
+import { HealthSelect } from "@features/plg/components/HealthSelect";
+import { StageSelect } from "@features/plg/components/StageSelect";
+import { TierSelect } from "@features/plg/components/TierSelect";
 import { formatDate, formatRelative } from "@features/plg/utils/format";
-import { selectLabelProps } from "@features/plg/components/selectLabelProps";
 
 const PAGE_SIZE = 25;
 
@@ -42,13 +43,15 @@ const PAGE_SIZE = 25;
  */
 export default function NewRegistrationsPage() {
   const navigate = useNavigate();
-  const { data: products } = useProducts();
   const acknowledge = useAcknowledge();
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
+  const [acknowledgeFailure, setAcknowledgeFailure] = useState<Error | null>(null);
 
   const [unacknowledgedOnly, setUnacknowledgedOnly] = useState(true);
-  const [productCode, setProductCode] = useState("");
   const [query, setQuery] = useState("");
+  const [stage, setStage] = useState<LifecycleStage | "">("");
+  const [tier, setTier] = useState<SubscriptionTier | "">("");
+  const [health, setHealth] = useState<HealthState | "">("");
   const [page, setPage] = useState(0);
 
   const request = useMemo(
@@ -56,11 +59,13 @@ export default function NewRegistrationsPage() {
       unacknowledgedOnly,
       filters: {
         query: query.trim() || undefined,
-        productCodes: productCode ? [productCode] : undefined,
+        lifecycleStages: stage ? [stage] : undefined,
+        subscriptionTiers: tier ? [tier] : undefined,
+        healthStates: health ? [health] : undefined,
       },
       pagination: { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
     }),
-    [unacknowledgedOnly, query, productCode, page],
+    [unacknowledgedOnly, query, stage, tier, health, page],
   );
 
   const { data, isPending, error } = useRegistrations(request);
@@ -68,18 +73,30 @@ export default function NewRegistrationsPage() {
   const openOrganization = (item: RegistrationItem) =>
     navigate(`/plg/organizations/${encodeURIComponent(item.moesifCompanyId ?? item.organizationId)}`);
 
-  // One call per registration: the route claims a single pairing.
+  // One call per registration: the route claims a single pairing. Every platform
+  // is attempted even if an earlier one fails, so a failure leaves as few
+  // half-claimed rows as possible; the failures are named in one message. Each
+  // successful claim already refreshes the lists (useAcknowledge), so a
+  // half-claimed row shows its remaining platforms as still new.
   const acknowledgeAll = async (item: RegistrationItem) => {
     setAcknowledging(item.organizationId);
-    try {
-      for (const p of item.platforms.filter((p) => p.isNew)) {
+    setAcknowledgeFailure(null);
+    const failed: { name: string; error: unknown }[] = [];
+    for (const p of item.platforms.filter((p) => p.isNew)) {
+      try {
         await acknowledge.mutateAsync({ orgPlatformId: p.orgPlatformId });
+      } catch (e) {
+        failed.push({ name: p.product.name, error: e });
       }
-    } catch {
-      // acknowledge.error shows the failure.
-    } finally {
-      setAcknowledging(null);
     }
+    if (failed.length > 0) {
+      // The first failure's own message says why (a refusal, a conflict, a rate limit).
+      const reason = failed.map((f) => f.error).find((e): e is Error => e instanceof Error && !!e.message)?.message;
+      setAcknowledgeFailure(
+        new Error(`Could not acknowledge ${failed.map((f) => f.name).join(", ")}: ${reason ?? "unknown error"}`),
+      );
+    }
+    setAcknowledging(null);
   };
 
   return (
@@ -95,11 +112,11 @@ export default function NewRegistrationsPage() {
 
       <Card sx={{ p: 2, mb: 2 }}>
         <Grid container spacing={1.5} alignItems="center">
-          <Grid size={{ xs: 12, md: 4 }}>
+          <Grid size={{ xs: 12, md: 3 }}>
             <TextField
               fullWidth
               size="small"
-              label="Search by organisation or email"
+              label="Search by organisation id"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -107,28 +124,34 @@ export default function NewRegistrationsPage() {
               }}
             />
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-            <TextField
-              select
-              {...selectLabelProps(productCode)}
-              fullWidth
-              size="small"
-              label="Platform"
-              value={productCode}
-              onChange={(e) => {
-                setProductCode(e.target.value);
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <StageSelect
+              value={stage}
+              onChange={(s) => {
+                setStage(s);
                 setPage(0);
               }}
-            >
-              <MenuItem value="">All platforms</MenuItem>
-              {(products ?? []).map((p) => (
-                <MenuItem key={p.code} value={p.code}>
-                  {p.name}
-                </MenuItem>
-              ))}
-            </TextField>
+            />
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 5 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <TierSelect
+              value={tier}
+              onChange={(t) => {
+                setTier(t);
+                setPage(0);
+              }}
+            />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <HealthSelect
+              value={health}
+              onChange={(h) => {
+                setHealth(h);
+                setPage(0);
+              }}
+            />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
             <FormControlLabel
               control={
                 <Switch
@@ -146,7 +169,7 @@ export default function NewRegistrationsPage() {
       </Card>
 
       {error ? <ErrorBlock error={error} /> : null}
-      {acknowledge.error ? <ErrorBlock error={acknowledge.error} /> : null}
+      {acknowledgeFailure ? <ErrorBlock error={acknowledgeFailure} /> : null}
       {isPending && !data ? <LoadingBlock height={360} /> : null}
 
       {data ? (
@@ -156,7 +179,7 @@ export default function NewRegistrationsPage() {
               <TableHead>
                 <TableRow>
                   <TableCell>Organisation</TableCell>
-                  <TableCell>Platforms</TableCell>
+                  <TableCell>Entry Vector</TableCell>
                   <TableCell>Registered</TableCell>
                   <TableCell align="right">Action</TableCell>
                   <TableCell padding="checkbox" aria-label="Reveal" />

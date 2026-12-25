@@ -32,6 +32,9 @@ vi.mock("@features/csm-projects/components/DeploymentsTab", () => ({
 vi.mock("@features/csm-projects/components/ProjectContactsTab", () => ({
   default: ({ projectId }: { projectId: string }) => <div>Contacts for {projectId}</div>,
 }));
+vi.mock("@features/csm-projects/components/ProjectRegistryTokensTab", () => ({
+  default: ({ projectId }: { projectId: string }) => <div>Registry tokens for {projectId}</div>,
+}));
 vi.mock("@features/csm-projects/components/WorkItemsTab", () => ({
   default: ({ projectId }: { projectId: string }) => <div>Work items for {projectId}</div>,
 }));
@@ -256,6 +259,25 @@ describe("CsmProjectDetailPage — tab state", () => {
     renderPage();
     expect(screen.getByText("Project key")).toBeInTheDocument();
     expect(screen.queryByText("Work items for proj-1")).not.toBeInTheDocument();
+  });
+
+  it("links the Salesforce ID to its record in a new tab when a URL is present", () => {
+    mockUseGetProject.mockReturnValue({
+      data: { ...PROJECT, salesforceUrl: "https://crm.example.test/rec/SF-1" },
+      isLoading: false,
+      isError: false,
+    });
+    renderPage();
+    const link = screen.getByRole("link", { name: /SF-1/ });
+    expect(link).toHaveAttribute("href", "https://crm.example.test/rec/SF-1");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("renders the Salesforce ID as plain text when there is no URL", () => {
+    renderPage();
+    expect(screen.getByText("SF-1")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /SF-1/ })).not.toBeInTheDocument();
   });
 
   it("renders the tab named in the URL's ?tab= param, not always Overview", () => {
@@ -733,8 +755,14 @@ describe("CsmProjectDetailPage — Onboarding tab", () => {
       "Closure",
       "Deployments",
       "Project contacts",
+      "Registry tokens",
       "Work items",
     ]);
+  });
+
+  it("selects the Registry tokens tab from ?tab=registryTokens", () => {
+    renderPage("/customers/projects/proj-1?tab=registryTokens");
+    expect(screen.getByText("Registry tokens for proj-1")).toBeInTheDocument();
   });
 
   it("selects the tab from ?tab=onboarding and renders its fields read-only", () => {

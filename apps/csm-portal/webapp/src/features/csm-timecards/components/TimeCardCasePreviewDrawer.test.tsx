@@ -23,6 +23,12 @@ import { MemoryRouter } from "react-router";
 
 const getMock = vi.fn();
 const postMock = vi.fn();
+// The comment hooks reach @config/apiConfig, which throws at module load when
+// the runtime config (window.config) is absent, as it is under vitest. Stub it
+// the same way the other tests in this app do.
+vi.mock("@config/apiConfig", () => ({
+  apiConfig: { backendUrl: "https://example.test", streamEnabled: false },
+}));
 vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ get: getMock, post: postMock }),
 }));

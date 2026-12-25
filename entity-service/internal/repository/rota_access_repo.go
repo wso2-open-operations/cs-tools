@@ -82,6 +82,9 @@ type RotaAccessRepository interface {
 	// RosteredTeamFamily is the family of a team on the schedule, and false
 	// for a team that is not on it (or does not exist).
 	RosteredTeamFamily(ctx context.Context, teamKey string) (string, bool, error)
+	// IsSMEGitIssueTeam is whether the team is a Product SME team, whose
+	// people are kept apart from team_member and so are not edited here.
+	IsSMEGitIssueTeam(ctx context.Context, teamKey string) (bool, error)
 }
 
 type rotaAccessRepository struct{ db *pgxpool.Pool }
@@ -121,13 +124,18 @@ func (r *rotaAccessRepository) ListRotaAdmins(ctx context.Context) ([]domain.Rot
 	return out, rows.Err()
 }
 
-// ListRotaMarkers implements RotaAccessRepository.
+// ListRotaMarkers implements RotaAccessRepository. A grant is active while its
+// holder is internal and a member of the team: team_member, or for a Product
+// SME team sme_git_issue_member (an active user), as RotaMarkerTeamsFor. An
+// unset (NULL) flag reads as inactive, never as a row the scan cannot take.
 func (r *rotaAccessRepository) ListRotaMarkers(ctx context.Context, families, teamKeys []string) ([]domain.RotaMarkerGrant, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT m.team_key, `+teamFamilyExpr+`, u.id::text, COALESCE(u.name, ''), COALESCE(u.email, ''),
 		       m.created_by, m.created_on,
-		       u.user_type = 'INTERNAL'::user_type_enum
-		         AND EXISTS (SELECT 1 FROM team_member tm WHERE tm.team_id = t.id AND tm.user_id = u.id)
+		       (u.user_type = 'INTERNAL'::user_type_enum
+		         AND (EXISTS (SELECT 1 FROM team_member tm WHERE tm.team_id = t.id AND tm.user_id = u.id)
+		              OR (u.is_active IS TRUE AND EXISTS (SELECT 1 FROM sme_git_issue_member gm
+		                                                   WHERE gm.team_id = t.id AND gm.user_id = u.id)))) IS TRUE
 		  FROM team_schedule_rota_marker m
 		  JOIN team t   ON t.key = m.team_key
 		  JOIN "user" u ON u.id = m.user_id
@@ -264,6 +272,25 @@ func (r *rotaAccessRepository) RevokeRotaMarker(ctx context.Context, userID, tea
 	return removed, err
 }
 
+// refuseSMEGitIssueTeams refuses a team_member write to a Product SME team:
+// its people live in sme_git_issue_member (0313), which worklogs, CR
+// approvals and profiles do not read, and are managed on the SME Git issue
+// endpoints.
+func refuseSMEGitIssueTeams(ctx context.Context, tx pgx.Tx, teamKeys ...string) error {
+	var key string
+	err := tx.QueryRow(ctx, `
+		SELECT t.key FROM sme_git_issue_team g JOIN team t ON t.id = g.team_id
+		 WHERE t.key = ANY(SELECT lower(k) FROM unnest($1::text[]) k) LIMIT 1`, teamKeys).Scan(&key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check SME Git issue team: %w", err)
+	}
+	return &apierror.ConflictError{Code: "sme_git_issue_team",
+		Msg: fmt.Sprintf("%s is a Product SME team; its members are managed on the Product SMEs tab", key)}
+}
+
 // AddTeamMember implements RotaAccessRepository.
 //
 // team_member has no unique key on (team, user), so "not already on it" is
@@ -280,6 +307,9 @@ func (r *rotaAccessRepository) AddTeamMember(ctx context.Context, userID, teamKe
 		}
 		if err != nil {
 			return fmt.Errorf("lock team: %w", err)
+		}
+		if err := refuseSMEGitIssueTeams(ctx, tx, teamKey); err != nil {
+			return err
 		}
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO team_member (id, created_on, updated_on, created_by, updated_by, team_id, user_id, role)
@@ -311,8 +341,9 @@ func (r *rotaAccessRepository) RemoveTeamMember(ctx context.Context, userID, tea
 	var out domain.TeamMemberRemoval
 	err := r.inTx(ctx, actorEmail, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT m.role, COALESCE(m.alert_tier, '')
+			SELECT m.role, COALESCE(m.alert_tier, ''), COALESCE(lt.key, '')
 			  FROM team_member m JOIN team t ON t.id = m.team_id
+			  LEFT JOIN team lt ON lt.id = m.alert_tier_team_id
 			 WHERE t.key = lower($2) AND m.user_id = $1::uuid
 			 ORDER BY m.id
 			   FOR UPDATE OF m`, userID, teamKey)
@@ -321,8 +352,8 @@ func (r *rotaAccessRepository) RemoveTeamMember(ctx context.Context, userID, tea
 		}
 		var lead bool
 		for rows.Next() {
-			var role, tier string
-			if err := rows.Scan(&role, &tier); err != nil {
+			var role, tier, tierTeam string
+			if err := rows.Scan(&role, &tier, &tierTeam); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan team membership: %w", err)
 			}
@@ -334,7 +365,7 @@ func (r *rotaAccessRepository) RemoveTeamMember(ctx context.Context, userID, tea
 				lead = true
 			}
 			if tier != "" {
-				out.AlertTier = tier
+				out.AlertTier, out.AlertTierTeam = tier, tierTeam
 			}
 		}
 		rows.Close()
@@ -393,8 +424,15 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 		if err != nil {
 			return fmt.Errorf("lock team: %w", err)
 		}
+		// All the person's memberships, in id order, before any one of them: the
+		// Case Paging write locks them the same way (oneSlotWithALentOne), so
+		// the two cannot deadlock on a person with memberships on two teams.
+		if _, err := tx.Exec(ctx, `SELECT id FROM team_member WHERE user_id = $1::uuid ORDER BY id FOR UPDATE`, userID); err != nil {
+			return fmt.Errorf("lock the person's memberships: %w", err)
+		}
 		rows, err := tx.Query(ctx, `
-			SELECT id::text, role, COALESCE(alert_tier, '')
+			SELECT id::text, role, COALESCE(CASE WHEN alert_tier_team_id IS NULL THEN alert_tier END, ''),
+			       alert_tier_team_id IS NOT NULL
 			  FROM team_member
 			 WHERE team_id = $1::uuid AND user_id = $2::uuid
 			 ORDER BY id
@@ -403,10 +441,11 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 			return fmt.Errorf("lock team membership: %w", err)
 		}
 		var firstID, role, tier string
-		changed := false
+		changed, lent := false, false
 		for rows.Next() {
 			var id, rRole, rTier string
-			if err := rows.Scan(&id, &rRole, &rTier); err != nil {
+			var rLent bool
+			if err := rows.Scan(&id, &rRole, &rTier, &rLent); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan team membership: %w", err)
 			}
@@ -419,6 +458,7 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 				changed = true // duplicate rows that disagree are brought into line
 			}
 			out.Member = true
+			lent = lent || rLent
 			if rTier != "" {
 				if tier != "" && rTier != tier {
 					changed = true
@@ -445,10 +485,21 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 				tier, changed = want, true
 			}
 		}
+		// A person holds one responder slot: one held for another team on a
+		// rotation (migration 0391, the Case Paging tab) must be cleared first.
+		if tier != "" && lent {
+			return &apierror.ConflictError{Msg: "they are a responder for another team on a rotation; clear that on the Case Paging tab first"}
+		}
+		// Nor one held from their membership of another team, when this sets a tier.
+		if patch.AlertTierSet && tier != "" {
+			if err := oneSlotWithALentOne(ctx, tx, firstID, ""); err != nil {
+				return err
+			}
+		}
 		if tier != "" {
 			err := tx.QueryRow(ctx, `
 				SELECT user_id::text FROM team_member
-				 WHERE team_id = $1::uuid AND alert_tier = $2 AND user_id <> $3::uuid
+				 WHERE COALESCE(alert_tier_team_id, team_id) = $1::uuid AND alert_tier = $2 AND user_id <> $3::uuid
 				 LIMIT 1`, teamID, tier, userID).Scan(&out.TierHolder)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find the holder of the tier: %w", err)
@@ -460,7 +511,9 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 		if changed {
 			if _, err := tx.Exec(ctx, `
 				UPDATE team_member
-				   SET role = $3, alert_tier = CASE WHEN id = $4::uuid THEN NULLIF($5, '') ELSE NULL END,
+				   SET role = $3,
+				       alert_tier = CASE WHEN alert_tier_team_id IS NOT NULL THEN alert_tier
+				                         WHEN id = $4::uuid THEN NULLIF($5, '') ELSE NULL END,
 				       updated_on = NOW(), updated_by = $6
 				 WHERE team_id = $1::uuid AND user_id = $2::uuid`,
 				teamID, userID, role, firstID, tier, actorEmail); err != nil {
@@ -491,6 +544,9 @@ func (r *rotaAccessRepository) UpdateTeamMember(ctx context.Context, userID, tea
 func (r *rotaAccessRepository) MoveTeamMember(ctx context.Context, userID, fromTeamKey, toTeamKey, actorEmail string) (domain.TeamMemberMove, error) {
 	var out domain.TeamMemberMove
 	err := r.inTx(ctx, actorEmail, func(tx pgx.Tx) error {
+		if err := refuseSMEGitIssueTeams(ctx, tx, fromTeamKey, toTeamKey); err != nil {
+			return err
+		}
 		trows, err := tx.Query(ctx, `
 			SELECT id::text, key FROM team WHERE key = ANY(ARRAY[lower($1), lower($2)])
 			 ORDER BY id FOR UPDATE`, fromTeamKey, toTeamKey)
@@ -520,19 +576,21 @@ func (r *rotaAccessRepository) MoveTeamMember(ctx context.Context, userID, fromT
 		fromID, toID := ids[fromKey], ids[toKey]
 
 		mrows, err := tx.Query(ctx, `
-			SELECT team_id::text, role, COALESCE(alert_tier, '')
-			  FROM team_member
-			 WHERE user_id = $1::uuid AND team_id IN ($2::uuid, $3::uuid)
-			 ORDER BY team_id, id
-			   FOR UPDATE`, userID, fromID, toID)
+			SELECT m.team_id::text, m.role, COALESCE(m.alert_tier, ''), COALESCE(lt.key, '')
+			  FROM team_member m
+			  LEFT JOIN team lt ON lt.id = m.alert_tier_team_id
+			 WHERE m.user_id = $1::uuid AND m.team_id IN ($2::uuid, $3::uuid)
+			 ORDER BY m.team_id, m.id
+			   FOR UPDATE OF m`, userID, fromID, toID)
 		if err != nil {
 			return fmt.Errorf("lock team memberships: %w", err)
 		}
 		var toRole, toTier string
 		subLead := false
 		for mrows.Next() {
-			var teamID, role, tier string
-			if err := mrows.Scan(&teamID, &role, &tier); err != nil {
+			// lentTo is set when the tier is another team's slot (migration 0391).
+			var teamID, role, tier, lentTo string
+			if err := mrows.Scan(&teamID, &role, &tier, &lentTo); err != nil {
 				mrows.Close()
 				return fmt.Errorf("scan team membership: %w", err)
 			}
@@ -541,7 +599,7 @@ func (r *rotaAccessRepository) MoveTeamMember(ctx context.Context, userID, fromT
 					toRole = role
 				}
 				out.OnTarget = true
-				if tier != "" {
+				if tier != "" && lentTo == "" {
 					toTier = tier
 				}
 				continue
@@ -557,7 +615,7 @@ func (r *rotaAccessRepository) MoveTeamMember(ctx context.Context, userID, fromT
 				subLead = true
 			}
 			if tier != "" {
-				out.AlertTier = tier
+				out.AlertTier, out.AlertTierTeam = tier, lentTo
 			}
 		}
 		mrows.Close()
@@ -668,6 +726,18 @@ func (r *rotaAccessRepository) UserIsInternal(ctx context.Context, userID string
 		return false, fmt.Errorf("check internal user: %w", err)
 	}
 	return ok, nil
+}
+
+// IsSMEGitIssueTeam implements RotaAccessRepository.
+func (r *rotaAccessRepository) IsSMEGitIssueTeam(ctx context.Context, teamKey string) (bool, error) {
+	var is bool
+	err := r.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sme_git_issue_team g JOIN team t ON t.id = g.team_id
+		                WHERE t.key = lower($1))`, teamKey).Scan(&is)
+	if err != nil {
+		return false, fmt.Errorf("check SME Git issue team: %w", err)
+	}
+	return is, nil
 }
 
 // RosteredTeamFamily implements RotaAccessRepository.

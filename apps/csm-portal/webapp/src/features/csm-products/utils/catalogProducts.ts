@@ -64,7 +64,11 @@ export function isEndOfLifeProduct(product: CatalogProduct): boolean {
   return product.activeVersionCount === 0 && product.versionCount + product.retiredVersionCount > 0;
 }
 
-/** Products the catalogue lists and a version can be added to: neither cloud nor end of life. */
+/**
+ * Products a version can be added to: neither cloud nor end of life. The table
+ * itself lists every non-cloud product that has a live version (see
+ * `catalogListings`), discontinued ones included.
+ */
 export function isListedProduct(product: CatalogProduct): boolean {
   return !isCloudProduct(product) && !isEndOfLifeProduct(product);
 }
@@ -105,19 +109,21 @@ function compareDesc(a: string | null, b: string | null): number {
 }
 
 /**
- * The catalogue table's rows: every live, not discontinued version of a
- * listed product (neither cloud nor end of life), one row per listing rather
- * than per deployment profile. Sorted by product code, then newest release
- * first. A row with no status is kept.
+ * The catalogue table's rows: every live (not retired) version of a product
+ * that is not a cloud product, one row per listing rather than per deployment
+ * profile. Discontinued versions are listed, and so are products whose versions
+ * are all discontinued: many are still on the public Support and Release
+ * Matrix, so a manager has to be able to see and edit them. Sorted by product
+ * code, then newest release first. A row with no status is kept.
  */
 export function catalogListings(
   products: readonly CatalogProduct[],
   versions: readonly CatalogVersion[],
 ): CatalogListing[] {
-  const byId = new Map(products.filter(isListedProduct).map((product) => [product.id, product]));
+  const byId = new Map(products.filter((product) => !isCloudProduct(product)).map((product) => [product.id, product]));
   const groups = new Map<string, CatalogVersion[]>();
   for (const version of versions) {
-    if (version.retiredOn || version.currentSupportStatus === "discontinued" || !byId.has(version.productId)) continue;
+    if (version.retiredOn || !byId.has(version.productId)) continue;
     const key = listingKey(version);
     const rows = groups.get(key);
     if (rows) rows.push(version);
@@ -163,18 +169,98 @@ export type CatalogEolFilter = "all" | "past" | "within1Month" | "within3Months"
 /** How many calendar months ahead each "EOL within" choice looks. */
 const EOL_WINDOW_MONTHS: Partial<Record<CatalogEolFilter, number>> = { within1Month: 1, within3Months: 3, within6Months: 6 };
 
+/**
+ * The "Published on" filter's choices: every version, the versions on the
+ * wso2.com Support Matrix or Release Matrix, or the versions on neither.
+ * They follow the public feeds: a version is on a feed when it has a public
+ * listing (`publicId`) and that feed's flag (`showInSupportMatrix`, `isPublic`).
+ */
+export type CatalogPublishedFilter = "all" | "supportMatrix" | "releaseMatrix" | "notPublished";
+
 /** The products table's filters, beside the search box. Empty lists mean "any". */
 export interface CatalogListingFilters {
   productIds: string[];
   statuses: CatalogSupportStatus[];
   eol: CatalogEolFilter;
+  published: CatalogPublishedFilter;
 }
 
-export const NO_LISTING_FILTERS: CatalogListingFilters = { productIds: [], statuses: [], eol: "all" };
+export const NO_LISTING_FILTERS: CatalogListingFilters = { productIds: [], statuses: [], eol: "all", published: "all" };
 
 /** Whether any filter narrows the list. */
 export function hasListingFilters(filters: CatalogListingFilters): boolean {
-  return filters.productIds.length > 0 || filters.statuses.length > 0 || filters.eol !== "all";
+  return (
+    filters.productIds.length > 0 || filters.statuses.length > 0 || filters.eol !== "all" || filters.published !== "all"
+  );
+}
+
+/**
+ * The filters the Products tab opens with, and Reset returns to: Available
+ * versions shown on the Support Matrix.
+ */
+export const DEFAULT_LISTING_FILTERS: CatalogListingFilters = {
+  productIds: [],
+  statuses: ["available"],
+  eol: "all",
+  published: "supportMatrix",
+};
+
+/** The default filters that can still be in force: Status and Published on. */
+export type CatalogDefaultFilter = "status" | "published";
+
+/**
+ * The default filters still in force, so the page can outline them: Status
+ * while it is exactly the default statuses, Published on while it is the
+ * default feed. Each counts on its own, so changing one leaves the other marked.
+ */
+export function defaultFiltersInUse(filters: CatalogListingFilters): CatalogDefaultFilter[] {
+  const inUse: CatalogDefaultFilter[] = [];
+  const statuses = [...filters.statuses].sort().join(",");
+  if (statuses === [...DEFAULT_LISTING_FILTERS.statuses].sort().join(",")) inUse.push("status");
+  if (filters.published === DEFAULT_LISTING_FILTERS.published) inUse.push("published");
+  return inUse;
+}
+
+/** Whether a version is on the public feed `published` names (see CatalogPublishedFilter). */
+export function isPublishedOn(
+  version: Pick<CatalogVersion, "publicId" | "showInSupportMatrix" | "isPublic">,
+  published: CatalogPublishedFilter,
+): boolean {
+  const listed = version.publicId !== null;
+  switch (published) {
+    case "supportMatrix":
+      return listed && version.showInSupportMatrix;
+    case "releaseMatrix":
+      return listed && version.isPublic;
+    case "notPublished":
+      return !listed || (!version.showInSupportMatrix && !version.isPublic);
+    default:
+      return true;
+  }
+}
+
+/** The order the Products tab opens with, and Reset returns to: newest release first. */
+export const DEFAULT_LISTING_SORT: { field: CatalogDateField; order: "asc" | "desc" } = {
+  field: "releaseDate",
+  order: "desc",
+};
+
+/**
+ * Whether there is nothing for Reset to clear: no search, no filter (the
+ * default ones included) and the default order. Reset clears to this, so it
+ * shows on the default view too, which opens filtered.
+ */
+export function isClearedListingView(
+  search: string,
+  filters: CatalogListingFilters,
+  sort: { field: CatalogDateField; order: "asc" | "desc" } | null,
+): boolean {
+  return (
+    search.trim() === "" &&
+    !hasListingFilters(filters) &&
+    sort?.field === DEFAULT_LISTING_SORT.field &&
+    sort.order === DEFAULT_LISTING_SORT.order
+  );
 }
 
 /**
@@ -205,6 +291,7 @@ export function applyListingFilters(
   const soon = window === undefined ? today : addMonthsClamped(today, window);
   return listings.filter(({ product, version }) => {
     if (filters.productIds.length > 0 && !filters.productIds.includes(product.id)) return false;
+    if (!isPublishedOn(version, filters.published)) return false;
     if (filters.statuses.length > 0 && (!version.currentSupportStatus || !filters.statuses.includes(version.currentSupportStatus))) {
       return false;
     }
@@ -337,7 +424,7 @@ export function normalizeProfiles(profiles: readonly string[]): string[] {
 export interface ProductFormValues {
   name: string;
   code: string;
-  class: "software" | "service";
+  class: "software" | "service" | "internal_app";
   unit: string;
   businessUnit: string;
   manufacturer: string;

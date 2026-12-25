@@ -1064,8 +1064,11 @@ func buildRegistrationConditions(f *domain.OrganizationSearchFilters, b *argBuil
 
 	if q := strings.TrimSpace(f.Query); q != "" {
 		p := b.add("%" + strings.ToLower(q) + "%")
-		conds = append(conds, `(LOWER(v.organization_name) LIKE `+p+
-			` OR LOWER(v.registered_email) LIKE `+p+`)`)
+		// Cloud organisation id only, as in the organisation list. The view has no
+		// company id, so it is read from plg_organization in a subquery: no join, so
+		// the page, the count and the aggregates all share this condition unchanged.
+		conds = append(conds, `EXISTS (SELECT 1 FROM plg_organization o WHERE o.id = v.organization_id
+		             AND LOWER(o.moesif_company_id) LIKE `+p+`)`)
 	}
 	if v := strings.TrimSpace(f.OrganizationName); v != "" {
 		conds = append(conds, `LOWER(v.organization_name) LIKE `+b.add("%"+strings.ToLower(v)+"%"))
@@ -1083,6 +1086,10 @@ func buildRegistrationConditions(f *domain.OrganizationSearchFilters, b *argBuil
 	if len(f.SubscriptionTiers) > 0 {
 		conds = append(conds, `v.subscription_tier::TEXT = ANY(`+
 			b.add(stringsOf(f.SubscriptionTiers))+`::TEXT[])`)
+	}
+	if len(f.HealthStates) > 0 {
+		conds = append(conds, `v.health_state::TEXT = ANY(`+
+			b.add(stringsOf(f.HealthStates))+`::TEXT[])`)
 	}
 	if len(f.OwnerIDs) > 0 {
 		conds = append(conds, `v.plg_cs_owner::TEXT = ANY(`+b.add(f.OwnerIDs)+`::TEXT[])`)

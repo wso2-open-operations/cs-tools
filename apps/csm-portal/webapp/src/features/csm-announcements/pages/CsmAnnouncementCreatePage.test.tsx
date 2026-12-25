@@ -285,7 +285,7 @@ describe("CsmAnnouncementCreatePage", () => {
     await waitFor(() =>
       expect(recordDryRunMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", caseId: "case-test-1" }),
     );
-    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1" }));
+    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", extraRecipients: [] }));
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/announcements?tab=pending", undefined));
   });
 
@@ -370,7 +370,7 @@ describe("CsmAnnouncementCreatePage", () => {
     await waitFor(() =>
       expect(recordDryRunMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", caseId: "case-test-1" }),
     );
-    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1" }));
+    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", extraRecipients: [] }));
   });
 
   it("surfaces an error and does not navigate when Save as draft fails", async () => {
@@ -437,11 +437,78 @@ describe("CsmAnnouncementCreatePage", () => {
       expect(projectSearchPostMock).toHaveBeenCalledWith(
         "/announcements/audience/search",
         expect.objectContaining({
-          excludeSubscriptionTypes: undefined,
+          excludeSubscriptionTypes: ["internal_app_support"],
           excludeClosureStates: ["Restricted", "Suspended"],
         }),
       );
     });
+  });
+
+  it("offers an opt-in managed cloud exclusion that is unchecked by default and merges with the other types", async () => {
+    projectSearchPostMock.mockResolvedValue({ projects: [], total: 0, limit: 50, offset: 0, hasMore: false });
+    renderPage();
+
+    fireEvent.click(screen.getByRole("radio", { name: /all customer projects/i }));
+    const managedCloud = screen.getByRole("checkbox", { name: /exclude managed cloud subscription/i });
+    expect(managedCloud).not.toBeChecked();
+
+    await waitFor(() => {
+      expect(projectSearchPostMock).toHaveBeenCalledWith(
+        "/announcements/audience/search",
+        expect.objectContaining({
+          excludeSubscriptionTypes: ["cloud_support", "cloud_evaluation_support", "internal_app_support"],
+        }),
+      );
+    });
+
+    fireEvent.click(managedCloud);
+    await waitFor(() => {
+      expect(projectSearchPostMock).toHaveBeenCalledWith(
+        "/announcements/audience/search",
+        expect.objectContaining({
+          excludeSubscriptionTypes: [
+            "cloud_support",
+            "cloud_evaluation_support",
+            "managed_cloud_subscription",
+            "internal_app_support",
+          ],
+        }),
+      );
+    });
+
+    // Independent of the cloud-types checkbox.
+    fireEvent.click(screen.getByRole("checkbox", { name: /exclude cloud support/i }));
+    await waitFor(() => {
+      expect(projectSearchPostMock).toHaveBeenLastCalledWith(
+        "/announcements/audience/search",
+        expect.objectContaining({
+          excludeSubscriptionTypes: ["managed_cloud_subscription", "internal_app_support"],
+        }),
+      );
+    });
+  });
+
+  it("excludes Internal App Support by default and unchecking it removes only that type", async () => {
+    projectSearchPostMock.mockResolvedValue({ projects: [], total: 0, limit: 50, offset: 0, hasMore: false });
+    renderPage();
+
+    fireEvent.click(screen.getByRole("radio", { name: /all customer projects/i }));
+    const internalAppSupport = screen.getByRole("checkbox", { name: /exclude internal app support/i });
+    expect(internalAppSupport).toBeChecked();
+
+    fireEvent.click(internalAppSupport);
+    await waitFor(() => {
+      expect(projectSearchPostMock).toHaveBeenLastCalledWith(
+        "/announcements/audience/search",
+        expect.objectContaining({
+          excludeSubscriptionTypes: ["cloud_support", "cloud_evaluation_support"],
+        }),
+      );
+    });
+
+    // The other two boxes are untouched.
+    expect(screen.getByRole("checkbox", { name: /exclude cloud support/i })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /exclude managed cloud subscription/i })).not.toBeChecked();
   });
 
   it("shows the backend-configured excluded project keys as read-only chips under 'All customer projects'", async () => {
@@ -610,7 +677,7 @@ describe("CsmAnnouncementCreatePage", () => {
       await waitFor(() =>
         expect(recordDryRunMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", caseId: "case-eol-test-1" }),
       );
-      await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1" }));
+      await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", extraRecipients: [] }));
       await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/announcements?tab=pending", undefined));
     });
 

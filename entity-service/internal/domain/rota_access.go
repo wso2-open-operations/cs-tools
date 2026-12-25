@@ -46,6 +46,10 @@ type RotaAccessRights struct {
 	// diverge without a client reading one for the other. A team's lead
 	// gets no member rights from MarkerTeams.
 	MemberFamilies []string `json:"memberFamilies"`
+	// MemberTeams are the teams whose members the caller may add and remove
+	// as their lead, beyond MemberFamilies: the SME teams they lead. A CRE or
+	// SRE lead gets none.
+	MemberTeams []string `json:"memberTeams"`
 }
 
 // TeamMemberRemoval is what removing a person from a team found: whether
@@ -60,6 +64,9 @@ type TeamMemberRemoval struct {
 	Role string
 	// AlertTier is the person's Case Alerts responder tier (T1-T3), or "".
 	AlertTier string
+	// AlertTierTeam is the team the slot is for when it is held for another
+	// team on a rotation (migration 0391); empty for the person's own team.
+	AlertTierTeam string
 	// RemovedTurns counts the person's turns on this team that had not ended
 	// yet and were removed with the membership.
 	RemovedTurns int
@@ -111,9 +118,10 @@ type TeamMemberMove struct {
 	// Role and AlertTier describe the source membership, as for
 	// TeamMemberRemoval. RemovedTurns counts the turns on the source team that
 	// had not ended yet and were removed with the move.
-	Role         string
-	AlertTier    string
-	RemovedTurns int
+	Role          string
+	AlertTier     string
+	AlertTierTeam string // as for TeamMemberRemoval
+	RemovedTurns  int
 	// Lead is true when the source role is lead-type.
 	Lead bool
 	// SpanUntil is set when a move span (Brazil rotation, Migration) already

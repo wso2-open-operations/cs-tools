@@ -72,6 +72,11 @@ import {
 } from "@components/rich-text-editor/markdownPaste";
 import { $insertPastedNodes } from "@components/rich-text-editor/insertPastedNodes";
 import { $caretOnRootIntoBlock } from "@components/rich-text-editor/splitLineBreakLines";
+import {
+  dropDataImagesMatchingFiles,
+  uploadPastedDataImages,
+  type ClipboardImageFile,
+} from "@components/rich-text-editor/pastedDataImages";
 import PasteFormatDialog from "@components/rich-text-editor/PasteFormatDialog";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { type ReactNode, useEffect, useState, useCallback, useMemo, useRef } from "react";
@@ -90,7 +95,8 @@ import { HeadingNode, QuoteNode } from "@lexical/rich-text";
 import { CodeNode, $isCodeNode } from "@lexical/code";
 import { TableNode, TableRowNode, TableCellNode } from "@lexical/table";
 import { TablePlugin } from "@lexical/react/LexicalTablePlugin";
-import { attachmentLimitMessage, inlineImageMaxBytes } from "@config/attachmentLimitsConfig";
+import { useAttachmentLimits } from "@api/useGetAttachmentLimits";
+import { attachmentLimitMessage } from "@config/attachmentLimitsConfig";
 import { useLogger } from "@hooks/useLogger";
 import { $generateHtmlFromNodes, $generateNodesFromDOM } from "@lexical/html";
 import { $createParagraphNode, $getNodeByKey, $getRoot, $setSelection, $isTextNode, type RangeSelection } from "lexical";
@@ -654,6 +660,7 @@ const ClipboardImagePlugin = ({
   onImageUpload?: ImageUploadHandler;
 }): null => {
   const [editor] = useLexicalComposerContext();
+  const { maxInlineImagesBytes } = useAttachmentLimits();
 
   // Keep the latest callback in a ref so the paste listener (registered once
   // per editor) always calls the current onPasteError without re-registering.
@@ -701,13 +708,13 @@ const ClipboardImagePlugin = ({
             break;
           }
 
-          if (file.size > inlineImageMaxBytes()) {
+          if (file.size > maxInlineImagesBytes) {
             onPasteErrorRef.current?.("size");
             break;
           }
 
           room ??= inlineImagesInEditor(editor);
-          const refusal = inlineImageRefusal(room, file.size);
+          const refusal = inlineImageRefusal(room, file.size, maxInlineImagesBytes);
           if (refusal) {
             onPasteErrorRef.current?.(refusal);
             break;
@@ -734,7 +741,7 @@ const ClipboardImagePlugin = ({
         rootElement?.addEventListener("paste", handlePaste);
       },
     );
-  }, [editor]);
+  }, [editor, maxInlineImagesBytes]);
 
   return null;
 };
@@ -824,8 +831,11 @@ const PasteNormalizationPlugin = ({
   lineBreaks = false,
   markdownPaste = false,
   limitImages = false,
+  onImageUpload,
   onPasteError,
 }: {
+  /** The editor's uploader: a base64 image in pasted HTML is handed to it, like a pasted picture file. */
+  onImageUpload?: ImageUploadHandler;
   /** Upload mode: images kept from an in-app copy count against the inline image limits. */
   limitImages?: boolean;
   onPasteError?: (reason: ImagePasteRefusal) => void;
@@ -838,12 +848,15 @@ const PasteNormalizationPlugin = ({
   lineBreaks?: boolean;
 }): JSX.Element | null => {
   const [editor] = useLexicalComposerContext();
+  const { maxInlineImagesBytes } = useAttachmentLimits();
   const [pendingPaste, setPendingPaste] = useState<{
     html: string;
     text: string;
     variant: "html" | "markdown";
     /** The clipboard also carried the picture file (stored by ClipboardImagePlugin). */
     hasImageFile: boolean;
+    /** The type and size of each picture file the clipboard carried (none when it renders the HTML). */
+    imageFiles: ClipboardImageFile[];
     /**
      * The image `src`s of the clipboard's `application/x-lexical-editor` payload (empty when it
      * has none or it is malformed). Any page can set that type, so only these exact sources are
@@ -888,6 +901,13 @@ const PasteNormalizationPlugin = ({
         const hasImageFile =
           !clipboardImageRendersHtml(clipboardData) &&
           Array.from(clipboardData.items ?? []).some((item) => item.type.startsWith("image/"));
+        const imageFiles: ClipboardImageFile[] = hasImageFile
+          ? Array.from(clipboardData.items ?? []).flatMap((item) => {
+              if (!item.type.startsWith("image/")) return [];
+              const file = item.getAsFile();
+              return file ? [{ type: file.type, size: file.size }] : [];
+            })
+          : [];
         if (hasImageFile && isImageOnlyHtml(html)) {
           event.preventDefault();
           return true;
@@ -906,7 +926,7 @@ const PasteNormalizationPlugin = ({
         ) {
           event.preventDefault();
           holdSelection();
-          setPendingPaste({ html, text, variant: "markdown", hasImageFile, appImageSrcs });
+          setPendingPaste({ html, text, variant: "markdown", hasImageFile, imageFiles, appImageSrcs });
           return true;
         }
 
@@ -935,7 +955,7 @@ const PasteNormalizationPlugin = ({
         if (htmlHasContent) {
           event.preventDefault();
           holdSelection();
-          setPendingPaste({ html, text, variant: "html", hasImageFile, appImageSrcs });
+          setPendingPaste({ html, text, variant: "html", hasImageFile, imageFiles, appImageSrcs });
           return true;
         }
 
@@ -995,10 +1015,30 @@ const PasteNormalizationPlugin = ({
       // is its alt text (image insertion is off, nothing is embedded as base64).
       let room = limitImages ? inlineImagesInEditor(editor) : null;
       const result: { refused: ImagePasteRefusal | null } = { refused: null };
+      // With an uploader, a foreign base64 image (a Word/Docs/Gmail selection, text beside a
+      // screenshot) is uploaded like a pasted picture file instead of becoming its alt text;
+      // one that is also on the clipboard as a file is dropped (that file is stored on its own).
+      // This app's own images are left to `decide` below.
+      const uploaded = new Set<string>();
+      if (onImageUpload && room) {
+        dropDataImagesMatchingFiles(dom, pendingPaste.imageFiles);
+        room = uploadPastedDataImages(
+          dom,
+          room,
+          onImageUpload,
+          (reason) => {
+            result.refused ??= reason;
+          },
+          maxInlineImagesBytes,
+          (src) => isAppImageSrc(src, pendingPaste.appImageSrcs),
+          (preview) => uploaded.add(preview),
+        );
+      }
       imagesToLinks(dom, {
         dropAll: pendingPaste.hasImageFile,
         decide: (img) => {
           const src = img.getAttribute("src") ?? "";
+          if (uploaded.has(src)) return "keep";
           if (!isAppImageSrc(src, pendingPaste.appImageSrcs)) return undefined;
           if (/^data:/i.test(src.trim()) && !limitImages) {
             result.refused ??= "disabled";
@@ -1006,7 +1046,7 @@ const PasteNormalizationPlugin = ({
           }
           if (!room) return "keep";
           const bytes = inlineImageSize(src.trim());
-          const refusal = inlineImageRefusal(room, bytes);
+          const refusal = inlineImageRefusal(room, bytes, maxInlineImagesBytes);
           if (refusal) {
             result.refused ??= refusal;
             return "text";
@@ -1034,7 +1074,7 @@ const PasteNormalizationPlugin = ({
       { tag: PASTE_TAG },
     );
     setPendingPaste(null);
-  }, [editor, pendingPaste, lineBreaks, limitImages, onPasteError]);
+  }, [editor, pendingPaste, lineBreaks, limitImages, onImageUpload, onPasteError, maxInlineImagesBytes]);
 
   /**
    * "Remove Formatting" -- discards all structure and treats the paste
@@ -1149,6 +1189,7 @@ const Editor = ({
   minHeight = 150,
   showToolbar = true,
   toolbarVariant = "full",
+  allowLinkNewTab = false,
   onSubmitKeyDown,
   enterToSubmit = false,
   enterInsertsLineBreak = false,
@@ -1183,6 +1224,8 @@ const Editor = ({
   minHeight?: number | string;
   showToolbar?: boolean;
   toolbarVariant?: ToolbarVariant;
+  /** Offer "Open in new tab" in the toolbar's link popover; see the toolbar prop. */
+  allowLinkNewTab?: boolean;
   onSubmitKeyDown?: () => void;
   enterToSubmit?: boolean;
   /**
@@ -1242,6 +1285,7 @@ const Editor = ({
   const oxygenTheme = useTheme();
   const lineBreakMode = enterInsertsLineBreak && !enterToSubmit;
   const logger = useLogger();
+  const { maxInlineImagesBytes } = useAttachmentLimits();
   // Without an `onPasteError` handler a refused pasted image is said right
   // below the editor, for a few seconds.
   const [imageNotice, setImageNotice] = useState<string | null>(null);
@@ -1252,8 +1296,8 @@ const Editor = ({
   }, [imageNotice]);
   const onImageRefused = useMemo(
     () =>
-      onPasteError ?? ((reason: ImagePasteRefusal) => setImageNotice(imagePasteRefusalMessage(reason))),
-    [onPasteError],
+      onPasteError ?? ((reason: ImagePasteRefusal) => setImageNotice(imagePasteRefusalMessage(reason, maxInlineImagesBytes))),
+    [onPasteError, maxInlineImagesBytes],
   );
 
   const memoizedEditorConfig = useMemo(
@@ -1341,6 +1385,7 @@ const Editor = ({
               }
               disabled={disabled}
               variant={toolbarVariant}
+              allowLinkNewTab={allowLinkNewTab}
               showKeyboardHint={showKeyboardHint}
               enterToSubmit={enterToSubmit}
               enterInsertsLineBreak={lineBreakMode}
@@ -1495,6 +1540,7 @@ const Editor = ({
             lineBreaks={lineBreakMode}
             markdownPaste={markdownPaste}
             limitImages={Boolean(onImageUpload)}
+            onImageUpload={onImageUpload}
             onPasteError={onImageRefused}
           />
           <LinkPlugin />

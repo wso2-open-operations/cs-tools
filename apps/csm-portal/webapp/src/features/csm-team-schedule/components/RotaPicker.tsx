@@ -22,6 +22,8 @@ import type { JSX } from "react";
 export interface RotaOption {
   code: string;
   label: string;
+  /** Options sharing a group are listed under one heading (an `<optgroup>`). */
+  group?: string;
 }
 
 interface RotaPickerProps {
@@ -39,6 +41,18 @@ interface RotaPickerProps {
  */
 export default function RotaPicker({ rotas, rotaCode, onRotaChange }: RotaPickerProps): JSX.Element | null {
   if (!rotas || rotas.length < 2 || !onRotaChange) return null;
+  // Groups in the order they first appear; options with no group stay as they were.
+  const groups: { group: string | undefined; items: RotaOption[] }[] = [];
+  for (const r of rotas) {
+    const g = groups.find((x) => x.group !== undefined && x.group === r.group);
+    if (g) g.items.push(r);
+    else groups.push({ group: r.group, items: [r] });
+  }
+  const option = (r: RotaOption) => (
+    <option key={r.code} value={r.code}>
+      {r.label}
+    </option>
+  );
   return (
     <select
       className="teampick rotapick"
@@ -46,11 +60,15 @@ export default function RotaPicker({ rotas, rotaCode, onRotaChange }: RotaPicker
       value={rotaCode ?? rotas[0].code}
       onChange={(e) => onRotaChange(e.target.value)}
     >
-      {rotas.map((r) => (
-        <option key={r.code} value={r.code}>
-          {r.label}
-        </option>
-      ))}
+      {groups.map(({ group, items }) =>
+        group ? (
+          <optgroup key={group} label={group}>
+            {items.map(option)}
+          </optgroup>
+        ) : (
+          items.map(option)
+        ),
+      )}
     </select>
   );
 }

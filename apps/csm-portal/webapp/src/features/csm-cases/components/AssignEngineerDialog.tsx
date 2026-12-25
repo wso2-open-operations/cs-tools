@@ -101,7 +101,7 @@ export default function AssignEngineerDialog({
     filters: {
       ...(search.length > 0 && { searchQuery: search }),
       // Internal-facing roles only (backing data source); the BE applies the
-      // filter, so we no longer client-gate on `userType` (absent on SnUser).
+      // filter, so we no longer client-gate on `userType` (absent on some rows).
       roleIds: INTERNAL_USER_ROLES,
       // Don't offer inactive accounts as assignment targets.
       active: true,

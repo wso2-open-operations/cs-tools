@@ -28,7 +28,7 @@ import (
 
 func TestProductDiscussionTwoClockPoliciesMigration(t *testing.T) {
 	ctx, tx := pdTx(t)
-	sqlBytes, err := os.ReadFile("../../migrations/0312_product_discussions.sql")
+	sqlBytes, err := os.ReadFile("../../migrations/0383_product_discussions.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

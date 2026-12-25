@@ -32,6 +32,15 @@ import type {
 // vi.mock below is hoisted above this import, so the section gets the mocks.
 import CaseAlertSettings from "./CaseAlertSettings";
 
+vi.hoisted(() => {
+  // The import tree reads this at module load (apiConfig throws without it).
+  // The real value comes from public/config.js, which vitest does not load.
+  window.config = {
+    ...window.config,
+    CSM_PORTAL_BACKEND_BASE_URL: "http://localhost:9090",
+  };
+});
+
 const settings: { data?: Settings } = {};
 // A password box has no role; its label ends in the required asterisk when
 // the space is new.
@@ -41,6 +50,18 @@ const setWebhook = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 const testRoom = { mutate: vi.fn(), isPending: false };
 const deleteRoom = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 const noop = { mutate: vi.fn(), isPending: false };
+
+// The ABT case alert spaces have their own tests; here the reader may not see them.
+vi.mock("../api/useABTAlertRules", () => {
+  const m = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
+  return {
+    useABTAlertRules: () => ({ data: null, isLoading: false, isError: false }),
+    useCreateABTAlertRule: m,
+    useUpdateABTAlertRule: m,
+    useDeleteABTAlertRule: m,
+    useTestABTAlertRule: m,
+  };
+});
 
 vi.mock("../api/useCaseAlertSettings", () => ({
   useCaseAlertSettings: () => ({

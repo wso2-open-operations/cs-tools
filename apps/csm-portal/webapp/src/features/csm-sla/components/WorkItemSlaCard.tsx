@@ -28,15 +28,17 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
 import { Clock, RefreshCw } from "@wso2/oxygen-ui-icons-react";
 import type { JSX } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatAbsoluteForUser } from "@utils/dateTime";
 import { formatRelativeTime } from "@features/csm-dashboard/utils/abtDashboard";
 import { useRelativeTimeTick } from "@components/RelativeTime";
 import type { WorkItemSla } from "@features/csm-sla/types/workItemSla";
+import { buildScheduleStateNote } from "@features/csm-sla/utils/scheduleStateNote";
 
 /** The known, closed set of SLA stages that map to a curated chip color. */
 type KnownSlaStage = "in_progress" | "paused" | "completed" | "cancelled" | "breached";
@@ -82,6 +84,50 @@ function slaProgressColor(sla: WorkItemSla): "error" | "warning" | "success" {
   return "success";
 }
 
+/** setTimeout overflows (fires immediately) above 2^31-1 ms, about 24.8 days. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/**
+ * A clock that advances exactly when the earliest pending schedule boundary
+ * (`scheduleState.nextChangeOn`) is reached, independent of the relative-time
+ * tick, which only fires at fetch-age minute/hour/day marks. One timer at a
+ * time: re-armed for the next pending boundary after each fire and whenever
+ * the rows change, cleared on cleanup. The delay is capped, so a boundary
+ * further out than the cap is simply re-checked after the cap.
+ */
+function useScheduleBoundaryClock(slas: WorkItemSla[]): number {
+  const [clock, setClock] = useState(() => Date.now());
+
+  useEffect(() => {
+    const nowMs = Date.now();
+    let earliest = Infinity;
+    let passedSinceSample = false;
+    for (const sla of slas) {
+      const boundary = sla.scheduleState
+        ? new Date(sla.scheduleState.nextChangeOn).getTime()
+        : NaN;
+      if (boundary > nowMs && boundary < earliest) earliest = boundary;
+      // A boundary that fell between the last clock sample and this effect run
+      // would otherwise leave an expired note on screen until the next tick.
+      if (boundary > clock && boundary <= nowMs) passedSinceSample = true;
+    }
+    if (passedSinceSample) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setClock(nowMs);
+      return undefined;
+    }
+    if (earliest === Infinity) return undefined;
+    const timer = setTimeout(
+      () => setClock(Date.now()),
+      Math.min(earliest - nowMs, MAX_TIMER_DELAY_MS),
+    );
+    return () => clearTimeout(timer);
+    // `clock` re-arms the timer for the next pending boundary after a fire.
+  }, [slas, clock]);
+
+  return clock;
+}
+
 export interface WorkItemSlaCardProps {
   slas: WorkItemSla[];
   /** The backend's true total, which may exceed the rows given. */
@@ -118,7 +164,10 @@ export function WorkItemSlaCard({
   // into `formatRelativeTime` below (rather than relying on its internal
   // `Date.now()` default) so the React Compiler's auto-memoization sees it
   // as a dependency and recomputes the label.
-  const now = useRelativeTimeTick(dataUpdatedAt);
+  const tickNow = useRelativeTimeTick(dataUpdatedAt);
+  const boundaryNow = useScheduleBoundaryClock(slas);
+  // Never let the displayed clock go backwards: the later of the two wins.
+  const now = Math.max(tickNow, boundaryNow);
 
   // The "Last refreshed" hint only appears after the user has manually
   // clicked refresh at least once — not from the tab's initial data load,
@@ -235,6 +284,7 @@ export function WorkItemSlaCard({
               ) : (
                 slas.map((sla) => {
                   const elapsedPct = Math.min(Math.max(sla.businessElapsedPercent, 0), 100);
+                  const scheduleNote = buildScheduleStateNote(sla.scheduleState, new Date(now));
                   return (
                     <TableRow
                       key={sla.id}
@@ -255,6 +305,18 @@ export function WorkItemSlaCard({
                           color={stageColor(sla)}
                           label={sla.stageLabel}
                         />
+                        {scheduleNote && (
+                          <Tooltip title={scheduleNote.tooltip}>
+                            <Typography
+                              component="span"
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ ml: 1 }}
+                            >
+                              {scheduleNote.text}
+                            </Typography>
+                          </Tooltip>
+                        )}
                       </TableCell>
                       <TableCell>{sla.businessTimeLeftLabel}</TableCell>
                       <TableCell>{sla.businessElapsedLabel}</TableCell>

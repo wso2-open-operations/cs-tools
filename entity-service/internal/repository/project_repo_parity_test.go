@@ -49,6 +49,7 @@ func TestProjectSearchOrderBy(t *testing.T) {
 		{"goLiveDate", "desc"}:       "p.onboarding_go_live_date DESC NULLS LAST, p.id",
 		{"onboardingExpiryDate", ""}: "p.onboarding_expiry_date ASC NULLS LAST, p.id",
 		{"productionReadinessCompletionDate", "desc"}: "p.onboarding_production_readiness_completion_date DESC NULLS LAST, p.id",
+		{"licenseDownloadedOn", "desc"}:               "p.consumption_tracking_file_generated_on DESC NULLS LAST, p.id",
 		{"x; DROP", "desc"}:                           "p.created_on DESC, p.id",
 	}
 	for in, want := range cases {

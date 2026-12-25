@@ -54,6 +54,54 @@ type ctxKey string
 
 const userIDTokenKey ctxKey = "x-user-id-token"        // #nosec G101 -- context map key, not a credential
 const correlationIDKey ctxKey = "x-csm-correlation-id" // #nosec G101 -- context map key, not a credential
+const scopeToMembershipsKey ctxKey = "x-scope-to-memberships"
+const viewAllReadOnlyKey ctxKey = "x-view-all-read-only"
+
+// viewAllReadOnlyHeader asks entity-service to show an internal user outside
+// the staff groups every project, read only, when the data says they own an
+// account (it decides, not this header). entity-service honours it only from
+// this backend's own client id, and scopeToMembershipsHeader wins when both are
+// sent, so a request that must narrow (the My projects filter) still does.
+const viewAllReadOnlyHeader = "x-view-all-read-only"
+
+// WithViewAllReadOnly returns a copy of ctx that makes every outgoing
+// entity-service request carry viewAllReadOnlyHeader.
+func WithViewAllReadOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viewAllReadOnlyKey, true)
+}
+
+// WithoutViewAllReadOnly returns a copy of ctx that no longer carries the marker.
+func WithoutViewAllReadOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viewAllReadOnlyKey, false)
+}
+
+func viewAllReadOnlyFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(viewAllReadOnlyKey).(bool)
+	return v
+}
+
+// scopeToMembershipsHeader asks entity-service to scope an INTERNAL user to
+// the projects they are a registered contact of, exactly like it already
+// scopes an external user. entity-service honours it only from this
+// backend's own client id and it can only narrow what a request sees.
+const scopeToMembershipsHeader = "x-scope-to-memberships"
+
+// WithScopeToMemberships returns a copy of ctx that makes every outgoing
+// entity-service request carry scopeToMembershipsHeader.
+func WithScopeToMemberships(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scopeToMembershipsKey, true)
+}
+
+// WithoutScopeToMemberships returns a copy of ctx that no longer carries the
+// scope-to-memberships marker.
+func WithoutScopeToMemberships(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scopeToMembershipsKey, false)
+}
+
+func scopeToMembershipsFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(scopeToMembershipsKey).(bool)
+	return v
+}
 
 // WithUserIDToken returns a copy of ctx carrying the x-user-id-token value to
 // be forwarded on every outgoing entity-service request.
@@ -64,6 +112,12 @@ func WithUserIDToken(ctx context.Context, token string) context.Context {
 func userIDTokenFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(userIDTokenKey).(string)
 	return v
+}
+
+// UserIDTokenFromContext returns the caller token carried by ctx, or "" when
+// none was set. It is what the client forwards to entity-service.
+func UserIDTokenFromContext(ctx context.Context) string {
+	return userIDTokenFromContext(ctx)
 }
 
 // WithCorrelationID returns a copy of ctx carrying the correlation ID to be
@@ -107,8 +161,12 @@ const DefaultTimeout = 60 * time.Second
 // gateway/deployment fronting entity-service, mirroring the pattern used by
 // apps/csm-portal/backend's entity client.
 type Client struct {
-	http    *http.Client
-	baseURL string
+	http *http.Client
+	// fileHTTP carries the attachment files. It has no total timeout (a 100 MiB
+	// download on a slow link outlasts any fixed one); each file call is bounded by
+	// a deadline its caller puts on the context. It shares the token source of http.
+	fileHTTP *http.Client
+	baseURL  string
 }
 
 // NewClient constructs a Client that authenticates against entity-service
@@ -146,9 +204,15 @@ func NewClient(cfg Config) *Client {
 		CheckRedirect: noRedirect,
 	}
 
+	fileClient := &http.Client{
+		Transport:     oauthClient.Transport,
+		CheckRedirect: noRedirect,
+	}
+
 	return &Client{
-		http:    httpClient,
-		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
+		http:     httpClient,
+		fileHTTP: fileClient,
+		baseURL:  strings.TrimRight(cfg.BaseURL, "/"),
 	}
 }
 
@@ -172,6 +236,12 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	}
 	if id := correlationIDFromContext(ctx); id != "" {
 		req.Header.Set("X-CSM-Correlation-ID", id)
+	}
+	if scopeToMembershipsFromContext(ctx) {
+		req.Header.Set(scopeToMembershipsHeader, "true")
+	}
+	if viewAllReadOnlyFromContext(ctx) {
+		req.Header.Set(viewAllReadOnlyHeader, "true")
 	}
 
 	resp, err := c.http.Do(req)
@@ -241,3 +311,10 @@ func (c *Client) patchJSON(ctx context.Context, path string, reqBody, out any) e
 	}
 	return nil
 }
+
+// ScopedToMemberships reports whether ctx carries the scope-to-memberships
+// marker.
+func ScopedToMemberships(ctx context.Context) bool { return scopeToMembershipsFromContext(ctx) }
+
+// ViewAllReadOnly reports whether ctx carries the view-all-read-only marker.
+func ViewAllReadOnly(ctx context.Context) bool { return viewAllReadOnlyFromContext(ctx) }

@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CORRELATION_ID_HEADER,
   getErrorReferenceId,
+  getResponseReferenceId,
   newCorrelationId,
 } from "./correlationId";
 
@@ -83,5 +84,32 @@ describe("getErrorReferenceId", () => {
     expect(getErrorReferenceId(null)).toBeUndefined();
     expect(getErrorReferenceId(undefined)).toBeUndefined();
     expect(getErrorReferenceId("string")).toBeUndefined();
+  });
+});
+
+describe("getResponseReferenceId", () => {
+  const respond = (headers: Record<string, string>): Response =>
+    new Response(null, { status: 500, headers });
+
+  it("prefers the correlation ID the backend echoed", () => {
+    const response = respond({
+      "X-CSM-Correlation-ID": "echoed",
+      "CF-Ray": "0123456789abcdef-SIN",
+    });
+    expect(getResponseReferenceId(response, "sent")).toBe("echoed");
+  });
+
+  it("uses the Cloudflare ray ID when the backend echoed nothing", () => {
+    const response = respond({ "CF-Ray": "0123456789abcdef-SIN" });
+    expect(getResponseReferenceId(response, "sent")).toBe("0123456789abcdef-SIN");
+  });
+
+  it("falls back to the ID the client sent when neither header is readable", () => {
+    expect(getResponseReferenceId(respond({}), "sent")).toBe("sent");
+  });
+
+  it("ignores blank header values", () => {
+    const response = respond({ "X-CSM-Correlation-ID": " ", "CF-Ray": " " });
+    expect(getResponseReferenceId(response, "sent")).toBe("sent");
   });
 });

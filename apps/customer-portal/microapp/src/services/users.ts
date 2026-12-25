@@ -100,6 +100,8 @@ function toMe(dto: MeDto): Me {
     phoneNumber: dto.phoneNumber ?? undefined,
     timezone: dto.timeZone ?? undefined,
     roles: dto.roles,
+    isReadOnly: dto.isReadOnly ?? false,
+    contactProjectIds: dto.contactProjectIds ?? [],
   };
 }
 

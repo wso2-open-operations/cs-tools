@@ -10,6 +10,8 @@ import { usePlgApi, type ApiError } from "./client";
 import type {
   CreatePlaybookRequest,
   DashboardAnalytics,
+  DashboardDrilldownRequest,
+  DashboardDrilldownResponse,
   LifecycleCatalogue,
   OrganizationDetail,
   PatchOrgPlatformRequest,
@@ -48,6 +50,7 @@ export const queryKeys = {
   playbooks: (productCode?: string) => ["playbooks", productCode ?? "all"] as const,
   playbook: (id: string) => ["playbook", id] as const,
   dashboard: (from?: string, to?: string) => ["dashboard", from ?? "", to ?? ""] as const,
+  drilldown: (req: DashboardDrilldownRequest) => ["dashboard-drilldown", req] as const,
   workQueue: (q: WorkQueueQuery) => ["work-queue", q] as const,
   company: (orgId: string) => ["plg", "company", orgId] as const,
 };
@@ -142,10 +145,21 @@ export function useOrganizations(
 
 export function useOrganization(id: string | undefined): UseQueryResult<OrganizationDetail> {
   const api = usePlgApi();
+  const client = useQueryClient();
   return useQuery({
     queryKey: queryKeys.organization(id ?? ""),
-    queryFn: () => api.get<OrganizationDetail>(`/organizations/${id}`),
+    queryFn: async () => {
+      const org = await api.get<OrganizationDetail>(`/organizations/${id}`);
+      // The detail is keyed by the id it was opened with, and a link by record id
+      // settles on the Cloud id: seed both so that navigation does not blank the
+      // page or fetch the same organisation again.
+      client.setQueryData(queryKeys.organization(org.id), org);
+      if (org.moesifCompanyId) client.setQueryData(queryKeys.organization(org.moesifCompanyId), org);
+      return org;
+    },
     enabled: Boolean(id),
+    // Fresh long enough for that redirect; every mutation invalidates it.
+    staleTime: 30_000,
   });
 }
 
@@ -363,6 +377,19 @@ export function useDeletePlaybook() {
 // ---------------------------------------------------------------------------
 // Analytics
 // ---------------------------------------------------------------------------
+
+/** The registrations behind a chart segment; idle until a segment is picked (`req` null). */
+export function useDashboardDrilldown(
+  req: DashboardDrilldownRequest | null,
+): UseQueryResult<DashboardDrilldownResponse> {
+  const api = usePlgApi();
+  return useQuery({
+    queryKey: req ? queryKeys.drilldown(req) : ["dashboard-drilldown", "idle"],
+    queryFn: () => api.post<DashboardDrilldownResponse>("/analytics/dashboard/registrations", req),
+    enabled: req !== null,
+    placeholderData: (previous) => previous,
+  });
+}
 
 export function useDashboard(from?: string, to?: string): UseQueryResult<DashboardAnalytics> {
   const api = usePlgApi();

@@ -59,13 +59,7 @@ import { ALL_ISSUE_TYPES, ISSUE_TYPE_LABEL } from "@features/csm-cases/utils/cas
 import type { CreateRelatedCaseNavState } from "@features/csm-cases/types/csmCases";
 import { useNavTransition } from "@hooks/useNavTransition";
 import CaseWatchListSection from "@features/csm-cases/components/CaseWatchListSection";
-import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
-import {
-  NO_WATCH_LIST_EDITS,
-  eligibleContactWatchers,
-  resolveWatchList,
-  type WatchListEdits,
-} from "@features/csm-cases/utils/createCaseWatchList";
+import { useCreateWatchList } from "@features/csm-cases/hooks/useCreateWatchList";
 
 const SEVERITIES: Severity[] = ["S0", "S1", "S2", "S3", "S4"];
 
@@ -158,21 +152,9 @@ export default function CsmCaseCreatePage(): JSX.Element {
   const deployments = useSearchDeployments(projectId || undefined);
 
   // Watch list: pre-filled from the project's registered contacts, then edited.
-  // Only the engineer's edits are state; the list itself is derived, so
-  // contacts that load late still pre-fill and nothing the engineer removed or
-  // added is ever overwritten. Edits belong to one project and reset with it.
-  const projectContacts = useSearchProjectContacts(projectId || undefined);
-  const [watchEdits, setWatchEdits] = useState<WatchListEdits>(
-    restored?.watchEdits ?? NO_WATCH_LIST_EDITS,
-  );
-  const watchPrefill = useMemo(
-    () => eligibleContactWatchers(projectContacts.data),
-    [projectContacts.data],
-  );
-  const watchers = useMemo(
-    () => resolveWatchList(watchPrefill, watchEdits),
-    [watchPrefill, watchEdits],
-  );
+  // Edits belong to one project and reset with it.
+  const watchList = useCreateWatchList({ projectId, initialEdits: restored?.watchEdits });
+  const { contacts: projectContacts, edits: watchEdits, setEdits: setWatchEdits, watchers } = watchList;
 
   // Details for the selected project (locked or picked) — the subscription
   // type drives the cloud-project deployment behaviour below. (The display
@@ -311,7 +293,7 @@ export default function CsmCaseCreatePage(): JSX.Element {
   // Cascade resets: a parent change invalidates its children.
   const onProjectChange = (next: string): void => {
     setProjectId(next);
-    setWatchEdits(NO_WATCH_LIST_EDITS);
+    watchList.reset();
     setDeploymentId("");
     setDeployedProductId("");
   };
@@ -639,7 +621,7 @@ export default function CsmCaseCreatePage(): JSX.Element {
                 isError: projectContacts.isError,
                 refetch: () => void projectContacts.refetch(),
               }}
-              noEligibleContacts={projectContacts.isSuccess && watchPrefill.length === 0}
+              noEligibleContacts={watchList.noEligibleContacts}
               disabled={submitting}
             />
           </Grid>

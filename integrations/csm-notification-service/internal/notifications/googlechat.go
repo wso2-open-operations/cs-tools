@@ -27,11 +27,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/abtalerts"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 )
 
 // GoogleChatAudienceSpace maps a single audience key (e.g. a CRE team name
@@ -96,6 +99,10 @@ type GoogleChatClient struct {
 	// HasAudienceSpace/sendCardToAudience.
 	mu                 sync.RWMutex
 	teamAudienceSpaces map[string]string
+	// americasTeamSpace is the Americas audience's webhook URL, taken from
+	// the team with key chataudience.AmericasTeamKey -- see
+	// SetAmericasTeamSpace. Guarded by mu.
+	americasTeamSpace string
 	// incidentSLASpaces is the SRE teams' incident SLA spaces,
 	// IncidentSLAAudience(team key) -> team.chat_webhook_url
 	// (SetIncidentSLATeamSpaces). Guarded by mu.
@@ -107,6 +114,10 @@ type GoogleChatClient struct {
 	// checked before staticAudienceSpaces, so the mapping wins over an
 	// INCIDENT_CHAT_SPACES entry for the same group.
 	routedIncidentSpaces map[string]string
+	// abtAlertSpaces maps ABT case alert space audiences to their webhook
+	// URLs, the first to try first. Replaced by SetABTAlertSpaces under mu;
+	// consulted only for that prefix.
+	abtAlertSpaces map[string][]string
 }
 
 // NewGoogleChatClient constructs a GoogleChatClient that routes alerts to the
@@ -149,6 +160,17 @@ func (c *GoogleChatClient) SetTeamAudienceSpaces(spaces map[string]string) {
 	c.mu.Unlock()
 }
 
+// SetAmericasTeamSpace sets the Chat webhook the Americas audience posts to:
+// the chat_webhook_url of the team keyed chataudience.AmericasTeamKey, found
+// by key so the team's display name does not matter. Refreshed with the team
+// spaces; an empty url clears it. A GOOGLE_CHAT_SPACES entry for "Americas"
+// still wins over it.
+func (c *GoogleChatClient) SetAmericasTeamSpace(url string) {
+	c.mu.Lock()
+	c.americasTeamSpace = strings.TrimSpace(url)
+	c.mu.Unlock()
+}
+
 // SetIncidentSLATeamSpaces replaces the SRE teams' incident SLA spaces: team
 // key -> team.chat_webhook_url, the same column a CRE team's case alerts use,
 // kept under IncidentSLAAudience(key). Refreshed with the team spaces; nil or
@@ -175,6 +197,14 @@ func (c *GoogleChatClient) SetIncidentSLATeamSpaces(byKey map[string]string) {
 // listed in both.
 func (c *GoogleChatClient) webhookURLFor(audience string) (string, bool) {
 	audience = strings.TrimSpace(audience)
+	if strings.HasPrefix(audience, abtalerts.AudiencePrefix) {
+		// Never falls through to the static or team spaces below.
+		urls := c.abtWebhooks(audience)
+		if len(urls) == 0 {
+			return "", false
+		}
+		return urls[0], true
+	}
 	if strings.HasPrefix(audience, IncidentSLAAudiencePrefix) {
 		// Only an SRE team's own team.chat_webhook_url: never a static or a
 		// CRE team space.
@@ -193,6 +223,14 @@ func (c *GoogleChatClient) webhookURLFor(audience string) (string, bool) {
 	}
 	if url, ok := c.staticAudienceSpaces[audience]; ok && url != "" {
 		return url, true
+	}
+	if audience == chataudience.Americas {
+		c.mu.RLock()
+		url := c.americasTeamSpace
+		c.mu.RUnlock()
+		if url != "" {
+			return url, true
+		}
 	}
 	c.mu.RLock()
 	url, ok := c.teamAudienceSpaces[audience]
@@ -921,6 +959,14 @@ func (c *GoogleChatClient) sendCardToAudience(ctx context.Context, audience, num
 // mechanics shared by sendCard/sendCardToAudience once each has resolved
 // its own webhook URL.
 func (c *GoogleChatClient) postCard(ctx context.Context, webhookURL string, msg chatCardMessage) error {
+	return c.postCardWith(ctx, c.http, webhookURL, msg)
+}
+
+// postCardWith is postCard through client: the ABT spaces' posts use one
+// that follows no redirect (abtHTTPClient).
+func (c *GoogleChatClient) postCardWith(
+	ctx context.Context, client *http.Client, webhookURL string, msg chatCardMessage,
+) error {
 	// A threaded message needs chatThreadReplyOption as a query parameter,
 	// not just msg.Thread's own body field -- see that constant's own doc
 	// comment for why the webhook endpoint otherwise ignores threadKey.
@@ -956,7 +1002,7 @@ func (c *GoogleChatClient) postCard(ctx context.Context, webhookURL string, msg 
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("notifications: post google chat message: %w", redactURLError(err))
 	}
@@ -973,8 +1019,37 @@ func (c *GoogleChatClient) postCard(ctx context.Context, webhookURL string, msg 
 		if len(excerpt) > maxErrBody {
 			excerpt = excerpt[:maxErrBody]
 		}
-		return &apierror.Error{StatusCode: resp.StatusCode, Body: string(excerpt)}
+		apiErr := &apierror.Error{StatusCode: resp.StatusCode, Body: string(excerpt)}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			apiErr.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		}
+		return apiErr
 	}
 
 	return nil
+}
+
+// parseRetryAfter reads a Retry-After header, seconds or an HTTP date; zero
+// when absent, malformed or past.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		return time.Duration(min(secs, 3600)) * time.Second
+	}
+	if at, err := http.ParseTime(v); err == nil && at.After(now) {
+		return at.Sub(now)
+	}
+	return 0
+}
+
+// isAbsoluteHTTPURL reports whether link is an http(s) URL with a host.
+func isAbsoluteHTTPURL(link string) bool {
+	u, err := url.Parse(link)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }

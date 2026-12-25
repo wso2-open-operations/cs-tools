@@ -54,6 +54,14 @@ export type CaseOptionalColumnId =
   | "createdAt"
   | "escalationLevel";
 
+/**
+ * The optional columns `CasesList` shows when its caller passes none (a view
+ * with no column picker). The CSV export uses the same, so the two cannot drift.
+ */
+export function defaultCaseOptionalColumns(hideSeverityColumn: boolean): CaseOptionalColumnId[] {
+  return hideSeverityColumn ? ["product"] : ["product", "type", "severity"];
+}
+
 // Tracks are `minmax(<floor>, <fixed cap>)`, never `<n>fr`. The list's grid is
 // sized with `min-width: max-content` (so it scrolls instead of squashing), and
 // under max-content sizing every `fr` track resolves to

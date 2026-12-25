@@ -17,13 +17,23 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
+
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/csmai"
 )
 
 type fakePinger struct {
@@ -47,7 +57,7 @@ func (p countingPinger) Health(ctx context.Context) error {
 }
 
 func TestHealthHandler_GetHealthDependencies_AllHealthy(t *testing.T) {
-	h := NewHealthHandler(fakePinger{}, fakePinger{}, fakePinger{}, fakePinger{}, fakePinger{}).WithAIIntegration(fakePinger{})
+	h := NewHealthHandler(fakePinger{}, fakePinger{}, fakePinger{}, fakePinger{}, fakePinger{}).WithAIIntegration(fakePinger{}).WithEntityService(fakePinger{})
 
 	w := httptest.NewRecorder()
 	h.GetHealthDependencies(w, httptest.NewRequest(http.MethodGet, "/health/dependencies", nil))
@@ -57,8 +67,8 @@ func TestHealthHandler_GetHealthDependencies_AllHealthy(t *testing.T) {
 	if resp.Status != "ok" {
 		t.Errorf("Status = %q, want ok", resp.Status)
 	}
-	if len(resp.Dependencies) != 6 {
-		t.Fatalf("len(Dependencies) = %d, want 6", len(resp.Dependencies))
+	if len(resp.Dependencies) != 7 {
+		t.Fatalf("len(Dependencies) = %d, want 7", len(resp.Dependencies))
 	}
 	for _, d := range resp.Dependencies {
 		if d.Status != "ok" {
@@ -89,6 +99,92 @@ func TestHealthHandler_GetHealthDependencies_OneDown(t *testing.T) {
 	}
 }
 
+// A failed check logs why (server side only) while the public response stays
+// exactly as detail-free as before.
+func TestHealthHandler_GetHealthDependencies_LogsWhyADependencyFailed(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		wantInLog []string
+		wantNotIn []string
+	}{
+		{
+			name:      "non-2xx logs the status, not the body",
+			err:       fmt.Errorf("wrapped: %w", &apierror.Error{StatusCode: http.StatusServiceUnavailable, Body: "upstream-body-excerpt"}),
+			wantInLog: []string{"dependency health check failed", `dependency="Updates Service"`, "upstreamStatus=503", "timeout=false", "elapsedMs="},
+			wantNotIn: []string{"upstream-body-excerpt"},
+		},
+		{
+			name: "failed token fetch logs the status, not the token response body",
+			err: &url.Error{Op: "Get", URL: "https://updates.example.test/updates/health-check", Err: &oauth2.RetrieveError{
+				Response: &http.Response{StatusCode: http.StatusServiceUnavailable},
+				Body:     []byte("token-endpoint-body"),
+			}},
+			wantInLog: []string{`dependency="Updates Service"`, "source=token", "upstreamStatus=503"},
+			wantNotIn: []string{"token-endpoint-body"},
+		},
+		{
+			name:      "AI integration non-200 logs the status",
+			err:       &csmai.Error{StatusCode: http.StatusBadGateway},
+			wantInLog: []string{`dependency="Updates Service"`, "upstreamStatus=502"},
+		},
+		{
+			name:      "deadline is flagged as a timeout",
+			err:       fmt.Errorf("updates: health check: %w", context.DeadlineExceeded),
+			wantInLog: []string{`dependency="Updates Service"`, "timeout=true", "context deadline exceeded"},
+		},
+		{
+			name:      "transport error is logged as is",
+			err:       errors.New("dial tcp: connection refused"),
+			wantInLog: []string{`dependency="Updates Service"`, "timeout=false", "connection refused"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logged bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+			defer slog.SetDefault(prev)
+
+			h := NewHealthHandler(fakePinger{}, fakePinger{err: tc.err}, nil, nil, nil)
+			w := httptest.NewRecorder()
+			h.GetHealthDependencies(w, httptest.NewRequest(http.MethodGet, "/health/dependencies", nil))
+
+			assertStatus(t, w, http.StatusServiceUnavailable)
+			body := w.Body.String()
+			for _, leak := range []string{"503", "upstream-body-excerpt", "deadline", "refused", "wrapped"} {
+				if strings.Contains(body, leak) {
+					t.Errorf("response body carries failure detail %q: %s", leak, body)
+				}
+			}
+			resp := decodeJSON[HealthDependenciesResponse](t, w)
+			if resp.Status != "degraded" {
+				t.Errorf("Status = %q, want degraded", resp.Status)
+			}
+			for _, d := range resp.Dependencies {
+				if d.Name == "Updates Service" && d != (DependencyHealth{Name: "Updates Service", Status: "down"}) {
+					t.Errorf("Updates Service entry = %+v, want only name and status down", d)
+				}
+			}
+
+			out := logged.String()
+			for _, want := range tc.wantInLog {
+				if !strings.Contains(out, want) {
+					t.Errorf("log missing %q: %s", want, out)
+				}
+			}
+			for _, not := range tc.wantNotIn {
+				if strings.Contains(out, not) {
+					t.Errorf("log carries %q: %s", not, out)
+				}
+			}
+			if strings.Count(out, "dependency health check failed") != 1 {
+				t.Errorf("want exactly one failure line (healthy dependencies stay silent): %s", out)
+			}
+		})
+	}
+}
+
 func TestHealthHandler_GetHealthDependencies_NotConfiguredIsNotDown(t *testing.T) {
 	// notification/integration/engineering nil (unconfigured) must never drag
 	// the overall status into "degraded" — that's a deployment choice, not a
@@ -105,10 +201,40 @@ func TestHealthHandler_GetHealthDependencies_NotConfiguredIsNotDown(t *testing.T
 	}
 	for _, d := range resp.Dependencies {
 		switch d.Name {
-		case "CSM Notification Service", "CSM Integration Service", "Engineering Entity Service", "CSM AI Integration Service":
+		case "CSM Notification Service", "CSM Integration Service", "Engineering Entity Service", "CSM AI Integration Service", "Customer Entity Service":
 			if d.Status != "not_configured" {
 				t.Errorf("%s status = %q, want not_configured", d.Name, d.Status)
 			}
+		}
+	}
+}
+
+func TestHealthHandler_GetHealthDependencies_EntityService(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		pinger HealthPinger
+		want   string
+		code   int
+	}{
+		{"up", fakePinger{}, "ok", http.StatusOK},
+		{"down", fakePinger{err: errors.New("down")}, "down", http.StatusServiceUnavailable},
+	} {
+		h := NewHealthHandler(fakePinger{}, fakePinger{}, nil, nil, nil).WithEntityService(tc.pinger)
+		w := httptest.NewRecorder()
+		h.GetHealthDependencies(w, httptest.NewRequest(http.MethodGet, "/health/dependencies", nil))
+		assertStatus(t, w, tc.code)
+		resp := decodeJSON[HealthDependenciesResponse](t, w)
+		found := false
+		for _, d := range resp.Dependencies {
+			if d.Name == "Customer Entity Service" {
+				found = true
+				if d.Status != tc.want {
+					t.Errorf("%s: status = %q, want %q", tc.name, d.Status, tc.want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no Customer Entity Service entry", tc.name)
 		}
 	}
 }

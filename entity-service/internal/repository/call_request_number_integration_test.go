@@ -46,6 +46,7 @@ func TestCallRequestNumberIntegration(t *testing.T) {
 
 	cleanup := func() {
 		_, _ = scoped.Exec(ctx, `DELETE FROM customer_call WHERE work_item_id = $1`, crnCaseID)
+		_, _ = scoped.Exec(ctx, `DELETE FROM "case" WHERE id = $1`, crnCaseID)
 		_, _ = scoped.Exec(ctx, `DELETE FROM work_item WHERE id = $1`, crnCaseID)
 		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, crnUserID)
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, crnProjectID)
@@ -65,6 +66,8 @@ func TestCallRequestNumberIntegration(t *testing.T) {
 	mustExec(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type, project_id)
 	          VALUES ($1, now(), now(), 'crn-test', 'crn-test', 'CRNCASE01', 'crn-wso2-id', 'call request number test', 'CASE', $2)`,
 		crnCaseID, crnProjectID)
+	// A call can only be requested while the case is in an open working state.
+	mustExec(`INSERT INTO "case" (id, state, severity) VALUES ($1, 'WORK_IN_PROGRESS'::case_state_enum, 'S3'::case_severity_enum)`, crnCaseID)
 
 	repo := repository.NewCallRequestRepository(scoped)
 	create := func() {
@@ -79,7 +82,10 @@ func TestCallRequestNumberIntegration(t *testing.T) {
 	create()
 	create()
 
-	rows, err := pool.Query(ctx, `SELECT number FROM customer_call WHERE work_item_id = $1 ORDER BY number`, crnCaseID)
+	// customer_call is protected by row-level security: read it back through the
+	// scoped pool with the system identity, as the creates above did. The bare
+	// pool carries no identity and sees no rows as the application role.
+	rows, err := scoped.Query(ctx, `SELECT number FROM customer_call WHERE work_item_id = $1 ORDER BY number`, crnCaseID)
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}

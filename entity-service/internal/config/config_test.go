@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"log/slog"
 	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,12 +30,9 @@ import (
 // test only needs to override the field(s) under test.
 func baseValidConfig() Config {
 	return Config{
-		DataSource:    DataSourcePostgres,
-		SLADataSource: SLADataSourcePostgres,
-		UsageReadMode: UsageReadModePostgres,
-		DBUser:        "user",
-		DBPassword:    "password",
-		DBName:        "db",
+		DBUser:     "user",
+		DBPassword: "password",
+		DBName:     "db",
 		// Both ports carry their real defaults: Load always populates them,
 		// and Validate rejects the two being equal — which a zero-value
 		// Config would be.
@@ -160,84 +156,6 @@ func TestConfig_SalesEntityConfigured(t *testing.T) {
 	}
 }
 
-func TestConfig_Validate_InvalidDataSource(t *testing.T) {
-	c := baseValidConfig()
-	c.DataSource = DataSource("not-a-real-source")
-	if err := c.Validate(); err == nil {
-		t.Error("Validate() = nil, want an error for an invalid DATA_SOURCE")
-	}
-}
-
-// baseValidPostgresServiceNowDualWriteConfig returns a minimally valid Config
-// for DATA_SOURCE=postgres-servicenow-dual-write: both a full database (reads
-// and writes are always Postgres-authoritative in this mode) AND full
-// ServiceNow integration service credentials (the best-effort mirror write
-// goes there) are required.
-func baseValidPostgresServiceNowDualWriteConfig() Config {
-	c := baseValidConfig()
-	c.DataSource = DataSourcePostgresServiceNowDualWrite
-	c.ServiceNowIntegrationServiceBaseURL = "https://example.com"
-	c.ServiceNowIntegrationServiceTokenURL = "https://example.com/token"
-	c.ServiceNowIntegrationServiceClientID = "client-id"
-	c.ServiceNowIntegrationServiceClientSecret = "client-secret"
-	return c
-}
-
-func TestConfig_Validate_PostgresServiceNowDualWriteIsValid(t *testing.T) {
-	c := baseValidPostgresServiceNowDualWriteConfig()
-	if err := c.Validate(); err != nil {
-		t.Fatalf("unexpected error for a fully configured postgres-servicenow-dual-write source: %v", err)
-	}
-}
-
-// TestConfig_Validate_PostgresServiceNowDualWriteRequiresDBFields guards the
-// "Postgres is authoritative" half of the new mode: unlike plain
-// DATA_SOURCE=servicenow, the DB cannot be dropped here.
-func TestConfig_Validate_PostgresServiceNowDualWriteRequiresDBFields(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(c *Config)
-	}{
-		{"missing DBUser", func(c *Config) { c.DBUser = "" }},
-		{"missing DBPassword", func(c *Config) { c.DBPassword = "" }},
-		{"missing DBName", func(c *Config) { c.DBName = "" }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := baseValidPostgresServiceNowDualWriteConfig()
-			tt.mutate(&c)
-			if err := c.Validate(); err == nil {
-				t.Errorf("Validate() = nil, want an error when %s", tt.name)
-			}
-		})
-	}
-}
-
-// TestConfig_Validate_PostgresServiceNowDualWriteRequiresIntegrationServiceFields
-// guards the "ServiceNow mirror write" half: unlike plain
-// DATA_SOURCE=postgres, the SN integration service credentials cannot be
-// dropped here — Dispatch has nowhere to send the mirror write without them.
-func TestConfig_Validate_PostgresServiceNowDualWriteRequiresIntegrationServiceFields(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(c *Config)
-	}{
-		{"missing base URL", func(c *Config) { c.ServiceNowIntegrationServiceBaseURL = "" }},
-		{"missing token URL", func(c *Config) { c.ServiceNowIntegrationServiceTokenURL = "" }},
-		{"missing client ID", func(c *Config) { c.ServiceNowIntegrationServiceClientID = "" }},
-		{"missing client secret", func(c *Config) { c.ServiceNowIntegrationServiceClientSecret = "" }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := baseValidPostgresServiceNowDualWriteConfig()
-			tt.mutate(&c)
-			if err := c.Validate(); err == nil {
-				t.Errorf("Validate() = nil, want an error when %s", tt.name)
-			}
-		})
-	}
-}
-
 func TestConfig_Validate_RequiresDBFields(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -256,110 +174,6 @@ func TestConfig_Validate_RequiresDBFields(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestConfig_Validate_ServiceNowDoesNotRequireDBFields(t *testing.T) {
-	c := baseValidServiceNowConfig()
-	if err := c.Validate(); err != nil {
-		t.Fatalf("Validate() = %v, want nil when DATA_SOURCE=servicenow has no DB credentials", err)
-	}
-}
-
-func TestConfig_Validate_ServiceNowRequiresIntegrationServiceFields(t *testing.T) {
-	base := func() Config {
-		c := baseValidConfig()
-		c.DataSource = DataSourceServiceNow
-		c.ServiceNowIntegrationServiceBaseURL = "https://example.com"
-		c.ServiceNowIntegrationServiceTokenURL = "https://example.com/token"
-		c.ServiceNowIntegrationServiceClientID = "client-id"
-		c.ServiceNowIntegrationServiceClientSecret = "client-secret"
-		return c
-	}
-
-	valid := base()
-	if err := valid.Validate(); err != nil {
-		t.Fatalf("unexpected error for a fully configured servicenow source: %v", err)
-	}
-
-	tests := []struct {
-		name   string
-		mutate func(c *Config)
-	}{
-		{"missing base URL", func(c *Config) { c.ServiceNowIntegrationServiceBaseURL = "" }},
-		{"missing token URL", func(c *Config) { c.ServiceNowIntegrationServiceTokenURL = "" }},
-		{"missing client ID", func(c *Config) { c.ServiceNowIntegrationServiceClientID = "" }},
-		{"missing client secret", func(c *Config) { c.ServiceNowIntegrationServiceClientSecret = "" }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := base()
-			tt.mutate(&c)
-			if err := c.Validate(); err == nil {
-				t.Errorf("Validate() = nil, want an error when %s", tt.name)
-			}
-		})
-	}
-}
-
-func TestConfig_Validate_SLADataSource(t *testing.T) {
-	t.Run("invalid value is rejected", func(t *testing.T) {
-		c := baseValidConfig()
-		c.SLADataSource = SLADataSource("bogus")
-		if err := c.Validate(); err == nil {
-			t.Error("Validate() = nil, want an error for an invalid SLA_DATA_SOURCE")
-		}
-	})
-
-	// SLADataSource is independent of DataSource: a plain DATA_SOURCE=postgres
-	// deployment must still be able to require servicenow for SLA reads
-	// specifically, and must then require the same ServiceNow integration
-	// service credentials DATA_SOURCE=servicenow itself requires.
-	t.Run("servicenow requires integration service credentials even under DATA_SOURCE=postgres", func(t *testing.T) {
-		base := func() Config {
-			c := baseValidConfig()
-			c.SLADataSource = SLADataSourceServiceNow
-			c.ServiceNowIntegrationServiceBaseURL = "https://example.com"
-			c.ServiceNowIntegrationServiceTokenURL = "https://example.com/token"
-			c.ServiceNowIntegrationServiceClientID = "client-id"
-			c.ServiceNowIntegrationServiceClientSecret = "client-secret"
-			return c
-		}
-
-		valid := base()
-		if err := valid.Validate(); err != nil {
-			t.Fatalf("unexpected error for DATA_SOURCE=postgres + SLA_DATA_SOURCE=servicenow, fully configured: %v", err)
-		}
-		if valid.DataSource != DataSourcePostgres {
-			t.Fatalf("test setup error: expected DataSource to stay postgres, got %q", valid.DataSource)
-		}
-
-		tests := []struct {
-			name   string
-			mutate func(c *Config)
-		}{
-			{"missing base URL", func(c *Config) { c.ServiceNowIntegrationServiceBaseURL = "" }},
-			{"missing token URL", func(c *Config) { c.ServiceNowIntegrationServiceTokenURL = "" }},
-			{"missing client ID", func(c *Config) { c.ServiceNowIntegrationServiceClientID = "" }},
-			{"missing client secret", func(c *Config) { c.ServiceNowIntegrationServiceClientSecret = "" }},
-		}
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				c := base()
-				tt.mutate(&c)
-				if err := c.Validate(); err == nil {
-					t.Errorf("Validate() = nil, want an error when %s", tt.name)
-				}
-			})
-		}
-	})
-
-	t.Run("postgres needs no ServiceNow credentials", func(t *testing.T) {
-		c := baseValidConfig()
-		c.SLADataSource = SLADataSourcePostgres
-		if err := c.Validate(); err != nil {
-			t.Errorf("unexpected error for SLA_DATA_SOURCE=postgres with no ServiceNow credentials: %v", err)
-		}
-	})
 }
 
 func TestConfig_Validate_RejectsPortsThatResolveToTheSameNumber(t *testing.T) {
@@ -388,102 +202,6 @@ func TestConfig_Validate_RejectsUnbindablePort(t *testing.T) {
 	}
 }
 
-// baseValidServiceNowConfig returns a minimally valid servicenow-backed
-// Config with NO database configured — the DB-less deployment shape this
-// service must keep supporting.
-func baseValidServiceNowConfig() Config {
-	return Config{
-		DataSource:                               DataSourceServiceNow,
-		SLADataSource:                            SLADataSourcePostgres,
-		UsageReadMode:                            UsageReadModePostgres,
-		ServiceNowIntegrationServiceBaseURL:      "https://example.com",
-		ServiceNowIntegrationServiceTokenURL:     "https://example.com/token",
-		ServiceNowIntegrationServiceClientID:     "client-id",
-		ServiceNowIntegrationServiceClientSecret: "client-secret",
-		// Both ports carry their real defaults, same reasoning as
-		// baseValidConfig above — Validate rejects the two being equal,
-		// which a zero-value Config would be.
-		ServerPort: "8080",
-		HealthPort: "8081",
-		// Token validation is always on regardless of DataSource — see
-		// baseValidConfig's own comment.
-		AuthIssuer:             "https://api.asgardeo.io/t/x/oauth2/token",
-		AuthJWKSURL:            "https://api.asgardeo.io/t/x/oauth2/jwks",
-		AuthUserTokenAudiences: []string{"spa"},
-		ServerReadTimeout:      DefaultServerReadTimeout,
-		ServerWriteTimeout:     DefaultServerWriteTimeout,
-		RequestTimeout:         DefaultRequestTimeout,
-		UpstreamClientTimeout:  DefaultUpstreamClientTimeout,
-	}
-}
-
-// TestConfig_Validate_ServiceNowDatabaseIsOptional is the regression guard for
-// the crash-loop this branch exists to prevent: requiring DB_USER/DB_PASSWORD/
-// DB_NAME in every mode would fail startup for existing DB-less
-// DATA_SOURCE=servicenow deployments, which serve every entity endpoint from
-// the SN integration service and never touch Postgres.
-func TestConfig_Validate_ServiceNowDatabaseIsOptional(t *testing.T) {
-	c := baseValidServiceNowConfig()
-	if err := c.Validate(); err != nil {
-		t.Fatalf("Validate() = %v, want nil for servicenow with no database configured", err)
-	}
-	if c.HasDatabase() {
-		t.Error("HasDatabase() = true, want false when no DB variables are set")
-	}
-}
-
-// TestConfig_Validate_ServiceNowAcceptsAFullDatabase covers the other valid
-// servicenow shape — a database IS configured, so event_publish_failures and
-// sla-status stay available.
-func TestConfig_Validate_ServiceNowAcceptsAFullDatabase(t *testing.T) {
-	c := baseValidServiceNowConfig()
-	c.DBUser, c.DBPassword, c.DBName = "user", "password", "db"
-	if err := c.Validate(); err != nil {
-		t.Fatalf("Validate() = %v, want nil for servicenow with a full database config", err)
-	}
-	if !c.HasDatabase() {
-		t.Error("HasDatabase() = false, want true when all three DB variables are set")
-	}
-}
-
-// TestConfig_Validate_DatabaseAllOrNothing verifies a partial DB set is
-// rejected in BOTH modes. Without this, a typo in one variable would silently
-// disable the Postgres-only endpoints on a servicenow deployment rather than
-// failing loudly — the same reasoning as the Event Hub group.
-func TestConfig_Validate_DatabaseAllOrNothing(t *testing.T) {
-	tests := []struct {
-		name     string
-		user     string
-		password string
-		dbName   string
-		wantErr  bool
-	}{
-		{name: "none set", wantErr: false},
-		{name: "all three set", user: "u", password: "p", dbName: "d", wantErr: false},
-		{name: "only user", user: "u", wantErr: true},
-		{name: "only password", password: "p", wantErr: true},
-		{name: "only name", dbName: "d", wantErr: true},
-		{name: "user and password, missing name", user: "u", password: "p", wantErr: true},
-		{name: "user and name, missing password", user: "u", dbName: "d", wantErr: true},
-		{name: "password and name, missing user", password: "p", dbName: "d", wantErr: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := baseValidServiceNowConfig()
-			c.DBUser, c.DBPassword, c.DBName = tt.user, tt.password, tt.dbName
-
-			err := c.Validate()
-			if tt.wantErr && err == nil {
-				t.Error("Validate() = nil, want an error for a partial database configuration")
-			}
-			if !tt.wantErr && err != nil {
-				t.Errorf("Validate() = %v, want nil", err)
-			}
-		})
-	}
-}
-
 func TestConfig_Validate_RejectsHealthPortCollidingWithServerPort(t *testing.T) {
 	// The health listener is a separate server precisely so only its own
 	// routes are reachable at public visibility. Sharing a port would mean
@@ -495,16 +213,6 @@ func TestConfig_Validate_RejectsHealthPortCollidingWithServerPort(t *testing.T) 
 	c.HealthPort = c.ServerPort
 	if err := c.Validate(); err == nil {
 		t.Error("Validate() = nil, want an error when HEALTH_PORT equals SERVER_PORT")
-	}
-}
-
-// TestConfig_Validate_PostgresStillRequiresDatabase guards the other side:
-// making the DB optional for servicenow must not make it optional for
-// postgres, where every entity read and write depends on the pool.
-func TestConfig_Validate_PostgresStillRequiresDatabase(t *testing.T) {
-	c := Config{DataSource: DataSourcePostgres}
-	if err := c.Validate(); err == nil {
-		t.Error("Validate() = nil, want an error for postgres with no database configured")
 	}
 }
 
@@ -594,6 +302,17 @@ func TestLoad_CSMPortalUserDomain(t *testing.T) {
 	}
 }
 
+// The ABT case alert fields on case events are off unless exactly "true",
+// so entity-service can deploy before csm-notification-service.
+func TestLoad_CaseEventsABTFields(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "false": false, "1": false, "true": true, " TRUE ": true} {
+		t.Setenv("CASE_EVENTS_ABT_FIELDS_ENABLED", v)
+		if got := Load().CaseEventsABTFields; got != want {
+			t.Errorf("CASE_EVENTS_ABT_FIELDS_ENABLED=%q: CaseEventsABTFields = %v, want %v", v, got, want)
+		}
+	}
+}
+
 // TestLoad_M2MClientIDsFieldName guards against M2M_CLIENT_IDS silently
 // going unread after the AUTH_INTERNAL_CLIENT_IDS rename -- a stale env var
 // name here would leave every M2M caller unexpectedly unauthorized.
@@ -658,7 +377,6 @@ func TestLoad_CSMMigrationMembershipRegistrationEnabled(t *testing.T) {
 func TestConfig_HasPortalMembershipWrites(t *testing.T) {
 	complete := func() Config {
 		c := baseValidConfig()
-		c.DataSource = DataSourcePostgres
 		c.SalesEntityBaseURL = "https://example.invalid"
 		c.SalesEntityTokenURL = "https://example.invalid/oauth2/token"
 		c.SalesEntityClientID = "id"
@@ -669,16 +387,8 @@ func TestConfig_HasPortalMembershipWrites(t *testing.T) {
 	if c := complete(); !c.HasPortalMembershipWrites() {
 		t.Error("a complete configuration with the flag on must enable the writes")
 	}
-	// Dual-write serves memberships from Postgres too; ServiceNow gets them
-	// from Salesforce directly, so the writes run there as well.
-	dualWrite := complete()
-	dualWrite.DataSource = DataSourcePostgresServiceNowDualWrite
-	if !dualWrite.HasPortalMembershipWrites() {
-		t.Error("dual-write with the flag on must enable the writes")
-	}
 	for name, mod := range map[string]func(*Config){
 		"flag off":               func(c *Config) { c.CSMMigrationPortalWritesEnabled = false },
-		"servicenow data source": func(c *Config) { c.DataSource = DataSourceServiceNow },
 		"no sales entity base":   func(c *Config) { c.SalesEntityBaseURL = "" },
 		"no sales entity secret": func(c *Config) { c.SalesEntityClientSecret = "" },
 		"no sales entity at all": func(c *Config) {
@@ -711,6 +421,199 @@ func TestConfig_Validate_Auth(t *testing.T) {
 		mod(&c)
 		if err := c.Validate(); err == nil {
 			t.Errorf("%s: want a startup error", name)
+		}
+	}
+}
+
+// TestParseAuthIssuers covers AUTH_ISSUERS parsing: a valid JSON array yields
+// one entry per object (trimmed), bindByClientId parses and defaults to false
+// when absent, an empty or whitespace value yields nothing and no error (the
+// single-issuer fallback is used instead), and malformed JSON is an error.
+func TestParseAuthIssuers(t *testing.T) {
+	issuers, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks"},{"issuer":" https://issuer.test/b ","jwksUrl":"https://issuer.test/b/jwks","bindByClientId":false},{"issuer":"https://issuer.test/c","jwksUrl":"https://issuer.test/c/jwks","bindByClientId":true}]`)
+	if err != nil {
+		t.Fatalf("valid AUTH_ISSUERS rejected: %v", err)
+	}
+	want := []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks", BindByClientID: false}, // absent -> false
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks", BindByClientID: false}, // explicit false
+		{Issuer: "https://issuer.test/c", JWKSURL: "https://issuer.test/c/jwks", BindByClientID: true},  // explicit true
+	}
+	if !reflect.DeepEqual(issuers, want) {
+		t.Fatalf("parsed %#v, want %#v", issuers, want)
+	}
+
+	for _, raw := range []string{"", "   "} {
+		if got, err := parseAuthIssuers(raw); err != nil || got != nil {
+			t.Fatalf("empty AUTH_ISSUERS must yield no entries and no error, got %#v, %v", got, err)
+		}
+	}
+
+	if _, err := parseAuthIssuers(`{not-json`); err == nil {
+		t.Fatal("malformed AUTH_ISSUERS JSON must be an error")
+	}
+
+	// "null" unmarshals to a nil slice without error; it must be rejected so it
+	// cannot silently fall back to the legacy AUTH_ISSUER pair.
+	if _, err := parseAuthIssuers("null"); err == nil {
+		t.Fatal("AUTH_ISSUERS=null must be an error")
+	}
+
+	// "[]" is a valid empty list: no error, no entries (treated as unset).
+	if got, err := parseAuthIssuers("[]"); err != nil || len(got) != 0 {
+		t.Fatalf("AUTH_ISSUERS=[] must be accepted as an empty list, got %#v, %v", got, err)
+	}
+}
+
+// TestParseAuthIssuers_StrictDecode: an entry with an unknown key is a startup
+// error that names the key, the Go field spelling still parses (field matching
+// is case-insensitive), and any content after the JSON array is rejected.
+func TestParseAuthIssuers_StrictDecode(t *testing.T) {
+	// The Go field spelling bindByClientID parses (case-insensitive) and sets
+	// the flag, so correct config keeps working.
+	got, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClientID":true}]`)
+	if err != nil {
+		t.Fatalf("bindByClientID must parse case-insensitively: %v", err)
+	}
+	if len(got) != 1 || !got[0].BindByClientID {
+		t.Fatalf("bindByClientID true must set the flag, got %#v", got)
+	}
+
+	// An unknown key is rejected and the error names the offending key.
+	_, err = parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClient":true}]`)
+	if err == nil {
+		t.Fatal("an unknown key in an AUTH_ISSUERS entry must be rejected")
+	}
+	if !strings.Contains(err.Error(), "bindByClient") {
+		t.Fatalf("the error must name the unknown key, got %v", err)
+	}
+
+	// A valid two-entry list using all three keys parses, flags included.
+	two, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClientId":false},{"issuer":"https://issuer.test/gw","jwksUrl":"https://issuer.test/gw/jwks","bindByClientId":true}]`)
+	if err != nil {
+		t.Fatalf("a valid two-entry list must parse: %v", err)
+	}
+	if len(two) != 2 || two[0].BindByClientID || !two[1].BindByClientID {
+		t.Fatalf("two-entry list must carry its per-entry flags, got %#v", two)
+	}
+
+	// Content after the array is rejected (a stray token, a stray close bracket,
+	// a second array).
+	for _, raw := range []string{`[] x`, `[]]`, `[] []`} {
+		if _, err := parseAuthIssuers(raw); err == nil {
+			t.Fatalf("trailing content after the JSON array must be rejected: %q", raw)
+		}
+	}
+
+	// Empty list stays unset; null stays rejected under the strict decoder.
+	if got, err := parseAuthIssuers("[]"); err != nil || len(got) != 0 {
+		t.Fatalf("[] must be accepted as an empty list, got %#v, %v", got, err)
+	}
+	if _, err := parseAuthIssuers("null"); err == nil {
+		t.Fatal("null must be rejected")
+	}
+}
+
+// TestResolvedAuthIssuers: the AUTH_ISSUERS list when set, otherwise the single
+// legacy AUTH_ISSUER/AUTH_JWKS_URL pair, which never binds by client_id.
+func TestResolvedAuthIssuers(t *testing.T) {
+	legacy := Config{AuthIssuer: "https://issuer.test/legacy", AuthJWKSURL: "https://issuer.test/legacy/jwks"}
+	got := legacy.ResolvedAuthIssuers()
+	if !reflect.DeepEqual(got, []AuthIssuer{{Issuer: "https://issuer.test/legacy", JWKSURL: "https://issuer.test/legacy/jwks"}}) {
+		t.Fatalf("empty AUTH_ISSUERS must fall back to the single AUTH_ISSUER/AUTH_JWKS_URL pair, got %#v", got)
+	}
+	if got[0].BindByClientID {
+		t.Fatal("the legacy fallback entry must never bind by client_id")
+	}
+
+	// A set AUTH_ISSUERS, including its per-entry flag, is used verbatim.
+	multi := Config{
+		AuthIssuer:  "https://issuer.test/legacy",
+		AuthJWKSURL: "https://issuer.test/legacy/jwks",
+		AuthIssuers: []AuthIssuer{
+			{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks", BindByClientID: false},
+			{Issuer: "https://issuer.test/gw", JWKSURL: "https://issuer.test/gw/jwks", BindByClientID: true},
+		},
+	}
+	if got := multi.ResolvedAuthIssuers(); !reflect.DeepEqual(got, multi.AuthIssuers) {
+		t.Fatalf("a set AUTH_ISSUERS must be used verbatim, got %#v", got)
+	}
+}
+
+// TestConfig_Validate_AuthIssuers: a valid AUTH_ISSUERS list validates and
+// frees the legacy pair; an entry missing its issuer or jwksUrl is a startup
+// error; and a malformed AUTH_ISSUERS value fails Validate via loadErr.
+func TestConfig_Validate_AuthIssuers(t *testing.T) {
+	valid := baseValidConfig()
+	valid.AuthIssuers = []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks"},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("a complete AUTH_ISSUERS list was rejected: %v", err)
+	}
+
+	// With AUTH_ISSUERS set, the legacy AUTH_ISSUER/AUTH_JWKS_URL pair is no
+	// longer required.
+	noLegacy := baseValidConfig()
+	noLegacy.AuthIssuer, noLegacy.AuthJWKSURL = "", ""
+	noLegacy.AuthIssuers = []AuthIssuer{{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"}}
+	if err := noLegacy.Validate(); err != nil {
+		t.Fatalf("AUTH_ISSUERS set must not require AUTH_ISSUER/AUTH_JWKS_URL: %v", err)
+	}
+
+	for name, mod := range map[string]func(*Config){
+		"entry missing issuer":  func(c *Config) { c.AuthIssuers = []AuthIssuer{{JWKSURL: "https://issuer.test/a/jwks"}} },
+		"entry missing jwksUrl": func(c *Config) { c.AuthIssuers = []AuthIssuer{{Issuer: "https://issuer.test/a"}} },
+	} {
+		c := baseValidConfig()
+		mod(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: want a startup error", name)
+		}
+	}
+
+	// Malformed AUTH_ISSUERS JSON is a startup error, surfaced through Load +
+	// Validate (loadErr is checked first), not silently ignored.
+	t.Setenv("AUTH_ISSUERS", `[{"issuer":`)
+	if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), "AUTH_ISSUERS") {
+		t.Fatalf("malformed AUTH_ISSUERS JSON must fail Validate with an AUTH_ISSUERS error, got %v", err)
+	}
+}
+
+// TestConfig_Validate_AuthIssuers_RejectsDuplicateIssuer: the same issuer must
+// not appear twice in AUTH_ISSUERS (the second entry would silently overwrite
+// the first); several client ids for one issuer go in AUTH_USER_TOKEN_AUDIENCES
+// instead. Two distinct issuers are accepted.
+func TestConfig_Validate_AuthIssuers_RejectsDuplicateIssuer(t *testing.T) {
+	distinct := baseValidConfig()
+	distinct.AuthIssuers = []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks"},
+	}
+	if err := distinct.Validate(); err != nil {
+		t.Fatalf("two distinct issuers must validate: %v", err)
+	}
+
+	// The same issuer twice is rejected, including when the two differ only by
+	// surrounding spaces (they are compared trimmed). The error points the
+	// operator at AUTH_USER_TOKEN_AUDIENCES.
+	for name, second := range map[string]string{
+		"identical":       "https://issuer.test/a",
+		"differ by space": "  https://issuer.test/a  ",
+	} {
+		c := baseValidConfig()
+		c.AuthIssuers = []AuthIssuer{
+			{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+			{Issuer: second, JWKSURL: "https://issuer.test/a/jwks-2"},
+		}
+		err := c.Validate()
+		if err == nil {
+			t.Errorf("%s: a repeated issuer must be rejected", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "AUTH_USER_TOKEN_AUDIENCES") {
+			t.Errorf("%s: error should point at AUTH_USER_TOKEN_AUDIENCES, got %v", name, err)
 		}
 	}
 }
@@ -750,22 +653,6 @@ func TestConfig_Validate_EscalationRecipientsMustBeEmailsIfSet(t *testing.T) {
 	}
 }
 
-// TestConfig_PostgresAuthoritative: the onboarding features run wherever
-// PostgreSQL is the system of record, and nowhere else.
-func TestConfig_PostgresAuthoritative(t *testing.T) {
-	for ds, want := range map[DataSource]bool{
-		DataSourcePostgres:                    true,
-		DataSourcePostgresServiceNowDualWrite: true,
-		DataSourceServiceNow:                  false,
-		"":                                    false,
-	} {
-		c := Config{DataSource: ds}
-		if got := c.PostgresAuthoritative(); got != want {
-			t.Errorf("DataSource %q: PostgresAuthoritative() = %v, want %v", ds, got, want)
-		}
-	}
-}
-
 // TestLoad_SalesforceIngestRetryInterval pins the one interval that can be
 // switched off: unset is the 5m default, an explicit zero disables the retry
 // job, and a typo or a negative value costs the override, not the default.
@@ -798,10 +685,6 @@ func TestConfig_Validate_CustomerEngagementFirefightingTypeID(t *testing.T) {
 	}
 	if !c.HasCustomerEngagementIngest() {
 		t.Error("HasCustomerEngagementIngest() = false on a Postgres config")
-	}
-	c.DataSource = DataSourceServiceNow
-	if c.HasCustomerEngagementIngest() {
-		t.Error("HasCustomerEngagementIngest() = true on a ServiceNow config")
 	}
 }
 
@@ -1191,25 +1074,19 @@ func TestConfig_IncidentDefaultServiceID(t *testing.T) {
 	}
 }
 
-// TestConfig_CaseEscalationNoticesOn: on for postgres and dual-write alike
-// unless switched off; the ServiceNow data source never publishes.
+// TestConfig_CaseEscalationNoticesOn: on unless switched off.
 func TestConfig_CaseEscalationNoticesOn(t *testing.T) {
 	for _, tc := range []struct {
-		ds      DataSource
 		setting string
 		want    bool
 	}{
-		{DataSourcePostgres, "", true},
-		{DataSourcePostgresServiceNowDualWrite, "", true},
-		{DataSourcePostgresServiceNowDualWrite, "true", true},
-		{DataSourcePostgres, "false", false},
-		{DataSourcePostgresServiceNowDualWrite, "false", false},
-		{DataSourceServiceNow, "", false},
-		{DataSourceServiceNow, "true", false},
+		{"", true},
+		{"true", true},
+		{"false", false},
 	} {
-		c := Config{DataSource: tc.ds, CaseEscalationNotices: tc.setting}
+		c := Config{CaseEscalationNotices: tc.setting}
 		if got := c.CaseEscalationNoticesOn(); got != tc.want {
-			t.Errorf("DATA_SOURCE=%s CASE_ESCALATION_NOTICES_ENABLED=%q: got %v, want %v", tc.ds, tc.setting, got, tc.want)
+			t.Errorf("CASE_ESCALATION_NOTICES_ENABLED=%q: got %v, want %v", tc.setting, got, tc.want)
 		}
 	}
 }
@@ -1302,90 +1179,6 @@ func TestConfig_Validate_LogCollectionRepo(t *testing.T) {
 		c.LogCollectionRepo, c.GithubRepoTokens, c.GithubToken = tc.repo, tc.repoTokens, "shared"
 		if err := c.Validate(); err == nil {
 			t.Errorf("%q with %q: want a startup error", tc.repo, tc.repoTokens)
-		}
-	}
-}
-
-func TestConfig_GithubServiceNowFirst(t *testing.T) {
-	c := baseValidConfig()
-	c.GithubSRServiceNowFirst = true
-	c.DataSource = DataSourcePostgres
-	if c.GithubServiceNowFirst() {
-		t.Error("on plain postgres: there is no ServiceNow to create in")
-	}
-	c.DataSource = DataSourcePostgresServiceNowDualWrite
-	if !c.GithubServiceNowFirst() {
-		t.Error("off under dual-write with GITHUB_SR_SERVICENOW_FIRST=true")
-	}
-	c.GithubSRServiceNowFirst = false
-	if c.GithubServiceNowFirst() {
-		t.Error("on without GITHUB_SR_SERVICENOW_FIRST")
-	}
-}
-
-func TestConfig_Validate_UsageReadMode(t *testing.T) {
-	for _, m := range []UsageReadMode{UsageReadModePostgres, UsageReadModeLegacy} {
-		c := baseValidConfig()
-		c.UsageReadMode = m
-		if err := c.Validate(); err != nil {
-			t.Errorf("Validate() with PRODUCT_CONSUMPTION_DATA_READ_MODE=%q: %v", m, err)
-		}
-	}
-	for _, bad := range []UsageReadMode{"bogus", "Legacy", ""} {
-		c := baseValidConfig()
-		c.UsageReadMode = bad
-		err := c.Validate()
-		if err == nil || !strings.Contains(err.Error(), "PRODUCT_CONSUMPTION_DATA_READ_MODE") {
-			t.Errorf("Validate() with PRODUCT_CONSUMPTION_DATA_READ_MODE=%q = %v, want a PRODUCT_CONSUMPTION_DATA_READ_MODE error", bad, err)
-		}
-	}
-}
-
-func TestLoad_UsageReadMode(t *testing.T) {
-	cases := []struct {
-		name  string
-		set   bool
-		value string
-		want  UsageReadMode
-	}{
-		{"unset defaults to postgres", false, "", UsageReadModePostgres},
-		{"empty defaults to postgres", true, "", UsageReadModePostgres},
-		{"postgres", true, "postgres", UsageReadModePostgres},
-		{"legacy", true, "legacy", UsageReadModeLegacy},
-		{"invalid is carried through for Validate to reject", true, "bogus", UsageReadMode("bogus")},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("PRODUCT_CONSUMPTION_DATA_READ_MODE", "")
-			if tc.set {
-				t.Setenv("PRODUCT_CONSUMPTION_DATA_READ_MODE", tc.value)
-			} else {
-				os.Unsetenv("PRODUCT_CONSUMPTION_DATA_READ_MODE")
-			}
-			if got := Load().UsageReadMode; got != tc.want {
-				t.Errorf("UsageReadMode = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestConfig_UsageReadRoute(t *testing.T) {
-	cases := []struct {
-		ds   DataSource
-		mode UsageReadMode
-		want UsageReadRoute
-	}{
-		{DataSourcePostgres, UsageReadModePostgres, UsageReadRoutePostgres},
-		{DataSourcePostgres, UsageReadModeLegacy, UsageReadRoutePostgres},
-		{DataSourceServiceNow, UsageReadModePostgres, UsageReadRouteServiceNowOnly},
-		{DataSourceServiceNow, UsageReadModeLegacy, UsageReadRouteServiceNowOnly},
-		{DataSourcePostgresServiceNowDualWrite, UsageReadModePostgres, UsageReadRoutePostgres},
-		{DataSourcePostgresServiceNowDualWrite, UsageReadModeLegacy, UsageReadRoutePreviousPathFallback},
-	}
-	for _, tc := range cases {
-		c := Config{DataSource: tc.ds, UsageReadMode: tc.mode}
-		if got := c.UsageReadRoute(); got != tc.want {
-			t.Errorf("DataSource=%s mode=%s: route = %d, want %d", tc.ds, tc.mode, got, tc.want)
 		}
 	}
 }
@@ -1507,8 +1300,8 @@ func TestLoad_AttachmentSizeLimits(t *testing.T) {
 	}
 
 	clear()
-	if g := got(); g != [2]int64{10 << 20, 1 << 20} {
-		t.Errorf("defaults = %v, want 10 / 1 MiB", g)
+	if g := got(); g != [2]int64{16 << 20, 1 << 20} {
+		t.Errorf("defaults = %v, want 16 / 1 MiB", g)
 	}
 
 	// The megabyte settings: a whole number or a decimal.
@@ -1539,7 +1332,7 @@ func TestLoad_AttachmentSizeLimits(t *testing.T) {
 	t.Setenv("ATTACHMENT_MAX_BYTES", "1048576")
 	t.Setenv("INLINE_IMAGES_TOTAL_MAX_MB", "0")
 	t.Setenv("INLINE_IMAGES_TOTAL_MAX_BYTES", "1048576")
-	if g := got(); g != [2]int64{10 << 20, 1 << 20} {
+	if g := got(); g != [2]int64{16 << 20, 1 << 20} {
 		t.Errorf("invalid MB with a bytes setting = %v, want the defaults", g)
 	}
 
@@ -1548,7 +1341,7 @@ func TestLoad_AttachmentSizeLimits(t *testing.T) {
 	clear()
 	t.Setenv("ATTACHMENT_MAX_MB", "100.5")
 	t.Setenv("INLINE_IMAGES_TOTAL_MAX_MB", "26")
-	if g := got(); g != [2]int64{10 << 20, 1 << 20} {
+	if g := got(); g != [2]int64{16 << 20, 1 << 20} {
 		t.Errorf("above the ceiling = %v, want the defaults", g)
 	}
 	t.Setenv("ATTACHMENT_MAX_MB", "100")
@@ -1559,7 +1352,7 @@ func TestLoad_AttachmentSizeLimits(t *testing.T) {
 	clear()
 	t.Setenv("ATTACHMENT_MAX_BYTES", "209715200")
 	t.Setenv("INLINE_IMAGES_TOTAL_MAX_BYTES", "52428800")
-	if g := got(); g != [2]int64{10 << 20, 1 << 20} {
+	if g := got(); g != [2]int64{16 << 20, 1 << 20} {
 		t.Errorf("bytes above the ceiling = %v, want the defaults", g)
 	}
 
@@ -1567,7 +1360,7 @@ func TestLoad_AttachmentSizeLimits(t *testing.T) {
 	clear()
 	t.Setenv("ATTACHMENT_MAX_MB", "lots")
 	t.Setenv("INLINE_IMAGES_TOTAL_MAX_MB", "-5")
-	if g := got(); g != [2]int64{10 << 20, 1 << 20} {
+	if g := got(); g != [2]int64{16 << 20, 1 << 20} {
 		t.Errorf("bad values did not fall back to the defaults: %v", g)
 	}
 }
@@ -1652,6 +1445,138 @@ func TestConfig_Validate_ServiceRequestDefaultSeverity(t *testing.T) {
 	if got, _ := NormalizeServiceRequestSeverity(" s2 "); got != "S2" {
 		t.Errorf("\" s2 \" normalizes to %q, want S2", got)
 	}
+}
+
+// TestConfig_Validate_AzureStorageAllOrNothing verifies the attachment storage
+// settings come together: a container with no account (or an account with no
+// container) would start cleanly and then fail every file transfer.
+func TestConfig_Validate_AzureStorageAllOrNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set     func(*Config)
+		wantErr bool
+		wantOn  bool
+	}{
+		"none":                  {func(*Config) {}, false, false},
+		"account and container": {func(c *Config) { c.AzureStorageAccount, c.AzureStorageContainer = "acct", "files" }, false, true},
+		"connection string and container": {func(c *Config) {
+			c.AzureStorageConnectionString, c.AzureStorageContainer = "UseDevelopmentStorage=true", "files"
+		}, false, true},
+		"container only":         {func(c *Config) { c.AzureStorageContainer = "files" }, true, false},
+		"account only":           {func(c *Config) { c.AzureStorageAccount = "acct" }, true, false},
+		"secret with no account": {func(c *Config) { c.AzureClientSecret = "s" }, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := baseValidConfig()
+			tc.set(&c)
+			if err := c.Validate(); (err != nil) != tc.wantErr {
+				t.Errorf("Validate() = %v, wantErr %v", err, tc.wantErr)
+			}
+			if got := c.HasAttachmentStorage(); got != tc.wantOn {
+				t.Errorf("HasAttachmentStorage() = %v, want %v", got, tc.wantOn)
+			}
+		})
+	}
+}
+
+// TestLoad_AttachmentDirectTransfers: off unless asked for, and the size above
+// which a file goes direct is 16 MiB unless set.
+func TestLoad_AttachmentDirectTransfers(t *testing.T) {
+	cfg := Load()
+	if cfg.AttachmentDirectTransfers || cfg.AttachmentDirectMinBytes != 16<<20 {
+		t.Errorf("defaults = %v, %d; want off and 16 MiB", cfg.AttachmentDirectTransfers, cfg.AttachmentDirectMinBytes)
+	}
+	t.Setenv("ATTACHMENT_DIRECT_TRANSFERS_ENABLED", " TRUE ")
+	t.Setenv("ATTACHMENT_DIRECT_MIN_MB", "12")
+	cfg = Load()
+	if !cfg.AttachmentDirectTransfers || cfg.AttachmentDirectMinBytes != 12<<20 {
+		t.Errorf("set = %v, %d; want on and 12 MiB", cfg.AttachmentDirectTransfers, cfg.AttachmentDirectMinBytes)
+	}
+	t.Setenv("ATTACHMENT_DIRECT_TRANSFERS_ENABLED", "yes")
+	t.Setenv("ATTACHMENT_DIRECT_MIN_MB", "not a number")
+	cfg = Load()
+	if cfg.AttachmentDirectTransfers || cfg.AttachmentDirectMinBytes != 16<<20 {
+		t.Errorf("bad values = %v, %d; want off and the 16 MiB default", cfg.AttachmentDirectTransfers, cfg.AttachmentDirectMinBytes)
+	}
+}
+
+// TestLoad_AttachmentDirectAboveFollowsLowerPortalCap: unset, the direct-transfer
+// size is the lower of 16 MiB and the portal cap; an explicit value is kept.
+func TestLoad_AttachmentDirectAboveFollowsLowerPortalCap(t *testing.T) {
+	t.Setenv("ATTACHMENT_VIA_PORTAL_MAX_MB", "8")
+	if got := Load().AttachmentDirectMinBytes; got != 8<<20 {
+		t.Errorf("default with an 8 MiB portal cap = %d, want 8 MiB", got)
+	}
+	t.Setenv("ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB", "12")
+	if got := Load().AttachmentDirectMinBytes; got != 12<<20 {
+		t.Errorf("explicit = %d, want 12 MiB", got)
+	}
+}
+
+// TestLoad_AttachmentDirectMax: a file sent straight to Azure may be up to 1 GiB
+// by default, which is also the ceiling.
+func TestLoad_AttachmentDirectMax(t *testing.T) {
+	if got := Load().AttachmentDirectMaxBytes; got != 1<<30 {
+		t.Errorf("default = %d, want 1 GiB", got)
+	}
+	t.Setenv("ATTACHMENT_DIRECT_MAX_MB", "512")
+	if got := Load().AttachmentDirectMaxBytes; got != 512<<20 {
+		t.Errorf("512 = %d", got)
+	}
+	for _, bad := range []string{"2048", "0", "-5", "lots"} {
+		t.Setenv("ATTACHMENT_DIRECT_MAX_MB", bad)
+		if got := Load().AttachmentDirectMaxBytes; got != 1<<30 {
+			t.Errorf("%q = %d, want the 1 GiB default", bad, got)
+		}
+	}
+}
+
+// TestLoad_AttachmentSettingNames: the four attachment settings have clear
+// names; the older names still work, and the new name wins when both are set.
+func TestLoad_AttachmentSettingNames(t *testing.T) {
+	// Start each case from a clean slate, so a value inherited from the
+	// environment cannot change what it checks.
+	clearAttachmentEnv := func(t *testing.T) {
+		for _, k := range []string{
+			"ATTACHMENT_VIA_PORTAL_MAX_MB", "ATTACHMENT_DIRECT_UPLOAD_ENABLED", "ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB", "ATTACHMENT_DIRECT_UPLOAD_MAX_MB",
+			"ATTACHMENT_MAX_MB", "ATTACHMENT_DIRECT_TRANSFERS_ENABLED", "ATTACHMENT_DIRECT_MIN_MB", "ATTACHMENT_DIRECT_MAX_MB",
+			"ATTACHMENT_MAX_BYTES", "ATTACHMENT_DIRECT_MIN_BYTES", "ATTACHMENT_DIRECT_MAX_BYTES",
+		} {
+			t.Setenv(k, "")
+		}
+	}
+	t.Run("new names", func(t *testing.T) {
+		clearAttachmentEnv(t)
+		t.Setenv("ATTACHMENT_VIA_PORTAL_MAX_MB", "20")
+		t.Setenv("ATTACHMENT_DIRECT_UPLOAD_ENABLED", "true")
+		t.Setenv("ATTACHMENT_DIRECT_UPLOAD_ABOVE_MB", "16")
+		t.Setenv("ATTACHMENT_DIRECT_UPLOAD_MAX_MB", "512")
+		c := Load()
+		if c.AttachmentMaxBytes != 20<<20 || !c.AttachmentDirectTransfers || c.AttachmentDirectMinBytes != 16<<20 || c.AttachmentDirectMaxBytes != 512<<20 {
+			t.Errorf("new names = %d, %v, %d, %d", c.AttachmentMaxBytes, c.AttachmentDirectTransfers, c.AttachmentDirectMinBytes, c.AttachmentDirectMaxBytes)
+		}
+	})
+	t.Run("older names still work", func(t *testing.T) {
+		clearAttachmentEnv(t)
+		t.Setenv("ATTACHMENT_MAX_MB", "30")
+		t.Setenv("ATTACHMENT_DIRECT_TRANSFERS_ENABLED", "true")
+		t.Setenv("ATTACHMENT_DIRECT_MIN_MB", "12")
+		t.Setenv("ATTACHMENT_DIRECT_MAX_MB", "256")
+		c := Load()
+		if c.AttachmentMaxBytes != 30<<20 || !c.AttachmentDirectTransfers || c.AttachmentDirectMinBytes != 12<<20 || c.AttachmentDirectMaxBytes != 256<<20 {
+			t.Errorf("older names = %d, %v, %d, %d", c.AttachmentMaxBytes, c.AttachmentDirectTransfers, c.AttachmentDirectMinBytes, c.AttachmentDirectMaxBytes)
+		}
+	})
+	t.Run("the new name wins over the older one", func(t *testing.T) {
+		clearAttachmentEnv(t)
+		t.Setenv("ATTACHMENT_MAX_MB", "30")
+		t.Setenv("ATTACHMENT_VIA_PORTAL_MAX_MB", "40")
+		t.Setenv("ATTACHMENT_DIRECT_TRANSFERS_ENABLED", "true")
+		t.Setenv("ATTACHMENT_DIRECT_UPLOAD_ENABLED", "false")
+		c := Load()
+		if c.AttachmentMaxBytes != 40<<20 || c.AttachmentDirectTransfers {
+			t.Errorf("both set = %d, %v; want the new names to win", c.AttachmentMaxBytes, c.AttachmentDirectTransfers)
+		}
+	})
 }
 
 // TestConfig_Validate_PublicHolidaySourcesAllOrNothing checks that the holiday
@@ -1856,17 +1781,12 @@ func TestConfig_Validate_RejectsAMalformedBotLogin(t *testing.T) {
 }
 
 func TestConfig_GitInternalsServed(t *testing.T) {
-	base := Config{GitInternalsEnabled: true, EngineeringEntityBaseURL: "http://x", DataSource: DataSourcePostgres}
+	base := Config{GitInternalsEnabled: true, EngineeringEntityBaseURL: "http://x"}
 	if !base.GitInternalsServed(true) {
-		t.Error("enabled, base URL, pool, postgres: want served")
+		t.Error("enabled, base URL, pool: want served")
 	}
 	if base.GitInternalsServed(false) {
 		t.Error("no pool: want not served")
-	}
-	sn := base
-	sn.DataSource = DataSourceServiceNow
-	if sn.GitInternalsServed(true) {
-		t.Error("servicenow data source: want not served")
 	}
 	off := base
 	off.GitInternalsEnabled = false

@@ -165,6 +165,7 @@ export default function ProblemsTab(): JSX.Element {
                 <TableCell>Number</TableCell>
                 <TableCell>Subject</TableCell>
                 <TableCell>State</TableCell>
+                <TableCell>Service</TableCell>
                 <TableCell>Assignment group</TableCell>
                 <TableCell>Assigned to</TableCell>
               </TableRow>
@@ -178,11 +179,12 @@ export default function ProblemsTab(): JSX.Element {
                     <TableCell><Skeleton variant="rounded" width={90} height={22} /></TableCell>
                     <TableCell><Skeleton variant="rounded" width="70%" height={18} /></TableCell>
                     <TableCell><Skeleton variant="rounded" width="70%" height={18} /></TableCell>
+                    <TableCell><Skeleton variant="rounded" width="70%" height={18} /></TableCell>
                   </TableRow>
                 ))
               ) : isError ? (
                 <TableRow>
-                  <TableCell colSpan={5} align="center">
+                  <TableCell colSpan={6} align="center">
                     <QueryErrorState
                       message={error instanceof Error && error.message.trim() ? error.message : "Failed to load problems."}
                       error={error}
@@ -191,7 +193,7 @@ export default function ProblemsTab(): JSX.Element {
                 </TableRow>
               ) : problems.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ py: 4 }}>
+                  <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
                     <Typography variant="body2" color="text.secondary">
                       No problems found.
                     </Typography>
@@ -240,6 +242,7 @@ export default function ProblemsTab(): JSX.Element {
                         "—"
                       )}
                     </TableCell>
+                    <TableCell sx={{ maxWidth: 240 }}>{problem.service?.name || "—"}</TableCell>
                     <TableCell>{problem.assignmentGroup?.name || "—"}</TableCell>
                     <TableCell>{problem.assignedTo?.name || "—"}</TableCell>
                   </TableRow>

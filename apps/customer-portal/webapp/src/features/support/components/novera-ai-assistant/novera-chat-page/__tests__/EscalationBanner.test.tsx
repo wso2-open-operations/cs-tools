@@ -18,6 +18,16 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import EscalationBanner from "@features/support/components/novera-ai-assistant/novera-chat-page/EscalationBanner";
 // Mock @wso2/oxygen-ui components
+const permissionsMock = vi.hoisted(() => ({ canCreateCase: true }));
+
+vi.mock("@hooks/useCustomerPermissions", () => ({
+  useCustomerPermissions: () => ({
+    can: () => permissionsMock.canCreateCase,
+    canCreateCase: permissionsMock.canCreateCase,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@wso2/oxygen-ui", () => ({
   Box: ({ children }: any) => <div data-testid="box">{children}</div>,
   Button: ({ children, onClick }: any) => (

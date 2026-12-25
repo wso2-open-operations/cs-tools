@@ -22,6 +22,18 @@ import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router";
 
 const postMock = vi.fn();
+// The comment hooks reach @config/apiConfig, which throws at module load when
+// the runtime config (window.config) is absent, as it is under vitest. Stub it
+// the same way the other tests in this app do.
+vi.mock("@config/apiConfig", () => ({
+  apiConfig: { backendUrl: "https://example.test", streamEnabled: false },
+}));
+// A comment bubble reads `useCurrentUser` for its author-or-admin edit check;
+// mocked rather than rendering a real `CurrentUserProvider`, which would hit the
+// real backend client (same convention as CaseActivitiesFeed.test.tsx).
+vi.mock("@context/current-user/CurrentUserContext", () => ({
+  useCurrentUser: () => ({ user: undefined, isLoading: false, isError: false, error: null }),
+}));
 vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ post: postMock }),
 }));

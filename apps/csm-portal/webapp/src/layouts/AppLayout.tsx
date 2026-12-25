@@ -15,10 +15,11 @@
 // under the License.
 
 import { notificationBannerConfig } from "@config/notificationBannerConfig";
-import { Box, useAppShell, LinearProgress, Typography } from "@wso2/oxygen-ui";
+import { Box, useAppShell, LinearProgress } from "@wso2/oxygen-ui";
 import {
   type JSX,
   type ReactNode,
+  lazy,
   Suspense,
   useRef,
   useEffect,
@@ -29,6 +30,7 @@ import { useLoader } from "@context/linear-loader/LoaderContext";
 import { useErrorPageContext } from "@context/error-page/ErrorPageContext";
 import { useLocation, Outlet } from "react-router";
 import IdleTimeoutProvider from "@providers/IdleTimeoutProvider";
+import ProactiveTokenRefresh from "@components/ProactiveTokenRefresh";
 import { CaseTabsProvider } from "@context/case-tabs/CaseTabsContext";
 import {
   CaseTabsContentHost,
@@ -42,6 +44,11 @@ import Header from "@components/header/Header";
 import CsmSideBar from "@components/side-nav-bar/CsmSideBar";
 import RouteSuspenseFallback from "@components/route-fallback/RouteSuspenseFallback";
 import AppShellLayout from "@layouts/AppShellLayout";
+import { useHost } from "@context/host/HostContext";
+
+// Only inside a host that draws its own top bar and side menu, so it is fetched
+// only there, and the portal on its own never downloads it.
+const HostShellBridge = lazy(() => import("@/remote/HostShellBridge"));
 
 const SIDEBAR_COLLAPSED_KEY = "csm.sidebar.collapsed";
 
@@ -98,6 +105,9 @@ export default function AppLayout({
   const { isLoading: isAuthLoading, isSignedIn } = useAsgardeo();
   const { isErrorPageDisplayed } = useErrorPageContext();
   useSyncRecentViewsIdentity();
+  // A host that draws its own top bar and side menu (see HostShell): the
+  // portal then draws neither, and hands their contents to the host instead.
+  const hostShell = useHost()?.shell;
 
   // The auth SDK transiently reports `isSignedIn: false` while it re-checks
   // the session after the tab regains focus (a failed token refresh or a
@@ -137,15 +147,7 @@ export default function AppLayout({
   });
 
   const { isVisible } = useLoader();
-  const isLoginCallback =
-    new URLSearchParams(location.search).has("code") &&
-    new URLSearchParams(location.search).has("state");
-
   const [hasInitialized, setHasInitialized] = useState(false);
-  const [loadingMessage, setLoadingMessage] = useState<string>(
-    isLoginCallback ? "Authenticating…" : "Loading…",
-  );
-
   useEffect(() => {
     if (!isAuthLoading) {
       // One-way init latch: flips to true once auth settles and stays there.
@@ -156,33 +158,20 @@ export default function AppLayout({
   }, [isAuthLoading]);
 
   useEffect(() => {
-    if (!isAuthLoading || !isLoginCallback) return;
-
-    // Re-asserts the message when the callback effect (re)runs; the staged
-    // timers below legitimately setState from async callbacks.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncs message to auth/callback state
-    setLoadingMessage("Authenticating…");
-    const t1 = setTimeout(() => setLoadingMessage("Fetching user info…"), 1500);
-    const t2 = setTimeout(() => setLoadingMessage("Please wait…"), 3000);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    };
-  }, [isAuthLoading, isLoginCallback]);
-
-  useEffect(() => {
     setSidebarCollapsed(shellState.sidebarCollapsed);
   }, [shellState.sidebarCollapsed]);
 
   return (
     <IdleTimeoutProvider>
+      <ProactiveTokenRefresh />
       <CaseTabsProvider>
         <Box
           className="csm-print-expand"
           sx={{
             display: "flex",
             flexDirection: "column",
-            height: "100dvh",
+            // Inside a host's frame the portal fills the room it is given, not the window.
+            height: hostShell ? "100%" : "100dvh",
             overflow: "hidden",
           }}
         >
@@ -193,14 +182,14 @@ export default function AppLayout({
           </Box>
           <AppShellLayout
             header={
-              <Header
+              hostShell ? null : <Header
                 onToggleSidebar={shellActions.toggleSidebar}
                 collapsed={shellState.sidebarCollapsed}
                 hideProjectControls={!isSessionActive ||!hasInitialized || minimalHeader}
               />
             }
             sidebar={
-              hasInitialized && isSessionActive && !isErrorPageDisplayed && !minimalHeader ? (
+              !hostShell && hasInitialized && isSessionActive && !isErrorPageDisplayed && !minimalHeader ? (
                 <CsmSideBar
                   collapsed={shellState.sidebarCollapsed}
                   expandedMenus={shellState.expandedMenus}
@@ -281,25 +270,7 @@ export default function AppLayout({
                 }}
               >
                 {!hasInitialized ? (
-                  <Box
-                    sx={{
-                      flex: 1,
-                      minHeight: 0,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 2,
-                    }}
-                  >
-                    <LinearProgress
-                      color="inherit"
-                      sx={{ color: "primary.main", width: "80%", maxWidth: 400, height: 4 }}
-                    />
-                    <Typography variant="body2" color="text.secondary">
-                      {loadingMessage}
-                    </Typography>
-                  </Box>
+                  <RouteSuspenseFallback centerOnWindow />
                 ) : (
                   <Suspense fallback={<RouteSuspenseFallback />}>
                     {/* Every open case tab's page, kept alive and hidden via
@@ -317,6 +288,12 @@ export default function AppLayout({
               </Box>
             </Box>
           </AppShellLayout>
+          {/* Where the sidebar would be shown, the host is handed what it lists. */}
+          {hostShell && hasInitialized && isSessionActive && !isErrorPageDisplayed && !minimalHeader && (
+            <Suspense fallback={null}>
+              <HostShellBridge shell={hostShell} />
+            </Suspense>
+          )}
         </Box>
       </CaseTabsProvider>
     </IdleTimeoutProvider>

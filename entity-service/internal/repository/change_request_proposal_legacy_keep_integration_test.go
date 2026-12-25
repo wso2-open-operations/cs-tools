@@ -141,8 +141,12 @@ func TestChangeRequestProposalIntegration_AWriteKeepsALegacyProposer(t *testing.
 		defer restore()
 		id := f.reachCustomerApproval(domain.ChangeRequestTypeNormal)
 		f.syncWritesConversationAs(id, ghost, sp(rsStart2), "")
-		if p := f.proposalOf(id); p == nil || p.ProposerRecorded == nil || !*p.ProposerRecorded {
-			t.Fatalf("customerProposal = %+v, want the last-writer rule to name the contact", p)
+		// A membership names a person only when its contact is linked to an active user holding
+		// that address (the test every grant shares), so a contact no user record vouches for is
+		// not the customer: the rule names nobody, before and after the next writer, and the
+		// trigger has no user to record.
+		if p := f.proposalOf(id); p == nil || p.ProposerRecorded == nil || *p.ProposerRecorded {
+			t.Fatalf("customerProposal = %+v, want nobody named: no user record holds the contact's address", p)
 		}
 		f.staffWorkNote(id)
 		f.wantProposalRecord(id, "after a staff work note", "", "")
@@ -321,7 +325,7 @@ func TestChangeRequestProposalIntegration_KeepLegacyProposerMigrationIsSafeToRun
 	if !owner {
 		t.Skip("the connected role does not own work_item, so it cannot run the migration's DDL: connect as its owner")
 	}
-	sqlBytes, err := os.ReadFile("../../migrations/0250_change_request_keep_legacy_proposer.sql")
+	sqlBytes, err := os.ReadFile("../../migrations/0354_change_request_keep_legacy_proposer.sql")
 	if err != nil {
 		t.Fatalf("read migration: %v", err)
 	}

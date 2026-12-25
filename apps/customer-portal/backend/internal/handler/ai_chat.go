@@ -23,8 +23,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/aichatagent"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/middleware"
@@ -85,6 +87,30 @@ func (h *AIChatHandler) resolveAccountID(ctx context.Context, projectID string) 
 		return projectID, nil
 	}
 	return project.Account.ID, nil
+}
+
+// conversationReader is the one entity-client method
+// requireConversationInProject needs; AIChatHandler's entityConversationClient
+// and WebSocketHandler's entityCommentCreator both satisfy it.
+type conversationReader interface {
+	GetConversation(ctx context.Context, id string) (entity.ConversationDetails, error)
+}
+
+// requireConversationInProject reads the conversation with the caller's own
+// access and confirms it belongs to projectID. It must pass before a
+// conversation id taken from a request is handed to the AI chat agent, which
+// has no knowledge of who may see which conversation. A conversation under
+// another project is reported as not found, the same as one the caller cannot
+// read, so the two cases are indistinguishable to the caller.
+func requireConversationInProject(ctx context.Context, client conversationReader, projectID, conversationID string) error {
+	conv, err := client.GetConversation(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	if conv.Project == nil || !strings.EqualFold(conv.Project.ID, projectID) {
+		return &apierror.Error{StatusCode: http.StatusNotFound}
+	}
+	return nil
 }
 
 // ClassifyCase handles POST /cases/classify.
@@ -239,17 +265,11 @@ const createEntityStateResolved = "RESOLVED"
 //
 // A conversation is meant to start ACTIVE ("a chat is live from its first
 // message" -- see entity-service's conversationService.CreateConversation
-// doc comment), but under DATA_SOURCE=postgres-servicenow-dual-write its
-// initial state is overridden by ServiceNow's own create response, which
-// reports a brand-new conversation as OPEN (SN state key 1), not ACTIVE --
-// and nothing in either backend ever transitions a conversation from OPEN to
-// ACTIVE afterward. A conversation that the AI agent never auto-resolves,
-// and that the customer never manually closes/abandons/converts, is stuck
-// showing "Open" forever no matter how many messages are exchanged --
-// confirmed live against the staging database: 478 of 626 OPEN conversations
-// there already carry at least one Novera-authored reply. Reported live as
-// "the chat status must be Active once Novera replied, but it's shown as
-// Open."
+// doc comment), but a conversation that is OPEN is never transitioned to
+// ACTIVE by anything else, so one the AI agent never auto-resolves and the
+// customer never manually closes/abandons/converts would show "Open" forever
+// no matter how many messages are exchanged. Reported live as "the chat
+// status must be Active once Novera replied, but it's shown as Open."
 //
 // Only ever sent when the conversation's own current state is OPEN (see
 // maybeActivateConversation below) -- entity-service's UpdateConversation
@@ -452,6 +472,12 @@ func (h *AIChatHandler) SendConversationMessage(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if err := requireConversationInProject(r.Context(), h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(r.Context(), "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to process conversation message.")
+		return
+	}
+
 	chatResp, err := h.ai.CreateChat(r.Context(), aichatagent.ChatPayload{
 		Message:        req.Message,
 		AccountID:      accountID,
@@ -593,6 +619,12 @@ func (h *AIChatHandler) GetConversationSummary(w http.ResponseWriter, r *http.Re
 	conversationID := r.PathValue("conversationId")
 	if !uuidRe.MatchString(projectID) || !uuidRe.MatchString(conversationID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+
+	if err := requireConversationInProject(r.Context(), h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(r.Context(), "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to retrieve conversation summary.")
 		return
 	}
 

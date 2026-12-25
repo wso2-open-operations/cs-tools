@@ -42,6 +42,20 @@ vi.mock("@features/csm-cases/api/useUserSearch", () => ({
   })),
 }));
 
+vi.mock("@features/csm-cases/api/useUserSearch", () => ({
+  useInfiniteUserSearch: vi.fn(() => ({
+    users: [
+      { name: "Alice Perera", email: "alice@wso2.com" },
+      { name: "Bob Silva", email: "bob@wso2.com" },
+    ],
+    isFetching: false,
+    isFetchingNextPage: false,
+    hasNextPage: false,
+    isError: false,
+    fetchNextPage: vi.fn(),
+  })),
+}));
+
 import CatalogVariableFields from "@features/csm-operations/components/CatalogVariableFields";
 import { getFirstEmptyRequiredField } from "@features/csm-operations/utils/catalogVariables";
 import { useInfiniteUserSearch } from "@features/csm-cases/api/useUserSearch";

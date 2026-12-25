@@ -64,7 +64,9 @@ const QK = {
  * The zones, windows and absence kinds every view needs before it can draw
  * anything. Served as one payload, so one query.
  */
-export function useScheduleCatalogue(): UseQueryResult<ScheduleCatalogue, Error> {
+export function useScheduleCatalogue(
+  enabled = true,
+): UseQueryResult<ScheduleCatalogue, Error> {
   const api = useBackendApi();
   return useQuery<ScheduleCatalogue, Error>({
     queryKey: QK.catalogue,
@@ -75,6 +77,7 @@ export function useScheduleCatalogue(): UseQueryResult<ScheduleCatalogue, Error>
       teams: [],
     },
     staleTime: CATALOGUE_STALE_MS,
+    enabled,
   });
 }
 
@@ -272,13 +275,14 @@ export function useScheduleAbsences(
  * edit control at all -- entity-service refuses the write either way, but a
  * control that always fails is worse than no control.
  */
-export function useMyLeadTeams(): UseQueryResult<string[], Error> {
+export function useMyLeadTeams(enabled = true): UseQueryResult<string[], Error> {
   const api = useBackendApi();
   return useQuery<EditTeams, Error, string[]>({
     queryKey: QK.leadTeams,
     queryFn: () => fetchEditTeams(api),
     select: (r) => r.teamKeys,
     staleTime: 5 * 60 * 1000,
+    enabled,
   });
 }
 
@@ -298,13 +302,14 @@ async function fetchEditTeams(api: ReturnType<typeof useBackendApi>): Promise<Ed
  * days, but Generate month and the shared tags stay with its lead and the
  * family's rota admin. The same read as useMyLeadTeams, so no second request.
  */
-export function useMarkerOnlyTeams(): UseQueryResult<string[], Error> {
+export function useMarkerOnlyTeams(enabled = true): UseQueryResult<string[], Error> {
   const api = useBackendApi();
   return useQuery<EditTeams, Error, string[]>({
     queryKey: QK.leadTeams,
     queryFn: () => fetchEditTeams(api),
     select: (r) => r.markerOnlyTeamKeys,
     staleTime: 5 * 60 * 1000,
+    enabled,
   });
 }
 
@@ -318,8 +323,6 @@ function invalidateRota(qc: ReturnType<typeof useQueryClient>): void {
   // answer for a minute, so a lead who has just changed a cell and left edit
   // mode sees a grid saying nobody has touched it.
   void qc.invalidateQueries({ queryKey: ["team-schedule", "edit-markers"] });
-  // Who is off on a coming public holiday follows the tags and the turns.
-  void qc.invalidateQueries({ queryKey: ["team-schedule", "holiday-availability"] });
 }
 
 export interface CreateAssignmentPayload {
@@ -403,6 +406,9 @@ export interface ApplyRangePayload {
   tier?: ScheduleTier;
   /** With an empty shiftCode, clears only this zone's turn that day. */
   zoneCode?: string;
+  /** With a shiftCode, empties the days of the span the window is not worked
+   *  on instead of skipping them, in the same transaction (the roster's Clear). */
+  emptyOtherDays?: boolean;
 }
 
 export interface ApplyRangeResult {

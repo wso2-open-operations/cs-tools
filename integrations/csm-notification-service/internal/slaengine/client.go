@@ -205,6 +205,13 @@ type activeSLAClock struct {
 	// pause time, same field entity-service's domain.SLAStatus carries.
 	PausedOn             *time.Time `json:"pausedOn"`
 	PauseDurationSeconds int64      `json:"pauseDurationSeconds"`
+	// BusinessPauseDurationSeconds is entity-service's sla.business_pause_duration:
+	// the part of PauseDurationSeconds that falls on business days. A 'WSO2
+	// Business days' clock's due instants must be computed from this, never
+	// from the flat PauseDurationSeconds (which also counts the weekends the
+	// business arithmetic already skips). A pointer so an entity-service that
+	// predates the field (absent) is told apart from a genuine 0.
+	BusinessPauseDurationSeconds *int64 `json:"businessPauseDurationSeconds,omitempty"`
 	// DurationSeconds is the clock's own resolved sla_policy duration
 	// (entity-service's domain.SLAStatus.DurationSeconds) — reconcileClock
 	// reads this directly instead of the static, severity-keyed duration
@@ -376,6 +383,12 @@ type clockState struct {
 	// handoff (its group shares the team's id). Empty for any other group, a
 	// case, or an entity-service that predates it.
 	AssignmentGroupTeamKey string `json:"assignmentGroupTeamKey,omitempty"`
+	// ABTTeam and NoABT are the case's ABT for ABT case alert rules
+	// (abtSLATeam): ABTTeam its CRE team name ("" when none or unknown),
+	// NoABT true only when entity-service confirmed the account has no CRE
+	// team. Both absent from an entity-service that predates them.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 	// incidentTeamEmails is set by sendIncidentBreachAlert, never decoded:
 	// an incident's SRE team group emails, which sendBreachEmails uses as its
 	// team recipients in place of TeamEmail/OnboardingTeamEmail.
