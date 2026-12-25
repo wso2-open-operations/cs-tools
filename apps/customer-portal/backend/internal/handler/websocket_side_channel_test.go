@@ -163,3 +163,33 @@ func TestSideChannelForwardsVerifiedConversationID(t *testing.T) {
 		t.Errorf("unrelated fields were altered: %v", parsed)
 	}
 }
+
+// TestSideChannelForwardsServerAccountID checks that the forwarded frame carries
+// only the account id resolved by the server, whatever keys the client sent.
+func TestSideChannelForwardsServerAccountID(t *testing.T) {
+	const server = "acct-server"
+	const supplied = "acct-supplied"
+	parsed := map[string]any{
+		"type":       "feedback",
+		"account_id": supplied,
+		"AccountID":  supplied,
+		"account-id": supplied,
+		"accountId":  supplied,
+		"rating":     "up",
+	}
+	setFrameField(parsed, "accountId", server)
+
+	payload, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(payload), supplied) {
+		t.Errorf("payload still carries a client-supplied account id: %s", payload)
+	}
+	if parsed["accountId"] != server {
+		t.Errorf("accountId = %v, want %s", parsed["accountId"], server)
+	}
+	if parsed["rating"] != "up" {
+		t.Errorf("unrelated fields were altered: %v", parsed)
+	}
+}

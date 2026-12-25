@@ -378,7 +378,7 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 	// a write-after-close race, and it would diverge from the Ballerina backend,
 	// whose onMessage also forwards these inline.
 	if msgType, _ := parsed["type"].(string); msgType == msgTypeFeedback || msgType == msgTypeTokenIncreaseRequest {
-		h.handleSideChannel(ctx, conn, user, projectID, activeConvID, msgType, parsed)
+		h.handleSideChannel(ctx, conn, user, projectID, accountID, activeConvID, msgType, parsed)
 		return
 	}
 
@@ -562,7 +562,7 @@ func (h *WebSocketHandler) conversationAllowed(ctx context.Context, user *middle
 // name into a durable audit row. So the field is either this session's user or
 // absent, never client-supplied — the upstream falls back to the account when it
 // is absent. Mirrors the Ballerina backend's onMessage side-channel branch.
-func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID string, activeConvID *string, msgType string, parsed map[string]any) {
+func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID, accountID string, activeConvID *string, msgType string, parsed map[string]any) {
 	conversationID, _ := parsed["conversationId"].(string)
 	conversationID = dashIfSysID(conversationID)
 	if conversationID == "" && activeConvID != nil && *activeConvID != "" {
@@ -582,6 +582,8 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 
 	// Use the verified id for the whole frame.
 	setConversationID(parsed, conversationID)
+	// The account id comes from the session's project, as on the chat path.
+	setFrameField(parsed, "accountId", accountID)
 
 	payload, dropped, err := stampRequestedBy(parsed, user.Email)
 	if err != nil {
@@ -601,17 +603,25 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 	}
 }
 
-// setConversationID makes id the only conversation identifier in the frame:
-// every key that spells the field (any casing or separator) is removed and the
-// canonical conversationId key is set to the verified value.
+// setConversationID makes id the only conversation identifier in the frame.
 func setConversationID(parsed map[string]any, id string) {
+	setFrameField(parsed, "conversationId", id)
+}
+
+// setFrameField makes value the only occurrence of the field in the frame:
+// every key that spells it (any casing, with or without "_" or "-") is removed
+// and the canonical key is set to the given value.
+func setFrameField(parsed map[string]any, canonical, value string) {
+	norm := func(k string) string {
+		return strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(k))
+	}
+	want := norm(canonical)
 	for k := range parsed {
-		norm := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(k, "_", ""), "-", ""))
-		if norm == "conversationid" {
+		if norm(k) == want {
 			delete(parsed, k)
 		}
 	}
-	parsed["conversationId"] = id
+	parsed[canonical] = value
 }
 
 // stampRequestedBy rewrites the requester on a side-channel payload from the
