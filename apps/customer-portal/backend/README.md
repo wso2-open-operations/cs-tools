@@ -619,8 +619,6 @@ curl -H "x-jwt-assertion: $JWT" http://localhost:8080/projects/<project-id>/conv
 # a browser can't set headers on a WebSocket handshake, so the token travels as the
 # last Sec-WebSocket-Protocol value. websocat sends that via --protocol:
 websocat "ws://localhost:8081/ws?sessionId=<project-id>" --protocol "cs-customer-portal,$JWT"
-# A non-browser client may instead send the header directly:
-websocat "ws://localhost:8081/ws?sessionId=<project-id>" -H "x-user-id-token: $JWT"
 # then send: {"message":"still seeing the error","conversationId":"<conversation-id>"}
 
 curl -X POST http://localhost:8080/projects/<project-id>/deployments/<deployment-id>/license \

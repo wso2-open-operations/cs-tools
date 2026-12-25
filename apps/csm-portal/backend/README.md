@@ -144,14 +144,14 @@ The handler chain is assembled in `cmd/server/main.go`, outermost first:
 4. **Auth** validates the `x-jwt-assertion` token (signature through the JWKS endpoint, issuer,
    expiry, audience), requires `email` and `userid` claims, and puts a `UserInfo` (email, user id,
    names, roles) in the context. `GET /health` and `GET /health/dependencies` skip it. It also
-   stores the `x-user-id-token` header (falling back to the assertion itself) for forwarding.
+   stores that same assertion as the caller token for forwarding; no other request header supplies it.
 5. **Logger** writes one `request completed` line per request (method, path, status, elapsed).
 6. **ServeMux** (Go 1.22 method-prefixed patterns such as `GET /cases/{id}`) dispatches to the
    route, which `route(pattern, permission, handler)` has wrapped in **AccessGuard.Require**: it
    returns `401` with no user, `403` when the token roles do not satisfy the permission.
 7. **The handler** guards the request, calls the upstream client, and writes JSON.
 8. **The upstream client** (`CustomerEntityClient.do`) obtains and refreshes an OAuth2 token
-   automatically, forwards `x-user-id-token` and `X-CSM-Correlation-ID`, and returns the raw
+   automatically, forwards the caller token (as `x-user-id-token`, always the validated assertion) and `X-CSM-Correlation-ID`, and returns the raw
    response body or an `*apierror.Error` for any non-2xx.
 
 Shutdown is graceful (15 s) on `SIGINT`/`SIGTERM`.

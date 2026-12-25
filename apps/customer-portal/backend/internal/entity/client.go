@@ -114,6 +114,12 @@ func userIDTokenFromContext(ctx context.Context) string {
 	return v
 }
 
+// UserIDTokenFromContext returns the caller token carried by ctx, or "" when
+// none was set. It is what the client forwards to entity-service.
+func UserIDTokenFromContext(ctx context.Context) string {
+	return userIDTokenFromContext(ctx)
+}
+
 // WithCorrelationID returns a copy of ctx carrying the correlation ID to be
 // forwarded as X-CSM-Correlation-ID on every outgoing entity-service request.
 func WithCorrelationID(ctx context.Context, id string) context.Context {
