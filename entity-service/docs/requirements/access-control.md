@@ -37,10 +37,17 @@ Two credentials can arrive with a request:
 - the calling application's own **service assertion**, carrying its client id.
 
 **USR-100** The service shall verify a person's identity token on every request that
-carries one: its signature against the provider's published keys, the issuer, the expiry
-(with a small clock tolerance, 30 seconds by default), and that its audience is one of the
-accepted application ids. The token must also carry an email.
-*Check:* a token that is expired, for another audience, or has no email is refused.
+carries one: its signature against the provider's published keys, the issuer, and the
+expiry (with a small clock tolerance, 30 seconds by default). The token must then be bound
+to one of the accepted application ids, in one of two ways. A token that carries an audience
+is bound by its audience: one of the accepted application ids must appear there, and the
+client id is not consulted. A token that carries no audience is bound by its client id, but
+only when its issuer is configured to allow it: its client id claim or its authorized-party
+claim must then be one of the accepted application ids. A token with no audience from an
+issuer not configured for client-id binding is refused. The token must also carry an email.
+*Check:* a token is refused if it is expired, if it carries an audience that names no
+accepted application id, if it carries no audience and comes from an issuer not configured
+for client-id binding, or if it has no email.
 
 **USR-101** A request carrying a token that fails any of these checks shall be refused as
 "unauthorized" with a plain message ("invalid or expired token"), whichever route it is
@@ -59,8 +66,13 @@ refused. The assertion is decoded but its signature is not re-checked here; the 
 front of the service is what authenticates the application. (**Confirm**, see 10.1)
 
 **USR-105** Token validation is always on and cannot be switched off. The service shall
-refuse to start unless the identity provider's address, its published-keys address and at
-least one accepted audience are configured, and unless it can load at least one signing key.
+refuse to start unless at least one accepted audience and at least one trusted issuer are
+configured: either a list of trusted issuers, or, when no list is given, a single identity
+provider named by its address and its published-keys address. Each trusted issuer has its
+own published-keys address; at startup the service loads the signing keys of every
+configured issuer and refuses to start if any one of them cannot be loaded. A person's
+identity token is accepted only when its issuer is one of those configured, and its
+signature is checked against that issuer's keys.
 
 **USR-106** A request with no token and no recognised service assertion has no identity.
 Any route that needs one shall answer "unauthorized".
@@ -255,5 +267,5 @@ table says so.
 | Row-level policies | migrations carrying `ROW LEVEL SECURITY` (cases, comments, attachments, escalations, time cards, deployments, change requests, incidents and others) |
 | Client-id based admin gates | `portal_banner_service.go`, `case_escalation_access_service.go`, `sla_status_service.go`, `case_sla_recalc_access_service.go` |
 | Role-list based admin gates | `skill_service.go`, `rota_access_service.go`, `schedule_service.go`, `rota_reminder_settings_service.go`, `case_alert_settings_service.go` |
-| Settings | `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_USER_TOKEN_AUDIENCES`, `AUTH_CLOCK_SKEW`, `AUTH_ADMIN_ROLES`, `M2M_CLIENT_IDS`, `CSM_PORTAL_BACKEND_CLIENT_ID`, `CSM_PORTAL_USER_DOMAIN`, `CUSTOMER_PORTAL_BACKEND_CLIENT_ID` |
+| Settings | `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_ISSUERS`, `AUTH_USER_TOKEN_AUDIENCES`, `AUTH_CLOCK_SKEW`, `AUTH_ADMIN_ROLES`, `M2M_CLIENT_IDS`, `CSM_PORTAL_BACKEND_CLIENT_ID`, `CSM_PORTAL_USER_DOMAIN`, `CUSTOMER_PORTAL_BACKEND_CLIENT_ID` |
 | Tests | `access_service_test.go`, `internal/auth/*_test.go`, `internal_only_test.go`, `project_member_only_test.go` |

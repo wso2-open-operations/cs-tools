@@ -11017,8 +11017,13 @@ adds it back, in entity-service (next to the data), not in each caller.
 **Token validation (`internal/auth`)** mirrors `apps/csm-portal/backend`'s
 validator (`golang-jwt/jwt/v5` + `keyfunc/v3`, same versions), against
 **Asgardeo** (not Choreo). Two tokens can arrive on the same request:
-- `x-user-id-token`: the end user's ID token. Checked for signature, issuer,
-  expiry, an `aud` among `AUTH_USER_TOKEN_AUDIENCES`, and an `email` claim.
+- `x-user-id-token`: the user token a portal backend forwards (the end user's ID
+  token, or the gateway-minted assertion during the gateway transition). Checked
+  for signature, expiry, its issuer (one entry of `AUTH_ISSUERS`, else the single
+  `AUTH_ISSUER`; each verified only against its own JWKS), a binding to
+  `AUTH_USER_TOKEN_AUDIENCES` (an `aud` among them; a token with no `aud` only
+  from an issuer entry with `bindByClientId` true, and only when its
+  `client_id`/`azp` is one of them), and an `email` claim.
 - `x-jwt-assertion`: the calling application's client-credentials assertion
   (every backend, including csm-integration-service, sends one -- it's the
   only token a pure machine-to-machine caller ever sends). **Decoded only,
@@ -11036,11 +11041,13 @@ validator (`golang-jwt/jwt/v5` + `keyfunc/v3`, same versions), against
   `CustomerPortalBackendClientID` configs, never used as a capability grant
   derived from an unproven claim. No audience check either way.
 
-**Always on -- there is no config flag to disable it.** `AUTH_ISSUER`/
-`AUTH_JWKS_URL`/`AUTH_USER_TOKEN_AUDIENCES` are required (`config.Validate`
-rejects startup without them) and govern `x-user-id-token` validation; they
-play no part in reading `x-jwt-assertion`, which is never checked against
-them. Only asymmetric algorithms are accepted for `x-user-id-token` (an
+**Always on -- there is no config flag to disable it.**
+`AUTH_USER_TOKEN_AUDIENCES` is required, and so is at least one trusted issuer:
+either the single `AUTH_ISSUER`/`AUTH_JWKS_URL` pair or the `AUTH_ISSUERS` list
+(when `AUTH_ISSUERS` is set the single pair is not required). `config.Validate`
+rejects startup otherwise, and these settings govern `x-user-id-token`
+validation; they play no part in reading `x-jwt-assertion`, which is never
+checked against them. Only asymmetric algorithms are accepted for `x-user-id-token` (an
 HS256 token "signed" with the public key is rejected -- there is a test). A
 `x-user-id-token` that is **present but invalid is always a 401 on every
 route**, never downgraded to "no token": that would turn a forged user token

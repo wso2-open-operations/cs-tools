@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +60,11 @@ func sign(t *testing.T, key *rsa.PrivateKey, claims jwt.MapClaims) string {
 }
 
 func testConfig() Config {
-	return Config{Issuer: testIssuer, UserTokenAudiences: []string{testSPA}, ClockSkew: 5 * time.Second}
+	return Config{
+		Issuers:            []IssuerConfig{{Issuer: testIssuer, JWKSURL: "https://jwks.test/legacy"}},
+		UserTokenAudiences: []string{testSPA},
+		ClockSkew:          5 * time.Second,
+	}
 }
 
 func staticValidator(key *rsa.PrivateKey) *Validator {
@@ -321,7 +326,7 @@ func TestNewValidator_LoadsJWKSDespiteUnparseableX5C(t *testing.T) {
 	defer srv.Close()
 
 	cfg := testConfig()
-	cfg.JWKSURL = srv.URL
+	cfg.Issuers[0].JWKSURL = srv.URL
 	v, err := NewValidator(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("NewValidator: %v", err)
@@ -333,7 +338,7 @@ func TestNewValidator_LoadsJWKSDespiteUnparseableX5C(t *testing.T) {
 
 func TestNewValidator_FailsWhenJWKSUnreachable(t *testing.T) {
 	cfg := testConfig()
-	cfg.JWKSURL = "http://127.0.0.1:1/jwks"
+	cfg.Issuers[0].JWKSURL = "http://127.0.0.1:1/jwks"
 	if _, err := NewValidator(context.Background(), cfg); err == nil {
 		t.Fatal("want an error at startup when the JWKS cannot be fetched")
 	}
@@ -387,5 +392,360 @@ func TestMiddleware_ScopeToMembershipsHeader(t *testing.T) {
 		if _, id, _ := run(t, v, tc.headers); id.ScopeToMemberships != tc.want {
 			t.Errorf("%s: ScopeToMemberships = %v, want %v", name, id.ScopeToMemberships, tc.want)
 		}
+	}
+}
+
+// TestValidateUserToken_MultipleIssuers covers issuer SELECTION security: one
+// deployment trusts two issuers, each with its own key. The gateway issuer
+// (opted in to client_id binding) validates a no-aud token that copies the SPA
+// client_id; the Asgardeo issuer validates an aud-bound token; a token from an
+// unconfigured issuer is rejected; and a token whose iss names one issuer but
+// is signed by another's key fails, because iss only selects the JWKS and the
+// signature must still verify.
+func TestValidateUserToken_MultipleIssuers(t *testing.T) {
+	const (
+		asgardeoIssuer = "https://issuer.test/asgardeo"
+		gatewayIssuer  = "wso2.org/products/am"
+	)
+	asgardeoKey, gatewayKey := newKey(t), newKey(t)
+	cfg := Config{
+		Issuers: []IssuerConfig{
+			{Issuer: asgardeoIssuer, JWKSURL: "https://jwks.test/asgardeo"},
+			{Issuer: gatewayIssuer, JWKSURL: "https://jwks.test/gateway", BindByClientID: true},
+		},
+		UserTokenAudiences: []string{testSPA},
+		ClockSkew:          5 * time.Second,
+	}
+	v := NewValidatorWithKeyfuncs(cfg, map[string]jwt.Keyfunc{
+		asgardeoIssuer: func(*jwt.Token) (any, error) { return &asgardeoKey.PublicKey, nil },
+		gatewayIssuer:  func(*jwt.Token) (any, error) { return &gatewayKey.PublicKey, nil },
+	})
+
+	// Gateway assertion: no aud, client_id = an accepted SPA id, signed by the
+	// gateway issuer's key, issuer opted in -> validates.
+	gatewayToken := sign(t, gatewayKey, jwt.MapClaims{
+		"iss": gatewayIssuer, "client_id": testSPA, "azp": testSPA,
+		"userid": "asgardeo-uuid-1", "email": "jane.doe@example.com",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if uc, err := v.ValidateUserToken(gatewayToken); err != nil || uc.Email != "jane.doe@example.com" {
+		t.Fatalf("gateway assertion (no aud, client_id bound, issuer opted in) must validate: %+v, %v", uc, err)
+	}
+
+	// The Asgardeo token validates against its own issuer by aud.
+	asgardeoToken := sign(t, asgardeoKey, jwt.MapClaims{
+		"iss": asgardeoIssuer, "aud": []string{testSPA}, "sub": "user-1",
+		"userid": "asgardeo-uuid-1", "email": "jane.doe@example.com",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(asgardeoToken); err != nil {
+		t.Fatalf("Asgardeo token must validate against its own issuer: %v", err)
+	}
+
+	// An unconfigured issuer is rejected even when properly signed and bound.
+	foreign := sign(t, gatewayKey, jwt.MapClaims{
+		"iss": "https://issuer.test/unconfigured", "client_id": testSPA,
+		"email": "jane.doe@example.com", "exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(foreign); err == nil {
+		t.Fatal("a token whose issuer is not configured must be rejected")
+	}
+
+	// iss names the gateway issuer but the token is signed by the Asgardeo key:
+	// iss selects the gateway JWKS, which did not sign it, so it fails.
+	crossSigned := sign(t, asgardeoKey, jwt.MapClaims{
+		"iss": gatewayIssuer, "client_id": testSPA,
+		"email": "jane.doe@example.com", "exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(crossSigned); err == nil {
+		t.Fatal("iss of one issuer but signed by another issuer's key must be rejected")
+	}
+}
+
+// TestValidateUserToken_IssuerMatchedExactly verifies the iss claim is matched
+// against the configured issuers verbatim, with no trimming. A configured
+// issuer that carries surrounding spaces is matched only by a token whose iss
+// is the identical padded string; the unpadded form is rejected, and an
+// ordinary unpadded issuer still validates.
+func TestValidateUserToken_IssuerMatchedExactly(t *testing.T) {
+	const (
+		paddedIssuer = "  https://issuer.test/padded  "
+		plainIssuer  = "https://issuer.test/plain"
+	)
+	paddedKey, plainKey := newKey(t), newKey(t)
+	cfg := Config{
+		Issuers: []IssuerConfig{
+			{Issuer: paddedIssuer, JWKSURL: "https://jwks.test/padded"},
+			{Issuer: plainIssuer, JWKSURL: "https://jwks.test/plain"},
+		},
+		UserTokenAudiences: []string{testSPA},
+		ClockSkew:          5 * time.Second,
+	}
+	v := NewValidatorWithKeyfuncs(cfg, map[string]jwt.Keyfunc{
+		paddedIssuer: func(*jwt.Token) (any, error) { return &paddedKey.PublicKey, nil },
+		plainIssuer:  func(*jwt.Token) (any, error) { return &plainKey.PublicKey, nil },
+	})
+
+	// iss equals the padded configured issuer exactly: matches.
+	matched := sign(t, paddedKey, jwt.MapClaims{
+		"iss": paddedIssuer, "aud": []string{testSPA},
+		"userid": "asgardeo-uuid-1", "email": "jane.doe@example.com",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(matched); err != nil {
+		t.Fatalf("a token whose iss equals the padded configured issuer must validate: %v", err)
+	}
+
+	// The unpadded form is a different, unconfigured issuer and is rejected,
+	// even though it is signed by the padded issuer's key.
+	trimmed := sign(t, paddedKey, jwt.MapClaims{
+		"iss": strings.TrimSpace(paddedIssuer), "aud": []string{testSPA},
+		"userid": "asgardeo-uuid-1", "email": "jane.doe@example.com",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(trimmed); err == nil {
+		t.Fatal("the unpadded form of a padded configured issuer must be rejected (exact match)")
+	}
+
+	// An ordinary unpadded issuer still validates normally.
+	plain := sign(t, plainKey, jwt.MapClaims{
+		"iss": plainIssuer, "aud": []string{testSPA},
+		"userid": "asgardeo-uuid-1", "email": "jane.doe@example.com",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(plain); err != nil {
+		t.Fatalf("an ordinary unpadded issuer must validate: %v", err)
+	}
+}
+
+// TestValidateUserToken_AudienceBinding is the recipient-vs-application binding
+// matrix. aud is a recipient binding and decides outright; client_id/azp is
+// only an application binding, consulted solely for a no-aud token from an
+// opted-in issuer. A foreign aud is never rescued by an accepted client_id/azp
+// (audience confusion).
+func TestValidateUserToken_AudienceBinding(t *testing.T) {
+	const (
+		strictIssuer  = "https://issuer.test/strict" // BindByClientID = false
+		gatewayIssuer = "wso2.org/products/am"       // BindByClientID = true
+	)
+	strictKey, gatewayKey := newKey(t), newKey(t)
+	cfg := Config{
+		Issuers: []IssuerConfig{
+			{Issuer: strictIssuer, JWKSURL: "https://jwks.test/strict", BindByClientID: false},
+			{Issuer: gatewayIssuer, JWKSURL: "https://jwks.test/gateway", BindByClientID: true},
+		},
+		UserTokenAudiences: []string{testSPA},
+		ClockSkew:          5 * time.Second,
+	}
+	v := NewValidatorWithKeyfuncs(cfg, map[string]jwt.Keyfunc{
+		strictIssuer:  func(*jwt.Token) (any, error) { return &strictKey.PublicKey, nil },
+		gatewayIssuer: func(*jwt.Token) (any, error) { return &gatewayKey.PublicKey, nil },
+	})
+	claims := func(iss string, mod func(jwt.MapClaims)) jwt.MapClaims {
+		c := jwt.MapClaims{"iss": iss, "email": "jane.doe@example.com", "exp": time.Now().Add(time.Hour).Unix()}
+		mod(c)
+		return c
+	}
+
+	// (e) aud in audiences -> accepted regardless of the flag.
+	for _, tc := range []struct {
+		name string
+		iss  string
+		key  *rsa.PrivateKey
+	}{
+		{"flag false", strictIssuer, strictKey},
+		{"flag true", gatewayIssuer, gatewayKey},
+	} {
+		tok := sign(t, tc.key, claims(tc.iss, func(c jwt.MapClaims) { c["aud"] = []string{testSPA} }))
+		if _, err := v.ValidateUserToken(tok); err != nil {
+			t.Errorf("(e) aud in audiences, %s: must be accepted: %v", tc.name, err)
+		}
+	}
+
+	// (a) a foreign aud is rejected even when client_id or azp equals an
+	// accepted id, for both flag states.
+	for _, tc := range []struct {
+		name  string
+		iss   string
+		key   *rsa.PrivateKey
+		claim string
+	}{
+		{"flag true, azp accepted", gatewayIssuer, gatewayKey, "azp"},
+		{"flag true, client_id accepted", gatewayIssuer, gatewayKey, "client_id"},
+		{"flag false, azp accepted", strictIssuer, strictKey, "azp"},
+		{"flag false, client_id accepted", strictIssuer, strictKey, "client_id"},
+	} {
+		tok := sign(t, tc.key, claims(tc.iss, func(c jwt.MapClaims) {
+			c["aud"] = []string{"a-foreign-audience"}
+			c[tc.claim] = testSPA
+		}))
+		if _, err := v.ValidateUserToken(tok); err == nil {
+			t.Errorf("(a) %s: a foreign aud must be rejected even when %s is an accepted id", tc.name, tc.claim)
+		}
+	}
+
+	// (b) no aud, client_id or azp in audiences, flag true -> accepted.
+	for _, claim := range []string{"client_id", "azp"} {
+		tok := sign(t, gatewayKey, claims(gatewayIssuer, func(c jwt.MapClaims) { c[claim] = testSPA }))
+		if _, err := v.ValidateUserToken(tok); err != nil {
+			t.Errorf("(b) no aud, %s in audiences, flag true: must be accepted: %v", claim, err)
+		}
+	}
+
+	// (c) no aud, client_id in audiences, flag false -> rejected.
+	tokC := sign(t, strictKey, claims(strictIssuer, func(c jwt.MapClaims) { c["client_id"] = testSPA; c["azp"] = testSPA }))
+	if _, err := v.ValidateUserToken(tokC); err == nil {
+		t.Error("(c) no aud with flag false must be rejected even when client_id is an accepted id")
+	}
+
+	// (d) no aud, flag true, client_id/azp NOT in audiences -> rejected.
+	tokD := sign(t, gatewayKey, claims(gatewayIssuer, func(c jwt.MapClaims) { c["client_id"] = testM2M; c["azp"] = testM2M }))
+	if _, err := v.ValidateUserToken(tokD); err == nil {
+		t.Error("(d) no aud, flag true, client_id outside the accepted ids must be rejected")
+	}
+}
+
+// TestValidateUserToken_LegacyFallbackBindsByAudience: the single-issuer
+// configuration config.ResolvedAuthIssuers returns when AUTH_ISSUERS is unset
+// (BindByClientID false) validates an Asgardeo-style token by aud, rejects a
+// foreign aud, and rejects a no-aud token, because the fallback never binds by
+// client_id.
+func TestValidateUserToken_LegacyFallbackBindsByAudience(t *testing.T) {
+	key := newKey(t)
+	cfg := Config{
+		Issuers:            []IssuerConfig{{Issuer: testIssuer, JWKSURL: "https://jwks.test/legacy"}},
+		UserTokenAudiences: []string{testSPA},
+		ClockSkew:          5 * time.Second,
+	}
+	v := NewValidatorWithKeyfunc(cfg, func(*jwt.Token) (any, error) { return &key.PublicKey, nil })
+
+	// aud = [testSPA], no client_id -> accepted.
+	if _, err := v.ValidateUserToken(sign(t, key, userClaims(nil))); err != nil {
+		t.Fatalf("aud-bound Asgardeo token must validate on the single-issuer fallback: %v", err)
+	}
+	// Foreign aud -> rejected.
+	foreignAud := sign(t, key, userClaims(func(c jwt.MapClaims) { c["aud"] = []string{"someone-else"} }))
+	if _, err := v.ValidateUserToken(foreignAud); err == nil {
+		t.Fatal("a token with a foreign aud must be rejected")
+	}
+	// No aud, client_id = an accepted id -> rejected: the fallback issuer is not
+	// opted in to client_id binding.
+	noAud := sign(t, key, jwt.MapClaims{
+		"iss": testIssuer, "client_id": testSPA, "azp": testSPA,
+		"email": "jane.doe@example.com", "exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(noAud); err == nil {
+		t.Fatal("a no-aud token must be rejected on the single-issuer fallback (not opted in)")
+	}
+}
+
+// TestNewValidator_RejectsDuplicateIssuer: the same issuer configured twice
+// (even differing only by surrounding spaces) is rejected before any JWKS is
+// fetched, so a duplicate never silently overwrites an earlier entry. The
+// check runs ahead of the network, so the unreachable JWKS URLs below are
+// never contacted.
+func TestNewValidator_RejectsDuplicateIssuer(t *testing.T) {
+	cfg := Config{
+		Issuers: []IssuerConfig{
+			{Issuer: "https://issuer.test/a", JWKSURL: "http://127.0.0.1:1/never"},
+			{Issuer: "  https://issuer.test/a  ", JWKSURL: "http://127.0.0.1:1/never-either"},
+		},
+		UserTokenAudiences: []string{testSPA},
+		ClockSkew:          5 * time.Second,
+	}
+	_, err := NewValidator(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("a repeated issuer must be rejected before fetching any JWKS")
+	}
+	if !strings.Contains(err.Error(), "more than once") {
+		t.Fatalf("want a duplicate-issuer error, got %v", err)
+	}
+
+	// Two distinct issuers pass the duplicate check (they then hit the JWKS
+	// fetch, which is expected to fail against the unreachable URLs: that is a
+	// different error, not the duplicate one).
+	ok := Config{
+		Issuers: []IssuerConfig{
+			{Issuer: "https://issuer.test/a", JWKSURL: "http://127.0.0.1:1/never"},
+			{Issuer: "https://issuer.test/b", JWKSURL: "http://127.0.0.1:1/never-either"},
+		},
+		UserTokenAudiences: []string{testSPA},
+		ClockSkew:          5 * time.Second,
+	}
+	if _, err := NewValidator(context.Background(), ok); err != nil && strings.Contains(err.Error(), "more than once") {
+		t.Fatalf("two distinct issuers must not be flagged as duplicate, got %v", err)
+	}
+}
+
+// TestValidateUserToken_MultipleClientIDsOneIssuer: several accepted client ids
+// for a single issuer are expressed through UserTokenAudiences, not by
+// repeating the issuer. A token bound to any of them (by aud, or by
+// client_id/azp on an opted-in issuer) validates; one outside the set, or one
+// relying on client_id without the opt-in, is rejected.
+func TestValidateUserToken_MultipleClientIDsOneIssuer(t *testing.T) {
+	const (
+		idA = "spa-a-client-id"
+		idB = "spa-b-client-id"
+	)
+	const (
+		strictIssuer  = "https://issuer.test/strict" // BindByClientID false
+		gatewayIssuer = "wso2.org/products/am"       // BindByClientID true
+	)
+	strictKey, gatewayKey := newKey(t), newKey(t)
+	cfg := Config{
+		Issuers: []IssuerConfig{
+			{Issuer: strictIssuer, JWKSURL: "https://jwks.test/strict"},
+			{Issuer: gatewayIssuer, JWKSURL: "https://jwks.test/gateway", BindByClientID: true},
+		},
+		UserTokenAudiences: []string{idA, idB},
+		ClockSkew:          5 * time.Second,
+	}
+	v := NewValidatorWithKeyfuncs(cfg, map[string]jwt.Keyfunc{
+		strictIssuer:  func(*jwt.Token) (any, error) { return &strictKey.PublicKey, nil },
+		gatewayIssuer: func(*jwt.Token) (any, error) { return &gatewayKey.PublicKey, nil },
+	})
+
+	// A token with aud = either accepted client id validates by aud.
+	for _, id := range []string{idA, idB} {
+		tok := sign(t, strictKey, jwt.MapClaims{
+			"iss": strictIssuer, "aud": []string{id}, "email": "jane.doe@example.com",
+			"exp": time.Now().Add(time.Hour).Unix(),
+		})
+		if _, err := v.ValidateUserToken(tok); err != nil {
+			t.Errorf("aud = %q must be accepted: %v", id, err)
+		}
+	}
+
+	// A no-aud token from the opted-in issuer with client_id = either id, or azp
+	// = either id, validates.
+	for _, claim := range []string{"client_id", "azp"} {
+		for _, id := range []string{idA, idB} {
+			tok := sign(t, gatewayKey, jwt.MapClaims{
+				"iss": gatewayIssuer, claim: id, "email": "jane.doe@example.com",
+				"exp": time.Now().Add(time.Hour).Unix(),
+			})
+			if _, err := v.ValidateUserToken(tok); err != nil {
+				t.Errorf("no aud, %s = %q must be accepted: %v", claim, id, err)
+			}
+		}
+	}
+
+	// A client id outside the list is rejected (no aud, opted-in issuer).
+	notListed := sign(t, gatewayKey, jwt.MapClaims{
+		"iss": gatewayIssuer, "client_id": "spa-c-client-id", "azp": "spa-c-client-id",
+		"email": "jane.doe@example.com", "exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(notListed); err == nil {
+		t.Error("a client id outside AUTH_USER_TOKEN_AUDIENCES must be rejected")
+	}
+
+	// A no-aud token with an accepted client_id from the NON opted-in issuer is
+	// rejected.
+	noOptIn := sign(t, strictKey, jwt.MapClaims{
+		"iss": strictIssuer, "client_id": idA, "azp": idA,
+		"email": "jane.doe@example.com", "exp": time.Now().Add(time.Hour).Unix(),
+	})
+	if _, err := v.ValidateUserToken(noOptIn); err == nil {
+		t.Error("a no-aud token from a non opted-in issuer must be rejected even with an accepted client_id")
 	}
 }

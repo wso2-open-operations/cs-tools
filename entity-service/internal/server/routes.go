@@ -2724,9 +2724,17 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// The JWKS must load right here at startup: a wrong URL panics now instead
 	// of silently rejecting every token later (same fail-fast posture as
 	// apps/csm-portal/backend).
+	// Trust the resolved set of issuers (the AUTH_ISSUERS list, or the single
+	// legacy AUTH_ISSUER/AUTH_JWKS_URL pair when it is unset) so both the
+	// Asgardeo user token and the gateway assertion validate during the
+	// transition. UserTokenAudiences stays shared across all of them.
+	resolvedIssuers := cfg.ResolvedAuthIssuers()
+	authIssuers := make([]auth.IssuerConfig, 0, len(resolvedIssuers))
+	for _, iss := range resolvedIssuers {
+		authIssuers = append(authIssuers, auth.IssuerConfig{Issuer: iss.Issuer, JWKSURL: iss.JWKSURL, BindByClientID: iss.BindByClientID})
+	}
 	tokenValidator, err := auth.NewValidator(context.Background(), auth.Config{
-		Issuer:             cfg.AuthIssuer,
-		JWKSURL:            cfg.AuthJWKSURL,
+		Issuers:            authIssuers,
 		UserTokenAudiences: cfg.AuthUserTokenAudiences,
 		ClockSkew:          cfg.AuthClockSkew,
 	})

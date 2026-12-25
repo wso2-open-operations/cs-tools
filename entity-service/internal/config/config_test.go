@@ -425,6 +425,199 @@ func TestConfig_Validate_Auth(t *testing.T) {
 	}
 }
 
+// TestParseAuthIssuers covers AUTH_ISSUERS parsing: a valid JSON array yields
+// one entry per object (trimmed), bindByClientId parses and defaults to false
+// when absent, an empty or whitespace value yields nothing and no error (the
+// single-issuer fallback is used instead), and malformed JSON is an error.
+func TestParseAuthIssuers(t *testing.T) {
+	issuers, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks"},{"issuer":" https://issuer.test/b ","jwksUrl":"https://issuer.test/b/jwks","bindByClientId":false},{"issuer":"https://issuer.test/c","jwksUrl":"https://issuer.test/c/jwks","bindByClientId":true}]`)
+	if err != nil {
+		t.Fatalf("valid AUTH_ISSUERS rejected: %v", err)
+	}
+	want := []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks", BindByClientID: false}, // absent -> false
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks", BindByClientID: false}, // explicit false
+		{Issuer: "https://issuer.test/c", JWKSURL: "https://issuer.test/c/jwks", BindByClientID: true},  // explicit true
+	}
+	if !reflect.DeepEqual(issuers, want) {
+		t.Fatalf("parsed %#v, want %#v", issuers, want)
+	}
+
+	for _, raw := range []string{"", "   "} {
+		if got, err := parseAuthIssuers(raw); err != nil || got != nil {
+			t.Fatalf("empty AUTH_ISSUERS must yield no entries and no error, got %#v, %v", got, err)
+		}
+	}
+
+	if _, err := parseAuthIssuers(`{not-json`); err == nil {
+		t.Fatal("malformed AUTH_ISSUERS JSON must be an error")
+	}
+
+	// "null" unmarshals to a nil slice without error; it must be rejected so it
+	// cannot silently fall back to the legacy AUTH_ISSUER pair.
+	if _, err := parseAuthIssuers("null"); err == nil {
+		t.Fatal("AUTH_ISSUERS=null must be an error")
+	}
+
+	// "[]" is a valid empty list: no error, no entries (treated as unset).
+	if got, err := parseAuthIssuers("[]"); err != nil || len(got) != 0 {
+		t.Fatalf("AUTH_ISSUERS=[] must be accepted as an empty list, got %#v, %v", got, err)
+	}
+}
+
+// TestParseAuthIssuers_StrictDecode: an entry with an unknown key is a startup
+// error that names the key, the Go field spelling still parses (field matching
+// is case-insensitive), and any content after the JSON array is rejected.
+func TestParseAuthIssuers_StrictDecode(t *testing.T) {
+	// The Go field spelling bindByClientID parses (case-insensitive) and sets
+	// the flag, so correct config keeps working.
+	got, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClientID":true}]`)
+	if err != nil {
+		t.Fatalf("bindByClientID must parse case-insensitively: %v", err)
+	}
+	if len(got) != 1 || !got[0].BindByClientID {
+		t.Fatalf("bindByClientID true must set the flag, got %#v", got)
+	}
+
+	// An unknown key is rejected and the error names the offending key.
+	_, err = parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClient":true}]`)
+	if err == nil {
+		t.Fatal("an unknown key in an AUTH_ISSUERS entry must be rejected")
+	}
+	if !strings.Contains(err.Error(), "bindByClient") {
+		t.Fatalf("the error must name the unknown key, got %v", err)
+	}
+
+	// A valid two-entry list using all three keys parses, flags included.
+	two, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClientId":false},{"issuer":"https://issuer.test/gw","jwksUrl":"https://issuer.test/gw/jwks","bindByClientId":true}]`)
+	if err != nil {
+		t.Fatalf("a valid two-entry list must parse: %v", err)
+	}
+	if len(two) != 2 || two[0].BindByClientID || !two[1].BindByClientID {
+		t.Fatalf("two-entry list must carry its per-entry flags, got %#v", two)
+	}
+
+	// Content after the array is rejected (a stray token, a stray close bracket,
+	// a second array).
+	for _, raw := range []string{`[] x`, `[]]`, `[] []`} {
+		if _, err := parseAuthIssuers(raw); err == nil {
+			t.Fatalf("trailing content after the JSON array must be rejected: %q", raw)
+		}
+	}
+
+	// Empty list stays unset; null stays rejected under the strict decoder.
+	if got, err := parseAuthIssuers("[]"); err != nil || len(got) != 0 {
+		t.Fatalf("[] must be accepted as an empty list, got %#v, %v", got, err)
+	}
+	if _, err := parseAuthIssuers("null"); err == nil {
+		t.Fatal("null must be rejected")
+	}
+}
+
+// TestResolvedAuthIssuers: the AUTH_ISSUERS list when set, otherwise the single
+// legacy AUTH_ISSUER/AUTH_JWKS_URL pair, which never binds by client_id.
+func TestResolvedAuthIssuers(t *testing.T) {
+	legacy := Config{AuthIssuer: "https://issuer.test/legacy", AuthJWKSURL: "https://issuer.test/legacy/jwks"}
+	got := legacy.ResolvedAuthIssuers()
+	if !reflect.DeepEqual(got, []AuthIssuer{{Issuer: "https://issuer.test/legacy", JWKSURL: "https://issuer.test/legacy/jwks"}}) {
+		t.Fatalf("empty AUTH_ISSUERS must fall back to the single AUTH_ISSUER/AUTH_JWKS_URL pair, got %#v", got)
+	}
+	if got[0].BindByClientID {
+		t.Fatal("the legacy fallback entry must never bind by client_id")
+	}
+
+	// A set AUTH_ISSUERS, including its per-entry flag, is used verbatim.
+	multi := Config{
+		AuthIssuer:  "https://issuer.test/legacy",
+		AuthJWKSURL: "https://issuer.test/legacy/jwks",
+		AuthIssuers: []AuthIssuer{
+			{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks", BindByClientID: false},
+			{Issuer: "https://issuer.test/gw", JWKSURL: "https://issuer.test/gw/jwks", BindByClientID: true},
+		},
+	}
+	if got := multi.ResolvedAuthIssuers(); !reflect.DeepEqual(got, multi.AuthIssuers) {
+		t.Fatalf("a set AUTH_ISSUERS must be used verbatim, got %#v", got)
+	}
+}
+
+// TestConfig_Validate_AuthIssuers: a valid AUTH_ISSUERS list validates and
+// frees the legacy pair; an entry missing its issuer or jwksUrl is a startup
+// error; and a malformed AUTH_ISSUERS value fails Validate via loadErr.
+func TestConfig_Validate_AuthIssuers(t *testing.T) {
+	valid := baseValidConfig()
+	valid.AuthIssuers = []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks"},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("a complete AUTH_ISSUERS list was rejected: %v", err)
+	}
+
+	// With AUTH_ISSUERS set, the legacy AUTH_ISSUER/AUTH_JWKS_URL pair is no
+	// longer required.
+	noLegacy := baseValidConfig()
+	noLegacy.AuthIssuer, noLegacy.AuthJWKSURL = "", ""
+	noLegacy.AuthIssuers = []AuthIssuer{{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"}}
+	if err := noLegacy.Validate(); err != nil {
+		t.Fatalf("AUTH_ISSUERS set must not require AUTH_ISSUER/AUTH_JWKS_URL: %v", err)
+	}
+
+	for name, mod := range map[string]func(*Config){
+		"entry missing issuer":  func(c *Config) { c.AuthIssuers = []AuthIssuer{{JWKSURL: "https://issuer.test/a/jwks"}} },
+		"entry missing jwksUrl": func(c *Config) { c.AuthIssuers = []AuthIssuer{{Issuer: "https://issuer.test/a"}} },
+	} {
+		c := baseValidConfig()
+		mod(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: want a startup error", name)
+		}
+	}
+
+	// Malformed AUTH_ISSUERS JSON is a startup error, surfaced through Load +
+	// Validate (loadErr is checked first), not silently ignored.
+	t.Setenv("AUTH_ISSUERS", `[{"issuer":`)
+	if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), "AUTH_ISSUERS") {
+		t.Fatalf("malformed AUTH_ISSUERS JSON must fail Validate with an AUTH_ISSUERS error, got %v", err)
+	}
+}
+
+// TestConfig_Validate_AuthIssuers_RejectsDuplicateIssuer: the same issuer must
+// not appear twice in AUTH_ISSUERS (the second entry would silently overwrite
+// the first); several client ids for one issuer go in AUTH_USER_TOKEN_AUDIENCES
+// instead. Two distinct issuers are accepted.
+func TestConfig_Validate_AuthIssuers_RejectsDuplicateIssuer(t *testing.T) {
+	distinct := baseValidConfig()
+	distinct.AuthIssuers = []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks"},
+	}
+	if err := distinct.Validate(); err != nil {
+		t.Fatalf("two distinct issuers must validate: %v", err)
+	}
+
+	// The same issuer twice is rejected, including when the two differ only by
+	// surrounding spaces (they are compared trimmed). The error points the
+	// operator at AUTH_USER_TOKEN_AUDIENCES.
+	for name, second := range map[string]string{
+		"identical":       "https://issuer.test/a",
+		"differ by space": "  https://issuer.test/a  ",
+	} {
+		c := baseValidConfig()
+		c.AuthIssuers = []AuthIssuer{
+			{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+			{Issuer: second, JWKSURL: "https://issuer.test/a/jwks-2"},
+		}
+		err := c.Validate()
+		if err == nil {
+			t.Errorf("%s: a repeated issuer must be rejected", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "AUTH_USER_TOKEN_AUDIENCES") {
+			t.Errorf("%s: error should point at AUTH_USER_TOKEN_AUDIENCES, got %v", name, err)
+		}
+	}
+}
+
 // TestConfig_Validate_EscalationRecipientsOptional confirms every
 // Escalation* recipient stays optional -- a completely unset set must still
 // validate, since not every deployment configures every tier on day one.
