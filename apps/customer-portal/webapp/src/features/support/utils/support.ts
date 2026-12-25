@@ -1486,7 +1486,7 @@ const STRICT_ALLOWED_ATTR = [
  * is the fixed value below: it is written here, never copied from the input.
  */
 const NESTED_LIST_ITEM_CLASS = "editor-list-item-nested";
-const NESTED_LIST_ITEM_STYLE = "list-style-type: none";
+const NESTED_LIST_ITEM_STYLE = "list-style-type: none; counter-increment: list-item 0";
 
 const STRICT_FORBID_TAGS = [
   "style", "form", "input", "button", "select", "textarea", "svg", "math", "iframe", "object", "embed", "script",

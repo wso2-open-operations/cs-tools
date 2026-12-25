@@ -440,7 +440,7 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
     );
     expect(out).toBe(
       '<ul><li>a</li>' +
-        '<li class="editor-list-item-nested" style="list-style-type: none"><ul><li>b</li></ul></li></ul>' +
+        '<li class="editor-list-item-nested" style="list-style-type: none; counter-increment: list-item 0"><ul><li>b</li></ul></li></ul>' +
         "<p>c</p><span>d</span>",
     );
     // Sanitiser output is stable under a second pass.

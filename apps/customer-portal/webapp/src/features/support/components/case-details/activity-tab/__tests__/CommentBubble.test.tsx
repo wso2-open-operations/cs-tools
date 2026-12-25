@@ -228,7 +228,7 @@ describe("CommentBubble", () => {
       ["class only (old comment)", 'class="editor-list-item-nested"'],
       [
         "class and inline style (new comment)",
-        'class="editor-list-item-nested" style="list-style-type: none"',
+        'class="editor-list-item-nested" style="list-style-type: none; counter-increment: list-item 0"',
       ],
     ])("hides the wrapper marker, %s, and keeps normal bullets", (_label, attrs) => {
       const { container } = renderBubble({
