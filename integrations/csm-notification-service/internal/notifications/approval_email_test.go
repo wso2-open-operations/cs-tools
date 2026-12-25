@@ -37,7 +37,7 @@ func TestRenderApprovalEmails_EscapeEveryValue(t *testing.T) {
 				t.Errorf("%s: body carries %q unescaped", name, bad)
 			}
 		}
-		for _, want := range []string{"&lt;script&gt;", "&amp;b=&#34;2&#34;", "<!DOCTYPE html>", choreoLogoLightURL, "Choreo Labs Team"} {
+		for _, want := range []string{"&lt;script&gt;", "&amp;b=&#34;2&#34;", "<!DOCTYPE html>", defaultLogoLightURL, "Choreo Labs Team"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: body does not contain %q", name, want)
 			}

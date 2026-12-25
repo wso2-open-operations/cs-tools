@@ -72,7 +72,7 @@ func TestDispatcher_Handle_CaseEscalated_SNEmail(t *testing.T) {
 		// The house email shell every other email here uses: header line,
 		// footer and the WSO2 logo.
 		"escalator@wso2.com <b>escalated</b>", "from <b>EL3</b> to <b>EL4</b>",
-		"This message was sent by WSO2's support system.", "WSO2-Logo-Black.png",
+		"This message was sent by WSO2's support system.", "choreo-labs-logo-navy-400px.png",
 	} {
 		if !strings.Contains(got.htmlBody, want) {
 			t.Errorf("body missing %q", want)
