@@ -37,7 +37,7 @@ func TestRenderProjectReactivatedEmail_EscapesEveryValue(t *testing.T) {
 			t.Errorf("body carries %q unescaped", bad)
 		}
 	}
-	for _, want := range []string{"&lt;script&gt;", "Reopened &amp; ready", "&amp;b=&#34;2&#34;", "&#211;wner", "<!DOCTYPE html>", wso2LogoURL} {
+	for _, want := range []string{"&lt;script&gt;", "Reopened &amp; ready", "&amp;b=&#34;2&#34;", "&#211;wner", "<!DOCTYPE html>", defaultLogoURL} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body does not contain %q", want)
 		}
