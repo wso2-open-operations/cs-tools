@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
 
@@ -1431,7 +1432,18 @@ func TestPatchCase(t *testing.T) {
 		assertContentType(t, w, "application/json")
 	})
 
-	t.Run("allows non-UUID case ID when x-user-id-token is present", func(t *testing.T) {
+	t.Run("a request header does not stand in for the caller token", func(t *testing.T) {
+		h := NewCaseHandler(&mockEntityCaseClient{})
+		r := withUser(httptest.NewRequest(http.MethodPatch, "/cases/sn-123", strings.NewReader(validPayload)))
+		r.SetPathValue("id", "sn-123")
+		r.Header.Set("x-user-id-token", "token-value")
+		w := httptest.NewRecorder()
+		h.PatchCase(w, r)
+		assertStatus(t, w, http.StatusBadRequest)
+		assertErrorMessage(t, w, ErrMsgInvalidUUID)
+	})
+
+	t.Run("allows non-UUID case ID when the caller token is in context", func(t *testing.T) {
 		var capturedID string
 		client := &mockEntityCaseClient{
 			getCaseFn: func(_ context.Context, caseID string) ([]byte, error) {
@@ -1446,7 +1458,7 @@ func TestPatchCase(t *testing.T) {
 		h := NewCaseHandler(client)
 		r := withUser(httptest.NewRequest(http.MethodPatch, "/cases/sn-123", strings.NewReader(validPayload)))
 		r.SetPathValue("id", "sn-123")
-		r.Header.Set("x-user-id-token", "token-value")
+		r = r.WithContext(entity.WithUserIDToken(r.Context(), "token-value"))
 		w := httptest.NewRecorder()
 		h.PatchCase(w, r)
 		assertStatus(t, w, http.StatusOK)
@@ -2462,7 +2474,18 @@ func TestGetCase(t *testing.T) {
 		assertContentType(t, w, "application/json")
 	})
 
-	t.Run("allows non-UUID case ID when x-user-id-token is present", func(t *testing.T) {
+	t.Run("a request header does not stand in for the caller token", func(t *testing.T) {
+		h := NewCaseHandler(&mockEntityCaseClient{})
+		r := withUser(httptest.NewRequest(http.MethodGet, "/cases/sn-123", nil))
+		r.SetPathValue("id", "sn-123")
+		r.Header.Set("x-user-id-token", "token-value")
+		w := httptest.NewRecorder()
+		h.GetCase(w, r)
+		assertStatus(t, w, http.StatusBadRequest)
+		assertErrorMessage(t, w, ErrMsgInvalidUUID)
+	})
+
+	t.Run("allows non-UUID case ID when the caller token is in context", func(t *testing.T) {
 		var capturedID string
 		client := &mockEntityCaseClient{
 			getCaseFn: func(_ context.Context, caseID string) ([]byte, error) {
@@ -2473,7 +2496,7 @@ func TestGetCase(t *testing.T) {
 		h := NewCaseHandler(client)
 		r := withUser(httptest.NewRequest(http.MethodGet, "/cases/sn-123", nil))
 		r.SetPathValue("id", "sn-123")
-		r.Header.Set("x-user-id-token", "token-value")
+		r = r.WithContext(entity.WithUserIDToken(r.Context(), "token-value"))
 		w := httptest.NewRecorder()
 		h.GetCase(w, r)
 		assertStatus(t, w, http.StatusOK)

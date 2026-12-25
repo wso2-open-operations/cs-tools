@@ -85,11 +85,6 @@ const requestedByField = "requestedBy"
 // `@websocket:ServiceConfig { subProtocols: ["cs-customer-portal"] }`.
 const wsSubprotocol = "cs-customer-portal"
 
-// userIDTokenHeader carries the caller's user-ID token on ordinary HTTP
-// requests. A browser cannot set it on a WebSocket handshake — see
-// userIDTokenFromRequest.
-const userIDTokenHeader = "x-user-id-token" // #nosec G101 -- HTTP header name, not a credential
-
 // wsTokenValidator abstracts middleware.TokenValidator so tests can inject a
 // fake identity without minting real JWTs.
 //
@@ -166,13 +161,8 @@ func NewWebSocketHandler(ai wsStreamer, entityClient entityCommentCreator, auth 
 // the last comma-separated value — which holds whether or not the gateway is
 // in the path, so a direct local connection works the same way.
 //
-// The x-user-id-token header is tried first, for non-browser callers and for
-// any deployment where the gateway injects it. This mirrors the Ballerina
-// backend's ws upgrade resource in apps/customer-portal/backend/service.bal.
+// No request header is consulted: the subprotocol offer is the only source.
 func userIDTokenFromRequest(r *http.Request) string {
-	if h := strings.TrimSpace(r.Header.Get(userIDTokenHeader)); h != "" {
-		return h
-	}
 	// Values (not Get) because a client may split the offer across repeated
 	// headers; both forms are equivalent on the wire.
 	raw := strings.Join(r.Header.Values("Sec-WebSocket-Protocol"), ",")

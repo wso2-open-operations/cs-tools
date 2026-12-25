@@ -44,10 +44,14 @@ func TestUserIDTokenFromRequest(t *testing.T) {
 		protocols string
 		want      string
 	}{
-		"header wins when present": {
+		"subprotocol is the only source when a plain header is also sent": {
 			header:    "header-token",
 			protocols: "cs-customer-portal, protocol-token",
-			want:      "header-token",
+			want:      "protocol-token",
+		},
+		"a plain header alone carries no token": {
+			header: "header-token",
+			want:   "",
 		},
 		"via Choreo — gateway already stripped the oauth2 pair": {
 			protocols: "cs-customer-portal, user-id-token",
@@ -68,18 +72,13 @@ func TestUserIDTokenFromRequest(t *testing.T) {
 		"nothing at all": {
 			want: "",
 		},
-		"blank header falls through to the subprotocol": {
-			header:    "   ",
-			protocols: "cs-customer-portal, user-id-token",
-			want:      "user-id-token",
-		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/ws?sessionId=x", nil)
 			if tc.header != "" {
-				r.Header.Set(userIDTokenHeader, tc.header)
+				r.Header.Set("x-user-id-token", tc.header)
 			}
 			if tc.protocols != "" {
 				r.Header.Set("Sec-WebSocket-Protocol", tc.protocols)

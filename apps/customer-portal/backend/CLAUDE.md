@@ -217,8 +217,8 @@ choreo-oauth2-token, <accessToken>, cs-customer-portal, <userIdToken>
 `choreo-oauth2-token, <accessToken>` pair for its own authorization and forwards only the
 remainder, so **the token this backend needs is always the last comma-separated value** — which
 holds whether or not the gateway is in the path, so a direct local connection works identically.
-`handler.userIDTokenFromRequest` implements exactly that, trying the `x-user-id-token` header first
-for non-browser callers.
+`handler.userIDTokenFromRequest` implements exactly that, reading only the subprotocol offer (no
+request header is consulted).
 
 **The token that arrives is NOT the same token the `Auth` middleware validates, and this trips
 people up.** `middleware.Auth` validates the `x-jwt-assertion` that Choreo's gateway injects. What
