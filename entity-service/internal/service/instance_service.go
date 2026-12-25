@@ -224,10 +224,6 @@ func (s *instanceService) SearchInstanceUsageStats(ctx context.Context, req doma
 		return domain.InstanceUsageStatsResponse{}, err
 	}
 
-	if err := s.authorizeInstanceFilters(ctx, req.Filters.InstanceDateRangeFilters.ProjectIDs, req.Filters.InstanceDateRangeFilters.DeploymentIDs, req.Filters.InstanceDateRangeFilters.DeployedProductIDs); err != nil {
-		return domain.InstanceUsageStatsResponse{}, err
-	}
-
 	var dataSource *string
 	if req.Filters.DataSource != nil {
 		enumValue, ok := instanceDataSourceEnum[*req.Filters.DataSource]
@@ -235,6 +231,10 @@ func (s *instanceService) SearchInstanceUsageStats(ctx context.Context, req doma
 			return domain.InstanceUsageStatsResponse{}, &apierror.ValidationError{Msg: "dataSource must be 1 (API Call) or 2 (File Upload)"}
 		}
 		dataSource = &enumValue
+	}
+
+	if err := s.authorizeInstanceFilters(ctx, req.Filters.InstanceDateRangeFilters.ProjectIDs, req.Filters.InstanceDateRangeFilters.DeploymentIDs, req.Filters.InstanceDateRangeFilters.DeployedProductIDs); err != nil {
+		return domain.InstanceUsageStatsResponse{}, err
 	}
 
 	return s.repo.SearchInstanceUsageStats(ctx, req.Filters.InstanceDateRangeFilters, dataSource)

@@ -41,6 +41,8 @@ type fakeInstanceRepo struct {
 	repository.InstanceRepository
 	owner map[string]string
 	reads int
+	// lookups counts ownership queries (ProjectIDsFor).
+	lookups int
 }
 
 func newFakeInstanceRepo() *fakeInstanceRepo {
@@ -52,6 +54,7 @@ func newFakeInstanceRepo() *fakeInstanceRepo {
 }
 
 func (f *fakeInstanceRepo) ProjectIDsFor(_ context.Context, p, d, dp []string) ([]string, error) {
+	f.lookups++
 	ids := append(append(append([]string{}, p...), d...), dp...)
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -187,5 +190,24 @@ func TestInstanceReads_UnrestrictedCallerStillReadsAnyProject(t *testing.T) {
 		if repo.reads != 2 {
 			t.Fatalf("%s: reads = %d, want 2", c.name, repo.reads)
 		}
+	}
+}
+
+// An invalid dataSource is rejected as a validation error before any ownership
+// query runs, for a caller whose own-project filters are otherwise valid.
+func TestInstanceUsageStats_InvalidDataSourceRejectedBeforeOwnershipLookup(t *testing.T) {
+	repo := newFakeInstanceRepo()
+	svc := NewInstanceService(repo, stubAccess{scope: AccessScope{ProjectIDs: []string{instProjectA}}})
+	bad := 3
+	_, err := svc.SearchInstanceUsageStats(context.Background(), domain.InstanceUsageStatsRequest{Filters: domain.InstanceStatsFilters{
+		InstanceDateRangeFilters: domain.InstanceDateRangeFilters{StartDate: "2026-01-01", EndDate: "2026-01-31", ProjectIDs: []string{instProjectA}},
+		DataSource:               &bad,
+	}})
+	var ve *apierror.ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected validation error, got %v", err)
+	}
+	if repo.lookups != 0 || repo.reads != 0 {
+		t.Fatalf("lookups = %d, reads = %d, want 0 and 0", repo.lookups, repo.reads)
 	}
 }

@@ -382,8 +382,8 @@ func TestNonProjectInstanceRoutes_ResolveFailureIsNotA404(t *testing.T) {
 
 		h.SearchDeploymentInstanceUsage(rec, req)
 
-		if rec.Code == http.StatusNotFound {
-			t.Fatalf("an upstream failure was reported as 404")
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503 (an upstream failure must not read as 404)", rec.Code)
 		}
 		if entityClient.searchCalls != 0 {
 			t.Errorf("read ran despite the resolve failing: searchCalls = %d, want 0", entityClient.searchCalls)
@@ -399,8 +399,8 @@ func TestNonProjectInstanceRoutes_ResolveFailureIsNotA404(t *testing.T) {
 
 		h.SearchDeployedProductInstanceUsage(rec, req)
 
-		if rec.Code == http.StatusNotFound {
-			t.Fatalf("an upstream failure was reported as 404")
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503 (an upstream failure must not read as 404)", rec.Code)
 		}
 		if entityClient.searchCalls != 0 {
 			t.Errorf("read ran despite the resolve failing: searchCalls = %d, want 0", entityClient.searchCalls)
