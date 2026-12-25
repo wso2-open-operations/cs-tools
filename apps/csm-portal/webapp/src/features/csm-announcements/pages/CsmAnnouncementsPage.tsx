@@ -125,27 +125,26 @@ const OPEN_CASE_STATES: CaseState[] = [
 ];
 
 /**
- * The one State filter. Open and Closed filter the published announcements
- * (cases); the others are the stages of an announcement request, which only
- * someone who can create announcements sees. "" is every published announcement.
+ * Two filters, for two different things. State is the customer-facing state of an
+ * announcement that has been sent to projects (Open or Closed). Stage is where an
+ * announcement is in being created: drafted, waiting for approval, approved or
+ * published. Stage is the creators' workspace, none of it customer-facing yet, so
+ * only someone who can create announcements sees it.
  */
-type StateChoice = "" | "open" | "closed" | AnnouncementRequestState;
+type StateChoice = "" | "open" | "closed";
+type StageChoice = "" | AnnouncementRequestState;
 
-const STATE_CHOICE_LABEL: Record<Exclude<StateChoice, "">, string> = {
-  open: "Open",
+const STATE_CHOICE_LABEL: Record<Exclude<StateChoice, "">, string> = { open: "Open", closed: "Closed" };
+
+const STAGE_LABEL: Record<AnnouncementRequestState, string> = {
   draft: "Drafted",
   pending_approval: "Pending Approval",
   approved: "Approved",
   published: "Published",
-  closed: "Closed",
 };
 
-/** The order the State filter lists its choices in. */
-const STATE_CHOICES: Exclude<StateChoice, "">[] = ["open", "draft", "pending_approval", "approved", "published", "closed"];
-
-function isRequestState(choice: StateChoice): choice is AnnouncementRequestState {
-  return choice !== "" && choice !== "open" && choice !== "closed";
-}
+/** The order the Stage filter lists its choices in. */
+const STAGES: AnnouncementRequestState[] = ["draft", "pending_approval", "approved", "published"];
 
 /** The case states a State choice filters the published announcements by. */
 function caseStatesFor(choice: StateChoice): CaseState[] {
@@ -169,12 +168,7 @@ function caseStatesFor(choice: StateChoice): CaseState[] {
  * matching requests as one merged, paginated list. Like the Announcements
  * tab's own state filter, an empty selection means every state.
  */
-const REQUEST_STATE_LABEL: Record<AnnouncementRequestState, string> = {
-  draft: STATE_CHOICE_LABEL.draft,
-  pending_approval: STATE_CHOICE_LABEL.pending_approval,
-  approved: STATE_CHOICE_LABEL.approved,
-  published: STATE_CHOICE_LABEL.published,
-};
+const REQUEST_STATE_LABEL = STAGE_LABEL;
 
 /** Chip colour per request lifecycle state: draft grey, awaiting review amber, approved blue, published green. */
 const REQUEST_STATE_ROLE: Record<AnnouncementRequestState, SemanticRole> = {
@@ -293,28 +287,25 @@ export default function CsmAnnouncementsPage(): JSX.Element {
   const [searchParams] = useSearchParams();
   // Seeded once from `?tab=pending` (the create form's post-save redirect, which
   // lands on the request just saved), not kept in sync afterward.
-  const [stateChoice, setStateChoice] = useState<StateChoice>(
-    searchParams.get("tab") === "pending" ? "pending_approval" : "",
-  );
-  // Drafts and requests awaiting approval are the creators' workspace, none of it
-  // customer-facing yet: only a caller who can create announcements sees those
-  // choices. Derived rather than stored so a `?tab=pending` link still lands on
-  // it once the caller's roles have loaded, and a caller without the capability
-  // is never left on a choice that is not offered.
-  const activeChoice: StateChoice = isRequestState(stateChoice) && !canCreateAnnouncement ? "" : stateChoice;
-  const showRequests = isRequestState(activeChoice);
+  const [stateChoice, setStateChoice] = useState<StateChoice>("");
+  const [stage, setStage] = useState<StageChoice>(searchParams.get("tab") === "pending" ? "pending_approval" : "");
+  // Derived rather than stored so a `?tab=pending` link still lands on its stage
+  // once the caller's roles have loaded, and a caller without the capability is
+  // never left on a stage that is not offered.
+  const activeStage: StageChoice = canCreateAnnouncement ? stage : "";
+  const showRequests = activeStage !== "";
   const [filters, setFilters] = useState<AnnouncementFilters>(DEFAULT_ANNOUNCEMENT_FILTERS);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_ROWS_PER_PAGE);
   const debouncedSearch = useDebouncedValue(filters.search.trim(), 300);
 
   const { data, isLoading, isFetching, isError, error, refetch, dataUpdatedAt } =
-    useSearchAnnouncementRegistry({ ...filters, states: caseStatesFor(activeChoice), search: debouncedSearch }, page, rowsPerPage);
+    useSearchAnnouncementRegistry({ ...filters, states: caseStatesFor(stateChoice), search: debouncedSearch }, page, rowsPerPage);
 
   const registryRows = data?.rows ?? [];
   const total = data?.total ?? 0;
 
-  const pendingStates: AnnouncementRequestState[] = isRequestState(activeChoice) ? [activeChoice] : [];
+  const pendingStates: AnnouncementRequestState[] = activeStage !== "" ? [activeStage] : [];
   const [pendingPage, setPendingPage] = useState(0);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   // Only ever populated by clicking a batch row below — the registry search
@@ -363,11 +354,14 @@ export default function CsmAnnouncementsPage(): JSX.Element {
     setPage(0);
   };
 
-  const activeFilterCount = (activeChoice === "" ? 0 : 1) + filters.projectIds.length;
+  const activeFilterCount = (stateChoice === "" ? 0 : 1) + (activeStage === "" ? 0 : 1) + filters.projectIds.length;
 
   const chooseState = (choice: StateChoice): void => {
     setStateChoice(choice);
     setPage(0);
+  };
+  const chooseStage = (choice: StageChoice): void => {
+    setStage(choice);
     setPendingPage(0);
   };
 
@@ -457,19 +451,40 @@ export default function CsmAnnouncementsPage(): JSX.Element {
             size="small"
             id="announcements-filter-state"
             label="State"
-            value={activeChoice}
+            value={stateChoice}
+            // State is about announcements already sent; a stage in the making has none.
+            disabled={showRequests}
             onChange={(e) => chooseState(e.target.value as StateChoice)}
             slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? STATE_CHOICE_LABEL[v as Exclude<StateChoice, "">] : "All") } }}
             InputLabelProps={{ shrink: true }}
           >
             <MenuItem value="">All</MenuItem>
-            {STATE_CHOICES.filter((c) => canCreateAnnouncement || c === "open" || c === "closed").map((c) => (
-              <MenuItem key={c} value={c}>
-                {STATE_CHOICE_LABEL[c]}
-              </MenuItem>
-            ))}
+            <MenuItem value="open">{STATE_CHOICE_LABEL.open}</MenuItem>
+            <MenuItem value="closed">{STATE_CHOICE_LABEL.closed}</MenuItem>
           </TextField>
         </Box>
+        {canCreateAnnouncement && (
+          <Box sx={{ flex: "1 1 180px", minWidth: 160 }}>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              id="announcements-filter-stage"
+              label="Stage"
+              value={activeStage}
+              onChange={(e) => chooseStage(e.target.value as StageChoice)}
+              slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? STAGE_LABEL[v as AnnouncementRequestState] : "All") } }}
+              InputLabelProps={{ shrink: true }}
+            >
+              <MenuItem value="">All</MenuItem>
+              {STAGES.map((st) => (
+                <MenuItem key={st} value={st}>
+                  {STAGE_LABEL[st]}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Box>
+        )}
         {!showRequests && (
         <Box sx={{ flex: "1 1 220px", minWidth: 200 }}>
           <AsyncProjectMultiSelect
@@ -488,6 +503,7 @@ export default function CsmAnnouncementsPage(): JSX.Element {
             startIcon={<X size={16} />}
             onClick={() => {
               chooseState("");
+              chooseStage("");
               patchFilters({ states: [], projectIds: [] });
             }}
           >
