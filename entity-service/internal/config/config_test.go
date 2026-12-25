@@ -465,6 +465,55 @@ func TestParseAuthIssuers(t *testing.T) {
 	}
 }
 
+// TestParseAuthIssuers_StrictDecode: an entry with an unknown key is a startup
+// error that names the key, the Go field spelling still parses (field matching
+// is case-insensitive), and any content after the JSON array is rejected.
+func TestParseAuthIssuers_StrictDecode(t *testing.T) {
+	// The Go field spelling bindByClientID parses (case-insensitive) and sets
+	// the flag, so correct config keeps working.
+	got, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClientID":true}]`)
+	if err != nil {
+		t.Fatalf("bindByClientID must parse case-insensitively: %v", err)
+	}
+	if len(got) != 1 || !got[0].BindByClientID {
+		t.Fatalf("bindByClientID true must set the flag, got %#v", got)
+	}
+
+	// An unknown key is rejected and the error names the offending key.
+	_, err = parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClient":true}]`)
+	if err == nil {
+		t.Fatal("an unknown key in an AUTH_ISSUERS entry must be rejected")
+	}
+	if !strings.Contains(err.Error(), "bindByClient") {
+		t.Fatalf("the error must name the unknown key, got %v", err)
+	}
+
+	// A valid two-entry list using all three keys parses, flags included.
+	two, err := parseAuthIssuers(`[{"issuer":"https://issuer.test/a","jwksUrl":"https://issuer.test/a/jwks","bindByClientId":false},{"issuer":"https://issuer.test/gw","jwksUrl":"https://issuer.test/gw/jwks","bindByClientId":true}]`)
+	if err != nil {
+		t.Fatalf("a valid two-entry list must parse: %v", err)
+	}
+	if len(two) != 2 || two[0].BindByClientID || !two[1].BindByClientID {
+		t.Fatalf("two-entry list must carry its per-entry flags, got %#v", two)
+	}
+
+	// Content after the array is rejected (a stray token, a stray close bracket,
+	// a second array).
+	for _, raw := range []string{`[] x`, `[]]`, `[] []`} {
+		if _, err := parseAuthIssuers(raw); err == nil {
+			t.Fatalf("trailing content after the JSON array must be rejected: %q", raw)
+		}
+	}
+
+	// Empty list stays unset; null stays rejected under the strict decoder.
+	if got, err := parseAuthIssuers("[]"); err != nil || len(got) != 0 {
+		t.Fatalf("[] must be accepted as an empty list, got %#v, %v", got, err)
+	}
+	if _, err := parseAuthIssuers("null"); err == nil {
+		t.Fatal("null must be rejected")
+	}
+}
+
 // TestResolvedAuthIssuers: the AUTH_ISSUERS list when set, otherwise the single
 // legacy AUTH_ISSUER/AUTH_JWKS_URL pair, which never binds by client_id.
 func TestResolvedAuthIssuers(t *testing.T) {

@@ -20,6 +20,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -1371,13 +1372,24 @@ func parseAuthIssuers(raw string) ([]AuthIssuer, error) {
 		JWKSURL        string `json:"jwksUrl"`
 		BindByClientID bool   `json:"bindByClientId"`
 	}
-	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+	// DisallowUnknownFields turns a mistyped key (for example "bindByClient"
+	// instead of "bindByClientId") into a startup error instead of silently
+	// leaving the flag false, which would 401 every gateway token.
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&entries); err != nil {
 		return nil, fmt.Errorf("AUTH_ISSUERS must be a JSON array of {\"issuer\",\"jwksUrl\"} objects: %w", err)
 	}
+	// Decode stops at the end of the first JSON value and ignores anything after
+	// it (json.Unmarshal rejected trailing content; a bare Decode does not), so
+	// reject any leftover token here. dec.More() would miss a stray "]" or "}".
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("AUTH_ISSUERS has unexpected content after the JSON array")
+	}
 	if entries == nil {
-		// JSON "null" unmarshals to a nil slice without error. Reject it so it
+		// JSON "null" decodes to a nil slice without error. Reject it so it
 		// cannot silently fall back to the legacy AUTH_ISSUER pair. An empty
-		// list "[]" unmarshals to a non-nil slice and is kept as unset.
+		// list "[]" decodes to a non-nil slice and is kept as unset.
 		return nil, fmt.Errorf("AUTH_ISSUERS must be a JSON array, not null")
 	}
 	issuers := make([]AuthIssuer, 0, len(entries))
