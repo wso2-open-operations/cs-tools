@@ -50726,6 +50726,20 @@ components:
           type: number
           format: double
           nullable: true
+          description: Per instance per day, the basis of the chart's avgCores series.
+        instanceCount:
+          type: object
+          nullable: true
+          description: Daily instance count over the range. Null when no day has a reading.
+          required: [min, max, avg]
+          properties:
+            min:
+              type: integer
+            max:
+              type: integer
+            avg:
+              type: integer
+              description: Mean, rounded to a whole instance.
 
     DeployedProductMetricsResponse:
       type: object
@@ -50757,7 +50771,7 @@ components:
     CountTypeAggregation:
       type: object
       description: Summary statistics for a single count type over the queried date range.
-      required: [aggregation, min, max, avg]
+      required: [aggregation, min, max, avg, headline]
       properties:
         aggregation:
           type: string
@@ -50770,6 +50784,13 @@ components:
         avg:
           type: number
           format: double
+        headline:
+          type: number
+          format: double
+          description: >-
+            The one figure a portal shows for this count type: min or avg when
+            aggregation names one, otherwise max. Min, max and avg are over single
+            instance-day readings.
 
     DeployedProductUsageCountsSummary:
       type: object
