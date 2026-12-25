@@ -103,6 +103,50 @@ describe("recoverToken joiners", () => {
     expect(second.silent).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["a request", "a request", false, false],
+    ["a request", "the proactive refresh", false, true],
+    ["the proactive refresh", "a request", true, false],
+    ["the proactive refresh", "the proactive refresh", true, true],
+  ])(
+    "a joiner refused the same token as a failed owner starts no second silent sign-in (owner: %s, joiner: %s)",
+    async (_ownerName, _joinerName, ownerProactive, joinerProactive) => {
+      // Two hook instances over one dead session: separate source callbacks, one token.
+      const first = makeSource("token-dead");
+      const second = makeSource("token-dead");
+      first.silent.mockResolvedValue(false);
+      second.silent.mockResolvedValue(false);
+
+      const owner = recoverToken("token-dead", first.deps, { proactive: ownerProactive });
+      const joiner = recoverToken("token-dead", second.deps, { proactive: joinerProactive });
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(await owner).toEqual({ ok: false });
+      expect(await joiner).toEqual({ ok: false });
+      expect(first.silent).toHaveBeenCalledTimes(1);
+      expect(second.silent).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a joiner on another instance over the same session takes the new token from its own read", async () => {
+    const first = makeSource("token-old");
+    const second = makeSource("token-old");
+    // One session: when the owner's silent sign-in rotates it, both instances see it.
+    first.silent.mockImplementation(async () => {
+      first.setCurrent("token-new");
+      second.setCurrent("token-new");
+      return true;
+    });
+
+    const owner = recoverToken("token-old", first.deps);
+    const joiner = recoverToken("token-old", second.deps);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+    expect(await owner).toEqual({ ok: true, token: "token-new" });
+    expect(await joiner).toEqual({ ok: true, token: "token-new" });
+    expect(second.silent).not.toHaveBeenCalled();
+  });
+
   it("a successor on a different source whose own read times out recovers through its own recovery", async () => {
     const first = makeSource("first-stale");
     first.silent.mockImplementation(async () => {

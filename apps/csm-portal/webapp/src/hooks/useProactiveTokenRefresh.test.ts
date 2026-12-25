@@ -480,6 +480,30 @@ describe("useProactiveTokenRefresh", () => {
     expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
   });
 
+  it("joining a request's failed recovery of the same expired token does not start a second silent sign-in", async () => {
+    const { trySilentSignInOnce } = await import("@hooks/silentSignIn");
+    // A dead session: silent sign-in answers false after a while and nothing rotates.
+    signInSilentlyMock.mockImplementation(
+      () => new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_000)),
+    );
+    const expired = fakeJwt(inSeconds(-30), "expired");
+    currentToken = expired;
+    // A request is already recovering that token, through its own instance's callbacks.
+    const requestDeps = {
+      getAccessToken: async () => currentToken,
+      trySilentSignIn: () =>
+        trySilentSignInOnce(() => signInSilentlyMock() as Promise<boolean>),
+    };
+    const owner = recoverToken(expired, requestDeps);
+    await vi.advanceTimersByTimeAsync(0);
+
+    renderHook(() => useProactiveTokenRefresh());
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(await owner).toEqual({ ok: false });
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores a visibilitychange to hidden", async () => {
     renderHook(() => useProactiveTokenRefresh());
     await vi.advanceTimersByTimeAsync(0);
