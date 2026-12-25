@@ -1371,8 +1371,10 @@ What to do when something here goes wrong (each error, what it means, who to ask
   link on its handle (keyboard reachable), as a user opens from their email. Test fixtures use obviously fake ids
   (`00000000-0000-4000-8000-…`), never ids read from a real environment.
 - **Nothing that changes WSO2 Cloud is one click.** Approve (list and request page) opens `ApproveRequestDialog`, which
-  restates the change; "Upgrade now" (a customer upgrade, applied with no approver) opens a dialog restating the
-  account, project, plan, region and contract end. Every approve and reject shares one in-flight state
+  restates the change; "Upgrade now" (a customer upgrade raised by someone with `canApproveWso2CloudRequests`: the
+  `wso2_cloud_approver` role or admin, applied at once) opens a dialog restating the account, project, plan, region and
+  contract end. Anyone else's customer upgrade says "Submit for approval" and waits for an approver, as an internal one
+  does; the backend decides, so a 201 that is still pending just opens its request page. Every approve and reject shares one in-flight state
   (`useCloudDecisionPending`, a mutation key), so an approve and a reject cannot run at once from two places. The list's
   row buttons carry `aria-label`s with the request number. The upgrade page lists an org's pending upgrade with a link
   (one raised earlier, or a customer upgrade left pending when it could not be applied) and does not let another be

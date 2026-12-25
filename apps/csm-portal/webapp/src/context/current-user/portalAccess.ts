@@ -34,6 +34,10 @@ export const PORTAL_ROLE = {
   // approving or rejecting a banner or announcement approval request, ON TOP
   // OF the access another role gives. See canApproveRequests below.
   approver: "approver",
+  // Grants PermApproveWso2CloudRequest on the backend (internal/handler/access.go)
+  // -- approving or rejecting a request from the WSO2 Cloud tab, and nothing
+  // else. See canApproveWso2CloudRequests below.
+  wso2CloudApprover: "wso2_cloud_approver",
   dashboardDesigner: "dashboard_designer",
   admin: "admin",
   // Grants PermCreateWorkNote on the backend (internal/handler/access.go) --
@@ -310,6 +314,13 @@ export interface PortalAccess {
    */
   canApproveRequests: boolean;
   /**
+   * Approving or rejecting a WSO2 Cloud request, and having a customer upgrade
+   * one raises applied at once instead of waiting for an approver: `admin` or
+   * the `wso2_cloud_approver` role, mirroring the backend's
+   * `PermApproveWso2CloudRequest`.
+   */
+  canApproveWso2CloudRequests: boolean;
+  /**
    * Editing or deleting a comment the caller did NOT author. `admin`, or the
    * `comment_updater` role — mirrors the backend's `PermUpdateDeleteAnyComment`
    * (not `PermUpdateDeleteComment`, the broader route-level floor that also
@@ -510,6 +521,7 @@ export function getPortalAccess(
       canManagePlaybooks: true,
       canCreateAnnouncement: true,
       canApproveRequests: true,
+      canApproveWso2CloudRequests: true,
       canUpdateDeleteAnyComment: true,
       isSplAudience: true,
       canViewCustomerHealth: true,
@@ -572,6 +584,7 @@ export function getPortalAccess(
     canManagePlaybooks: isAdmin,
     canCreateAnnouncement: full && (isAdmin || has(PORTAL_ROLE.announcementCreator)),
     canApproveRequests: isAdmin || has(PORTAL_ROLE.approver),
+    canApproveWso2CloudRequests: isAdmin || has(PORTAL_ROLE.wso2CloudApprover),
     canUpdateDeleteAnyComment: isAdmin || has(PORTAL_ROLE.commentUpdater),
     isSplAudience: has(PORTAL_ROLE.viewer),
     canViewCustomerHealth: full || has(PORTAL_ROLE.viewer),

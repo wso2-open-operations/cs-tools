@@ -42,6 +42,7 @@ import {
   useGetSalesforceAccount,
 } from "@features/csm-wso2-cloud/api/useGetCloudSalesforce";
 import SalesforceUpgradeSection from "@features/csm-wso2-cloud/components/SalesforceUpgradeSection";
+import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { usePostCloudRequest } from "@features/csm-wso2-cloud/api/usePostCloudRequest";
 import {
   BackButton,
@@ -64,10 +65,11 @@ import {
 /**
  * Upgrade one of an organisation's subscriptions to an Enterprise plan billed
  * by wire transfer. An internal upgrade is raised for someone else to approve;
- * nothing changes in WSO2 Cloud until then. A customer upgrade needs no
- * approval (the customer's active subscription is the proof): the backend
- * applies it at once (creates the billing account, changes the plan, links the
- * organisation in Salesforce), and the page then opens the request.
+ * nothing changes in WSO2 Cloud until then. A customer upgrade raised by
+ * someone who may approve requests is applied by the backend at once (creates
+ * the billing account, changes the plan, links the organisation in
+ * Salesforce); raised by anyone else it waits for an approver. Either way the
+ * page then opens the request.
  *
  * The region comes first: WSO2 Cloud runs a billing API per region, so the
  * subscriptions are read from, and the upgrade applied through, the region the
@@ -141,7 +143,8 @@ function UpgradeForm({
   const location = useLocation();
   const checkedKind = (location.state as { upgradeKind?: CloudUpgradeKind } | undefined)?.upgradeKind;
   const post = usePostCloudRequest();
-  // A customer upgrade is applied as soon as it is confirmed, with no approver, so it is confirmed first.
+  const { canApproveWso2CloudRequests } = usePortalAccess();
+  // An approver's customer upgrade is applied as soon as it is confirmed, so it is confirmed first.
   const [confirming, setConfirming] = useState(false);
   // A pending upgrade of this organisation: one raised earlier, or a customer upgrade that could not be
   // applied and was left pending (the requests are read again after every submit). Another cannot be raised
@@ -252,7 +255,8 @@ function UpgradeForm({
   const plan = productPlans.find((p) => p.code === planCode);
   const chosenProject = customerAccount?.projects.find((p) => p.id === project.projectId);
 
-  // A customer upgrade is confirmed first (it is applied at once); an internal one waits for an approver.
+  // Applied at once, so confirmed first. Everything else waits for an approver.
+  const appliesNow = kind === "customer" && canApproveWso2CloudRequests;
   const handleSubmit = () => {
     if (!subscription || !region) return;
     const now = new Date();
@@ -260,7 +264,7 @@ function UpgradeForm({
       setToday(now); // shows the problem against today; the chosen end is kept
       return;
     }
-    if (kind === "customer") setConfirming(true);
+    if (appliesNow) setConfirming(true);
     else submit();
   };
 
@@ -355,8 +359,10 @@ function UpgradeForm({
 
       <SectionCard title="Subscription">
         <Typography variant="body2" color="text.secondary">
-          Moves one product subscription to an Enterprise plan billed by wire transfer. A customer upgrade is
-          applied straight away; an internal one waits until another person approves it.
+          Moves one product subscription to an Enterprise plan billed by wire transfer.{" "}
+          {canApproveWso2CloudRequests
+            ? "A customer upgrade is applied straight away; an internal one waits until another person approves it."
+            : "It is applied once an approver approves it."}
         </Typography>
         {regions.isLoading || subscriptions.isLoading ? (
           <Skeleton variant="rounded" height={40} sx={{ maxWidth: 480 }} />
@@ -523,7 +529,7 @@ function UpgradeForm({
           Cancel
         </Button>
         <Button variant="contained" onClick={handleSubmit} disabled={!canSubmit}>
-          {kind === "customer" ? "Upgrade now" : "Submit for approval"}
+          {appliesNow ? "Upgrade now" : "Submit for approval"}
         </Button>
       </Box>
 
@@ -531,7 +537,7 @@ function UpgradeForm({
         <DialogTitle>Upgrade {org.handle || org.id} now?</DialogTitle>
         <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
           <Typography variant="body2">
-            This is applied in WSO2 Cloud straight away, with no approver, and the organization is linked to the
+            This is applied in WSO2 Cloud straight away, with no second approver, and the organization is linked to the
             project in Salesforce.
           </Typography>
           <Box component="dl" sx={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 2, rowGap: 0.75, m: 0 }}>

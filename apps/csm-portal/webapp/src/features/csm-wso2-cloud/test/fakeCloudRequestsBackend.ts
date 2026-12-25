@@ -19,7 +19,7 @@
  * routes, for page tests. It applies the backend's rules and answers with its
  * words: one pending request per type and target, a reason to lock or
  * disable, a remark to reject, nobody approves their own request (except a
- * customer upgrade, which needs no approval and is applied when raised), only the
+ * customer upgrade, which is applied when an approver raises it), only the
  * requester or an admin cancels, and an approval WSO2 Cloud cannot apply
  * leaves the request pending. It also serves the reads the upgrade form needs
  * (an organisation's subscriptions, the configured Enterprise plans, its
@@ -224,6 +224,8 @@ class FakeCloudBackend {
   /** The signed-in user, as the token says. */
   me = "engineer@example.com";
   isAdmin = false;
+  /** Holds the approver role (or is an admin): a customer upgrade they raise is applied at once. */
+  canApprove = true;
   /**
    * The backend's `WSO2_CLOUD_APPLY_MODE`. `dry_run` (the default here) records every approval and changes
    * nothing; `billing_api` carries out only upgrades and AI credit raises and refuses any other approval
@@ -305,6 +307,7 @@ class FakeCloudBackend {
     this.requests = seeded();
     this.me = "engineer@example.com";
     this.isAdmin = false;
+    this.canApprove = true;
     this.applyError = null;
     this.subscriptions = defaultSubscriptions();
     this.regions = ["us"];
@@ -429,8 +432,8 @@ class FakeCloudBackend {
     if (body.status === "rejected" && !body.remark?.trim()) {
       throw new FakeBackendError(400, "remark is required to reject a request");
     }
-    // Nobody decides their own request; the one exception is approving a
-    // customer upgrade, which needs no approval (rejecting it is a cancel).
+    // Nobody decides their own request; the one exception is an approver
+    // approving a customer upgrade they raised (rejecting it is a cancel).
     const own = request.requestedBy.trim().toLowerCase() === this.me.trim().toLowerCase();
     if (own && !(body.status === "approved" && request.upgradeKind === "customer")) {
       throw new FakeBackendError(
@@ -633,9 +636,9 @@ class FakeCloudBackend {
           throw new FakeBackendError(400, `The ${region.toUpperCase()} region is not available in this environment.`);
         }
         const created = this.raise(body as Parameters<FakeCloudBackend["raise"]>[0]);
-        // A customer upgrade needs no approval: applied at once, as the requester. If it
-        // cannot be applied the request stays pending and the error is the answer.
-        if (created.upgradeKind === "customer") return this.resolve(created.id, { status: "approved" }) as TRes;
+        // An approver's customer upgrade is applied at once, as the requester. If it cannot be
+        // applied the request stays pending and the error is the answer. Anyone else's waits.
+        if (created.upgradeKind === "customer" && this.canApprove) return this.resolve(created.id, { status: "approved" }) as TRes;
         return created as TRes;
       }
       if (path === "/wso2-cloud/organizations/lookup") {

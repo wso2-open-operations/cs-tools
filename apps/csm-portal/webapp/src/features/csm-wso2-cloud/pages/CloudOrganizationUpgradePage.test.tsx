@@ -28,6 +28,7 @@ import CloudOrganizationUpgradePage from "./CloudOrganizationUpgradePage";
 // The fixtures' contract ends (2027-06-30, 2028-03-31) must stay ahead of "today", so the clock is fixed for every
 // test here. Only Date is faked: the queries' timers run as usual.
 beforeEach(() => {
+  access.canApproveWso2CloudRequests = true;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
 });
@@ -41,6 +42,9 @@ vi.mock("@api/backend/client", async (importOriginal) => {
   const { fakeCloudBackend } = await import("@features/csm-wso2-cloud/test/fakeCloudRequestsBackend");
   return { ...(await importOriginal<object>()), useBackendApi: () => fakeCloudBackend.api };
 });
+
+const access = vi.hoisted(() => ({ canApproveWso2CloudRequests: true }));
+vi.mock("@context/current-user/usePortalAccess", () => ({ usePortalAccess: () => access }));
 
 /** The fake directory's Acme organisation. */
 const ORG_ID = "0f6c1a52-5b1e-4c39-9a51-2d7e1f3b8a01";
@@ -83,7 +87,7 @@ async function chooseKind(kind: "Customer" | "Internal") {
 }
 
 /**
- * Upgrades from the form: a customer upgrade is applied at once with no approver, so "Upgrade now" opens a dialog
+ * Upgrades from the form: an approver's customer upgrade is applied at once, so "Upgrade now" opens a dialog
  * that restates the change, and its own "Upgrade now" confirms.
  */
 async function upgradeNow() {
@@ -116,7 +120,7 @@ describe("CloudOrganizationUpgradePage", () => {
     expect(await screen.findByText(/has an active subscription/)).toBeInTheDocument();
     expect(screen.getByText(/Acme support 2027, ends 2027-06-30/)).toBeInTheDocument();
 
-    // A customer upgrade needs no approval: it is applied at once and the page opens it.
+    // Raised by an approver: it is applied at once and the page opens it.
     await upgradeNow();
 
     const raised = await waitFor(() => {
@@ -425,6 +429,22 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     expect(screen.getByRole("button", { name: "Upgrade now" })).toBeDisabled();
   });
 
+  it("sends a customer upgrade raised by someone who may not approve to an approver", async () => {
+    access.canApproveWso2CloudRequests = false;
+    fakeCloudBackend.canApprove = false;
+    fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "eu" };
+    renderPage({ upgradeKind: "customer" });
+    await screen.findByText(/In Salesforce under Acme Corp/);
+    await choosePlan();
+    expect(screen.getByText(/It is applied once an approver approves it/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upgrade now" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+
+    await waitFor(() => expect(fakeCloudBackend.requests[0]).toMatchObject({ targetId: ORG_ID, status: "pending" }));
+    expect(await screen.findByText(`at /wso2-cloud/requests/${fakeCloudBackend.requests[0].id}`)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("restates the customer upgrade before applying it, and applies nothing on Go back", async () => {
     fakeCloudBackend.regions = ["us", "eu"];
     fakeCloudBackend.salesforceOrgs[ORG_ID] = { accountId: SF_ACTIVE.id, region: "eu" };
@@ -437,7 +457,7 @@ describe("CloudOrganizationUpgradePage: Salesforce", () => {
     expect(within(dialog).getByText(new RegExp(SF_ACTIVE.id))).toBeInTheDocument();
     expect(within(dialog).getByText(new RegExp(SF_PROJECT.id))).toBeInTheDocument();
     expect(within(dialog).getByText("Europe (eu)")).toBeInTheDocument();
-    expect(within(dialog).getByText(/no approver/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/no second approver/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Go back" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

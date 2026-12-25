@@ -23,9 +23,10 @@ import type { CloudRequest, NewCloudRequest } from "@features/csm-wso2-cloud/typ
 /**
  * Raises a request (upgrade, delete, lock, ...) for someone to approve. Nothing
  * changes on the organisation or user until it is approved, except a customer
- * upgrade, which needs no approval: the backend applies it at once and answers
- * with it approved (or, if it cannot be applied, with the error, the request
- * left pending). So what it changed is refreshed as after an approval.
+ * upgrade raised by someone who may approve requests: the backend applies it at
+ * once and answers with it approved (or, if it cannot be applied, with the
+ * error, the request left pending). So what it changed is refreshed as after an
+ * approval.
  */
 export function usePostCloudRequest() {
   const api = useBackendApi();

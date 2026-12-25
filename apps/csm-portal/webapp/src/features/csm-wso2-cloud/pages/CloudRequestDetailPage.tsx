@@ -135,8 +135,9 @@ export default function CloudRequestDetailPage(): JSX.Element {
   }
 
   const pending = request.status === "pending";
-  // A customer upgrade needs no approval: it is applied when it is raised.
-  const customerUpgrade = request.upgrade?.kind === "customer";
+  // An approver's own customer upgrade is applied when it is raised, so nobody else approved it.
+  const appliedByRequester =
+    request.upgrade?.kind === "customer" && request.resolvedBy?.toLowerCase() === request.requestedBy.toLowerCase();
   const targetPath =
     request.target.kind === "organization"
       ? `${WSO2_CLOUD_BASE}/organizations/${request.target.id}`
@@ -215,10 +216,10 @@ export default function CloudRequestDetailPage(): JSX.Element {
           <MetaCell label="Requested">{formatDateTime(request.requestedOn)}</MetaCell>
           {!pending && (
             <>
-              <MetaCell label={request.status === "approved" ? (customerUpgrade ? "Applied by" : "Approved by") : "Rejected by"}>
+              <MetaCell label={request.status === "approved" ? (appliedByRequester ? "Applied by" : "Approved by") : "Rejected by"}>
                 {request.resolvedBy ?? "—"}
               </MetaCell>
-              <MetaCell label={request.status === "approved" ? (customerUpgrade ? "Applied" : "Approved") : "Rejected"}>
+              <MetaCell label={request.status === "approved" ? (appliedByRequester ? "Applied" : "Approved") : "Rejected"}>
                 {formatDateTime(request.resolvedOn)}
               </MetaCell>
             </>
@@ -306,8 +307,8 @@ function SalesforceLinkCard({ request }: { request: CloudRequest }): JSX.Element
   if (request.status === "pending") {
     body = (
       <Typography variant="body2">
-        A customer upgrade needs no approval, but this one could not be applied when it was raised. When it is
-        approved, the organization is linked in Salesforce to account {request.upgrade?.salesforceAccountId}.
+        Not applied yet. When an approver approves this upgrade, the organization is linked in Salesforce to account{" "}
+        {request.upgrade?.salesforceAccountId}.
       </Typography>
     );
   } else if (request.status === "rejected") {

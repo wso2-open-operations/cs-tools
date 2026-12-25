@@ -297,7 +297,7 @@ describe("CloudRequestDetailPage: Salesforce", () => {
     expect(within(rowFor("Salesforce project")).getByText(SF_PROJECT.id)).toBeInTheDocument();
     expect(within(rowFor("WSO2 Cloud region")).getByText("Europe (eu)")).toBeInTheDocument();
     expect(within(rowFor("Contract end")).getByText("Nov 30, 2027")).toBeInTheDocument();
-    expect(screen.getByText(/could not be applied when it was raised/)).toBeInTheDocument();
+    expect(screen.getByText(/Not applied yet\. When an approver approves this upgrade/)).toBeInTheDocument();
     expect(screen.getByText("Salesforce")).toBeInTheDocument();
   });
 
@@ -348,7 +348,7 @@ describe("CloudRequestDetailPage: Salesforce", () => {
   });
 });
 
-describe("CloudRequestDetailPage: a customer upgrade needs no approval", () => {
+describe("CloudRequestDetailPage: who applied a customer upgrade", () => {
   beforeEach(() => {
     fixTheClock();
     fakeCloudBackend.reset();
@@ -358,9 +358,18 @@ describe("CloudRequestDetailPage: a customer upgrade needs no approval", () => {
     vi.useRealTimers();
   });
 
-  it("shows who applied it, not who approved it", async () => {
+  it("names the approver when someone else approved it", async () => {
     const id = raiseCustomerUpgrade();
-    fakeCloudBackend.me = "sam.taylor@example.com";
+    fakeCloudBackend.me = "lee@example.com";
+    await fakeCloudBackend.api.post(`/wso2-cloud-requests/${id}/resolve`, { status: "approved" });
+    renderPage(id);
+    expect(await screen.findByText("Approved by")).toBeInTheDocument();
+    expect(screen.queryByText("Applied by")).not.toBeInTheDocument();
+  });
+
+  it("says who applied it when an approver raised it", async () => {
+    const id = raiseCustomerUpgrade();
+    fakeCloudBackend.me = fakeCloudBackend.requests.find((r) => r.id === id)?.requestedBy ?? "";
     await fakeCloudBackend.api.post(`/wso2-cloud-requests/${id}/resolve`, { status: "approved" });
     renderPage(id);
     expect(await screen.findByText("Applied by")).toBeInTheDocument();
