@@ -65,7 +65,10 @@ func main() {
 	// to Scoped later cannot silently fail every tick with ErrNoCallerIdentity.
 	githubCtx, stopGithub := context.WithCancel(repository.WithSystemIdentity(context.Background()))
 	defer stopGithub()
-	if cfg.HasGithubIntegration() {
+	if cfg.HasGithubIntegration() && !cfg.HasGithubOutbound() {
+		log.Printf("github outbound worker not started: it sends repository_dispatch events, which the engineering entity service cannot, so it needs GITHUB_TOKEN or GITHUB_REPO_TOKENS")
+	}
+	if cfg.HasGithubOutbound() {
 		// Each repository's own token (GITHUB_REPO_TOKENS), else GITHUB_TOKEN.
 		repoTokens, tokErr := github.ParseRepoTokens(cfg.GithubRepoTokens)
 		if tokErr != nil {

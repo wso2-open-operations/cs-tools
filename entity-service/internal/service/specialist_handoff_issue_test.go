@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
@@ -131,5 +132,75 @@ func TestIssueNoteText(t *testing.T) {
 	}
 	if got := issueNoteText("<p> </p>"); got != "" {
 		t.Errorf("empty note: %q", got)
+	}
+}
+
+func bodyWithDescription(desc string) string {
+	return buildHandoffIssueBody(handoffIssueInput{
+		Incident: repository.SpecialistHandoffSnapshot{
+			IncidentID: "x", Number: "INC0000001", Subject: "s", Description: &desc,
+			RecentWorkNotes: []repository.SpecialistHandoffNote{{CreatedOn: time.Unix(0, 0), Author: "Jane Doe", Content: "Checked."}},
+		},
+		TeamLabel: "Team A", Reason: "r",
+	})
+}
+
+// An oversized description is cut to fit GitHub's body limit: the table,
+// the work notes and the footer stay, the description gets the truncation line.
+func TestBuildHandoffIssueBody_OversizedDescriptionTruncated(t *testing.T) {
+	body := bodyWithDescription(strings.Repeat("é", 200000))
+	if n := len([]rune(body)); n > githubIssueBodyMax {
+		t.Errorf("body is %d runes, want at most %d", n, githubIssueBodyMax)
+	}
+	for _, want := range []string{"| **Incident** | INC0000001 |", "_Description truncated: see the incident in the CSM portal._",
+		"### Recent work notes", "Jane Doe: Checked.", "This issue isn't linked to the incident"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q", want)
+		}
+	}
+}
+
+func TestBuildHandoffIssueBody_InlineImagesStripped(t *testing.T) {
+	b64 := strings.Repeat("QUJD", 5000)
+	body := bodyWithDescription(`<p>before</p><img alt="x" src="data:image/png;base64,` + b64 + `"/><p>mid</p>` +
+		`![shot](data:image/jpeg;base64,` + b64 + `) after <img src="https://example.com/a.png">`)
+	if strings.Contains(body, "base64") || strings.Contains(body, b64) {
+		t.Errorf("data URI image left in body")
+	}
+	if got := strings.Count(body, "[image omitted]"); got != 2 {
+		t.Errorf("%d image markers, want 2", got)
+	}
+	for _, want := range []string{"<p>before</p>", "<p>mid</p>", "after", `<img src="https://example.com/a.png">`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lost %q", want)
+		}
+	}
+	if strings.Contains(body, "Description truncated") {
+		t.Error("a short description was marked truncated")
+	}
+}
+
+func TestBuildHandoffIssueBody_SmallDescriptionUnchanged(t *testing.T) {
+	desc := "<p>Plain description with a link: <a href=\"https://example.com\">here</a>.</p>"
+	body := bodyWithDescription(desc)
+	if !strings.Contains(body, "### Description\n\n"+desc+"\n\n### Recent work notes") {
+		t.Errorf("description changed:\n%s", body)
+	}
+}
+
+func TestHandoffEscalatedNote(t *testing.T) {
+	const base = "Escalated to Special Ops team. Escalated by Jane Doe(jane.doe@example.com)"
+	if got := handoffEscalatedNote("Jane Doe(jane.doe@example.com)", nil, nil); got != base {
+		t.Errorf("no issue, no error: %q", got)
+	}
+	reason := "GitHub issue creation failed (422)"
+	want := base + " The internal GitHub issue could not be created (" + reason + "); raise it manually."
+	if got := handoffEscalatedNote("Jane Doe(jane.doe@example.com)", nil, &reason); got != want {
+		t.Errorf("with error: %q", got)
+	}
+	issue := &domain.IncidentSpecialistHandoffGithubIssue{URL: "https://example.com/o/r/issues/1", Number: 1, Repo: "r"}
+	got := handoffEscalatedNote("Jane Doe(jane.doe@example.com)", issue, nil)
+	if !strings.Contains(got, issue.URL) || strings.Contains(got, "could not be created") {
+		t.Errorf("with issue: %q", got)
 	}
 }

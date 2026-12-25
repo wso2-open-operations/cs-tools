@@ -18,12 +18,16 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/engineeringentity"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -458,8 +462,12 @@ func TestHandOffIncidentToSpecialist_GithubOutcomes(t *testing.T) {
 			if gotErr != c.wantError || resp.Handoff.GithubIssue != nil {
 				t.Errorf("githubIssueError %q issue %+v, want %q and none", gotErr, resp.Handoff.GithubIssue, c.wantError)
 			}
-			if len(notes) != 1 || notes[0] != short {
-				t.Errorf("follow-up notes %q, want [%q]", notes, short)
+			wantNote := short
+			if c.wantError != "" {
+				wantNote += " The internal GitHub issue could not be created (" + c.wantError + "); raise it manually."
+			}
+			if len(notes) != 1 || notes[0] != wantNote {
+				t.Errorf("follow-up notes %q, want [%q]", notes, wantNote)
 			}
 		})
 	}
@@ -609,6 +617,12 @@ func TestSpecialistHandoff_GithubCredentials(t *testing.T) {
 	if token("wso2-enterprise") != "tok-org" || token("asgardeo") != "tok-asg" || token("other") != "tok-fallback" {
 		t.Errorf("tokens %q %q %q", token("wso2-enterprise"), token("asgardeo"), token("other"))
 	}
+	if blank, _ := ParseSpecialistHandoffGithubTokens("", "  \t"); blank("wso2-enterprise") != "" {
+		t.Errorf("a whitespace-only fallback must read as no token, got %q", blank("wso2-enterprise"))
+	}
+	if padded, _ := ParseSpecialistHandoffGithubTokens("", " tok-fallback "); padded("any") != "tok-fallback" {
+		t.Errorf("fallback must be trimmed, got %q", padded("any"))
+	}
 	if none, _ := ParseSpecialistHandoffGithubTokens("", ""); none("wso2-enterprise") != "" {
 		t.Error("no tokens and no fallback: want empty")
 	}
@@ -656,5 +670,69 @@ func TestSpecialistHandoff_GithubCredentials(t *testing.T) {
 		if c.want.calls != 1 || org.calls+asg.calls != 1 || c.want.repo != c.repo || resp.Handoff.GithubIssue == nil {
 			t.Errorf("%s: org %d asg %d calls, repo %q, issue %+v", c.repo, org.calls, asg.calls, c.want.repo, resp.Handoff.GithubIssue)
 		}
+	}
+}
+
+// A handoff whose credential maps to the engineering entity client files its
+// issue through that service (no GitHub token anywhere) and the case reads the
+// URL the client builds from the returned number.
+func TestHandOffIncidentToSpecialist_FilesIssueThroughEngineeringEntity(t *testing.T) {
+	var path string
+	var posted map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			_, _ = w.Write([]byte(`{"access_token":"token-example","expires_in":3600}`))
+			return
+		}
+		path = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&posted)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"number":77}`))
+	}))
+	defer srv.Close()
+	client := engineeringentity.New(srv.URL, engineeringentity.ClientCredentialsConfig{
+		TokenURL: srv.URL + "/token", ClientID: "client-id-example", ClientSecret: "secret-example-value",
+	})
+
+	var notes []string
+	snap := hoSnapshot(hoChoreoService, "44444444-4444-4444-8444-444444444444", "IN_PROGRESS")
+	repo := &stubIncidentRepo{
+		applySpecialistHandoff: func(_ context.Context, _, _ string, plan func(repository.SpecialistHandoffSnapshot) (repository.SpecialistHandoffPlan, error)) (repository.SpecialistHandoffWritten, error) {
+			if _, err := plan(snap); err != nil {
+				return repository.SpecialistHandoffWritten{}, err
+			}
+			return repository.SpecialistHandoffWritten{Before: snap, GroupName: "Choreo Special Ops", TaskID: "33333333-3333-4333-8333-333333333333", TaskNumber: "CS-PORTAL-000123"}, nil
+		},
+		createIncidentComment: func(_ context.Context, _ string, _ domain.CommentType, content, _ string) (domain.CaseComment, error) {
+			notes = append(notes, content)
+			return domain.CaseComment{}, nil
+		},
+		getIncidentByID: func(_ context.Context, id string) (domain.IncidentView, error) {
+			return domain.IncidentView{ID: &id, AssignmentGroup: &domain.EntityRef{ID: hoChoreoSpecial, Name: "Choreo Special Ops"}}, nil
+		},
+	}
+	cfg := hoConfig(t)
+	clients := SpecialistHandoffIssueClients{}
+	for _, credential := range cfg.Credentials() {
+		clients[credential] = client
+	}
+	svc := WithHandoffIssueCreators(WithSpecialistHandoffConfig(NewIncidentService(repo, nil), cfg), clients)
+	req := domain.HandOffIncidentToSpecialistRequest{IncidentID: hoIncidentID, ReasonCode: domain.IncidentSpecialistHandoffReasonNoRunbook, EscalationTeam: hoTeam("choreo-special-ops")}
+	resp, err := svc.HandOffIncidentToSpecialist(contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com")), req)
+	if err != nil {
+		t.Fatalf("handoff: %v", err)
+	}
+	if path != "/orgs/wso2-enterprise/repos/wso2-enterprise/choreo/issues" {
+		t.Errorf("engineering service path %q", path)
+	}
+	if posted["title"] != "[INC0099001] Gateway 502s" {
+		t.Errorf("posted title %v", posted["title"])
+	}
+	h := resp.Handoff
+	if h.GithubIssue == nil || h.GithubIssue.Number != 77 || h.GithubIssueError != nil {
+		t.Fatalf("github result %+v / %v", h.GithubIssue, h.GithubIssueError)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "https://github.com/wso2-enterprise/choreo/issues/77") {
+		t.Errorf("follow-up notes %q", notes)
 	}
 }

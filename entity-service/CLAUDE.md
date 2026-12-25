@@ -62,11 +62,17 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `EVENT_HUB_CONNECTION_STRING` | no* | — | Event Hub namespace Shared Access Policy connection string. *Required once `EVENT_HUB_BROKER` is set |
 | `EVENT_HUB_TOPIC` | no* | — | Event Hub (Kafka topic) name. *Required once `EVENT_HUB_BROKER` is set |
 | `EVENT_PUBLISHING_ENABLED` | no | `false` | Must be `"true"` for `EventPublisherService` to actually get constructed, even with `EVENT_HUB_BROKER` fully configured — a separate safe-by-default kill switch |
-| `SALES_ENTITY_BASE_URL` | no* | — | REST `sales/sales-entity-service` base URL (not GraphQL `sales/entity-graphql-service`). *Required once any `SALES_ENTITY_*` var is set |
-| `SALES_ENTITY_TOKEN_URL` | no* | — | OAuth2 token endpoint (client_credentials grant) |
-| `SALES_ENTITY_CLIENT_ID` | no* | — | Choreo connection client id |
-| `SALES_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection client secret |
-| `SALES_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes for REST `sales/sales-entity-service` |
+| `OAUTH2_TOKEN_URL` | no | — | Shared OAuth2 token endpoint (client_credentials). Fallback rule, stated once: a downstream that mints tokens (`SALES_ENTITY`, `SCIM`, `HOLIDAY_CALENDAR`, `HR_ENTITY`, `ENGINEERING_ENTITY`) and is switched on by its own `*_BASE_URL` uses its own token URL / client id / client secret when ANY of the three is set (then all three are required, never mixed with `OAUTH2_*`), else the `OAUTH2_*` triple; scopes are its own `*_SCOPES` when non-empty, else `OAUTH2_SCOPES`. Resolved in `Load` (`applyOAuth2Defaults`). A set `OAUTH2_*` triple never switches a service on. Never applies to the id/validation vars (`CSM_PORTAL_BACKEND_CLIENT_ID`, `M2M_CLIENT_IDS`, `CASE_ALERTS_RUNTIME_CLIENT_IDS`) |
+| `OAUTH2_CLIENT_ID` | no | — | Shared OAuth2 client id (see `OAUTH2_TOKEN_URL`) |
+| `OAUTH2_CLIENT_SECRET` | no | — | Shared OAuth2 client secret (see `OAUTH2_TOKEN_URL`). Secret |
+| `OAUTH2_SCOPES` | no | — | Optional space-separated scopes, the fallback for a service's own `*_SCOPES` |
+| `SALES_ENTITY_BASE_URL` | no* | — | REST `sales/sales-entity-service` base URL (not GraphQL `sales/entity-graphql-service`). *Switches the client on; required once any `SALES_ENTITY_*` var is set. Credentials: the three vars below, or `OAUTH2_*` when none is set |
+| `SALES_ENTITY_TOKEN_URL` | no | — | OAuth2 token endpoint (client_credentials grant); own triple, all three or none |
+| `SALES_ENTITY_CLIENT_ID` | no | — | Choreo connection client id |
+| `SALES_ENTITY_CLIENT_SECRET` | no | — | Choreo connection client secret |
+| `SALES_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes for REST `sales/sales-entity-service`; overrides `OAUTH2_SCOPES` |
+| `ENGINEERING_ENTITY_BASE_URL` | no* | — | Engineering entity service base URL (https; a path is allowed). When set, no GitHub token is read for specialist handoffs, case issues (`POST /cases/{id}/github-issues`), the change-request sync or its repository config reads: `GITHUB_TOKEN`, `GITHUB_REPO_TOKENS` and `SPECIALIST_HANDOFF_GITHUB_TOKENS` are then ignored there and `GITHUB_INTEGRATION_ENABLED` needs no token. They are still used by the outbound worker and log collection (both send `repository_dispatch`, which the service cannot) and `GITHUB_INTEGRATION_LOGIN` (a comma-separated list) must then include the login the service's GitHub token posts as, plus the account the old tokens belonged to during the switch (section "GitHub access through the engineering entity service"). *Switches the feature on; it then requires the shared `OAUTH2_TOKEN_URL`, `OAUTH2_CLIENT_ID` and `OAUTH2_CLIENT_SECRET` (it has no credential vars of its own) |
+| `ENGINEERING_ENTITY_SCOPES` | no | — | Optional space-separated OAuth2 scopes; empty or unset falls back to `OAUTH2_SCOPES`, then no `scope` parameter; never validated |
 | `ATTACHMENT_MAX_MB` | no | 10 | Largest uploaded file, in megabytes (1 MB = 1 MiB; a decimal is allowed). Provisional. An unparseable, non-positive or above-100 value falls back to the default (hard ceiling 100 MB). The older `ATTACHMENT_MAX_BYTES` (bytes) still works when the MB one is unset |
 | `INLINE_IMAGES_TOTAL_MAX_MB` | no | 1 | Total size of all images in ONE comment or description, in megabytes (at most 5 images, `service.MaxInlineImagesPerContent`); one image can be at most that big too, there is no separate per-image setting. Same fallback rule, hard ceiling 25 MB; the older `INLINE_IMAGES_TOTAL_MAX_BYTES` still works |
 | `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` | no | `false` | Must be `"true"` for `POST /users/me/memberships/register` to be registered at all (see "Membership registration" below). Off = the route 404s and nothing on that path can write to Salesforce |
@@ -106,8 +112,8 @@ The server loads `.env` automatically on startup (silently ignored if absent). P
 | `MIGRATION_CASE_REPORT_TEAM_KEYS` | no | none | Team keys whose `group_email` the scan returns as recipients |
 | `LONG_OPEN_CASES_REPORT_PROJECT_TYPES` | no | `Subscription,Managed Cloud Subscription,Cloud Support,Development Support,Professional Services` | Project type names (exact match) a case's project must have to be listed by `GET /reports/long-open-cases`. Blank falls back to the default |
 | `LONG_OPEN_CASES_REPORT_EXCLUDED_TAGS` | no | `migrartion,migration-assistance` | Tag names (ignoring case) that remove a case from the long-open cases report. Blank falls back to the default |
-| `HOLIDAY_CALENDAR_BASE_URL` / `HOLIDAY_CALENDAR_TOKEN_URL` / `HOLIDAY_CALENDAR_CLIENT_ID` / `HOLIDAY_CALENDAR_CLIENT_SECRET` | no* | — | Choreo connection to the calendar-events service the leave app reads holidays from (`GET /holidays`). All four or none (`Validate`). Unset: no holidays are fetched; the roster shows what is stored. See "Team Schedule public holidays" |
-| `HR_ENTITY_BASE_URL` / `HR_ENTITY_TOKEN_URL` / `HR_ENTITY_CLIENT_ID` / `HR_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection to the HR entity GraphQL service (the GraphQL endpoint URL), for each member's location. All four or none. Unset: every member falls back to their team's country |
+| `HOLIDAY_CALENDAR_BASE_URL` / `HOLIDAY_CALENDAR_TOKEN_URL` / `HOLIDAY_CALENDAR_CLIENT_ID` / `HOLIDAY_CALENDAR_CLIENT_SECRET` | no* | — | Choreo connection to the calendar-events service the leave app reads holidays from (`GET /holidays`). Switched on by the base URL; credentials are its own three vars (all or none) or `OAUTH2_*` (`Validate`; takes no scopes). Unset: no holidays are fetched; the roster shows what is stored. See "Team Schedule public holidays" |
+| `HR_ENTITY_BASE_URL` / `HR_ENTITY_TOKEN_URL` / `HR_ENTITY_CLIENT_ID` / `HR_ENTITY_CLIENT_SECRET` | no* | — | Choreo connection to the HR entity GraphQL service (the GraphQL endpoint URL), for each member's location. Same credential rule as the calendar (takes no scopes). Unset: every member falls back to their team's country |
 
 \* `DB_USER`/`DB_PASSWORD`/`DB_NAME` are all required: `Config.Validate` fails
 startup without them. (`NewRouter still tolerates a nil pool, which tests rely on.)
@@ -986,8 +992,8 @@ Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE
 
 `POST /salesforce/events` accepts the ASB envelope `{eventType, entity, referenceId}`
 from `sales-apex-trigger-subscriber`, which forwards every envelope to this endpoint (and, while it still ran, to ServiceNow).
-Wired in `internal/server/routes.go` only when a pool is available and all four `SALES_ENTITY_*`
-vars are set — the same optional all-or-nothing style as Event Hub.
+Wired in `internal/server/routes.go` only when a pool is available and `SALES_ENTITY_BASE_URL`
+is set with credentials (its own three vars, or the shared `OAUTH2_*` client).
 `Config.Validate` rejects a partial REST sales-entity-service set at startup.
 
 `internal/salesentity` uses stdlib `net/http` and an OAuth2 `client_credentials`
@@ -9394,8 +9400,17 @@ best effort. Each product's repo picks a token by `github.credential`
 (default: its owner) from the secret `SPECIALIST_HANDOFF_GITHUB_TOKENS`
 (`{"<credential>":"<token>"}`, falling back to `GITHUB_TOKEN`), one client
 per credential (`WithHandoffIssueCreators`), independent of the
-change-request GitHub sync. No token: the handoff still succeeds and reports
-`githubIssueError`. No webhook -- SN never reads anything back from the
+change-request GitHub sync. When `ENGINEERING_ENTITY_BASE_URL` is set, handoff
+issues are filed through the engineering entity service instead
+(`internal/engineeringentity`, `POST /orgs/{owner}/repos/{owner}/{repo}/issues`,
+OAuth2 client credentials from the shared `OAUTH2_*` client, one client registered for every credential name):
+`SPECIALIST_HANDOFF_GITHUB_TOKENS` and `GITHUB_TOKEN` are then neither parsed nor
+warned about, and a non-2xx answer surfaces as `GitHub issue creation failed (<status>)`.
+The service returns no issue URL, so it is built as
+`https://github.com/{owner}/{repo}/issues/{number}`. Unset keeps the PATs. No token: the handoff still succeeds and reports
+`githubIssueError`, and the escalated note says the issue could not be created (reason only) so the
+failure outlives the dialog. The body stays under `githubIssueBodyMax` (60000, GitHub refuses 65,536
+with a 422): inline base64 images are replaced by `[image omitted]` and only the description is cut. No webhook -- SN never reads anything back from the
 issue. `IncidentView.SpecialistHandoff` is derived at
 read time from those notes and the task, as SN's `getHandoffSummary` does.
 
@@ -12032,6 +12047,51 @@ of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, 
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
 clause is untouched.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
+
+## GitHub access through the engineering entity service
+
+With `ENGINEERING_ENTITY_BASE_URL` set, `internal/engineeringentity` replaces the GitHub
+personal access tokens wherever the service can do the job. One client per process
+(`newEngineeringClient`, it caches its OAuth2 token) is shared by the specialist handoffs
+and by `newGithubAPI`, which hands the case issue route, the sync's repository config reads
+and the sync itself that client instead of a `github.Router`. No GitHub token is read for
+those, and `Config.HasGithubIntegration` no longer asks for one. Unset, the token path is
+unchanged. Every call goes to `/orgs/{owner}/repos/{owner}/{repo}/...` (the service picks
+its token by organisation); a non-2xx answer is a `*github.Error` with a fixed message and
+never the response body.
+
+| Call site | With the engineering entity |
+|---|---|
+| Specialist handoff issue | engineering entity (`CreateIssue`) |
+| `POST /cases/{id}/github-issues` | engineering entity (`CreateIssue`) |
+| Sync's repository config file | engineering entity (`FileContent`) |
+| Outbound worker (`github_outbound_queue`) | token: it sends `repository_dispatch`; needs `GITHUB_TOKEN` or `GITHUB_REPO_TOKENS`, and is not started (one log line) without one |
+| Log collection | token: `repository_dispatch`, the `GITHUB_REPO_TOKENS` entry for `LOG_COLLECTION_REPO` (one INFO at startup) |
+
+Limits to know: the service has no `repository_dispatch`, so the client has no `Dispatch`
+and none is faked. `AddLabel` and `RemoveLabel` are a read then a write of the whole label
+set (the service only replaces it), not atomic. `FileContent` reads one file (the path goes
+as one percent-encoded segment) and cannot list a directory, so the sync's issue-form
+headings read (`.github/ISSUE_TEMPLATE`) fails with a warning on each call and every `###`
+heading is then read as a field.
+
+**Deployment prerequisite: `GITHUB_INTEGRATION_LOGIN`, a comma-separated list.** The sync
+ignores an `issues` event whose issue author is any login in the list (an issue raised from
+a case must not come back as a service request) and any event any of them sent. An issue
+filed through the engineering entity service is authored by the account behind that
+service's GitHub token (`git-repo-creation-app`), not the account the old PAT belonged to.
+So during and after the switch the list holds BOTH: `GITHUB_INTEGRATION_LOGIN=old-bot-login,git-repo-creation-app`
+(`old-bot-login` standing for the old tokens' account). With both listed, replayed events
+for issues and comments the old account wrote are still ignored. Set it before turning this
+on, or every case issue returns as a new service request. `config.parseGithubLogins` splits
+on commas, trims, drops empty entries and de-duplicates case-insensitively (first spelling
+kept); `Validate` refuses an entry with anything but letters, digits and hyphens (plus a
+trailing `[bot]`) and more than 10 entries, naming the entry's position, never its text.
+Matching is case-insensitive membership; `integrationLoginSet` is `github-actions[bot]`
+plus the list, which stays always-ignored and is not part of the setting. A single login
+behaves as before.
+Comments from the outbound worker are posted by the repository's workflow as
+`github-actions[bot]`, which is always ignored, so they are unaffected.
 
 ## Component Log Request log collection (`POST` / `DELETE /cases/{id}/log-collection`)
 

@@ -238,9 +238,14 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// where activeCaseSvc finally exists, to build the native issue-filing
 	// service. Both halves of the sync then share one client and one mapping
 	// table.
+	//
+	// engineeringClient is the one engineering entity client of the process
+	// (nil unless ENGINEERING_ENTITY_BASE_URL is set). When set it stands in
+	// for every GitHub token here and in the specialist handoffs.
+	engineeringClient := newEngineeringClient(cfg)
 	var (
 		githubSyncRepo repository.GithubSyncRepository
-		githubClient   *github.Router
+		githubClient   githubAPI
 		githubLabelSet service.GithubLabels
 		// githubSync is the issue sync, kept for the SR automation set up
 		// further down (WithGithubSRNotices).
@@ -288,20 +293,21 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			// The outbound worker is started by cmd/api, which owns process
 			// lifetime; routes.go only builds what the HTTP surface needs.
 			githubSyncRepo = repository.NewGithubSyncRepository(repository.NewScoped(db))
-			// Per repository: GITHUB_REPO_TOKENS, then GITHUB_TOKEN. Validated at
+			// The engineering entity client when configured, else per
+			// repository: GITHUB_REPO_TOKENS, then GITHUB_TOKEN. Validated at
 			// startup (Config.Validate); checked again here so a bad value can
 			// never silently leave the sync with no token.
-			repoTokens, tokErr := github.ParseRepoTokens(cfg.GithubRepoTokens)
-			if tokErr != nil {
-				log.Fatalf("invalid GitHub tokens: %v", tokErr)
+			var apiErr error
+			githubClient, apiErr = newGithubAPI(cfg, engineeringClient)
+			if apiErr != nil {
+				log.Fatalf("invalid GitHub tokens: %v", apiErr)
 			}
-			githubClient = github.NewRouter(github.Config{BaseURL: cfg.GithubBaseURL}, cfg.GithubToken, repoTokens)
 			githubLabelSet = githubLabels
 			githubSyncSvc := service.NewGithubSyncServiceWriting(
 				githubSyncRepo,
 				repository.NewGithubMutationRepository(repository.NewScoped(db)),
 				githubClient,
-				cfg.GithubIntegrationLogin,
+				cfg.GithubIntegrationLogins,
 				githubLabels,
 			)
 			// Each repository declares its own account and project in a file
@@ -1195,6 +1201,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	if tokErr != nil {
 		log.Fatalf("invalid GitHub tokens: %v", tokErr)
 	}
+	if engineeringClient != nil && cfg.LogCollectionRepo != "" {
+		slog.Info("log collection: the engineering entity service has no repository_dispatch endpoint, so log collection still uses its GITHUB_REPO_TOKENS entry")
+	}
 	logCollectionHandler := handler.NewLogCollectionHandler(service.NewLogCollectionService(
 		activeCaseSvc, accessSvc,
 		github.NewRouter(github.Config{BaseURL: cfg.GithubBaseURL}, "", logCollectionTokens),
@@ -1396,18 +1405,27 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// One GitHub client per credential the products name, independent of the
 	// change-request sync. A credential with no token is logged, not fatal:
 	// its handoffs still go through and report that no issue was filed.
-	handoffToken, tokenErr := service.ParseSpecialistHandoffGithubTokens(cfg.SpecialistHandoffGithubTokens, cfg.GithubToken)
-	if tokenErr != nil {
-		log.Fatalf("invalid specialist handoff GitHub tokens: %v", tokenErr)
-	}
 	handoffIssueClients := service.SpecialistHandoffIssueClients{}
-	for _, credential := range handoffConfig.Credentials() {
-		token := handoffToken(credential)
-		if token == "" {
-			slog.Warn("specialist handoff: no GitHub token for credential; its handoffs will file no issue", "credential", credential)
-			continue
+	if engineeringClient != nil {
+		// The engineering entity service files the issue and holds the GitHub
+		// tokens, so no handoff PAT is parsed, required or warned about.
+		for _, credential := range handoffConfig.Credentials() {
+			handoffIssueClients[credential] = engineeringClient
 		}
-		handoffIssueClients[credential] = github.NewClient(github.Config{BaseURL: cfg.GithubBaseURL, Token: token})
+		slog.Info("specialist handoff: issues are filed through the engineering entity service")
+	} else {
+		handoffToken, tokenErr := service.ParseSpecialistHandoffGithubTokens(cfg.SpecialistHandoffGithubTokens, cfg.GithubToken)
+		if tokenErr != nil {
+			log.Fatalf("invalid specialist handoff GitHub tokens: %v", tokenErr)
+		}
+		for _, credential := range handoffConfig.Credentials() {
+			token := handoffToken(credential)
+			if token == "" {
+				slog.Warn("specialist handoff: no GitHub token for credential; its handoffs will file no issue", "credential", credential)
+				continue
+			}
+			handoffIssueClients[credential] = github.NewClient(github.Config{BaseURL: cfg.GithubBaseURL, Token: token})
+		}
 	}
 	activeIncidentSvc = service.WithHandoffIssueCreators(activeIncidentSvc, handoffIssueClients)
 	// The team an incident gets when its service has no support group
