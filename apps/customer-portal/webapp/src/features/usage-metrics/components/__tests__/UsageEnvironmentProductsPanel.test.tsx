@@ -38,7 +38,7 @@ vi.mock("@features/project-details/api/usePostDeploymentProductMetricsSearch", (
   default: () => ({
     data: {
       product: { id: "prod-1", label: "Gateway" },
-      summary: { dateRange: { start: "", end: "" }, totalInstances: 1, minCores: 4, maxCores: 4, avgCores: 4 },
+      summary: { dateRange: { start: "", end: "" }, totalInstances: 1, minCores: 4, maxCores: 4, avgCores: 4, instanceCount: { min: 1, max: 1, avg: 1 } },
       chartData: [],
     },
     isLoading: false,
@@ -51,7 +51,7 @@ vi.mock("@features/project-details/api/usePostDeploymentProductUsageCountsSearch
       product: { id: "prod-1", label: "Gateway" },
       summary: {
         dateRange: { start: "", end: "" },
-        countTypes: { TRANSACTION_COUNT: { aggregation: "max", min: 10, max: 10, avg: 10 } },
+        countTypes: { TRANSACTION_COUNT: { aggregation: "SUM", min: 10, max: 10, avg: 10, headline: 10 } },
       },
       chartData: [],
     },
