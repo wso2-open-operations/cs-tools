@@ -1520,10 +1520,19 @@ func (c *Config) Validate() error {
 	// pair, which stays required. A malformed AUTH_ISSUERS value was already
 	// rejected above, via loadErr.
 	if len(c.AuthIssuers) > 0 {
+		seen := make(map[string]int, len(c.AuthIssuers))
 		for i, iss := range c.AuthIssuers {
 			if strings.TrimSpace(iss.Issuer) == "" || strings.TrimSpace(iss.JWKSURL) == "" {
 				return fmt.Errorf("AUTH_ISSUERS[%d] must set both issuer and jwksUrl", i)
 			}
+			// A repeated issuer would silently overwrite an earlier entry's JWKS
+			// URL and bindByClientId (last one wins). Several client ids for one
+			// issuer belong in AUTH_USER_TOKEN_AUDIENCES, not in a repeated entry.
+			key := strings.TrimSpace(iss.Issuer)
+			if j, ok := seen[key]; ok {
+				return fmt.Errorf("AUTH_ISSUERS[%d] and AUTH_ISSUERS[%d] both configure issuer %q; list each issuer once and put every accepted client id in AUTH_USER_TOKEN_AUDIENCES", j, i, key)
+			}
+			seen[key] = i
 		}
 	} else if c.AuthIssuer == "" || c.AuthJWKSURL == "" {
 		return fmt.Errorf("AUTH_ISSUER and AUTH_JWKS_URL are required")

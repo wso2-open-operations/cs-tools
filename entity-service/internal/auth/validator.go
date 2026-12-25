@@ -142,6 +142,24 @@ type Validator struct {
 	issuers map[string]issuerEntry
 }
 
+// duplicateIssuer reports the first issuer string configured more than once
+// (compared trimmed) and the two entry indexes that carry it. A repeated
+// issuer would otherwise silently overwrite its earlier entry in the issuer
+// map (last one wins), losing that entry's JWKS URL and BindByClientID.
+// Several client ids for one issuer belong in UserTokenAudiences, not in a
+// repeated entry.
+func duplicateIssuer(issuers []IssuerConfig) (issuer string, first, second int, dup bool) {
+	seen := make(map[string]int, len(issuers))
+	for i, ic := range issuers {
+		key := strings.TrimSpace(ic.Issuer)
+		if j, ok := seen[key]; ok {
+			return key, j, i, true
+		}
+		seen[key] = i
+	}
+	return "", 0, 0, false
+}
+
 // NewValidator fetches every configured issuer's JWKS and fails unless each
 // one yields at least one key, so a wrong or unreachable JWKS URL stops the
 // process at startup. That check is deliberate: keyfunc itself only logs a
@@ -149,6 +167,11 @@ type Validator struct {
 // otherwise leave a misconfigured deployment up while silently rejecting every
 // token. Each issuer's JWKS is loaded and trusted independently.
 func NewValidator(ctx context.Context, cfg Config) (*Validator, error) {
+	// Reject a repeated issuer before fetching any JWKS: the map below is keyed
+	// by issuer, so a duplicate would silently drop an entry (last one wins).
+	if issuer, i, j, dup := duplicateIssuer(cfg.Issuers); dup {
+		return nil, fmt.Errorf("auth: issuer %q is configured more than once (entries %d and %d); list each issuer once and put every accepted client id in AUTH_USER_TOKEN_AUDIENCES", issuer, i, j)
+	}
 	client := &http.Client{Transport: &x5cStrippingTransport{base: http.DefaultTransport}, Timeout: 15 * time.Second}
 	issuers := make(map[string]issuerEntry, len(cfg.Issuers))
 	for _, ic := range cfg.Issuers {

@@ -521,6 +521,43 @@ func TestConfig_Validate_AuthIssuers(t *testing.T) {
 	}
 }
 
+// TestConfig_Validate_AuthIssuers_RejectsDuplicateIssuer: the same issuer must
+// not appear twice in AUTH_ISSUERS (the second entry would silently overwrite
+// the first); several client ids for one issuer go in AUTH_USER_TOKEN_AUDIENCES
+// instead. Two distinct issuers are accepted.
+func TestConfig_Validate_AuthIssuers_RejectsDuplicateIssuer(t *testing.T) {
+	distinct := baseValidConfig()
+	distinct.AuthIssuers = []AuthIssuer{
+		{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+		{Issuer: "https://issuer.test/b", JWKSURL: "https://issuer.test/b/jwks"},
+	}
+	if err := distinct.Validate(); err != nil {
+		t.Fatalf("two distinct issuers must validate: %v", err)
+	}
+
+	// The same issuer twice is rejected, including when the two differ only by
+	// surrounding spaces (they are compared trimmed). The error points the
+	// operator at AUTH_USER_TOKEN_AUDIENCES.
+	for name, second := range map[string]string{
+		"identical":       "https://issuer.test/a",
+		"differ by space": "  https://issuer.test/a  ",
+	} {
+		c := baseValidConfig()
+		c.AuthIssuers = []AuthIssuer{
+			{Issuer: "https://issuer.test/a", JWKSURL: "https://issuer.test/a/jwks"},
+			{Issuer: second, JWKSURL: "https://issuer.test/a/jwks-2"},
+		}
+		err := c.Validate()
+		if err == nil {
+			t.Errorf("%s: a repeated issuer must be rejected", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "AUTH_USER_TOKEN_AUDIENCES") {
+			t.Errorf("%s: error should point at AUTH_USER_TOKEN_AUDIENCES, got %v", name, err)
+		}
+	}
+}
+
 // TestConfig_Validate_EscalationRecipientsOptional confirms every
 // Escalation* recipient stays optional -- a completely unset set must still
 // validate, since not every deployment configures every tier on day one.
