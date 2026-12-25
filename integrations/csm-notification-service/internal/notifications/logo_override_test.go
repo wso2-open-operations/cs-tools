@@ -36,11 +36,11 @@ func TestSetLogoURLs_ReplacesEveryBakedLogo(t *testing.T) {
 	SetLogoURLs("https://example.test/light.png", "https://example.test/dark.png")
 
 	if !strings.Contains(outageNotificationTemplate, "https://example.test/light.png") ||
-		strings.Contains(outageNotificationTemplate, wso2LogoURL) {
+		strings.Contains(outageNotificationTemplate, defaultLogoURL) {
 		t.Errorf("light logo not replaced")
 	}
 	if !strings.Contains(projectContactRegisteredTemplate, "https://example.test/dark.png") ||
-		strings.Contains(projectContactRegisteredTemplate, wso2LogoLightURL) {
+		strings.Contains(projectContactRegisteredTemplate, defaultLogoLightURL) {
 		t.Errorf("light logo not replaced")
 	}
 }
@@ -74,7 +74,7 @@ func TestOnboardingFooterShowsTheConfiguredDarkLogo(t *testing.T) {
 		if strings.Contains(tmpl, "Pulse") {
 			t.Errorf("%s onboarding email still carries the pulse icon", name)
 		}
-		if !strings.Contains(tmpl, "All rights reserved.</td>") || !strings.Contains(tmpl, wso2LogoURL) {
+		if !strings.Contains(tmpl, "All rights reserved.</td>") || !strings.Contains(tmpl, defaultLogoURL) {
 			t.Errorf("%s onboarding email's footer does not carry the dark logo beside the copyright line", name)
 		}
 	}
@@ -85,7 +85,7 @@ func TestOnboardingFooterShowsTheConfiguredDarkLogo(t *testing.T) {
 		"reminder": projectContactInvitedReminderTemplate, "registered": projectContactRegisteredTemplate,
 	} {
 		footer := tmpl[strings.LastIndex(tmpl, `<tr><td class="px" style="padding:28px`):]
-		if !strings.Contains(footer, "https://example.test/dark.png") || strings.Contains(footer, wso2LogoURL) {
+		if !strings.Contains(footer, "https://example.test/dark.png") || strings.Contains(footer, defaultLogoURL) {
 			t.Errorf("%s onboarding email's footer logo did not follow the configured dark logo", name)
 		}
 	}
