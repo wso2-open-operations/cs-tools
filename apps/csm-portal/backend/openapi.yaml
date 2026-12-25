@@ -19935,10 +19935,14 @@ paths:
         (409, errorCode wso2_cloud_project_taken). A customer upgrade raised by
         someone who may approve requests (the wso2_cloud_approver role or
         admin) is applied at once, as an approval would apply it, and the
-        answer is the approved request (201). If it cannot be applied the
-        answer is that error (409, 502 or 503, as for an approval), with the
-        request's requestId and requestNumber in the body, and the request
-        stays pending. Raised by anyone else it is answered as pending (201)
+        answer is the approved request (201). Otherwise the answer is an
+        error, as for an approval, with the request's requestId and
+        requestNumber in the body, and the request normally still reads pending.
+        That does not prove WSO2 Cloud is unchanged: the upgrade may have been
+        applied without being recorded, or its outcome may be unknown. In both
+        cases the request stays claimed for up to 5 minutes; approve it again
+        after that (POST /wso2-cloud-requests/{id}/resolve), which is safe to
+        repeat for an upgrade. Raised by anyone else it is answered as pending (201)
         and waits for an approver, like every other request.
       requestBody:
         required: true
@@ -20215,7 +20219,10 @@ paths:
         wso2_cloud_no_subscription and nothing is applied. Once approved, its
         organization is linked to the account in Salesforce; a failed link does
         not undo the upgrade (the answer is still 200, and the request shows
-        salesforceLinkStatus failed with the reason).
+        salesforceLinkStatus failed with the reason). When the link's outcome
+        could not be confirmed, salesforceLinkStatus and salesforceLinkError can
+        both be null. Retry a link that is failed or null with
+        PUT /wso2-cloud-requests/{id}/salesforce-link, which is safe to repeat.
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
       requestBody:
@@ -20301,7 +20308,8 @@ paths:
       summary: Link an approved customer upgrade's organization in Salesforce again (wso2_cloud_approver or admin).
       operationId: linkWso2CloudRequestSalesforce
       description: >
-        For a customer upgrade whose Salesforce link failed when it was approved.
+        For a customer upgrade whose Salesforce link failed when it was approved,
+        or has no recorded outcome (salesforceLinkStatus null).
         The backend reads the organization's handle from WSO2 Cloud's Directory
         API first (requests do not store it; a handle that cannot be read is a
         failed link again). The entity service creates or updates the
@@ -20468,6 +20476,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The monthly active users could not be read just now; try again.
           content:
             application/json:
               schema:
@@ -30280,8 +30294,10 @@ components:
           type: string
           format: uuid
           description: >-
-            Only on POST /wso2-cloud-requests, when a customer upgrade was stored but could
-            not be applied: the request left pending. requestNumber is sent with it.
+            Only on POST /wso2-cloud-requests, when a customer upgrade was stored but its
+            approval did not complete: the request to look at. It does not prove that WSO2
+            Cloud is unchanged, because the upgrade may have been applied without being
+            recorded, or its outcome may be unknown. requestNumber is sent with it.
         requestNumber:
           type: string
           description: The number of the request requestId names.

@@ -43,6 +43,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] Every `route(...)` added in `cmd/server/main.go` has its path in `openapi.yaml`. Choreo's gateway serves only
       the paths in that file, so a route missing there answers 404 with no CORS header (the browser shows
       "Failed to fetch") even though the handler exists — `POST /projects/{id}/contacts/remove` did this.
+- [ ] A route that forwards to entity-service declares 503 in `openapi.yaml`: an upstream 502, 503 or 504 is answered as one
+      (the monthly-active-users route declared none; caught in review).
+- [ ] An error answered after an irreversible call is not documented as "nothing changed": the change may be applied and unrecorded (caught in review on the customer upgrade).
 
 ## API design and naming
 

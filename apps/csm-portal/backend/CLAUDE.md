@@ -748,8 +748,8 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
 | `GET /wso2-cloud/organizations/{orgId}/ai-credit-overrides` | `PermViewOperations` | one organization's AI credit overrides, active and ended, read only when a raise is requested (never per row of the list) |
 | `GET /wso2-cloud/regions` | `PermViewOperations` | the regions this deployment reaches (`WSO2_CLOUD_REGIONS`; dry_run: us and eu; not connected: none) |
 | `GET /wso2-cloud/plans` | `PermViewOperations` | `WSO2_CLOUD_ENTERPRISE_PLANS`, product to `[{code, label}]`; the key is the product code the subscription shows, not a short name, so a product with no key cannot be upgraded |
-| `GET /wso2-cloud/organizations/{orgId}`, `GET /wso2-cloud/users/{userId}` | `PermUsePlg` | an org's name and handle, a user's email, from WSO2 Cloud's Directory API (`?region`; without it every region is asked, US first); `Cache-Control: no-store`; 404 when no region knows the id, 503 not connected or rate-limited |
-| `POST /wso2-cloud/organizations/lookup` | `PermUsePlg` | the one org whose handle matches exactly, case ignored (`{"handle"}` in the body, never the URL, never logged; `?region` as above); the Directory API has no partial, name or email search. 400 not a handle (2 to 63 lower-case letters, digits, hyphens, first a letter or digit), 404 none, 409 more than one, 503 not connected or busy |
+| `GET /wso2-cloud/organizations/{orgId}`, `GET /wso2-cloud/users/{userId}` | `PermUsePlg` | an org's name and handle, a user's email, from WSO2 Cloud's Directory API (`?region`; without it every region is asked, US first); `Cache-Control: no-store`; 404 when no region knows the id, 429 over this backend's per-user limit, 503 not connected or the Directory API's own rate limit |
+| `POST /wso2-cloud/organizations/lookup` | `PermUsePlg` | the one org whose handle matches exactly, case ignored (`{"handle"}` in the body, never the URL, never logged; `?region` as above); the Directory API has no partial, name or email search. 400 not a handle (2 to 63 lower-case letters, digits, hyphens, first a letter or digit), 404 none, 409 more than one, 429 and 503 as above |
 | `GET /wso2-cloud/organizations/{orgId}/salesforce` | `PermViewOperations` | the org's Salesforce record and account, from entity-service |
 | `GET /wso2-cloud/organizations/{orgId}/monthly-active-users` | `PermViewOperations` | the org's monthly active users (different people who used the WSO2 Cloud console), newest month first, `?months` 1-24 (default 12), from entity-service; counted daily from Moesif by csm-scheduled-tasks' `wso2_cloud_mau`; counts only |
 | `GET /wso2-cloud/salesforce-accounts/{accountId}` | `PermViewOperations` | check an Account id before raising a customer upgrade; the id is validated here |
@@ -807,7 +807,7 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   through `/resolve`, which an approver may do for a customer upgrade they raised (the
   own-request rule does not apply to it). An internal upgrade waits for someone else's approval and never touches Salesforce.
 - **A failed apply leaves the request pending** (`writeApplyError`): 503 when WSO2 Cloud is not
-  connected or has no API for the type (only upgrades have one: `ErrNotAvailable`), or its billing answered 503
+  connected or has no API for the type (only upgrades and AI credit raises have one: `ErrNotAvailable`), or its billing answered 503
   (`ErrBillingUnavailable`: it could not write its audit row and did nothing); 409 with
   `errorCode: wso2_cloud_refused` and WSO2 Cloud's own reason when it refused (usage over the plan's limits, a
   linked product (its plan follows another of the org's products: upgrade that one), a change that has to wait for the period end), and 409 for `ErrSubscriptionGone`, `ErrSubscriptionProduct` and
