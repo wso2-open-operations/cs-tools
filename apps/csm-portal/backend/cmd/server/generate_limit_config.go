@@ -55,10 +55,19 @@ func loadGenerateRateLimits(getenv func(string) string) (generateRateLimits, err
 // WSO2_CLOUD_DIRECTORY_LIMIT_PER_DAY, each user's cap on WSO2 Cloud Directory API
 // lookups: whole numbers > 0, defaulting to
 // handler.DefaultWso2CloudDirectoryLimitPerMinute and ...PerDay. There is no
-// "off": the Directory API's limit is shared by every caller.
-func loadWso2CloudDirectoryLimits(getenv func(string) string) (generateRateLimits, error) {
-	return loadUserLimits(getenv, "WSO2_CLOUD_DIRECTORY_LIMIT",
+// "off": the Directory API's limit is shared by every caller. A lookup that names
+// no region counts once for each of this deployment's regions, so a limit below
+// their number would refuse every such lookup and is an error.
+func loadWso2CloudDirectoryLimits(getenv func(string) string, regions int) (generateRateLimits, error) {
+	limits, err := loadUserLimits(getenv, "WSO2_CLOUD_DIRECTORY_LIMIT",
 		handler.DefaultWso2CloudDirectoryLimitPerMinute, handler.DefaultWso2CloudDirectoryLimitPerDay)
+	if err != nil {
+		return generateRateLimits{}, err
+	}
+	if limits.PerMinute < regions {
+		return generateRateLimits{}, fmt.Errorf("WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE (%d) must not be below the number of WSO2 Cloud regions (%d)", limits.PerMinute, regions)
+	}
+	return limits, nil
 }
 
 // loadWso2CloudBillingReadLimits reads WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE

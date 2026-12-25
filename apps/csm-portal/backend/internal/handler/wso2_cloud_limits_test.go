@@ -109,8 +109,10 @@ func TestWso2CloudRequestHandler_DirectoryBudgetCountsRegions(t *testing.T) {
 	if a, b, c := get(h, ""), get(h, ""), get(h, "region=eu"); a != http.StatusOK || b != http.StatusTooManyRequests || c != http.StatusOK {
 		t.Fatalf("no region, no region, eu = %d %d %d; want 200 429 200 (2 calls, 2 more over the 3, 1 more)", a, b, c)
 	}
-	if got := get(newHandler(1), ""); got != http.StatusOK {
-		t.Fatalf("a limit below the region count = %d; the first lookup must still go ahead", got)
+	// Never more upstream calls than the limit: startup refuses such a setting, and the handler does too.
+	low := newHandler(1)
+	if a, b := get(low, ""), get(low, "region=us"); a != http.StatusTooManyRequests || b != http.StatusOK {
+		t.Fatalf("a limit below the region count: no region = %d, us = %d; want 429 and 200", a, b)
 	}
 }
 
@@ -145,6 +147,28 @@ func TestWso2CloudRequestHandler_BillingReadLimit(t *testing.T) {
 	}
 	if reader.calls != 3 || subs.calls != 1 {
 		t.Fatalf("WSO2 Cloud was read %d + %d times, want 3 + 1", reader.calls, subs.calls)
+	}
+}
+
+// A billing account just created in WSO2 Cloud is saved on the request despite a brief outage.
+func TestBillingAccountRecorder_Retries(t *testing.T) {
+	saved := wso2CloudRecordBackoff
+	wso2CloudRecordBackoff = time.Millisecond
+	t.Cleanup(func() { wso2CloudRecordBackoff = saved })
+	const path = "/wso2-cloud-requests/x/billing-account"
+	for name, c := range map[string]struct {
+		fake      *fakeWso2CloudRequestClient
+		wantErr   bool
+		wantCalls int
+	}{
+		"saved on the third try": {&fakeWso2CloudRequestClient{failTimes: map[string]int{path: 2}}, false, 3},
+		"still down":             {&fakeWso2CloudRequestClient{failTimes: map[string]int{path: 9}}, true, 3},
+		"refused: not repeated":  {&fakeWso2CloudRequestClient{pathErrs: map[string]error{path: &apierror.Error{StatusCode: http.StatusConflict}}}, true, 1},
+	} {
+		err := billingAccountRecorder{entity: c.fake, path: path}.RecordBillingAccount(context.Background(), "acct-1")
+		if (err != nil) != c.wantErr || len(c.fake.calls) != c.wantCalls {
+			t.Errorf("%s: err %v after %d calls, want error %v after %d", name, err, len(c.fake.calls), c.wantErr, c.wantCalls)
+		}
 	}
 }
 

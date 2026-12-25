@@ -748,8 +748,8 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
 | `GET /wso2-cloud/organizations/{orgId}/ai-credit-overrides` | `PermViewOperations` | one organization's AI credit overrides, active and ended, read only when a raise is requested (never per row of the list) |
 | `GET /wso2-cloud/regions` | `PermViewOperations` | the regions this deployment reaches (`WSO2_CLOUD_REGIONS`; dry_run: us and eu; not connected: none) |
 | `GET /wso2-cloud/plans` | `PermViewOperations` | `WSO2_CLOUD_ENTERPRISE_PLANS`, product to `[{code, label}]`; the key is the product code the subscription shows, not a short name, so a product with no key cannot be upgraded |
-| `GET /wso2-cloud/organizations/{orgId}`, `GET /wso2-cloud/users/{userId}` | `PermViewOperations` | an org's name and handle, a user's email, from WSO2 Cloud's Directory API (`?region`; without it every region is asked, US first); `Cache-Control: no-store`; 404 when no region knows the id, 503 not connected or rate-limited |
-| `POST /wso2-cloud/organizations/lookup` | `PermViewOperations` | the one org whose handle matches exactly, case ignored (`{"handle"}` in the body, never the URL, never logged; `?region` as above); the Directory API has no partial, name or email search. 400 not a handle (2 to 63 lower-case letters, digits, hyphens, first a letter or digit), 404 none, 409 more than one, 503 not connected or busy |
+| `GET /wso2-cloud/organizations/{orgId}`, `GET /wso2-cloud/users/{userId}` | `PermUsePlg` | an org's name and handle, a user's email, from WSO2 Cloud's Directory API (`?region`; without it every region is asked, US first); `Cache-Control: no-store`; 404 when no region knows the id, 503 not connected or rate-limited |
+| `POST /wso2-cloud/organizations/lookup` | `PermUsePlg` | the one org whose handle matches exactly, case ignored (`{"handle"}` in the body, never the URL, never logged; `?region` as above); the Directory API has no partial, name or email search. 400 not a handle (2 to 63 lower-case letters, digits, hyphens, first a letter or digit), 404 none, 409 more than one, 503 not connected or busy |
 | `GET /wso2-cloud/organizations/{orgId}/salesforce` | `PermViewOperations` | the org's Salesforce record and account, from entity-service |
 | `GET /wso2-cloud/organizations/{orgId}/monthly-active-users` | `PermViewOperations` | the org's monthly active users (different people who used the WSO2 Cloud console), newest month first, `?months` 1-24 (default 12), from entity-service; counted daily from Moesif by csm-scheduled-tasks' `wso2_cloud_mau`; counts only |
 | `GET /wso2-cloud/salesforce-accounts/{accountId}` | `PermViewOperations` | check an Account id before raising a customer upgrade; the id is validated here |
@@ -786,7 +786,8 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   wire billing account it picked or created on the request through entity-service's
   `POST /wso2-cloud-requests/{id}/billing-account` (`billingAccountRecorder`), then updates the subscription. A
   recorded account is reused and a subscription already on the plan gets only its contract end, so a failed
-  approval can be approved again. An account created but not recorded is logged at ERROR with its id; a retry finds it as the
+  approval can be approved again. Recording it is tried up to three times on a 5xx or no answer, on a detached
+  context. An account created but still not recorded is logged at ERROR with its id; a retry finds it as the
   organization's only wire account and reuses it. A resolve that fails after the apply is logged at ERROR with `alert=wso2_cloud_approval_not_recorded` and ids
   only (`wso2_cloud_alert.go`; alerts match on that key, so never rename it); its claim is kept until it lapses, and the
   approver is told (503) to approve again in 5 minutes, which is safe. A rejection is forwarded
@@ -794,14 +795,17 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
 - **Customer and internal upgrades.** An upgrade names `upgradeKind`. A customer upgrade names a Salesforce
   account with an active subscription and one of its projects, which the org is linked to (entity-service checks both
   on create; the body is forwarded as it is, so `salesforceProjectId` needs nothing here; see its `CLAUDE.md`, "WSO2 Cloud requests:
-  the Salesforce side of an upgrade") and **needs no approval**: the subscription is the proof. `CreateRequest`
+  the Salesforce side of an upgrade"). **Raised by someone who holds `PermApproveWso2CloudRequest` (`mayApprove`) it needs
+  no second person**; raised by anyone else (a `cs_engineer` alone) it waits for an approver, and the 201 is the pending
+  request: the subscription shows the account pays, not that the named org is that customer's, so someone allowed to
+  approve must stand behind it. For an approver `CreateRequest`
   stores it, then approves it at once as the requester through the same `approve` steps an approver's Approve runs:
   re-read the account (`GET .../salesforce-account`; no active subscription is a 409 `wso2_cloud_no_subscription`
   and nothing is applied), apply, `/resolve`, then `PUT .../salesforce-link` (a link failure never undoes the upgrade;
   the request shows the failed link). It answers 201 with the approved request, or the apply error with the request
-  left pending. Retrying it is an approval through `/resolve`, so it needs the approver role or admin (`PermApproveWso2CloudRequest`):
-  a requester with only `cs_engineer` has to ask an approver. A requester who is one may approve it themselves (the
-  own-request rule does not apply to a customer upgrade). An internal upgrade waits for someone else's approval and never touches Salesforce.
+  left pending and its `requestId` and `requestNumber` in the body (`raisedRequestWriter`). Retrying it is an approval
+  through `/resolve`, which an approver may do for a customer upgrade they raised (the
+  own-request rule does not apply to it). An internal upgrade waits for someone else's approval and never touches Salesforce.
 - **A failed apply leaves the request pending** (`writeApplyError`): 503 when WSO2 Cloud is not
   connected or has no API for the type (only upgrades have one: `ErrNotAvailable`), or its billing answered 503
   (`ErrBillingUnavailable`: it could not write its audit row and did nothing); 409 with
@@ -857,7 +861,9 @@ delete a user), stored by entity-service (`/wso2-cloud-requests`, migration 0311
   otherwise). Over it is a 429 with `Retry-After` and `errorCode: wso2_cloud_directory_rate_limited`, and WSO2 Cloud is
   not called; a request refused for bad input does not count (a `?region=` this deployment does not reach is
   such input: it is refused before the budget is touched). A lookup with no `?region=` may ask every region, so it counts
-  once per region this deployment has. The limits are per backend instance (in memory). The
+  once per region this deployment has, and startup fails when the per-minute limit is below that number. These three routes
+  need `PermUsePlg` (cs_engineer, admin), as PLG's reveal of the same names and emails does, not `PermViewOperations`:
+  a `security_team` reader of Operations has no need of them. The limits are per backend instance (in memory). The
   Salesforce link's handle read after an approval is not counted (it is not a person's lookup).
 - **Each user's billing reads are capped too** (`WithBillingReadLimit`), because each one writes a row to WSO2 Cloud's
   audit log: the subscriptions list and the three AI credit reads share `WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE`

@@ -809,7 +809,10 @@ func TestWso2CloudRequestHandler_SalesforceRoutes(t *testing.T) {
 	})
 }
 
-func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
+func TestWso2CloudRequestHandler_CustomerUpgradeRaisedByAnApprover(t *testing.T) {
+	guard := NewAccessGuard(testAccessConfig())
+	// Raises requests and may approve them.
+	approver := &middleware.UserInfo{Email: "engineer@wso2.com", UserID: "u-eng", Roles: []string{"test-cs-engineer", "test-wso2-cloud-approver"}}
 	base := "/wso2-cloud-requests/" + wcrID
 	const raise = `{"type":"upgrade_organization","upgradeKind":"customer"}`
 	created := func(extra map[string]string) *fakeWso2CloudRequestClient {
@@ -835,11 +838,11 @@ func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 		fake := created(nil)
 		applier := &fakeApplier{}
 		w := httptest.NewRecorder()
-		NewWso2CloudRequestHandler(fake, applier).CreateRequest(w, wcrRequest(http.MethodPost, raise, testCsEngineerUser))
+		NewWso2CloudRequestHandler(fake, applier).WithAccessGuard(guard).CreateRequest(w, wcrRequest(http.MethodPost, raise, approver))
 		if w.Code != http.StatusCreated || len(applier.applied) != 1 {
 			t.Fatalf("status %d, applied %d: %s", w.Code, len(applier.applied), w.Body)
 		}
-		if applier.actingUser != testCsEngineerUser.UserID {
+		if applier.actingUser != approver.UserID {
 			t.Fatalf("acting user = %q, want the requester's id", applier.actingUser)
 		}
 		want := "[POST /wso2-cloud-requests POST /claim GET /salesforce-account POST /resolve PUT /salesforce-link]"
@@ -855,7 +858,7 @@ func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 		fake := created(map[string]string{base + "/salesforce-account": `{"hasActiveSubscription":false}`})
 		applier := &fakeApplier{}
 		w := httptest.NewRecorder()
-		NewWso2CloudRequestHandler(fake, applier).CreateRequest(w, wcrRequest(http.MethodPost, raise, testCsEngineerUser))
+		NewWso2CloudRequestHandler(fake, applier).WithAccessGuard(guard).CreateRequest(w, wcrRequest(http.MethodPost, raise, approver))
 		if w.Code != http.StatusConflict || len(applier.applied) != 0 || fake.calledPath(http.MethodPost, base+"/resolve") {
 			t.Fatalf("status %d, applied %d, calls %s", w.Code, len(applier.applied), order(fake))
 		}
@@ -864,12 +867,35 @@ func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 	t.Run("cannot be applied: stays pending with the reason", func(t *testing.T) {
 		fake := created(nil)
 		w := httptest.NewRecorder()
-		NewWso2CloudRequestHandler(fake, nil).CreateRequest(w, wcrRequest(http.MethodPost, raise, testCsEngineerUser))
+		NewWso2CloudRequestHandler(fake, nil).WithAccessGuard(guard).CreateRequest(w, wcrRequest(http.MethodPost, raise, approver))
 		if w.Code != http.StatusServiceUnavailable || fake.calledPath(http.MethodPost, base+"/resolve") {
 			t.Fatalf("status %d, calls %s", w.Code, order(fake))
 		}
 		if !strings.Contains(w.Body.String(), "stays pending") {
 			t.Errorf("body = %s", w.Body)
+		}
+		// The request is stored, so the answer says which one it is.
+		if !strings.Contains(w.Body.String(), `"requestId":"`+wcrID+`","requestNumber":"WCR0000002"`) {
+			t.Errorf("body = %s, want the request's id and number", w.Body)
+		}
+	})
+
+	t.Run("raised by someone who may not approve: waits for an approver, nothing applied", func(t *testing.T) {
+		for name, h := range map[string]func(*Wso2CloudRequestHandler) *Wso2CloudRequestHandler{
+			"cs engineer":     func(h *Wso2CloudRequestHandler) *Wso2CloudRequestHandler { return h.WithAccessGuard(guard) },
+			"no access guard": func(h *Wso2CloudRequestHandler) *Wso2CloudRequestHandler { return h },
+		} {
+			user := approver
+			if name == "cs engineer" {
+				user = &middleware.UserInfo{Email: "engineer@wso2.com", UserID: "u-eng", Roles: []string{"test-cs-engineer"}}
+			}
+			fake := created(nil)
+			applier := &fakeApplier{}
+			w := httptest.NewRecorder()
+			h(NewWso2CloudRequestHandler(fake, applier)).CreateRequest(w, wcrRequest(http.MethodPost, raise, user))
+			if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"status":"pending"`) || len(applier.applied) != 0 || len(fake.calls) != 1 {
+				t.Errorf("%s: status %d, applied %d, calls %s, body %s", name, w.Code, len(applier.applied), order(fake), w.Body)
+			}
 		}
 	})
 
@@ -878,7 +904,7 @@ func TestWso2CloudRequestHandler_CustomerUpgradeNeedsNoApproval(t *testing.T) {
 		fake := created(map[string]string{"/wso2-cloud-requests": stored})
 		applier := &fakeApplier{}
 		w := httptest.NewRecorder()
-		NewWso2CloudRequestHandler(fake, applier).CreateRequest(w, wcrRequest(http.MethodPost, `{"type":"upgrade_organization","upgradeKind":"internal"}`, testCsEngineerUser))
+		NewWso2CloudRequestHandler(fake, applier).WithAccessGuard(guard).CreateRequest(w, wcrRequest(http.MethodPost, `{"type":"upgrade_organization","upgradeKind":"internal"}`, approver))
 		if w.Code != http.StatusCreated || len(applier.applied) != 0 || len(fake.calls) != 1 {
 			t.Fatalf("status %d, applied %d, calls %s", w.Code, len(applier.applied), order(fake))
 		}

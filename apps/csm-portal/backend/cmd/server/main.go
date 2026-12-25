@@ -146,7 +146,7 @@ func main() {
 		os.Exit(1)
 	}
 	// Per-user limits on WSO2 Cloud Directory API lookups: its limit is shared by every caller.
-	wso2CloudDirectoryLimits, err := loadWso2CloudDirectoryLimits(os.Getenv)
+	wso2CloudDirectoryLimits, err := loadWso2CloudDirectoryLimits(os.Getenv, len(wso2Cloud.Regions))
 	if err != nil {
 		slog.Error("invalid WSO2 Cloud directory limit configuration", "err", err)
 		os.Exit(1)
@@ -1139,9 +1139,10 @@ func main() {
 	route("GET /wso2-cloud/plans", handler.PermViewOperations, wso2CloudRequestHandler.ListPlans)
 	// Who a request's org or user is: read from WSO2 Cloud's Directory API each
 	// time, because its terms say not to store names, handles or emails.
-	route("GET /wso2-cloud/organizations/{orgId}", handler.PermViewOperations, wso2CloudRequestHandler.GetOrganization)
-	route("POST /wso2-cloud/organizations/lookup", handler.PermViewOperations, wso2CloudRequestHandler.LookupOrganization)
-	route("GET /wso2-cloud/users/{userId}", handler.PermViewOperations, wso2CloudRequestHandler.GetUser)
+	// PermUsePlg, as PLG's reveal of the same: not every Operations reader.
+	route("GET /wso2-cloud/organizations/{orgId}", handler.PermUsePlg, wso2CloudRequestHandler.GetOrganization)
+	route("POST /wso2-cloud/organizations/lookup", handler.PermUsePlg, wso2CloudRequestHandler.LookupOrganization)
+	route("GET /wso2-cloud/users/{userId}", handler.PermUsePlg, wso2CloudRequestHandler.GetUser)
 	route("GET /wso2-cloud/regions", handler.PermViewOperations, wso2CloudRequestHandler.ListRegions)
 	route("GET /wso2-cloud/ai-credits", handler.PermViewOperations, wso2CloudRequestHandler.ListAICredits)
 	route("GET /wso2-cloud/ai-credits/stats", handler.PermViewOperations, wso2CloudRequestHandler.GetAICreditStats)

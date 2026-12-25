@@ -64,10 +64,16 @@ func (l *GenerateRateLimiter) Allow(user string) (ok bool, retryAfter time.Durat
 }
 
 // AllowN is Allow for one request that makes n calls: all n are recorded, or
-// none. An n above a limit counts as that limit, so it can still go ahead on an
-// unused budget.
+// none. An n above a limit can never go ahead, so whoever sets the limits must
+// keep them at or above the largest n.
 func (l *GenerateRateLimiter) AllowN(user string, n int) (ok bool, retryAfter time.Duration, daily bool) {
-	n = min(max(n, 1), l.perMinute, l.perDay)
+	n = max(n, 1)
+	if n > l.perDay {
+		return false, 24 * time.Hour, true
+	}
+	if n > l.perMinute {
+		return false, time.Minute, false
+	}
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()

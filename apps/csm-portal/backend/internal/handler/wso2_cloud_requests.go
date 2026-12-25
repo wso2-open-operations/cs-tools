@@ -321,15 +321,17 @@ func (s storedWso2CloudRequest) isCustomerUpgrade() bool {
 // CreateRequest handles POST /wso2-cloud-requests. The requester is taken from
 // the caller's token by entity-service, never from the body.
 //
-// A customer upgrade needs no approval: entity-service only stores one whose
-// Salesforce account has an active subscription, and that is the proof. So
-// once it is stored it is approved straight away, as the requester, through
-// the same steps as an approval (the subscription is checked again, the change
-// is applied in WSO2 Cloud, the approval is recorded, the organization is
-// linked in Salesforce), and the answer is the approved request (201). If it
-// cannot be applied the request stays pending, an approver can approve it
-// later, and the answer is the apply error. Every other request waits for an
-// approver.
+// A customer upgrade raised by someone who may approve requests
+// (PermApproveWso2CloudRequest) needs no second person: entity-service only
+// stores one whose Salesforce account has an active subscription. Once stored it
+// is approved straight away, as the requester, through the same steps as an
+// approval (the subscription is checked again, the change is applied in WSO2
+// Cloud, the approval is recorded, the organization is linked in Salesforce),
+// and the answer is the approved request (201). If it cannot be applied the
+// request stays pending and the answer is the apply error, with the request's
+// id and number. Raised by anyone else it waits for an approver, like every
+// other request: the subscription shows the account pays, not that this
+// organization is that customer's.
 func (h *Wso2CloudRequestHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
 	body, callerID, ok := readScheduleBody(w, r)
 	if !ok {
@@ -375,7 +377,7 @@ func (h *Wso2CloudRequestHandler) CreateRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 	var stored storedWso2CloudRequest
-	if err := json.Unmarshal(created, &stored); err != nil || !stored.isCustomerUpgrade() {
+	if err := json.Unmarshal(created, &stored); err != nil || !stored.isCustomerUpgrade() || !h.mayApprove(r.Context()) {
 		writeJSON(w, http.StatusCreated, created)
 		return
 	}
@@ -384,7 +386,48 @@ func (h *Wso2CloudRequestHandler) CreateRequest(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return
 	}
-	h.approve(w, r, callerID, "/wso2-cloud-requests/"+strings.ToLower(stored.ID), stored, []byte(`{"status":"approved"}`), http.StatusCreated)
+	named := &raisedRequestWriter{ResponseWriter: w, id: stored.ID, number: stored.Number}
+	h.approve(named, r, callerID, "/wso2-cloud-requests/"+strings.ToLower(stored.ID), stored, []byte(`{"status":"approved"}`), http.StatusCreated)
+}
+
+// mayApprove says whether the caller holds the permission POST
+// /wso2-cloud-requests/{id}/resolve needs. Without an access guard nobody does.
+func (h *Wso2CloudRequestHandler) mayApprove(ctx context.Context) bool {
+	user := middleware.UserInfoFromContext(ctx)
+	return user != nil && h.access != nil && h.access.Permits(PermApproveWso2CloudRequest, user.Roles)
+}
+
+// raisedRequestWriter adds the id and number of the request just raised to an
+// error body: the request is stored and pending, so whoever raised it must be
+// able to find it.
+type raisedRequestWriter struct {
+	http.ResponseWriter
+	id, number string
+	failed     bool
+}
+
+func (w *raisedRequestWriter) WriteHeader(status int) {
+	w.failed = status >= http.StatusBadRequest
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *raisedRequestWriter) Write(p []byte) (int, error) {
+	if !w.failed {
+		return w.ResponseWriter.Write(p)
+	}
+	var body struct {
+		errorBody
+		RequestID     string `json:"requestId"`
+		RequestNumber string `json:"requestNumber"`
+	}
+	if err := json.Unmarshal(p, &body.errorBody); err != nil {
+		return w.ResponseWriter.Write(p)
+	}
+	body.RequestID, body.RequestNumber = w.id, w.number
+	if err := json.NewEncoder(w.ResponseWriter).Encode(body); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // SearchRequests handles POST /wso2-cloud-requests/search.
@@ -462,8 +505,9 @@ func (h *Wso2CloudRequestHandler) ResolveRequest(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusConflict, errMsgWso2CloudNotPending)
 		return
 	}
-	// A customer upgrade needs no approval, so its requester may approve it
-	// (entity-service allows the same); everything else needs someone else.
+	// An approver who raised a customer upgrade may approve it themselves, as
+	// raising it does (entity-service allows the same); everything else needs
+	// someone else.
 	if !stored.isCustomerUpgrade() && sameWso2CloudPerson(stored.RequestedBy, user.Email) {
 		writeError(w, http.StatusForbidden, errMsgWso2CloudOwnApproval)
 		return
@@ -938,12 +982,23 @@ type billingAccountRecorder struct {
 	path   string
 }
 
+// RecordBillingAccount tries again on a 5xx or no answer, on a context of its
+// own, as recordApproval does: an account just created in WSO2 Cloud must not be
+// left off the request by a brief outage or a caller that gave up. Recording the
+// same account twice is safe (entity-service answers with the request).
 func (b billingAccountRecorder) RecordBillingAccount(ctx context.Context, billingAccountID string) error {
 	body, err := json.Marshal(map[string]string{"billingAccountId": billingAccountID})
 	if err != nil {
 		return err
 	}
 	_, err = b.entity.Wso2CloudRequestCall(ctx, http.MethodPost, b.path, body)
+	detached := context.WithoutCancel(ctx)
+	for attempt := 2; attempt <= wso2CloudRecordAttempts && err != nil && retryableUpstream(err); attempt++ {
+		time.Sleep(time.Duration(attempt-1) * wso2CloudRecordBackoff)
+		attemptCtx, cancel := context.WithTimeout(detached, wso2CloudReleaseTimeout)
+		_, err = b.entity.Wso2CloudRequestCall(attemptCtx, http.MethodPost, b.path, body)
+		cancel()
+	}
 	return err
 }
 

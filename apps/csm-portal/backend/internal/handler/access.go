@@ -208,6 +208,9 @@ const (
 	// ACTIVE INTERNAL staff. The two answer different questions: this one asks
 	// what the token claims, that one asks whether the person is still an
 	// employee. See internal/plg/plg.go.
+	//
+	// The WSO2 Cloud tab's three live Directory lookups (an organization's name
+	// and handle, a user's email) need it too: they show what PLG's reveal shows.
 	PermUsePlg
 	// PermViewPlgOverview is reading the PLG Overview dashboard, GET
 	// /plg/analytics/dashboard, and nothing else in PLG. Held by everyone who
@@ -336,6 +339,8 @@ const (
 	// PermApproveWso2CloudRequest is approving or rejecting a request raised
 	// from the WSO2 Cloud tab (upgrade or delete an organization; lock, unlock,
 	// disable, enable or delete a user): POST /wso2-cloud-requests/{id}/resolve.
+	// CreateRequest checks it too: a customer upgrade raised by a holder is
+	// applied at once, anyone else's waits for one.
 	// Held ONLY by the wso2_cloud_approver role and admin -- NOT the CS
 	// engineer, who raises requests (PermWrite) but must not approve them. It
 	// grants no read access: a holder needs a viewing role separately.

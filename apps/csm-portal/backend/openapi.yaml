@@ -19932,11 +19932,14 @@ paths:
         entity service refuses one whose account has no active subscription
         (409, errorCode wso2_cloud_no_subscription), a project that is not the
         account's (400), or a project already linked to another organization
-        (409, errorCode wso2_cloud_project_taken). A customer upgrade needs no approval: it is
-        applied at once, as an approval would apply it, and the answer is the
-        approved request (201). If it cannot be applied the answer is that
-        error (409, 502 or 503, as for an approval) and the request stays
-        pending for an approver. Every other request waits for an approver.
+        (409, errorCode wso2_cloud_project_taken). A customer upgrade raised by
+        someone who may approve requests (the wso2_cloud_approver role or
+        admin) is applied at once, as an approval would apply it, and the
+        answer is the approved request (201). If it cannot be applied the
+        answer is that error (409, 502 or 503, as for an approval), with the
+        request's requestId and requestNumber in the body, and the request
+        stays pending. Raised by anyone else it is answered as pending (201)
+        and waits for an approver, like every other request.
       requestBody:
         required: true
         content:
@@ -20816,6 +20819,7 @@ paths:
         Cache-Control no-store: the API's terms say not to store names,
         handles or emails, so WSO2 Cloud requests keep only ids. Without a
         region every region this deployment reaches is asked, US first.
+        For whoever may use PLG (cs_engineer, admin).
       parameters:
         - {name: orgId, in: path, required: true, schema: {type: string, format: uuid}}
         - name: region
@@ -20897,7 +20901,8 @@ paths:
         Cache-Control no-store. The handle is matched exactly, case ignored;
         the API has no partial, name or email search. The handle is sent in
         the body, never the URL, and is never logged. Without a region every
-        region this deployment reaches is asked, US first.
+        region this deployment reaches is asked, US first. For whoever may
+        use PLG (cs_engineer, admin).
       parameters:
         - name: region
           in: query
@@ -20990,6 +20995,7 @@ paths:
         Cache-Control no-store: the API's terms say not to store names,
         handles or emails, so WSO2 Cloud requests keep only ids. Without a
         region every region this deployment reaches is asked, US first.
+        For whoever may use PLG (cs_engineer, admin).
       parameters:
         - {name: userId, in: path, required: true, schema: {type: string, format: uuid}}
         - name: region
@@ -30270,6 +30276,16 @@ components:
             Every other create-incident failure keeps the generic message and carries no
             code. The list grows, so this is deliberately not a closed enum.
           example: change_request_approval_not_pending
+        requestId:
+          type: string
+          format: uuid
+          description: >-
+            Only on POST /wso2-cloud-requests, when a customer upgrade was stored but could
+            not be applied: the request left pending. requestNumber is sent with it.
+        requestNumber:
+          type: string
+          description: The number of the request requestId names.
+          example: WCR0000012
 
     HealthDependenciesResponse:
       type: object

@@ -26,7 +26,8 @@ import (
 // Approving changes a customer's plan and cannot be undone here, and this is
 // the only check of the approver role (entity-service checks the client, not
 // the role), so /resolve and the Salesforce link must stay on the approver's
-// permission.
+// permission. The three live Directory reads (names, handles, emails) are for
+// whoever may reveal the same in PLG, not every Operations reader.
 func TestWso2CloudRoutePermissions(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	if err != nil {
@@ -44,13 +45,13 @@ func TestWso2CloudRoutePermissions(t *testing.T) {
 		"POST /wso2-cloud-requests/{id}/resolve":                     "PermApproveWso2CloudRequest",
 		"DELETE /wso2-cloud-requests/{id}":                           "PermWrite",
 		"PUT /wso2-cloud-requests/{id}/salesforce-link":              "PermApproveWso2CloudRequest",
-		"GET /wso2-cloud/organizations/{orgId}":                      "PermViewOperations",
+		"GET /wso2-cloud/organizations/{orgId}":                      "PermUsePlg",
 		"GET /wso2-cloud/organizations/{orgId}/subscriptions":        "PermViewOperations",
 		"GET /wso2-cloud/organizations/{orgId}/ai-credit-overrides":  "PermViewOperations",
 		"GET /wso2-cloud/organizations/{orgId}/salesforce":           "PermViewOperations",
 		"GET /wso2-cloud/organizations/{orgId}/monthly-active-users": "PermViewOperations",
-		"POST /wso2-cloud/organizations/lookup":                      "PermViewOperations",
-		"GET /wso2-cloud/users/{userId}":                             "PermViewOperations",
+		"POST /wso2-cloud/organizations/lookup":                      "PermUsePlg",
+		"GET /wso2-cloud/users/{userId}":                             "PermUsePlg",
 		"GET /wso2-cloud/regions":                                    "PermViewOperations",
 		"GET /wso2-cloud/plans":                                      "PermViewOperations",
 		"GET /wso2-cloud/ai-credits":                                 "PermViewOperations",
