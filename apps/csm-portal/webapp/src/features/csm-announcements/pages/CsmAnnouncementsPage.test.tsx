@@ -102,6 +102,12 @@ function render(ui: ReactElement, initialPath = "/"): ReturnType<typeof rtlRende
   return rtlRender(<MemoryRouter initialEntries={[initialPath]}>{ui}</MemoryRouter>);
 }
 
+/** Picks a choice in the one State filter. */
+function chooseState(name: string): void {
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: /state/i }));
+  fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name }));
+}
+
 // kind="case" — an announcement-type case with no owning request, rendered
 // individually exactly like the old flat `CsmAnnouncementRow` list did.
 const ROW: AnnouncementRegistryRow = {
@@ -210,26 +216,30 @@ describe("CsmAnnouncementsPage — New announcement button", () => {
   });
 });
 
-// The Requests tab (drafts and requests awaiting approval) is the creators'
-// workspace: everyone else sees only the published announcements, and the page
-// does not even ask the backend for the request list, which it refuses to them.
-describe("CsmAnnouncementsPage — Requests tab visibility", () => {
+// Drafts and requests awaiting approval are the creators' workspace: everyone
+// else sees only Open and Closed in the State filter, and the page does not even
+// ask the backend for the request list, which it refuses to them.
+describe("CsmAnnouncementsPage — request stages in the State filter", () => {
   beforeEach(() => {
     mockResult({ data: { rows: [ROW], total: 1, limit: 20, offset: 0, hasMore: false } });
   });
 
-  it("shows both tabs to a creator and runs the request search", () => {
+  const optionNames = (): string[] => {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /state/i }));
+    return within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent ?? "");
+  };
+
+  it("offers a creator every stage, in order, and no longer shows tabs", () => {
     mockRoles = ["cs_engineer", "announcement_creator"];
     render(<CsmAnnouncementsPage />);
-    expect(screen.getByRole("tab", { name: "Announcements" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Requests" })).toBeInTheDocument();
-    expect(mockedUseSearchRequests.mock.calls.at(-1)?.[3]).toEqual({ enabled: true });
+    expect(screen.queryByRole("tab", { name: "Requests" })).not.toBeInTheDocument();
+    expect(optionNames()).toEqual(["All", "Open", "Drafted", "Pending Approval", "Approved", "Published", "Closed"]);
   });
 
-  it("shows admin both tabs without the role", () => {
+  it("offers an admin every stage without the role", () => {
     mockRoles = ["admin"];
     render(<CsmAnnouncementsPage />);
-    expect(screen.getByRole("tab", { name: "Requests" })).toBeInTheDocument();
+    expect(optionNames()).toContain("Pending Approval");
   });
 
   for (const [label, roles] of [
@@ -237,12 +247,10 @@ describe("CsmAnnouncementsPage — Requests tab visibility", () => {
     ["a view-only role", ["viewer"]],
     ["a holder of the role who cannot write", ["viewer", "announcement_creator"]],
   ] as const) {
-    it(`hides the tab bar from ${label}, who still sees the published announcements`, () => {
+    it(`offers only Open and Closed to ${label}, who still sees the published announcements`, () => {
       mockRoles = [...roles];
       render(<CsmAnnouncementsPage />);
-      expect(screen.queryByRole("tab", { name: "Requests" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-      expect(screen.getByText("Scheduled maintenance on Choreo")).toBeInTheDocument();
+      expect(optionNames()).toEqual(["All", "Open", "Closed"]);
     });
   }
 
@@ -255,11 +263,21 @@ describe("CsmAnnouncementsPage — Requests tab visibility", () => {
     }
   });
 
-  it("keeps a ?tab=pending link on the Announcements tab for a caller without access", () => {
+  it("keeps a ?tab=pending link on the published announcements for a caller without access", () => {
     mockRoles = ["cs_engineer"];
     render(<CsmAnnouncementsPage />, "/announcements?tab=pending");
     expect(screen.getByText("Scheduled maintenance on Choreo")).toBeInTheDocument();
     expect(screen.queryByText("Upcoming maintenance")).not.toBeInTheDocument();
+  });
+
+  it("asks for the request stage that was chosen, only once it is chosen", () => {
+    mockRoles = ["cs_engineer", "announcement_creator"];
+    render(<CsmAnnouncementsPage />);
+    expect(mockedUseSearchRequests.mock.calls.at(-1)?.[3]).toEqual({ enabled: false });
+    chooseState("Drafted");
+    const last = mockedUseSearchRequests.mock.calls.at(-1)!;
+    expect(last[0]).toEqual(["draft"]);
+    expect(last[3]).toEqual({ enabled: true });
   });
 });
 
@@ -451,7 +469,7 @@ describe("CsmAnnouncementsPage — customise columns", () => {
   });
 });
 
-describe("CsmAnnouncementsPage — Pending tab", () => {
+describe("CsmAnnouncementsPage — request stages", () => {
   it("stays on the Announcements tab (and its table) by default", () => {
     mockResult({
       data: { rows: [ROW], total: 1, limit: 20, offset: 0, hasMore: false },
@@ -461,7 +479,7 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     expect(screen.queryByTestId("request-dialog")).not.toBeInTheDocument();
   });
 
-  it("switches to the pending table and defaults to the Pending approval state filter", () => {
+  it("shows the request table for the Pending Approval choice", () => {
     mockResult({
       data: { rows: [ROW], total: 1, limit: 20, offset: 0, hasMore: false },
     });
@@ -474,7 +492,7 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
     render(<CsmAnnouncementsPage />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
+    chooseState("Pending Approval");
 
     expect(screen.getByText("Upcoming maintenance")).toBeInTheDocument();
     // states is the 1st arg of useSearchAnnouncementRequests(states, page, pageSize).
@@ -501,7 +519,7 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
     render(<CsmAnnouncementsPage />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
+    chooseState("Pending Approval");
 
     expect(screen.getAllByText("Security")).toHaveLength(1);
   });
@@ -542,7 +560,7 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
     render(<CsmAnnouncementsPage />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
+    chooseState("Pending Approval");
 
     expect(screen.getByRole("columnheader", { name: "Drafted by" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Approved by" })).toBeInTheDocument();
@@ -591,7 +609,7 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     fireEvent.click(screen.getByText("Upcoming maintenance window"));
     fireEvent.click(screen.getByText("close dialog"));
 
-    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
+    chooseState("Pending Approval");
     fireEvent.click(screen.getByText("Upcoming maintenance"));
 
     expect(screen.getByText(`request dialog: ${PENDING_REQUEST.id}`)).toBeInTheDocument();
@@ -605,7 +623,7 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
   it("shows the empty state text for the selected pending state", () => {
     mockResult({ data: { rows: [], total: 0, limit: 20, offset: 0, hasMore: false } });
     render(<CsmAnnouncementsPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
+    chooseState("Pending Approval");
     expect(screen.getByText(/no pending approval requests/i)).toBeInTheDocument();
   });
 
@@ -631,13 +649,7 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
     render(<CsmAnnouncementsPage />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: /state/i }));
-    const listbox = screen.getByRole("listbox");
-    // Multi-select: Published is added to the default Pending approval, so
-    // narrowing to Published alone means unticking Pending approval too.
-    fireEvent.click(within(listbox).getByRole("option", { name: "Pending approval" }));
-    fireEvent.click(within(listbox).getByRole("option", { name: "Published" }));
+    chooseState("Published");
 
     const lastCall = mockedUseSearchRequests.mock.calls.at(-1)!;
     expect(lastCall[0]).toEqual(["published"]);
@@ -647,119 +659,6 @@ describe("CsmAnnouncementsPage — Pending tab", () => {
     expect(screen.getByText(`request dialog: ${publishedRequest.id}`)).toBeInTheDocument();
   });
 
-  describe("multi-select state filter", () => {
-    const openStateFilter = (): HTMLElement => {
-      fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
-      fireEvent.mouseDown(screen.getByRole("combobox", { name: /state/i }));
-      return screen.getByRole("listbox");
-    };
-
-    beforeEach(() => {
-      mockResult({ data: { rows: [], total: 0, limit: 20, offset: 0, hasMore: false } });
-    });
-
-    it("lets a second state be added to the selection instead of swapping it", () => {
-      render(<CsmAnnouncementsPage />);
-      const listbox = openStateFilter();
-
-      fireEvent.click(within(listbox).getByRole("option", { name: "Approved" }));
-      expect(mockedUseSearchRequests.mock.calls.at(-1)![0]).toEqual(["pending_approval", "approved"]);
-
-      fireEvent.click(within(listbox).getByRole("option", { name: "Draft" }));
-      expect(mockedUseSearchRequests.mock.calls.at(-1)![0]).toEqual([
-        "pending_approval",
-        "approved",
-        "draft",
-      ]);
-    });
-
-    it("can untick a state while others stay selected", () => {
-      render(<CsmAnnouncementsPage />);
-      const listbox = openStateFilter();
-
-      fireEvent.click(within(listbox).getByRole("option", { name: "Approved" }));
-      fireEvent.click(within(listbox).getByRole("option", { name: "Pending approval" }));
-
-      expect(mockedUseSearchRequests.mock.calls.at(-1)![0]).toEqual(["approved"]);
-    });
-
-    it("treats an empty selection as every state, like the Announcements tab filter", () => {
-      render(<CsmAnnouncementsPage />);
-      const listbox = openStateFilter();
-
-      fireEvent.click(within(listbox).getByRole("option", { name: "Pending approval" }));
-
-      expect(mockedUseSearchRequests.mock.calls.at(-1)![0]).toEqual([]);
-      expect(screen.getByText("No requests.")).toBeInTheDocument();
-    });
-
-    it("words the empty state for a multi-state selection", () => {
-      render(<CsmAnnouncementsPage />);
-      const listbox = openStateFilter();
-
-      fireEvent.click(within(listbox).getByRole("option", { name: "Draft" }));
-
-      expect(screen.getByText("No requests in the selected states.")).toBeInTheDocument();
-    });
-
-    it("returns to the first page whenever the selection changes", () => {
-      mockedUseSearchRequests.mockReturnValue({
-        data: { requests: [PENDING_REQUEST], total: 25, limit: 10, offset: 0, hasMore: true },
-        isLoading: false,
-        isFetching: false,
-        isError: false,
-        error: null,
-      } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
-      render(<CsmAnnouncementsPage />);
-      fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
-
-      fireEvent.click(screen.getByRole("button", { name: /go to next page/i }));
-      // useSearchAnnouncementRequests(states, page, pageSize) -- page is the 2nd arg.
-      expect(mockedUseSearchRequests.mock.calls.at(-1)![1]).toBe(1);
-
-      fireEvent.mouseDown(screen.getByRole("combobox", { name: /state/i }));
-      fireEvent.click(
-        within(screen.getByRole("listbox")).getByRole("option", { name: "Approved" }),
-      );
-
-      expect(mockedUseSearchRequests.mock.calls.at(-1)![1]).toBe(0);
-    });
-
-    it("shows each row's own state, since a merged list mixes states", () => {
-      mockedUseSearchRequests.mockReturnValue({
-        data: {
-          requests: [
-            PENDING_REQUEST,
-            { ...PENDING_REQUEST, id: "req-d", state: "draft", subject: "A draft notice" },
-            { ...PENDING_REQUEST, id: "req-a", state: "approved", subject: "An approved notice" },
-            { ...PENDING_REQUEST, id: "req-p", state: "published", subject: "A published notice" },
-          ],
-          total: 4,
-          limit: 10,
-          offset: 0,
-          hasMore: false,
-        },
-        isLoading: false,
-        isFetching: false,
-        isError: false,
-        error: null,
-      } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
-      render(<CsmAnnouncementsPage />);
-      fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
-
-      const table = within(screen.getByRole("table"));
-      expect(table.getByRole("columnheader", { name: "State" })).toBeInTheDocument();
-      for (const [subject, chip] of [
-        ["Upcoming maintenance", "Pending approval"],
-        ["A draft notice", "Draft"],
-        ["An approved notice", "Approved"],
-        ["A published notice", "Published"],
-      ]) {
-        const row = table.getByRole("row", { name: new RegExp(`View announcement request: ${subject}`) });
-        expect(within(row).getByText(chip)).toBeInTheDocument();
-      }
-    });
-  });
 
   it("lands directly on the Pending tab when opened with ?tab=pending", () => {
     mockResult({ data: { rows: [ROW], total: 1, limit: 20, offset: 0, hasMore: false } });
@@ -809,5 +708,25 @@ describe("CsmAnnouncementsPage — loading and pagination", () => {
     const lastCall = mockedUseSearch.mock.calls.at(-1)!;
     expect(lastCall[2]).toBe(50);
     expect(lastCall[1]).toBe(0);
+  });
+});
+
+describe("CsmAnnouncementsPage — Open and Closed", () => {
+  it("filters the published announcements by the live states for Open and by closed for Closed", () => {
+    mockRoles = ["cs_engineer"];
+    mockResult({ data: { rows: [ROW], total: 1, limit: 20, offset: 0, hasMore: false } });
+    render(<CsmAnnouncementsPage />);
+    chooseState("Open");
+    expect(mockedUseSearch.mock.calls.at(-1)![0].states).toEqual([
+      "open",
+      "work_in_progress",
+      "solution_proposed",
+      "awaiting_info",
+      "waiting_on_wso2",
+    ]);
+    chooseState("Closed");
+    expect(mockedUseSearch.mock.calls.at(-1)![0].states).toEqual(["closed"]);
+    chooseState("All");
+    expect(mockedUseSearch.mock.calls.at(-1)![0].states).toEqual([]);
   });
 });

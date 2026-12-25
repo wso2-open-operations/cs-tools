@@ -104,6 +104,22 @@ const STATUS_LABEL: Record<BannerStatus, string> = {
   unpublished: "Unpublished",
 };
 
+/** The list's tabs: a banner's status, plus those waiting for an approver's decision. */
+type BannerTab = BannerStatus | "pending_approval";
+
+const TAB_LABEL: Record<BannerTab, string> = { ...STATUS_LABEL, pending_approval: "Pending Approval" };
+const TAB_ORDER: BannerTab[] = ["published", "draft", "pending_approval", "unpublished"];
+
+/** Whether a banner has an approval request waiting for a decision. */
+function isAwaitingApproval(banner: { approval?: { status: string } | null }): boolean {
+  return banner.approval?.status === "pending";
+}
+
+/** The tab a banner is listed under: waiting for approval, else its status. */
+function tabOf(banner: { status: BannerStatus; approval?: { status: string } | null }): BannerTab {
+  return isAwaitingApproval(banner) && banner.status !== "published" ? "pending_approval" : banner.status;
+}
+
 const CUSTOM_HTML_PLACEHOLDER =
   '<div style="background:#1f2937;color:#f9fafb;line-height:3rem;text-align:center">Planned maintenance tonight from 22:00 UTC</div>';
 
@@ -203,7 +219,10 @@ function FormatChoice({
         "&:hover": { borderColor: "primary.main", bgcolor: "action.hover" },
         ...theme.applyStyles("dark", {
           borderColor: selected ? theme.palette.primary.main : "rgba(255,255,255,0.45)",
-          bgcolor: selected ? theme.palette.action.selected : "rgba(255,255,255,0.06)",
+          // A translucent tint, not a theme token: the selected token resolved to a
+          // solid white card here, which hid the light text on it.
+          bgcolor: selected ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.06)",
+          "&:hover": { borderColor: theme.palette.primary.main, bgcolor: "rgba(255,255,255,0.1)" },
         }),
       })}
     >
@@ -394,7 +413,7 @@ export default function CsmBannersPage(): JSX.Element {
   const [saveError, setSaveError] = useState("");
   const saving = createBanner.isPending || updateBanner.isPending;
   const [editorKey, setEditorKey] = useState(0);
-  const [statusTab, setStatusTab] = useState<BannerStatus>("published");
+  const [statusTab, setStatusTab] = useState<BannerTab>("published");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_ROWS_PER_PAGE);
   const now = useMemo(() => new Date(), []);
@@ -412,7 +431,7 @@ export default function CsmBannersPage(): JSX.Element {
     return [...scheduled].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
   }, [banners, now]);
   const visible = useMemo(
-    () => sorted.filter((banner) => banner.status === statusTab),
+    () => sorted.filter((banner) => tabOf(banner) === statusTab),
     [sorted, statusTab],
   );
   // Clamp the page during render (a deleted/filtered-out last row can leave it
@@ -569,17 +588,17 @@ export default function CsmBannersPage(): JSX.Element {
 
       <Tabs
         value={statusTab}
-        onChange={(_, value: BannerStatus) => {
+        onChange={(_, value: BannerTab) => {
           setStatusTab(value);
           setPage(0);
         }}
         sx={{ borderBottom: 1, borderColor: "divider" }}
       >
-        {(["published", "draft", "unpublished"] as const).map((status) => (
+        {TAB_ORDER.map((status) => (
           <Tab
             key={status}
             value={status}
-            label={`${STATUS_LABEL[status]} (${sorted.filter((banner) => banner.status === status).length})`}
+            label={`${TAB_LABEL[status]} (${sorted.filter((banner) => tabOf(banner) === status).length})`}
           />
         ))}
       </Tabs>
@@ -590,7 +609,7 @@ export default function CsmBannersPage(): JSX.Element {
           <Alert severity="error">{bannersQuery.error?.message || "Could not load banners."}</Alert>
         )}
         {!bannersQuery.isPending && !bannersQuery.isError && visible.length === 0 && (
-          <Typography color="text.secondary">No {STATUS_LABEL[statusTab].toLowerCase()} banners.</Typography>
+          <Typography color="text.secondary">No {TAB_LABEL[statusTab].toLowerCase()} banners.</Typography>
         )}
         {pageBanners.map((banner) => {
           const type = parseBannerHtml(banner.html).type;

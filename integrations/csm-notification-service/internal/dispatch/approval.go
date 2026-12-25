@@ -79,7 +79,7 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "CSM portal", URL: d.links.PortalHomeLink("csm")})
 	}
 	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
-		approvalSubjectPrefix+"Approval requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
+		approvalSubjectPrefix+approvalTypeLabel(p.EntityType)+" Approval Requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
 }
 
 // handleApprovalDecided emails the requester the outcome and the approver's
@@ -91,10 +91,10 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 	}
 	outcome := "Approved"
 	if p.Decision == events.ApprovalDecisionRejected {
-		outcome = "Changes requested"
+		outcome = "Changes Requested"
 	}
 	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
-		approvalSubjectPrefix+outcome+": "+p.Title,
+		approvalSubjectPrefix+approvalTypeLabel(p.EntityType)+" "+outcome+": "+p.Title,
 		notifications.ApprovalEmailData{
 			TypeLabel: approvalTypeLabel(p.EntityType),
 			Creator:   strings.TrimSpace(p.CreatedBy),

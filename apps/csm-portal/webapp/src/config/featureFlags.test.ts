@@ -240,7 +240,7 @@ describe("navigation helpers", () => {
       (node) => node.id === "admin.user-management.users",
     );
     expect(users?.label).toBe("Users");
-    expect(users?.sublabel).toBe("User management");
+    expect(users?.sublabel).toBe("User Management");
     expect(users?.href).toBe("/admin/user-management/users");
 
     const userManagement = navigableNavNodes().find(

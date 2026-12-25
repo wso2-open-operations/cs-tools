@@ -593,7 +593,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
     children: [
       {
         id: "admin.user-management",
-        label: "User management",
+        label: "User Management",
         href: "/admin/user-management",
         // cs_engineer/admin only -- see canViewSettings's own doc comment.
         requires: "canViewSettings",
@@ -626,7 +626,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
           // any case besides the leads of the case's own ABT team.
           {
             id: "admin.user-management.escalation-access",
-            label: "Escalation access",
+            label: "Escalation Access",
             href: "/admin/user-management/escalation-access",
             icon: ArrowUpRight,
             requires: "isAdmin",
@@ -683,7 +683,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
       // here and in entity-service (see apps/csm-portal/backend's own CLAUDE.md).
       {
         id: "admin.audit-log",
-        label: "Audit log",
+        label: "Audit Log",
         href: "/admin/audit-log",
         icon: History,
         requires: "isAdmin",
@@ -692,7 +692,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
       // invites people to them (PermAdmin on every route).
       {
         id: "admin.internal-accounts",
-        label: "Internal accounts",
+        label: "Internal Accounts",
         href: "/admin/internal-accounts",
         icon: Building2,
         requires: "isAdmin",
@@ -753,7 +753,7 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
       { id: "help.customers", label: "Customers", href: "/help#customers" },
       {
         id: "help.products",
-        label: "Product catalogue",
+        label: "Product Catalogue",
         href: "/help#products",
         // Follows the page it documents: catalogue managers only.
         requires: "canManageProductCatalog",

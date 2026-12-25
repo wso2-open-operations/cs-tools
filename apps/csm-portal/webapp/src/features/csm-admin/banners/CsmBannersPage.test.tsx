@@ -321,10 +321,22 @@ describe("CsmBannersPage approval", () => {
     withApproval({ id: "req-9", status: "pending", approvedBy: null, approvedOn: null, stale: false, decisionNote: null });
     renderPage();
     await screen.findByRole("tab", { name: "Published (1)" });
-    fireEvent.click(screen.getByRole("tab", { name: "Draft (1)" }));
+    // Waiting for a decision, so it is listed under Pending Approval, not Draft.
+    expect(screen.getByRole("tab", { name: "Draft (0)" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Pending Approval (1)" }));
     expect(screen.getByText("Pending")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View approval" })).toHaveAttribute("href", "/approvals/req-9");
     expect(screen.queryByRole("button", { name: "Request approval" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a banner whose changes were requested under Draft, with a Changes requested chip", async () => {
+    withApproval({ id: "req-9", status: "rejected", approvedBy: null, approvedOn: null, stale: false, decisionNote: "Fix the dates" });
+    renderPage();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    expect(screen.getByRole("tab", { name: "Pending Approval (0)" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Draft (1)" }));
+    expect(screen.getByText("Changes requested")).toBeInTheDocument();
+    expect(screen.queryByText("Rejected")).not.toBeInTheDocument();
   });
 
   it("offers Published in the edit form only once the banner is approved", async () => {
