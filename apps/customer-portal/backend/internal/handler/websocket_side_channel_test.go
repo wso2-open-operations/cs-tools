@@ -18,6 +18,7 @@ package handler
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -131,5 +132,34 @@ func TestIsConvertedState(t *testing.T) {
 		if got := isConvertedState(tc.in); got != tc.want {
 			t.Errorf("%s: isConvertedState = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// TestSideChannelForwardsVerifiedConversationID checks that the forwarded frame
+// carries only the verified conversation id, whatever keys the client sent.
+func TestSideChannelForwardsVerifiedConversationID(t *testing.T) {
+	const verified = "00000000-0000-0000-0000-000000000001"
+	const other = "00000000-0000-0000-0000-000000000002"
+	parsed := map[string]any{
+		"type":            "feedback",
+		"conversation_id": other,
+		"ConversationID":  other,
+		"conversationId":  other,
+		"rating":          "up",
+	}
+	setConversationID(parsed, verified)
+
+	payload, err := json.Marshal(parsed)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(payload), other) {
+		t.Errorf("payload still carries a different conversation id: %s", payload)
+	}
+	if parsed["conversationId"] != verified {
+		t.Errorf("conversationId = %v, want %s", parsed["conversationId"], verified)
+	}
+	if parsed["rating"] != "up" || parsed["type"] != "feedback" {
+		t.Errorf("unrelated fields were altered: %v", parsed)
 	}
 }

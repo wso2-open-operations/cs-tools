@@ -580,6 +580,9 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 		return
 	}
 
+	// Use the verified id for the whole frame.
+	setConversationID(parsed, conversationID)
+
 	payload, dropped, err := stampRequestedBy(parsed, user.Email)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to re-encode side-channel payload", "userID", user.UserID, "msgType", msgType, "err", summarizeErr(err))
@@ -596,6 +599,19 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 	if err := h.ai.SendSideChannel(ctx, agentSessionID, string(payload), conn); err != nil {
 		slog.ErrorContext(ctx, "aichatagent SendSideChannel failed", "userID", user.UserID, "conversationID", conversationID, "msgType", msgType, "err", summarizeErr(err))
 	}
+}
+
+// setConversationID makes id the only conversation identifier in the frame:
+// every key that spells the field (any casing or separator) is removed and the
+// canonical conversationId key is set to the verified value.
+func setConversationID(parsed map[string]any, id string) {
+	for k := range parsed {
+		norm := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(k, "_", ""), "-", ""))
+		if norm == "conversationid" {
+			delete(parsed, k)
+		}
+	}
+	parsed["conversationId"] = id
 }
 
 // stampRequestedBy rewrites the requester on a side-channel payload from the
