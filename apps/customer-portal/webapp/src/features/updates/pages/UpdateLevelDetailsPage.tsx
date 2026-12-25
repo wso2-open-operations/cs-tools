@@ -35,7 +35,11 @@ import { useDarkMode } from "@utils/useDarkMode";
 import { HtmlOrText } from "@features/updates/components/HtmlOrText";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { usePostUpdateLevelsSearch } from "@features/updates/api/usePostUpdateLevelsSearch";
-import { getUpdateTypeChipColor } from "@features/updates/utils/updates";
+import {
+  getAdvisorySeverityChipColor,
+  getHighestSeverityOfAdvisories,
+  getUpdateTypeChipColor,
+} from "@features/updates/utils/updates";
 import type {
   SecurityAdvisory,
   UpdateDescriptionLevel,
@@ -131,6 +135,8 @@ function UpdateDetailCard({
   const theme = useTheme();
   const isDark = useDarkMode();
   const chipColor = getUpdateTypeChipColor(desc.updateType);
+  const severity = getHighestSeverityOfAdvisories(desc.securityAdvisories);
+  const severityColor = getAdvisorySeverityChipColor(severity);
   const bugFixes = parseJsonStringArray(desc.bugFixes);
   const filesModified = parseJsonStringArray(desc.filesModified);
   const filesAdded = parseJsonStringArray(desc.filesAdded);
@@ -174,6 +180,29 @@ function UpdateDetailCard({
                 border: `1px solid ${alpha(theme.palette[chipColor].main, 0.35)}`,
               }}
             />
+            {severity && (
+              <Chip
+                label={severity}
+                size="small"
+                aria-label={`Severity: ${severity}`}
+                sx={{
+                  height: 22,
+                  fontSize: "0.72rem",
+                  fontWeight: 600,
+                  bgcolor: severityColor
+                    ? alpha(theme.palette[severityColor].main, 0.15)
+                    : alpha(theme.palette.text.secondary, 0.12),
+                  color: severityColor
+                    ? theme.palette[severityColor].dark
+                    : "text.secondary",
+                  border: `1px solid ${
+                    severityColor
+                      ? alpha(theme.palette[severityColor].main, 0.35)
+                      : alpha(theme.palette.text.secondary, 0.3)
+                  }`,
+                }}
+              />
+            )}
           </Box>
           <Box sx={{ textAlign: "right", flexShrink: 0 }}>
             <Typography variant="caption" color="text.secondary">
