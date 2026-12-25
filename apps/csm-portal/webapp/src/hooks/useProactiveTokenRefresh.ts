@@ -40,6 +40,16 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647;
 // A wake-up that finds the same token still due, right after an attempt that
 // did not replace it, does not try again for this long.
 const RETRY_AFTER_FAILED_REFRESH_MS = 15_000;
+// How many times one check starts over because the token source was replaced
+// under a read. A source that keeps changing cannot hold a check in a loop:
+// once these are spent the check carries on with the source that read its token.
+const MAX_SOURCE_RESTARTS = 2;
+
+// A token, and the token source that answered the read.
+interface TokenRead {
+  token: string | undefined;
+  source: RecoveryDeps | null;
+}
 
 /**
  * Keeps the access token fresh while the user is signed in, so a tab that
@@ -63,8 +73,11 @@ const RETRY_AFTER_FAILED_REFRESH_MS = 15_000;
  * after `exp`) and on a tab becoming visible, the window gaining focus and the
  * network coming back. Timers in background tabs are throttled, so the
  * wake-up check is what matters after a long sleep. Every check re-reads the
- * token. Nothing runs while signed out, while the session-warning prompt says
- * the tab is abandoned, or once the device clock proved wrong.
+ * token. No new check is scheduled or started while signed out, while the
+ * session-warning prompt says the tab is abandoned, after unmount, or once the
+ * device clock proved wrong. A recovery that is already running is not
+ * cancelled by that: it runs to completion, because aborting it would also cut
+ * off requests that joined it, and the idle warning does not end the session.
  *
  * Only `exp` is read from the token; this is token lifecycle, not authorization.
  */
@@ -111,13 +124,25 @@ export function useProactiveTokenRefresh(): void {
       return false;
     };
 
-    const readToken = async (): Promise<string | undefined> => {
+    // One read of the token, with the token source that answered it. The source
+    // is taken before the read starts: a re-render can replace `depsRef.current`
+    // while the read is pending, and the token then still belongs to the source
+    // that was asked, not to the new one.
+    const readToken = async (): Promise<TokenRead> => {
+      const source = depsRef.current;
       try {
-        return (await depsRef.current?.getAccessToken()) || undefined;
+        return { token: (await source?.getAccessToken()) || undefined, source };
       } catch {
-        return undefined;
+        return { token: undefined, source };
       }
     };
+
+    // True when the token source was replaced while `read` was pending. The
+    // source is its `getAccessToken` callback, the identity the shared recovery
+    // also uses for ownership. The dependencies object around it is rebuilt on
+    // every provider render, so comparing that would call a re-render a new source.
+    const replacedDuring = (read: TokenRead): boolean =>
+      depsRef.current?.getAccessToken !== read.source?.getAccessToken;
 
     // Sets the next check, from the token as it is now. An expired token gets
     // no timer: it is either replaced (and then re-armed) or left to the
@@ -143,16 +168,25 @@ export function useProactiveTokenRefresh(): void {
     };
 
     // Runs from the timer, the wake-up events and mount. Always re-reads the
-    // token and always re-arms afterwards.
-    const check = async (): Promise<void> => {
-      let token = await readToken();
+    // token and always re-arms afterwards. When the token source is replaced
+    // under a read, the token in hand belongs to the previous source, so the
+    // check starts over from the current one instead (at most `restartsLeft`
+    // times) and that run re-arms. A token is only ever recovered with the
+    // dependencies of the source that read it.
+    const check = async (restartsLeft: number = MAX_SOURCE_RESTARTS): Promise<void> => {
+      const first = await readToken();
       if (cancelled || isLocalClockUntrusted()) return;
+      if (restartsLeft > 0 && replacedDuring(first)) {
+        void check(restartsLeft - 1);
+        return;
+      }
+      let token = first.token;
       const expiryMs = getTokenExpiryMs(token);
       if (expiryMs === undefined) return;
 
-      const deps = depsRef.current;
-      // The exact `exp`, not the request path's skewed predicate: a token that
-      // still works must never reach silent sign-in.
+      const deps = first.source;
+      // The exact `exp`: a token that still works must never reach silent
+      // sign-in.
       if (deps && expiryMs <= Date.now()) {
         if (!throttled("full", token)) {
           await recoverToken(token, deps, { proactive: true });
@@ -171,21 +205,30 @@ export function useProactiveTokenRefresh(): void {
         }
       }
       if (cancelled) return;
-      token = await readToken();
+      const second = await readToken();
       if (cancelled) return;
+      if (restartsLeft > 0 && replacedDuring(second)) {
+        void check(restartsLeft - 1);
+        return;
+      }
+      token = second.token;
       // A light read can outlast `exp`. Give the full tier its chance once
-      // here, since the timer for it would otherwise never be set.
+      // here, since the timer for it would otherwise never be set. The token
+      // source may have changed during the awaits above, so this uses the one
+      // that read this token, not the one from before the light read.
+      const depsNow = second.source;
       const expiryNow = getTokenExpiryMs(token);
       if (
-        deps &&
+        depsNow &&
         expiryNow !== undefined &&
         expiryNow <= Date.now() &&
         !isLocalClockUntrusted() &&
         !throttled("full", token)
       ) {
-        await recoverToken(token, deps, { proactive: true });
+        await recoverToken(token, depsNow, { proactive: true });
         if (cancelled) return;
-        token = await readToken();
+        // Only for the timer: the next check reads its own token.
+        token = (await readToken()).token;
         if (cancelled) return;
       }
       arm(token);

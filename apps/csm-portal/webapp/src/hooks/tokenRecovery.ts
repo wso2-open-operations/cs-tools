@@ -42,10 +42,6 @@ const DIRECT_READ_TIMEOUT_MS = 3_000;
 // suppressed does not leave the page firing calls the server will refuse.
 const FAILED_RECOVERY_COOLDOWN_MS = 15_000;
 
-// A token this close to its `exp` counts as expired, to absorb clock skew
-// between this device and the issuer.
-const EXPIRY_SKEW_MS = 5_000;
-
 export interface RecoveryDeps {
   /** The token source. `rejectedToken` lets a host drop it and exchange again. */
   getAccessToken: (rejectedToken?: string) => Promise<string>;
@@ -58,6 +54,8 @@ export interface RecoveryDeps {
 export type RecoveryResult = { ok: true; token: string } | { ok: false };
 
 export interface RecoveryOptions {
+  /** Internal: this call already followed a joined recovery with one of its own. */
+  joinedOnce?: boolean;
   /** A refresh nobody asked for yet (timer, tab wake-up). A failure is not a
    * verdict on the session, so it does not start the fail-fast cool-down. */
   proactive?: boolean;
@@ -67,6 +65,8 @@ interface InFlightRecovery {
   promise: Promise<RecoveryResult>;
   /** The token source the recovery reads from, to tell joiners from other mounts. */
   owner: RecoveryDeps["getAccessToken"];
+  /** The token the recovery is replacing. A joiner refused the same token is on the same session. */
+  rejectedToken: string | undefined;
 }
 let inFlight: InFlightRecovery | null = null;
 // Set when a recovery produced a token that the local clock already calls
@@ -104,12 +104,14 @@ export function getTokenExpiryMs(token: string | undefined): number | undefined 
 
 function isPastExpiryByLocalClock(token: string | undefined): boolean {
   const expiryMs = getTokenExpiryMs(token);
-  return expiryMs !== undefined && expiryMs - EXPIRY_SKEW_MS <= Date.now();
+  return expiryMs !== undefined && expiryMs <= Date.now();
 }
 
 /**
- * True only when the token carries a readable `exp` that has passed (within
- * the skew margin) and the local clock has not been shown to be wrong.
+ * True only when the token carries a readable `exp` that has passed and the
+ * local clock has not been shown to be wrong. Exact, with no margin: a token is
+ * only called expired, and named as rejected without a backend answer, once its
+ * own `exp` is behind us. Anything closer is sent, and a real 401 drives recovery.
  */
 export function isTokenKnownExpired(token: string | undefined): boolean {
   return !localClockUntrusted && isPastExpiryByLocalClock(token);
@@ -219,9 +221,10 @@ async function runRecovery(
 // same source. Otherwise the caller asks its own source once, locally.
 async function settleForJoiner(
   shared: RecoveryResult,
-  owner: RecoveryDeps["getAccessToken"],
+  flight: InFlightRecovery,
   rejectedToken: string | undefined,
   deps: RecoveryDeps,
+  options: RecoveryOptions,
 ): Promise<RecoveryResult> {
   const own = await readToken(deps, rejectedToken, DIRECT_READ_TIMEOUT_MS);
   if (own && own !== rejectedToken) return { ok: true, token: own };
@@ -233,9 +236,29 @@ async function settleForJoiner(
   if (
     shared.ok &&
     shared.token !== rejectedToken &&
-    owner === deps.getAccessToken
+    flight.owner === deps.getAccessToken
   ) {
     return shared;
+  }
+  // The recovery belonged to a different token source and was for a different
+  // token (a remount for another person), so its outcome says nothing about this
+  // caller's session. Run one of its own, once; silent sign-in is still the
+  // shared single-flight helper, so it cannot overlap another hidden frame.
+  // Best effort: if yet another recovery holds the slot by then, this joins it
+  // and the caller goes terminal like any joiner that finds nothing of its own.
+  //
+  // A caller refused the same token as the owner is on the same session, even
+  // through another callback (two components, or the proactive refresh next to
+  // the API client). The owner's outcome already answers it, and a second
+  // recovery would be a back-to-back silent sign-in for a token just given up
+  // on, so that caller goes terminal. So does a same-source caller that is
+  // still stuck on its rejected token: genuinely stuck.
+  if (
+    flight.owner !== deps.getAccessToken &&
+    flight.rejectedToken !== rejectedToken &&
+    !options.joinedOnce
+  ) {
+    return recoverToken(rejectedToken, deps, { ...options, joinedOnce: true });
   }
   return { ok: false };
 }
@@ -253,8 +276,10 @@ export function recoverToken(
   options: RecoveryOptions = {},
 ): Promise<RecoveryResult> {
   if (inFlight) {
-    const { promise, owner } = inFlight;
-    return promise.then((shared) => settleForJoiner(shared, owner, rejectedToken, deps));
+    const flight = inFlight;
+    return flight.promise.then((shared) =>
+      settleForJoiner(shared, flight, rejectedToken, deps, options),
+    );
   }
   if (!options.proactive) {
     if (isInFailedRecoveryCooldown(rejectedToken)) {
@@ -277,7 +302,7 @@ export function recoverToken(
     .finally(() => {
       if (inFlight?.promise === attempt) inFlight = null;
     });
-  inFlight = { promise: attempt, owner: deps.getAccessToken };
+  inFlight = { promise: attempt, owner: deps.getAccessToken, rejectedToken };
   return attempt;
 }
 
