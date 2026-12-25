@@ -81,9 +81,11 @@ describe("recoverToken joiners", () => {
 
     expect(await owner).toEqual({ ok: true, token: "token-b" });
     expect(await joiner).toEqual({ ok: false });
+    // Genuinely stuck on the same source: no extra recovery is started for it.
+    expect(source.silent).toHaveBeenCalledTimes(1);
   });
 
-  it("a joiner on a different token source never receives the owner's token", async () => {
+  it("a joiner on a different token source never receives the owner's token, and runs its own recovery once", async () => {
     const first = makeSource("first-stale");
     first.silent.mockImplementation(async () => {
       first.setCurrent("first-fresh");
@@ -94,11 +96,83 @@ describe("recoverToken joiners", () => {
 
     const owner = recoverToken("first-stale", first.deps);
     const joiner = recoverToken("second-stale", second.deps);
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(20_000);
 
     expect(await owner).toEqual({ ok: true, token: "first-fresh" });
     expect(await joiner).toEqual({ ok: false });
+    expect(second.silent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a request", "a request", false, false],
+    ["a request", "the proactive refresh", false, true],
+    ["the proactive refresh", "a request", true, false],
+    ["the proactive refresh", "the proactive refresh", true, true],
+  ])(
+    "a joiner refused the same token as a failed owner starts no second silent sign-in (owner: %s, joiner: %s)",
+    async (_ownerName, _joinerName, ownerProactive, joinerProactive) => {
+      // Two hook instances over one dead session: separate source callbacks, one token.
+      const first = makeSource("token-dead");
+      const second = makeSource("token-dead");
+      first.silent.mockResolvedValue(false);
+      second.silent.mockResolvedValue(false);
+
+      const owner = recoverToken("token-dead", first.deps, { proactive: ownerProactive });
+      const joiner = recoverToken("token-dead", second.deps, { proactive: joinerProactive });
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(await owner).toEqual({ ok: false });
+      expect(await joiner).toEqual({ ok: false });
+      expect(first.silent).toHaveBeenCalledTimes(1);
+      expect(second.silent).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a joiner on another instance over the same session takes the new token from its own read", async () => {
+    const first = makeSource("token-old");
+    const second = makeSource("token-old");
+    // One session: when the owner's silent sign-in rotates it, both instances see it.
+    first.silent.mockImplementation(async () => {
+      first.setCurrent("token-new");
+      second.setCurrent("token-new");
+      return true;
+    });
+
+    const owner = recoverToken("token-old", first.deps);
+    const joiner = recoverToken("token-old", second.deps);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+    expect(await owner).toEqual({ ok: true, token: "token-new" });
+    expect(await joiner).toEqual({ ok: true, token: "token-new" });
     expect(second.silent).not.toHaveBeenCalled();
+  });
+
+  it("a successor on a different source whose own read times out recovers through its own recovery", async () => {
+    const first = makeSource("first-stale");
+    first.silent.mockImplementation(async () => {
+      first.setCurrent("first-fresh");
+      return true;
+    });
+    // The first read of the second source never answers; later ones do.
+    let reads = 0;
+    const secondSilent = vi.fn(async () => true);
+    const second: RecoveryDeps = {
+      getAccessToken: async (rejected?: string) => {
+        reads += 1;
+        if (reads === 1) return new Promise<string>(() => {});
+        return rejected === "second-stale" ? "second-fresh" : "second-stale";
+      },
+      trySilentSignIn: () => secondSilent() as Promise<boolean>,
+    };
+
+    const owner = recoverToken("first-stale", first.deps);
+    const joiner = recoverToken("second-stale", second);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(await owner).toEqual({ ok: true, token: "first-fresh" });
+    expect(await joiner).toEqual({ ok: true, token: "second-fresh" });
+    expect(first.silent).toHaveBeenCalledTimes(1);
+    expect(secondSilent).not.toHaveBeenCalled();
   });
 
   it("a joiner on a different token source gets what its own source can supply", async () => {
