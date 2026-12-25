@@ -255,5 +255,5 @@ table says so.
 | Row-level policies | migrations carrying `ROW LEVEL SECURITY` (cases, comments, attachments, escalations, time cards, deployments, change requests, incidents and others) |
 | Client-id based admin gates | `portal_banner_service.go`, `case_escalation_access_service.go`, `sla_status_service.go`, `case_sla_recalc_access_service.go` |
 | Role-list based admin gates | `skill_service.go`, `rota_access_service.go`, `schedule_service.go`, `rota_reminder_settings_service.go`, `case_alert_settings_service.go` |
-| Settings | `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_USER_TOKEN_AUDIENCES`, `AUTH_CLOCK_SKEW`, `AUTH_ADMIN_ROLES`, `M2M_CLIENT_IDS`, `CSM_PORTAL_BACKEND_CLIENT_ID`, `CSM_PORTAL_USER_DOMAIN`, `CUSTOMER_PORTAL_BACKEND_CLIENT_ID` |
+| Settings | `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_ISSUERS`, `AUTH_USER_TOKEN_AUDIENCES`, `AUTH_CLOCK_SKEW`, `AUTH_ADMIN_ROLES`, `M2M_CLIENT_IDS`, `CSM_PORTAL_BACKEND_CLIENT_ID`, `CSM_PORTAL_USER_DOMAIN`, `CUSTOMER_PORTAL_BACKEND_CLIENT_ID` |
 | Tests | `access_service_test.go`, `internal/auth/*_test.go`, `internal_only_test.go`, `project_member_only_test.go` |

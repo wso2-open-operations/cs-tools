@@ -11017,8 +11017,13 @@ adds it back, in entity-service (next to the data), not in each caller.
 **Token validation (`internal/auth`)** mirrors `apps/csm-portal/backend`'s
 validator (`golang-jwt/jwt/v5` + `keyfunc/v3`, same versions), against
 **Asgardeo** (not Choreo). Two tokens can arrive on the same request:
-- `x-user-id-token`: the end user's ID token. Checked for signature, issuer,
-  expiry, an `aud` among `AUTH_USER_TOKEN_AUDIENCES`, and an `email` claim.
+- `x-user-id-token`: the user token a portal backend forwards (the end user's ID
+  token, or the gateway-minted assertion during the gateway transition). Checked
+  for signature, expiry, its issuer (one entry of `AUTH_ISSUERS`, else the single
+  `AUTH_ISSUER`; each verified only against its own JWKS), a binding to
+  `AUTH_USER_TOKEN_AUDIENCES` (an `aud` among them; a token with no `aud` only
+  from an issuer entry with `bindByClientId` true, and only when its
+  `client_id`/`azp` is one of them), and an `email` claim.
 - `x-jwt-assertion`: the calling application's client-credentials assertion
   (every backend, including csm-integration-service, sends one -- it's the
   only token a pure machine-to-machine caller ever sends). **Decoded only,
