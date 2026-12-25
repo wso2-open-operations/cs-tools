@@ -329,6 +329,19 @@ describe("CsmBannersPage approval", () => {
     expect(screen.queryByRole("button", { name: "Request approval" })).not.toBeInTheDocument();
   });
 
+  it("returns to Pending Approval after a save that leaves a pending banner's content as it was", async () => {
+    withApproval({ id: "req-9", status: "pending", approvedBy: null, approvedOn: null, stale: false, decisionNote: null });
+    renderPage();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "Pending Approval (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Place in the stack" }), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: /^Pending Approval/ })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("keeps a banner whose changes were requested under Draft, with a Changes requested chip", async () => {
     withApproval({ id: "req-9", status: "rejected", approvedBy: null, approvedOn: null, stale: false, decisionNote: "Fix the dates" });
     renderPage();

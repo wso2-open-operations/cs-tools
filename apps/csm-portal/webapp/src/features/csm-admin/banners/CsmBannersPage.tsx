@@ -550,8 +550,12 @@ export default function CsmBannersPage(): JSX.Element {
       startsOn: draft.startsOn,
       expiresOn: draft.expiresOn,
     });
+    // A pending request survives a save that leaves the content as it was (an order
+    // or status change), so the banner is still under Pending Approval; a content
+    // change cancels it, and the banner is then listed by its status.
+    const keepsPendingApproval = !creating && editingApproval?.status === "pending" && !contentChanged && status !== "published";
     const done = (): void => {
-      setStatusTab(status);
+      setStatusTab(keepsPendingApproval ? "pending_approval" : status);
       setCreating(false);
       setEditingId(null);
     };
