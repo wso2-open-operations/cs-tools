@@ -127,3 +127,15 @@ func TestRenderApprovalRequestedEmail_LinksTheSelectedProjects(t *testing.T) {
 		t.Error("no projects still shows the row")
 	}
 }
+
+func TestRenderApprovalDecidedEmail_SaysReviewedByAndViewButton(t *testing.T) {
+	body := RenderApprovalDecidedEmail(ApprovalEmailData{TypeLabel: "Announcement", Title: "T", Decision: "approved", DecidedBy: "Alex", Link: "https://csm.example/approvals/1"})
+	for _, want := range []string{">Reviewed by<", ">View<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body does not contain %q", want)
+		}
+	}
+	if strings.Contains(body, ">Decided by<") || strings.Contains(body, "View request") {
+		t.Error("the old wording is still there")
+	}
+}

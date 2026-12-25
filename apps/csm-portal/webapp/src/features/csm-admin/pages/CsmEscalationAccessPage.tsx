@@ -86,7 +86,7 @@ export default function CsmEscalationAccessPage(): JSX.Element {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <Box>
-        <Typography variant="h6">Escalation access</Typography>
+        <Typography variant="h6">Escalation Access</Typography>
         <Typography variant="body2" color="text.secondary">
           People named here may de-escalate any case. The leads of a case&apos;s own ABT team
           can always de-escalate their team&apos;s cases, whatever is listed here. Anyone can

@@ -24,7 +24,7 @@ export const PRODUCT_CATALOG_BASE = "/admin/product-catalog";
 
 export const PRODUCT_CATALOG_NAV_NODE: CsmNavNode = {
   id: "admin.product-catalog",
-  label: "Product catalogue",
+  label: "Product Catalogue",
   href: PRODUCT_CATALOG_BASE,
   // Catalogue managers only: the tab, its pages (ProductCatalogRouteGuard)
   // and its help topic. Admins hold every permission, so they see it too.
@@ -47,7 +47,7 @@ export const PRODUCT_CATALOG_NAV_NODE: CsmNavNode = {
     },
     {
       id: "admin.product-catalog.release-lines",
-      label: "Release lines",
+      label: "Release Lines",
       href: `${PRODUCT_CATALOG_BASE}/release-lines`,
     },
   ],

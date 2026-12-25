@@ -79,7 +79,7 @@ func RenderApprovalRequestedEmail(d ApprovalEmailData) string {
 func RenderApprovalDecidedEmail(d ApprovalEmailData) string {
 	kind := strings.ToLower(d.TypeLabel)
 	who := firstNonEmpty(d.DecidedBy, "An approver")
-	w := approvalWording{ButtonLabel: "View request"}
+	w := approvalWording{ButtonLabel: "View"}
 	if strings.EqualFold(strings.TrimSpace(d.Decision), "rejected") {
 		w.Headline = "Changes were requested on your " + kind
 		w.Lead = "Your " + kind + " has been reviewed by " + who + ", who asked for a few changes before it can go ahead."
