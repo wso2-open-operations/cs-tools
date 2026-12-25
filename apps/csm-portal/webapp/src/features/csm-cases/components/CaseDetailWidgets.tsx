@@ -69,7 +69,13 @@ import {
 import { Link as RouterLink } from "react-router";
 import { formatBytes } from "@utils/formatBytes";
 import DirectoryEntityChip from "@features/csm-admin/components/DirectoryEntityChip";
-import { useSearchUsersByName } from "@api/useSearchUsersByName";
+import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
+import { useSearchProjectContacts } from "@features/csm-projects/api/useSearchProjectContacts";
+import {
+  isEligibleSecurityContactWatcher,
+  isEligibleWatcher,
+  watcherLabel,
+} from "@features/csm-cases/utils/createCaseWatchList";
 import { userLabel } from "@features/csm-operations/utils/incidentFormOptions";
 import AttachmentPreviewDialog from "@features/csm-cases/components/AttachmentPreviewDialog";
 import {
@@ -676,8 +682,90 @@ export type WatchedEntityKind = keyof typeof WATCH_LIST_RULES;
  * `entityKind` selects the rules in {@link WATCH_LIST_RULES}; nothing else
  * about this component varies by record type.
  */
+/** Picker label for a user: name plus address, so similar names can't be mixed up. */
+function userWithEmailLabel(u: BeUser): string {
+  const name = userLabel(u);
+  return u.email && u.email !== name ? `${name} (${u.email})` : name;
+}
+
+/** One person offered by the project-scoped watcher picker. */
+interface WatcherPick {
+  id: string;
+  label: string;
+  internal: boolean;
+}
+
+/**
+ * Watcher candidates for a record in a project: the project's eligible
+ * registered contacts (filtered locally by the typed term) followed by internal
+ * users (searched on the server). Users outside the project are never offered.
+ * A security report also offers its registered security contacts, as its
+ * create form does (`includeSecurityContacts`).
+ */
+function useProjectWatcherCandidates(
+  query: string,
+  enabled: boolean,
+  projectId: string | undefined,
+  includeSecurityContacts: boolean,
+): { data: WatcherPick[] | undefined; isFetching: boolean; isError: boolean } {
+  const contacts = useSearchProjectContacts(projectId || undefined);
+  const internal = useSearchInternalUsersByName(query, enabled);
+  const data = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const out: WatcherPick[] = [];
+    const byId = new Map<string, WatcherPick>();
+    for (const c of contacts.data ?? []) {
+      const email = (c.email ?? "").trim();
+      const allowed =
+        isEligibleWatcher(c) || (includeSecurityContacts && isEligibleSecurityContactWatcher(c));
+      if (!c.id || byId.has(c.id) || !allowed) continue;
+      const name = (c.name ?? "").trim();
+      if (q && !name.toLowerCase().includes(q) && !email.toLowerCase().includes(q)) continue;
+      const pick: WatcherPick = { id: c.id, label: watcherLabel({ name, email }), internal: false };
+      byId.set(c.id, pick);
+      out.push(pick);
+    }
+    for (const u of internal.data ?? []) {
+      if (!u.id) continue;
+      const existing = byId.get(u.id);
+      if (existing) {
+        // An internal user who is also a project contact keeps the internal marker.
+        existing.internal = true;
+        continue;
+      }
+      const pick: WatcherPick = { id: u.id, label: userWithEmailLabel(u), internal: true };
+      byId.set(u.id, pick);
+      out.push(pick);
+    }
+    return out;
+  }, [contacts.data, internal.data, query, includeSecurityContacts]);
+  return {
+    data,
+    isFetching: contacts.isFetching || internal.isFetching,
+    // Either source failing is surfaced; the other source's results stay listed.
+    isError: contacts.isError || internal.isError,
+  };
+}
+
+type WatcherSearchResult = { data: WatcherPick[] | undefined; isFetching: boolean; isError: boolean };
+
+// Stable hook references for AsyncEntitySelect; `projectId` arrives through its
+// `searchExtra`.
+function useSearchProjectWatchers(query: string, enabled: boolean, projectId?: string): WatcherSearchResult {
+  return useProjectWatcherCandidates(query, enabled, projectId, false);
+}
+function useSearchProjectWatchersWithSecurity(
+  query: string,
+  enabled: boolean,
+  projectId?: string,
+): WatcherSearchResult {
+  return useProjectWatcherCandidates(query, enabled, projectId, true);
+}
+
 export function WatchersWidget({
   entityKind,
+  projectId,
+  includeSecurityContacts,
   watchers,
   onReplace,
   onChange,
@@ -693,6 +781,14 @@ export function WatchersWidget({
   showCount?: boolean;
   /** Which record's watch list this is. Drives the copy and the rules. */
   entityKind: WatchedEntityKind;
+  /**
+   * The record's project. When set, the add picker offers only that project's
+   * registered contacts and internal users. Without it (records that carry no
+   * project) the picker offers internal users only.
+   */
+  projectId?: string;
+  /** Also offer the project's registered security contacts (security reports). */
+  includeSecurityContacts?: boolean;
   watchers: WatchListMember[];
   /**
    * Persist `nextWatcherIds` as the record's complete new watch list. Already
@@ -932,23 +1028,47 @@ export function WatchersWidget({
       )}
       {canEdit && (
         <Box sx={{ mt: 1.5 }}>
-          <AsyncEntitySelect<BeUser>
-            id={`${entityKind}-watchers-add`}
-            label="Add a watcher"
-            placeholder="Search people…"
-            // Held at "" so the field clears itself after each pick and reads
-            // as an "add another" control rather than a current selection.
-            value=""
-            onChange={addWatcher}
-            disabled={isSaving}
-            useSearch={useSearchUsersByName}
-            // useSearchUsersByName drops any user without an id, so every
-            // option here is guaranteed to have one.
-            getId={(u) => u.id!}
-            getLabel={userLabel}
-            excludeIds={watcherIds}
-            helperText={`Notified on updates to this ${rules.noun}.`}
-          />
+          {projectId ? (
+            <AsyncEntitySelect<WatcherPick>
+              key="project-watchers"
+              id={`${entityKind}-watchers-add`}
+              label="Add a watcher"
+              placeholder="Search project contacts or internal users…"
+              // Held at "" so the field clears itself after each pick.
+              value=""
+              onChange={addWatcher}
+              disabled={isSaving}
+              useSearch={
+                includeSecurityContacts ? useSearchProjectWatchersWithSecurity : useSearchProjectWatchers
+              }
+              searchExtra={projectId}
+              getId={(p) => p.id}
+              getLabel={(p) => p.label}
+              getOptionIcon={(p) => (p.internal ? <TechnicalTeamBadge /> : <User size={14} />)}
+              excludeIds={watcherIds}
+              helperText={`Offers this project's registered contacts and internal users. Notified on updates to this ${rules.noun}.`}
+            />
+          ) : (
+            <AsyncEntitySelect<BeUser>
+              key="internal-watchers"
+              id={`${entityKind}-watchers-add`}
+              label="Add a watcher"
+              placeholder="Search internal users…"
+              // Held at "" so the field clears itself after each pick and reads
+              // as an "add another" control rather than a current selection.
+              value=""
+              onChange={addWatcher}
+              disabled={isSaving}
+              useSearch={useSearchInternalUsersByName}
+              // The search drops any user without an id, so every
+              // option here is guaranteed to have one.
+              getId={(u) => u.id!}
+              getLabel={userWithEmailLabel}
+              getOptionIcon={() => <TechnicalTeamBadge />}
+              excludeIds={watcherIds}
+              helperText={`Internal users only. Notified on updates to this ${rules.noun}.`}
+            />
+          )}
         </Box>
       )}
       {belowFloorAfterRemoval && canEdit && watchers.length > 0 && (

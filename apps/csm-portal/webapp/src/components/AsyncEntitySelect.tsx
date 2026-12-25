@@ -24,6 +24,8 @@ interface AsyncEntitySelectOption {
   label: string;
   /** Set only on the pinned option (see `pinnedOption`). */
   caption?: string;
+  /** Leading marker shown in the list (see `getOptionIcon`). */
+  icon?: ReactNode;
 }
 
 /** An option always listed first, with a short caption saying why. */
@@ -93,6 +95,9 @@ export interface AsyncEntitySelectProps<T> {
   /** Hides the clear (x) button, for a field that can be changed but never
    * emptied (e.g. the backend has no way to unset it). */
   hideClearButton?: boolean;
+  /** Leading marker rendered beside each option in the dropdown, e.g. to tell
+   * internal staff from external users. Display only. */
+  getOptionIcon?: (item: T) => ReactNode;
 }
 
 /**
@@ -125,6 +130,7 @@ export default function AsyncEntitySelect<T>({
   error,
   pinnedOption,
   hideClearButton,
+  getOptionIcon,
 }: AsyncEntitySelectProps<T>): JSX.Element {
   const [searchTerm, setSearchTerm] = useState("");
   const [open, setOpen] = useState(false);
@@ -162,6 +168,7 @@ export default function AsyncEntitySelect<T>({
     let results: AsyncEntitySelectOption[] = items.map((item) => ({
       id: getId(item),
       label: getLabel(item),
+      icon: getOptionIcon?.(item),
     }));
     const pinned =
       pinnedOption &&
@@ -177,7 +184,7 @@ export default function AsyncEntitySelect<T>({
       results = [selectedOption, ...results];
     }
     return pinned ? [{ ...pinned }, ...results] : results;
-  }, [items, selectedOption, getId, getLabel, pinnedOption, query]);
+  }, [items, selectedOption, getId, getLabel, getOptionIcon, pinnedOption, query]);
 
   const listboxProps = useListboxLoadMore({ hasNextPage, isFetchingNextPage, fetchNextPage }, options.length, query);
 
@@ -200,11 +207,12 @@ export default function AsyncEntitySelect<T>({
       filterOptions={(opts) => opts}
       getOptionLabel={(opt) => opt.label}
       renderOption={
-        pinnedOption
+        pinnedOption || getOptionIcon
           ? (props, opt) => {
               const { key, ...optionProps } = props as typeof props & { key: string };
               return (
-                <Box component="li" key={key} {...optionProps}>
+                <Box component="li" key={key} {...optionProps} sx={{ gap: 1 }}>
+                  {opt.icon}
                   <Box>
                     <Typography variant="body2">{opt.label}</Typography>
                     {opt.caption && (
