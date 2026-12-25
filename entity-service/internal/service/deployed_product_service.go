@@ -28,12 +28,43 @@ import (
 )
 
 type deployedProductService struct {
-	repo repository.DeployedProductRepository
+	repo   repository.DeployedProductRepository
+	access AccessService
 }
 
 // NewDeployedProductService constructs a DeployedProductService backed by the given repository.
-func NewDeployedProductService(repo repository.DeployedProductRepository) DeployedProductService {
-	return &deployedProductService{repo: repo}
+func NewDeployedProductService(repo repository.DeployedProductRepository, access AccessService) DeployedProductService {
+	return &deployedProductService{repo: repo, access: access}
+}
+
+// authorizeDeployedProductRead limits a scoped caller to their own projects:
+// the deployed product and the deployment are each resolved to their owning
+// project and checked with authorizeProject. An unrestricted caller is not
+// checked; an id that resolves to no project is refused.
+func (s *deployedProductService) authorizeDeployedProductRead(ctx context.Context, id, deploymentID string) error {
+	if s.access == nil {
+		return &apierror.UnauthorizedError{Msg: "x-user-id-token header is required"}
+	}
+	scope, err := s.access.ResolveScope(ctx)
+	if err != nil {
+		return err
+	}
+	if scope.Unrestricted {
+		return nil
+	}
+	owners, err := s.repo.ProjectIDsForDeployedProductReads(ctx, id, deploymentID)
+	if err != nil {
+		return err
+	}
+	for _, owner := range owners {
+		if owner == "" {
+			return &apierror.NotFoundError{Msg: "project not found"}
+		}
+		if _, err := authorizeProject(ctx, s.access, owner); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SearchDeployedProducts implements DeployedProductService.
@@ -247,6 +278,10 @@ func (s *deployedProductService) SearchDeployedProductMetrics(ctx context.Contex
 		return domain.DeployedProductMetricsResponse{}, err
 	}
 
+	if err := s.authorizeDeployedProductRead(ctx, id, req.DeploymentID); err != nil {
+		return domain.DeployedProductMetricsResponse{}, err
+	}
+
 	return s.repo.SearchDeployedProductMetrics(ctx, id, req.DeploymentID, req.StartDate, req.EndDate)
 }
 
@@ -261,6 +296,10 @@ func (s *deployedProductService) SearchDeployedProductUsageCounts(ctx context.Co
 		return domain.DeployedProductUsageCountsResponse{}, err
 	}
 	if err := validateDateRange(req.StartDate, req.EndDate); err != nil {
+		return domain.DeployedProductUsageCountsResponse{}, err
+	}
+
+	if err := s.authorizeDeployedProductRead(ctx, id, req.DeploymentID); err != nil {
 		return domain.DeployedProductUsageCountsResponse{}, err
 	}
 

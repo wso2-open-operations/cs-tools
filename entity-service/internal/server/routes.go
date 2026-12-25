@@ -948,7 +948,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	deployedProductRepo := repository.NewDeployedProductRepository(repository.NewScoped(db))
-	activeDeployedProductSvc := service.NewDeployedProductService(deployedProductRepo)
+	activeDeployedProductSvc := service.NewDeployedProductService(deployedProductRepo, accessSvc)
 	deployedProductHandler := handler.NewDeployedProductHandler(activeDeployedProductSvc)
 
 	// This service's own in-process SLA engine (internal/service/sla_engine_service.go)
