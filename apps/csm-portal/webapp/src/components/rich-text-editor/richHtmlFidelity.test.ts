@@ -89,6 +89,17 @@ describe("htmlNeedsSourceEditing", () => {
     expect(htmlNeedsSourceEditing('<p style="WHITE-SPACE : pre-wrap">x</p>')).toBe(false);
   });
 
+  it("exempts only `list-style-type: none` on the editor's nested-list wrapper item", () => {
+    const wrapper = (style: string) =>
+      `<ul><li>A</li><li class="editor-list-item-nested" style="${style}"><ul><li>Child</li></ul></li></ul>`;
+    expect(htmlNeedsSourceEditing(wrapper("list-style-type: none;"))).toBe(false);
+    expect(htmlNeedsSourceEditing(wrapper("LIST-STYLE-TYPE: NONE"))).toBe(false);
+    expect(htmlNeedsSourceEditing(wrapper("list-style-type: square"))).toBe(true);
+    expect(htmlNeedsSourceEditing(wrapper("list-style-type: decimal"))).toBe(true);
+    // Not the editor's wrapper: any marker counts.
+    expect(htmlNeedsSourceEditing('<ul><li style="list-style-type: none">x</li></ul>')).toBe(true);
+  });
+
   it("handles an empty style attribute", () => {
     expect(htmlNeedsSourceEditing('<p style="">x</p>')).toBe(false);
     expect(htmlNeedsSourceEditing('<p style=";;">x</p>')).toBe(false);

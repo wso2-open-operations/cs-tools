@@ -36,6 +36,8 @@
  *   what the editor itself emits, and the `style` it writes on every `<img>`
  *   is its own too, so content it wrote never trips this (a test feeds the
  *   editor's real output through here to keep it that way);
+ * - so is `list-style-type: none` on a nested-list wrapper item (`li.editor-list-item-nested`);
+ *   any other marker there (`square`, say) would be dropped on load, so it counts;
  * - table elements are skipped because the editor deliberately keeps their
  *   styling across a round trip (see `stripLexicalTableStylingFromHtml`);
  * - a `<div>` with no styling only becomes a paragraph, which loses structure
@@ -58,19 +60,20 @@ const TABLE_ELEMENTS = new Set([
 const EDITOR_OWN_STYLE_PROPERTIES = new Set(["white-space", "text-align", "padding-inline-start"]);
 
 /**
- * The property names declared in an inline `style` attribute. Split by hand
+ * The declarations (lower-cased property name, trimmed value) in an inline `style` attribute. Split by hand
  * rather than through `CSSStyleDeclaration`, which silently drops declarations
  * it cannot parse (a `linear-gradient` background, say), and respecting
  * parentheses so a `url(data:image/png;base64,...)` value is not cut at its
  * semicolon.
  */
-function declaredProperties(styleAttribute: string): string[] {
-  const properties: string[] = [];
+function declaredProperties(styleAttribute: string): { property: string; value: string }[] {
+  const properties: { property: string; value: string }[] = [];
   let depth = 0;
   let current = "";
   const flush = (): void => {
     const colon = current.indexOf(":");
-    if (colon > 0) properties.push(current.slice(0, colon).trim().toLowerCase());
+    const property = colon > 0 ? current.slice(0, colon).trim().toLowerCase() : "";
+    if (property) properties.push({ property, value: current.slice(colon + 1).trim() });
     current = "";
   };
   for (const ch of styleAttribute) {
@@ -80,7 +83,7 @@ function declaredProperties(styleAttribute: string): string[] {
     else current += ch;
   }
   flush();
-  return properties.filter(Boolean);
+  return properties;
 }
 
 export function htmlNeedsSourceEditing(html: string): boolean {
@@ -93,7 +96,17 @@ export function htmlNeedsSourceEditing(html: string): boolean {
     // style is never a sign the content came from somewhere else.
     if (tag === "img") continue;
     const styled = declaredProperties(el.getAttribute("style") ?? "");
-    if (styled.some((property) => !EDITOR_OWN_STYLE_PROPERTIES.has(property))) return true;
+    // The editor marks its nested-list wrapper item `list-style-type: none` on export; any other
+    // marker there is the author's and would be dropped on load.
+    const nestedWrapper = tag === "li" && el.classList.contains("editor-list-item-nested");
+    const isEditorWrapperMarker = (property: string, value: string): boolean =>
+      nestedWrapper && property === "list-style-type" && /^none(?:\s*!\s*important)?$/i.test(value);
+    if (
+      styled.some(
+        ({ property, value }) => !EDITOR_OWN_STYLE_PROPERTIES.has(property) && !isEditorWrapperMarker(property, value),
+      )
+    )
+      return true;
   }
   return false;
 }
