@@ -46,8 +46,19 @@ vi.mock("@hooks/useLogger", () => ({
   }),
 }));
 
+// Calls through to the real recovery, and records which token each call pairs
+// with which token source.
+vi.mock("@hooks/tokenRecovery", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@hooks/tokenRecovery")>();
+  return { ...actual, recoverToken: vi.fn(actual.recoverToken) };
+});
+
 import { useProactiveTokenRefresh } from "@hooks/useProactiveTokenRefresh";
-import { __resetTokenRecoveryForTests } from "@hooks/tokenRecovery";
+import {
+  __resetTokenRecoveryForTests,
+  isLocalClockUntrusted,
+  recoverToken,
+} from "@hooks/tokenRecovery";
 import { IdleStateContext } from "@providers/IdleStateContext";
 
 function b64url(value: unknown): string {
@@ -71,6 +82,7 @@ describe("useProactiveTokenRefresh", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     __resetTokenRecoveryForTests();
+    vi.mocked(recoverToken).mockClear();
     isSignedIn = true;
     tokenSourceOverride = undefined;
     currentToken = fakeJwt(inSeconds(3600), "initial");
@@ -268,6 +280,133 @@ describe("useProactiveTokenRefresh", () => {
 
     expect(newSource).toHaveBeenCalledWith(closing);
     expect(signInSilentlyMock).not.toHaveBeenCalled();
+  });
+
+  describe("a token source replaced while a read is pending", () => {
+    // Source A answers every read at once with `token`, except the `holdAt`-th,
+    // which waits until it is released.
+    const holdReadOnA = (holdAt: number, token: string) => {
+      let reads = 0;
+      let release: (() => void) | undefined;
+      getAccessTokenMock.mockImplementation(async () => {
+        reads += 1;
+        if (reads === holdAt) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return token;
+      });
+      return { isHeld: () => release !== undefined, release: () => release?.() };
+    };
+
+    // Source B has an expired token of its own and swaps it for a fresh one once
+    // that token is named as rejected, as a real source does.
+    const makeSourceB = () => {
+      const expired = fakeJwt(inSeconds(-30), "b-expired");
+      const fresh = fakeJwt(inSeconds(3600), "b-fresh");
+      let current = expired;
+      const read = vi.fn(async (rejected?: string) => {
+        if (rejected !== undefined && rejected === current) current = fresh;
+        return current;
+      });
+      return { read, expired, fresh };
+    };
+
+    it.each([
+      ["the check's first read", 1],
+      ["the read after the light tier", 3],
+    ])("%s is never paired with the new source's dependencies", async (_name, holdAt) => {
+      const closing = fakeJwt(inSeconds(3), "closing");
+      const held = holdReadOnA(holdAt, closing);
+      const b = makeSourceB();
+      const { rerender } = renderHook(() => useProactiveTokenRefresh());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(held.isHeld()).toBe(true);
+
+      // The source is replaced under the pending read, which then answers with
+      // a token that is past exp by the time it arrives.
+      tokenSourceOverride = b.read;
+      rerender();
+      await vi.advanceTimersByTimeAsync(4_000);
+      held.release();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      // A's token never reached B, neither through recoverToken nor as a named read.
+      const pairs = vi.mocked(recoverToken).mock.calls;
+      expect(
+        pairs.some(([rejected, deps]) => rejected === closing && deps.getAccessToken === b.read),
+      ).toBe(false);
+      expect(b.read).not.toHaveBeenCalledWith(closing);
+      // So B's own expired token was not mistaken for a clock fault, which
+      // would switch the proactive refresh off for good.
+      expect(isLocalClockUntrusted()).toBe(false);
+      // B got the recovery for its own token, with its own dependencies.
+      expect(
+        pairs.some(([rejected, deps]) => rejected === b.expired && deps.getAccessToken === b.read),
+      ).toBe(true);
+      expect(signInSilentlyMock).not.toHaveBeenCalled();
+      // The restarted check ran to its end and re-armed for the fresh token.
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it("a source that is replaced again and again cannot hold the check in a loop", async () => {
+      const expired = fakeJwt(inSeconds(-30), "expired");
+      let created = 0;
+      let rerenderNow: () => void = () => undefined;
+      // Each source is replaced 5 ms into its first read, which takes 10 ms: a
+      // host that rebuilds its source faster than it can answer.
+      const newChurningSource = (): typeof getAccessTokenMock => {
+        created += 1;
+        let replaced = false;
+        return vi.fn(async () => {
+          if (!replaced) {
+            replaced = true;
+            setTimeout(() => {
+              tokenSourceOverride = newChurningSource();
+              rerenderNow();
+            }, 5);
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+          return expired;
+        });
+      };
+      tokenSourceOverride = newChurningSource();
+      signInSilentlyMock.mockResolvedValue(false);
+      const { rerender } = renderHook(() => useProactiveTokenRefresh());
+      rerenderNow = rerender;
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      // Three passes of at most three reads each, however long the churn would go on.
+      expect(created).toBeLessThan(15);
+      const settled = created;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(created).toBe(settled);
+      // The carried-on run still paired each token with the source that read it.
+      const pairs = vi.mocked(recoverToken).mock.calls;
+      expect(pairs.length).toBeGreaterThan(0);
+      expect(isLocalClockUntrusted()).toBe(false);
+    });
+
+    it("an unmount while the read is pending ends the check: no restart, no recovery, no timer", async () => {
+      const closing = fakeJwt(inSeconds(3), "closing");
+      const held = holdReadOnA(1, closing);
+      const b = makeSourceB();
+      const { rerender, unmount } = renderHook(() => useProactiveTokenRefresh());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(held.isHeld()).toBe(true);
+
+      tokenSourceOverride = b.read;
+      rerender();
+      unmount();
+      await vi.advanceTimersByTimeAsync(4_000);
+      held.release();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      expect(b.read).not.toHaveBeenCalled();
+      expect(vi.mocked(recoverToken)).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it("does nothing once a recovery showed the device clock is wrong", async () => {
