@@ -27,7 +27,7 @@ import type {
   BeChangeRequestType,
 } from "@api/backend/types";
 import { formatBackendTimestampForDisplay, parseBackendTimestamp } from "@utils/dateTime";
-import { isBlankHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { isBlankHtml, sanitizeEditorHtml } from "@utils/sanitizeHtml";
 import { anyOfPayload, completeAnyOfGroups, type AnyOfGroup } from "@features/csm-operations/utils/operationsAnyOf";
 
 type ChipColor = "default" | "info" | "warning" | "success" | "error";
@@ -1851,10 +1851,14 @@ export interface CloneChangeRequestNavState {
   standardChangeParameters?: Record<string, string>;
 }
 
-/** Rich-text field carried into the clone form only when it has real content. */
+/**
+ * Rich-text field carried into the clone form only when it has real content.
+ * It keeps the default sanitiser policy, so that cloning does not narrow what
+ * the editor emitted when the field was saved.
+ */
 function cloneableHtml(html?: string | null): string | undefined {
   if (!html || isBlankHtml(html)) return undefined;
-  return sanitizeRichTextHtml(html);
+  return sanitizeEditorHtml(html);
 }
 
 /**

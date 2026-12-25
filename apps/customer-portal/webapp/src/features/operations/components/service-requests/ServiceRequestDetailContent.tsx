@@ -73,7 +73,8 @@ import {
   trimLeadingBr,
   stripCustomerCommentAddedLabel,
   replaceInlineImageSources,
-  INLINE_COMMENT_HTML_PURIFY,
+  sanitizeCommentHtml,
+  inlineAttachmentImageSrcs,
   hasDisplayableContent,
   resolveActionStateKey,
   getAvailableCaseActions,
@@ -85,7 +86,6 @@ import ErrorIndicator from "@components/error-indicator/ErrorIndicator";
 import CaseDetailsAttachmentsPanel from "@case-details-attachments/CaseDetailsAttachmentsPanel";
 import Editor from "@components/rich-text-editor/Editor";
 import { useInlineImageUploads } from "@features/support/hooks/useInlineImageUploads";
-import DOMPurify from "dompurify";
 import { CASE_STATUS } from "@features/project-details/constants/projectDetailsConstants";
 import { parseBackendTimestamp } from "@utils/dateTime";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
@@ -652,10 +652,11 @@ export default function ServiceRequestDetailContent({
                                   withoutLabel,
                                   comment.inlineAttachments,
                                 );
-                                return DOMPurify.sanitize(
-                                  withImages,
-                                  INLINE_COMMENT_HTML_PURIFY,
-                                );
+                                return sanitizeCommentHtml(withImages, {
+                                  allowedImageSrcs: inlineAttachmentImageSrcs(
+                                    comment.inlineAttachments,
+                                  ),
+                                });
                               })(),
                             }}
                           />

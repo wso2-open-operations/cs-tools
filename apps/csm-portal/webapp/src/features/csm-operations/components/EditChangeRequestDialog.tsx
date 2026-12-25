@@ -66,7 +66,7 @@ import {
   parseDateTimeLocal,
   zonedInputToBackendUtc,
 } from "@utils/dateTime";
-import { isBlankHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { isBlankHtml, sanitizeEditorHtml } from "@utils/sanitizeHtml";
 import { userLabel } from "@features/csm-operations/utils/incidentFormOptions";
 import {
   CHANGE_REQUEST_CATEGORY_OPTIONS,
@@ -208,9 +208,9 @@ function useRichTextPlanField(storedHtml?: string | null): RichTextPlanField {
         ? !isBlankHtml(html)
         : html !== baseline;
 
-  // Sanitized on the way out, the same policy the detail page renders it back
-  // through, so nothing the editor emits can widen what ends up stored.
-  const outgoing = isBlankHtml(html) ? "" : sanitizeRichTextHtml(html);
+  // The stored output keeps the default sanitiser policy, so that saving does
+  // not narrow what the editor emitted. Displays apply the comment allowlist.
+  const outgoing = isBlankHtml(html) ? "" : sanitizeEditorHtml(html);
 
   return { initialHtml, html, onChange, isDirty, outgoing };
 }

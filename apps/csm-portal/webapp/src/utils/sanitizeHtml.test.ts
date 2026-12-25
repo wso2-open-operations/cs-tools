@@ -24,6 +24,7 @@ import {
   sanitizeAnnouncementHtml,
   sanitizeBannerHtml,
   sanitizeDescriptionHtml,
+  sanitizeEditorHtml,
   sanitizeRichTextHtml,
   sanitizeStructuredHtml,
   stripLightModeInlineStyles,
@@ -43,10 +44,16 @@ describe("sanitizeRichTextHtml", () => {
     expect(out).toContain('rel="noopener noreferrer"');
   });
 
-  it("strips the target attribute by default (so no dangling target=_blank ships unhardened)", () => {
+  it("keeps target=_blank on links but always with rel=noopener noreferrer", () => {
     const out = sanitizeRichTextHtml(
       '<a href="https://example.com" target="_blank">link</a>',
     );
+    expect(out).toContain('target="_blank"');
+    expect(out).toContain('rel="noopener noreferrer"');
+  });
+
+  it("drops any other link target", () => {
+    const out = sanitizeRichTextHtml('<a href="https://example.com" target="_top">link</a>');
     expect(out).not.toContain("target=");
   });
 
@@ -55,34 +62,174 @@ describe("sanitizeRichTextHtml", () => {
     expect(out).not.toContain("<script>");
   });
 
-  it("keeps tables and code blocks (permissive comment policy)", () => {
+  it("keeps tables and code blocks", () => {
     const out = sanitizeRichTextHtml("<table><tr><td>x</td></tr></table><code>y</code>");
     expect(out).toContain("<table>");
     expect(out).toContain("<code>");
   });
 
-  it("keeps the call-request in-app marker's data attribute, role, and tabindex", () => {
-    // `replaceCallRequestLinks` runs *after* `sanitizeRichTextHtml` in
-    // `CsmCaseCommentBubble`'s actual pipeline, so this marker is never
-    // itself passed back through DOMPurify there — but it's still worth
-    // pinning that DOMPurify's default policy (`ALLOW_DATA_ATTR` on by
-    // default) wouldn't strip it if that ordering ever changed.
+  it("leaves no in-app link markers in its output", () => {
+    // `replaceCallRequestLinks` / `replaceSnLinks` add these markers after
+    // sanitising, from validated ids only, so the sanitiser output carries none.
     const out = sanitizeRichTextHtml(
-      '<span data-call-request-sysid="7a43e2d4-3b2a-4b50-9140-4c6aa5e45a41" role="button" tabindex="0">CTASK0012345</span>',
+      '<span data-call-request-sysid="7a43e2d4-3b2a-4b50-9140-4c6aa5e45a41" data-sn-link-type="alert" data-sn-link-id="x" role="button" tabindex="0">CTASK0012345</span>',
     );
-    expect(out).toContain('data-call-request-sysid="7a43e2d4-3b2a-4b50-9140-4c6aa5e45a41"');
-    expect(out).toContain('role="button"');
-    expect(out).toContain('tabindex="0"');
+    expect(out).toBe("<span>CTASK0012345</span>");
+  });
+});
+
+describe("sanitizeRichTextHtml strict comment profile", () => {
+  it("strips <style> blocks", () => {
+    const out = sanitizeRichTextHtml("<p>hi</p><style>body{display:none}</style>");
+    expect(out).not.toContain("<style");
+    expect(out).not.toContain("display:none");
   });
 
-  it("keeps the alert/smart-alert in-app marker's data attributes, role, and tabindex", () => {
+  it("strips forms and form controls", () => {
     const out = sanitizeRichTextHtml(
-      '<span data-sn-link-type="alert" data-sn-link-id="7a43e2d4-3b2a-4b50-9140-4c6aa5e45a41" role="button" tabindex="0">View alert</span>',
+      '<form action="https://example.com"><input name="q"><button>Go</button><select><option>a</option></select><textarea>t</textarea></form>',
     );
-    expect(out).toContain('data-sn-link-type="alert"');
-    expect(out).toContain('data-sn-link-id="7a43e2d4-3b2a-4b50-9140-4c6aa5e45a41"');
-    expect(out).toContain('role="button"');
-    expect(out).toContain('tabindex="0"');
+    for (const tag of ["<form", "<input", "<button", "<select", "<textarea"]) {
+      expect(out).not.toContain(tag);
+    }
+  });
+
+  it("strips javascript: hrefs", () => {
+    const out = sanitizeRichTextHtml('<a href="javascript:alert(1)">x</a>');
+    expect(out).not.toContain("javascript:");
+  });
+
+  it("strips event handlers", () => {
+    const out = sanitizeRichTextHtml(
+      '<img src=x onerror=alert(1)><p onclick="alert(1)">a</p><div onmouseover="alert(1)">b</div>',
+    );
+    expect(out).not.toMatch(/\son[a-z]+=/i);
+    expect(out).not.toContain("alert(1)");
+  });
+
+  it("strips formaction and inline style attributes", () => {
+    const out = sanitizeRichTextHtml(
+      '<button formaction="https://example.com/x">b</button><p style="position:fixed;top:0">s</p>',
+    );
+    expect(out).not.toContain("formaction");
+    expect(out).not.toContain("style=");
+  });
+
+  it("strips svg, math, iframe, object and embed", () => {
+    const out = sanitizeRichTextHtml(
+      '<svg><circle/></svg><math><mi>x</mi></math><iframe src="https://example.com"></iframe><object data="x"></object><embed src="x">',
+    );
+    for (const tag of ["<svg", "<math", "<iframe", "<object", "<embed"]) {
+      expect(out).not.toContain(tag);
+    }
+  });
+
+  it("drops non-http(s)/mailto hrefs", () => {
+    expect(sanitizeRichTextHtml('<a href="data:image/png;base64,AAAA">x</a>')).not.toContain("href=");
+    expect(sanitizeRichTextHtml('<a href="ftp://example.com/x">x</a>')).not.toContain("href=");
+  });
+
+  it.each([
+    "https://example.com/p.png",
+    "http://example.com/p.png",
+    "data:image/png;base64,iVBORw0KGgo=",
+    "blob:https://example.com/00000000-0000-0000-0000-000000000000",
+    "//example.com/p.png",
+    "/other/path.png",
+    "https://example.com/00000000000000000000000000000000.iix?x=1",
+  ])("strips an <img> whose src is not an attachment reference: %s", (src) => {
+    const out = sanitizeRichTextHtml(`<p>a<img src="${src}" alt="x">b</p>`);
+    expect(out).toBe("<p>ab</p>");
+  });
+
+  it.each([
+    "00000000-0000-0000-0000-000000000000",
+    "/00000000-0000-0000-0000-000000000000",
+    "00000000000000000000000000000000",
+    "/00000000000000000000000000000000",
+    "/00000000000000000000000000000000.iix",
+    "00000000000000000000000000000000.iix",
+    "/00000000-0000-0000-0000-000000000000.iix",
+    "/ABCDEF00000000000000000000000000.IIX",
+  ])("keeps an attachment-reference <img>: %s", (src) => {
+    expect(sanitizeRichTextHtml(`<img src="${src}" alt="x">`)).toContain(`src="${src}"`);
+  });
+
+  it("rewrites a legacy absolute .iix image URL to its attachment reference", () => {
+    const out = sanitizeRichTextHtml(
+      '<img src="https://files.example.com/00000000000000000000000000000000.iix" alt="x">',
+    );
+    expect(out).toContain('src="/00000000000000000000000000000000.iix"');
+    expect(out).not.toContain("files.example.com");
+  });
+
+  it("keeps safe formatting, lists, links, images and tables", () => {
+    const out = sanitizeRichTextHtml(
+      '<p><strong>bold</strong> <em>it</em></p><ul><li>one</li></ul>' +
+        '<a href="https://example.com/a" title="t">link</a> <a href="mailto:jane.doe@example.com">mail</a>' +
+        '<img src="/00000000-0000-0000-0000-000000000000" alt="i" width="10">' +
+        '<table><thead><tr><th colspan="2">h</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>',
+    );
+    expect(out).toContain("<strong>bold</strong>");
+    expect(out).toContain("<li>one</li>");
+    expect(out).toContain('href="https://example.com/a"');
+    expect(out).toContain('href="mailto:jane.doe@example.com"');
+    expect(out).toContain('src="/00000000-0000-0000-0000-000000000000"');
+    expect(out).toContain("<table>");
+    expect(out).toContain('colspan="2"');
+  });
+
+  it("hardens target=_blank links with rel=noopener noreferrer", () => {
+    const out = sanitizeRichTextHtml('<a href="https://example.com" target="_blank">x</a>');
+    expect(out).toContain('rel="noopener noreferrer"');
+  });
+
+  it("keeps the editor's nested-list wrapper marker on an li, with a fixed style and no other class or style", () => {
+    const out = sanitizeRichTextHtml(
+      '<ul><li class="editor-text-bold" style="color:red">a</li>' +
+        '<li class="editor-list-item-nested other" style="color:red"><ul><li>b</li></ul></li></ul>' +
+        '<p class="editor-list-item-nested" style="color:red">c</p><span class="other">d</span>',
+    );
+    expect(out).toBe(
+      "<ul><li>a</li>" +
+        '<li class="editor-list-item-nested" style="list-style-type: none"><ul><li>b</li></ul></li></ul>' +
+        "<p>c</p><span>d</span>",
+    );
+    // Sanitiser output is stable under a second pass.
+    expect(sanitizeRichTextHtml(out)).toBe(out);
+  });
+});
+
+describe("comment profile scope", () => {
+  it("is not applied to incident description HTML, which keeps its own inline-style allowlist", () => {
+    const cell = '<table><tbody><tr><td style="text-align:center">x</td></tr></tbody></table>';
+    expect(sanitizeStructuredHtml(cell)).toContain("text-align:center");
+    expect(sanitizeRichTextHtml(cell)).not.toContain("style=");
+  });
+
+  it("is not applied to announcement or description HTML, which keep the default policy", () => {
+    const html = '<p style="color:red">x</p>';
+    expect(sanitizeAnnouncementHtml(html)).toContain("color:red");
+    expect(sanitizeDescriptionHtml(html)).toContain("color:red");
+    expect(sanitizeRichTextHtml(html)).not.toContain("color:red");
+  });
+});
+
+describe("sanitizeEditorHtml", () => {
+  it("applies the default policy, keeping what the editor emits as it is", () => {
+    const out = sanitizeEditorHtml(
+      '<ol start="3"><li>a</li></ol><pre><code class="language-js">x</code></pre>' +
+        '<p style="text-align:center;padding-inline-start:40px">c</p><sub>s</sub><mark>m</mark>' +
+        '<img src="https://example.com/a.png" alt="x"><script>alert(1)</script><p onclick="alert(1)">p</p>',
+    );
+    expect(out).toContain('<ol start="3">');
+    expect(out).toContain('class="language-js"');
+    expect(out).toContain('style="text-align:center;padding-inline-start:40px"');
+    expect(out).toContain("<sub>s</sub>");
+    expect(out).toContain("<mark>m</mark>");
+    expect(out).toContain('src="https://example.com/a.png"');
+    expect(out).not.toContain("<script");
+    expect(out).not.toMatch(/\son[a-z]+=/i);
   });
 });
 
@@ -272,7 +419,7 @@ describe("sanitizeStructuredHtml", () => {
   });
 
   it("does not change what the shared policy does elsewhere (hook is scoped)", () => {
-    expect(sanitizeRichTextHtml('<p style="color:red">x</p>')).toContain("color:red");
+    expect(DOMPurify.sanitize('<p style="color:red">x</p>')).toContain("color:red");
   });
 });
 
@@ -336,7 +483,7 @@ describe("sanitizeAnnouncementHtml", () => {
   });
 
   it("does not change how the shared policy treats target elsewhere", () => {
-    expect(sanitizeRichTextHtml('<a href="https://x.test" target="_blank">a</a>')).not.toContain("target=");
+    expect(DOMPurify.sanitize('<a href="https://x.test" target="_blank">a</a>')).not.toContain("target=");
   });
 
   it("returns exactly what the default sanitizer returns for HTML with no link target", () => {

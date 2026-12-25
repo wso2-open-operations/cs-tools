@@ -272,7 +272,7 @@ describe("CsmCaseCommentBubble", () => {
     renderWithProviders(
       <CsmCaseCommentBubble
         comment={makeComment({
-          bodyHtml: '<img src="/abc123.iix" alt="a" />',
+          bodyHtml: '<img src="/00000000000000000000000000000abc.iix" alt="a" />',
         })}
         onImageClick={onImageClick}
       />,
@@ -280,7 +280,7 @@ describe("CsmCaseCommentBubble", () => {
     const img = screen.getByRole("button", { name: "Open image preview" });
     fireEvent.click(img);
     expect(onImageClick).toHaveBeenCalledWith(
-      expect.stringContaining("abc123.iix"),
+      expect.stringContaining("00000000000000000000000000000abc.iix"),
       "a",
     );
   });
@@ -476,7 +476,7 @@ describe("CsmCaseCommentBubble", () => {
     expect(() => fireEvent.click(marker)).not.toThrow();
   });
 
-  it("does not invoke onSnLinkClick for an unrecognized data-sn-link-type value", () => {
+  it("renders a marker-like element from stored HTML as plain text, not a clickable control", () => {
     const onSnLinkClick = vi.fn();
     renderWithProviders(
       <CsmCaseCommentBubble
@@ -487,9 +487,10 @@ describe("CsmCaseCommentBubble", () => {
         onSnLinkClick={onSnLinkClick}
       />,
     );
-    const marker = screen.getByRole("button", { name: "Suspicious marker" });
-    fireEvent.click(marker);
-    fireEvent.keyDown(marker, { key: "Enter" });
+    // The strict sanitiser strips data-*, role and tabindex, so the text is
+    // shown but is not a button.
+    expect(screen.queryByRole("button", { name: "Suspicious marker" })).toBeNull();
+    fireEvent.click(screen.getByText("Suspicious marker"));
     expect(onSnLinkClick).not.toHaveBeenCalled();
   });
 

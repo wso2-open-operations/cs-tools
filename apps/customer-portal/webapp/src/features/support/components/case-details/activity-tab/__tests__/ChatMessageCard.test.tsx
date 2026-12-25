@@ -73,4 +73,29 @@ describe("ChatMessageCard", () => {
       expect(getComputedStyle(normal as Element).listStyleType).not.toBe("none");
     });
   });
+
+  it("keeps the message shown in place of an image that could not be loaded", () => {
+    renderCard({
+      htmlContent:
+        '<p>See <span data-unresolved="true" data-attachment-id="abc-123" style="display:inline-block">This image was removed.</span></p>',
+    });
+    expect(screen.getByText("This image was removed.")).toBeInTheDocument();
+  });
+
+  it("sanitises after linkifying: only allowed elements and attributes remain beside a bare URL", () => {
+    const { container } = renderCard({
+      htmlContent:
+        'see https://example.com/a<img src=x onerror=alert(1)><style>p{display:none}</style>' +
+        '<img alt="x>https://example.com/b" src=x onerror=alert(1)>',
+    });
+    expect(container.querySelector("style")).toBeNull();
+    for (const el of Array.from(container.querySelectorAll("*"))) {
+      for (const attr of Array.from(el.attributes)) {
+        expect(attr.name.startsWith("on")).toBe(false);
+      }
+    }
+    const link = container.querySelector('a[href="https://example.com/a"]');
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
 });

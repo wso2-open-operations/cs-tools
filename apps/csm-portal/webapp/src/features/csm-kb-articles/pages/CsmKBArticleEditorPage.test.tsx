@@ -231,3 +231,30 @@ describe("CsmKBArticleEditorPage — required fields", () => {
     expect(screen.getByRole("textbox", { name: "Title" })).not.toBeRequired();
   });
 });
+
+describe("CsmKBArticleEditorPage: published view", () => {
+  beforeEach(() => {
+    article = undefined;
+    kbList = { data: { knowledgeBases: [PRODUCT_KB] }, isSuccess: true, isError: false };
+  });
+
+  it("renders the stored body through the comment profile: formatting and links kept, the rest removed", () => {
+    article = {
+      ...DRAFT,
+      state: "published",
+      body:
+        '<p>Run <strong>step one</strong> then see <a href="https://example.com/docs">the docs</a>.</p>' +
+        '<style>p{display:none}</style><form action="https://example.com"><input name="q"></form>' +
+        '<p style="color:red" onclick="alert(1)">step two</p>',
+    };
+    const { container } = renderAt("/knowledge/my-articles/art-1");
+
+    expect(screen.getByRole("button", { name: "Edit this article" })).toBeInTheDocument();
+    expect(container.querySelector("strong")?.textContent).toBe("step one");
+    expect(container.querySelector('a[href="https://example.com/docs"]')).not.toBeNull();
+    expect(container.querySelector("form, input, style")).toBeNull();
+    const second = screen.getByText("step two");
+    expect(second.getAttribute("style")).toBeNull();
+    expect(second.getAttribute("onclick")).toBeNull();
+  });
+});

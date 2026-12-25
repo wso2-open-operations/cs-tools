@@ -22,7 +22,7 @@ import QueryErrorState from "@components/QueryErrorState";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import SemanticChip from "@components/SemanticChip";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
-import { sanitizeBannerHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { sanitizeAnnouncementHtml, sanitizeBannerHtml } from "@utils/sanitizeHtml";
 import { useGetApprovalRequest } from "@features/csm-approvals/api/useGetApprovalRequest";
 import ApprovalDecisionPanel from "@features/csm-approvals/components/ApprovalDecisionPanel";
 import type { ApprovalRequest } from "@features/csm-approvals/types/approvalRequests";
@@ -132,7 +132,9 @@ function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element |
         )}
         <Box
           sx={{ "& p": { mt: 0 } }}
-          dangerouslySetInnerHTML={{ __html: sanitizeRichTextHtml(announcement.description) }}
+          // The sanitiser the announcement dialogs use for this field, so the
+          // approver reviews what is published.
+          dangerouslySetInnerHTML={{ __html: sanitizeAnnouncementHtml(announcement.description) }}
         />
       </Stack>
     );

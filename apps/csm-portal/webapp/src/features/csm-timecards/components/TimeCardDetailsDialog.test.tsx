@@ -68,8 +68,8 @@ describe("TimeCardDetailsDialog", () => {
     );
 
     expect(document.querySelector("script")).not.toBeInTheDocument();
-    const img = document.querySelector("img");
-    expect(img?.getAttribute("onerror")).toBeNull();
+    // A non-attachment image is removed outright, handler and all.
+    expect(document.querySelector("img")).toBeNull();
   });
 
   it("renders no comment section when the card has none", () => {

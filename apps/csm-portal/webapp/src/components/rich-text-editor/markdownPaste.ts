@@ -15,7 +15,7 @@
 // under the License.
 
 import { markdownToHtml } from "@utils/renderMarkdown";
-import { sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { sanitizeEditorHtml } from "@utils/sanitizeHtml";
 import {
   collapseEmptyParagraphElements,
   htmlToPastePlainText,
@@ -207,7 +207,7 @@ export function flattenTablesToParagraphs(dom: Document): void {
  *   paragraphs joined by `<br><br>` in a quote): both hold inline content in the editor.
  */
 export function markdownToPasteDom(markdown: string): Document {
-  const html = sanitizeRichTextHtml(markdownToHtml(markdown));
+  const html = sanitizeEditorHtml(markdownToHtml(markdown));
   const dom = new DOMParser().parseFromString(html, "text/html");
 
   for (const wrap of Array.from(dom.querySelectorAll("div.md-table-wrap"))) {

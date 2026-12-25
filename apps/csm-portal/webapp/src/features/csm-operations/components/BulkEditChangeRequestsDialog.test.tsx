@@ -19,6 +19,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import BulkEditChangeRequestsDialog from "@features/csm-operations/components/BulkEditChangeRequestsDialog";
+import { sanitizeEditorHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
 import type { BeChangeRequestDetail } from "@api/backend/types";
 
 // Each selected change request's detail, by id (the dialog reads them for the moves, type, hold and customer steps).
@@ -219,6 +220,25 @@ describe("BulkEditChangeRequestsDialog", () => {
       comment: "We will rotate the certificates.",
     });
   }, 20_000);
+
+  // Applying keeps the default sanitiser policy, so that it does not narrow what
+  // the editor emitted. Displays apply the comment allowlist.
+  it("sends a plan field exactly as the default sanitiser policy returns it", async () => {
+    const authored =
+      '<ol start="3"><li>Drain the node.</li></ol>' +
+      '<p style="text-align:center">Then <sub>verify</sub> and <mark>sign off</mark>.</p>';
+    // Guard: the display allowlist would change this fixture, the default policy would not.
+    expect(sanitizeRichTextHtml(authored)).not.toBe(authored);
+    expect(sanitizeEditorHtml(authored)).toBe(authored);
+
+    const dialog = renderDialog([cr("a"), cr("b")]);
+    await loaded(dialog);
+    fireEvent.change(within(within(dialog).getByRole("group", { name: "Implementation plan" })).getByRole("textbox"), {
+      target: { value: authored },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply to 2 change requests" }));
+    expect(onApply).toHaveBeenCalledWith({ implementationPlan: authored });
+  });
 
   it("offers the type and the Customer Project only when every selected change request is New", async () => {
     const dialog = renderDialog([cr("a"), cr("b", { state: "assess", legalNextStates: ["canceled"] })]);

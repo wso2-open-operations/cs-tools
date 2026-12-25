@@ -14,7 +14,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import DOMPurify from "dompurify";
 import { describe, expect, it, vi } from "vitest";
+import { DESCRIPTION_PURIFY_CONFIG } from "@utils/common";
 import {
   downloadSizeOf,
   getAvailableCaseActions,
@@ -36,6 +38,8 @@ import {
   hasSingleCodeWrapper,
   hasSubmittableEditorContent,
   linkifyBareUrls,
+  linkifyAndSanitizeComment,
+  sanitizeCommentHtml,
   normalizeCaseTypeOptions,
   plainTextCommentToHtml,
   replaceInlineImageSources,
@@ -58,7 +62,7 @@ describe("extractInlineImageRefId", () => {
 describe("replaceInlineImageSources", () => {
   it("replaces matching inline image with preview url and keeps unmatched", () => {
     const html =
-      "<p>Images</p><img src='/1234567890abcdef1234567890abcdef.iix' /><img src='/no-match.iix' />";
+      "<p>Images</p><img src='/1234567890abcdef1234567890abcdef.iix' /><img src='/fedcba0987654321fedcba0987654321.iix' /><img src='/no-match.iix' />";
     const output = replaceInlineImageSources(html, [
       {
         id: "1234567890abcdef1234567890abcdef",
@@ -67,7 +71,8 @@ describe("replaceInlineImageSources", () => {
     ]);
 
     expect(output).toContain('src="data:image/png;base64,AAA"');
-    expect(output).toContain('src="/no-match.iix"');
+    expect(output).toContain('src="/fedcba0987654321fedcba0987654321.iix"');
+    expect(output).not.toContain("no-match");
   });
 
   it("matches a dashless .iix reference against a dashed attachment id (HAR regression)", () => {
@@ -297,6 +302,189 @@ describe("linkifyBareUrls", () => {
 
     expect(output.startsWith('<a href="https://wso2.com">https://wso2.com</a> and ')).toBe(true);
     expect(output.match(/<a /g)).toHaveLength(2);
+  });
+});
+
+describe("sanitizeCommentHtml (strict comment profile)", () => {
+  it("strips <style> blocks", () => {
+    const out = sanitizeCommentHtml("<p>hi</p><style>body{display:none}</style>");
+    expect(out).not.toContain("<style");
+    expect(out).not.toContain("display:none");
+  });
+
+  it("strips forms and form controls", () => {
+    const out = sanitizeCommentHtml(
+      '<form action="https://example.com"><input name="q"><button>Go</button><select><option>a</option></select><textarea>t</textarea></form>',
+    );
+    for (const tag of ["<form", "<input", "<button", "<select", "<textarea"]) {
+      expect(out).not.toContain(tag);
+    }
+  });
+
+  it("strips javascript: hrefs", () => {
+    expect(sanitizeCommentHtml('<a href="javascript:alert(1)">x</a>')).not.toContain("javascript:");
+  });
+
+  it("strips event handlers", () => {
+    const out = sanitizeCommentHtml(
+      '<img src=x onerror=alert(1)><p onclick="alert(1)">a</p><div onmouseover="alert(1)">b</div>',
+    );
+    expect(out).not.toMatch(/\son[a-z]+=/i);
+    expect(out).not.toContain("alert(1)");
+  });
+
+  it("strips formaction and inline style attributes", () => {
+    const out = sanitizeCommentHtml(
+      '<button formaction="https://example.com/x">b</button><p style="position:fixed;top:0">s</p>',
+    );
+    expect(out).not.toContain("formaction");
+    expect(out).not.toContain("style=");
+  });
+
+  it("strips svg, math, iframe, object and embed", () => {
+    const out = sanitizeCommentHtml(
+      '<svg><circle/></svg><math><mi>x</mi></math><iframe src="https://example.com"></iframe><object data="x"></object><embed src="x">',
+    );
+    for (const tag of ["<svg", "<math", "<iframe", "<object", "<embed"]) {
+      expect(out).not.toContain(tag);
+    }
+  });
+
+  it("drops non-http(s)/mailto hrefs", () => {
+    expect(sanitizeCommentHtml('<a href="data:image/png;base64,AAAA">x</a>')).not.toContain("href=");
+    expect(sanitizeCommentHtml('<a href="ftp://example.com/x">x</a>')).not.toContain("href=");
+  });
+
+  it.each([
+    "https://example.com/p.png",
+    "http://example.com/p.png",
+    "data:image/png;base64,iVBORw0KGgo=",
+    "blob:https://example.com/00000000-0000-0000-0000-000000000000",
+    "//example.com/p.png",
+    "/other/path.png",
+    "https://example.com/00000000000000000000000000000000.iix?x=1",
+  ])("strips an <img> whose src is not an attachment reference: %s", (src) => {
+    expect(sanitizeCommentHtml(`<p>a<img src="${src}" alt="x">b</p>`)).toBe("<p>ab</p>");
+  });
+
+  it.each([
+    "00000000-0000-0000-0000-000000000000",
+    "/00000000-0000-0000-0000-000000000000",
+    "00000000000000000000000000000000",
+    "/00000000000000000000000000000000",
+    "/00000000000000000000000000000000.iix",
+    "00000000000000000000000000000000.iix",
+    "/00000000-0000-0000-0000-000000000000.iix",
+    "/ABCDEF00000000000000000000000000.IIX",
+  ])("keeps an attachment-reference <img>: %s", (src) => {
+    expect(sanitizeCommentHtml(`<img src="${src}" alt="x">`)).toContain(`src="${src}"`);
+  });
+
+  it("rewrites a legacy absolute .iix image URL to its attachment reference", () => {
+    const out = sanitizeCommentHtml(
+      '<img src="https://files.example.com/00000000000000000000000000000000.iix" alt="x">',
+    );
+    expect(out).toContain('src="/00000000000000000000000000000000.iix"');
+    expect(out).not.toContain("files.example.com");
+  });
+
+  it("keeps an already-resolved attachment URL only when it is on the allowlist", () => {
+    const url = "https://files.example.com/download/00000000-0000-0000-0000-000000000000?v=1";
+    const html = `<img src="${url}" alt="x">`;
+    expect(sanitizeCommentHtml(html)).toBe("");
+    expect(sanitizeCommentHtml(html, { allowedImageSrcs: new Set([url]) })).toContain(`src="${url}"`);
+    expect(
+      sanitizeCommentHtml('<img src="https://example.com/other.png">', {
+        allowedImageSrcs: new Set([url]),
+      }),
+    ).toBe("");
+  });
+
+  it("keeps inline raster data: images only on the final pass over resolved content", () => {
+    const html = '<img src="data:image/png;base64,iVBORw0KGgo=" alt="x">';
+    expect(sanitizeCommentHtml(html)).toBe("");
+    expect(sanitizeCommentHtml(html, { allowDataImages: true })).toContain("data:image/png;base64,");
+    expect(
+      sanitizeCommentHtml('<img src="data:image/svg+xml;base64,AAAA">', { allowDataImages: true }),
+    ).toBe("");
+  });
+
+  it("keeps safe formatting, lists, links, images and tables", () => {
+    const out = sanitizeCommentHtml(
+      '<p><strong>bold</strong> <em>it</em></p><ul><li>one</li></ul>' +
+        '<a href="https://example.com/a" title="t">link</a> <a href="mailto:jane.doe@example.com">mail</a>' +
+        '<img src="/00000000-0000-0000-0000-000000000000" alt="i" width="10">' +
+        '<table><thead><tr><th colspan="2">h</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>',
+    );
+    expect(out).toContain("<strong>bold</strong>");
+    expect(out).toContain("<li>one</li>");
+    expect(out).toContain('href="https://example.com/a"');
+    expect(out).toContain('href="mailto:jane.doe@example.com"');
+    expect(out).toContain('src="/00000000-0000-0000-0000-000000000000"');
+    expect(out).toContain("<table>");
+    expect(out).toContain('colspan="2"');
+  });
+
+  it("keeps target=_blank only with rel=noopener noreferrer", () => {
+    const out = sanitizeCommentHtml('<a href="https://example.com" target="_blank">x</a>');
+    expect(out).toContain('target="_blank"');
+    expect(out).toContain('rel="noopener noreferrer"');
+    expect(sanitizeCommentHtml('<a href="https://example.com" target="_top">x</a>')).not.toContain("target=");
+  });
+
+  it("keeps the editor's nested-list wrapper marker on an li, with a fixed style and no other class or style", () => {
+    const out = sanitizeCommentHtml(
+      '<ul><li class="editor-text-bold" style="color:red">a</li>' +
+        '<li class="editor-list-item-nested other" style="color:red"><ul><li>b</li></ul></li></ul>' +
+        '<p class="editor-list-item-nested" style="color:red">c</p><span class="other">d</span>',
+    );
+    expect(out).toBe(
+      '<ul><li>a</li>' +
+        '<li class="editor-list-item-nested" style="list-style-type: none"><ul><li>b</li></ul></li></ul>' +
+        "<p>c</p><span>d</span>",
+    );
+    // Sanitiser output is stable under a second pass.
+    expect(sanitizeCommentHtml(out)).toBe(out);
+  });
+
+  it("is separate from the description policy that change requests and case descriptions use", () => {
+    const html = '<p style="color:red">x</p><a href="/kb/1">k</a>';
+    const description = DOMPurify.sanitize(html, DESCRIPTION_PURIFY_CONFIG);
+    expect(description).toContain("color:red");
+    expect(description).toContain('href="/kb/1"');
+    const comment = sanitizeCommentHtml(html);
+    expect(comment).not.toContain("color:red");
+    expect(comment).not.toContain("href=");
+  });
+});
+
+describe("linkifyAndSanitizeComment", () => {
+  const mixedInputs = [
+    'see https://example.com/a<img src=x onerror=alert(1)>',
+    '<img alt="x>https://example.com/a" src=x onerror=alert(1)>',
+    'https://example.com/a<style>p{display:none}</style><form><input name=q></form>',
+    '<p title="https://example.com/a" onclick="alert(1)">https://example.com/b</p><svg onload=alert(1)>',
+  ];
+
+  it("linkifies a bare URL and keeps it as sanitiser-approved output", () => {
+    const out = linkifyAndSanitizeComment("<p>visit https://example.com/docs now</p>");
+    expect(out).toContain('href="https://example.com/docs"');
+    expect(out).toContain('rel="noopener noreferrer"');
+    expect(out).not.toContain("style=");
+  });
+
+  it.each(mixedInputs)("keeps only allowed markup next to a bare URL: %s", (input) => {
+    const out = linkifyAndSanitizeComment(input);
+    const doc = new DOMParser().parseFromString(out, "text/html");
+    expect(doc.querySelector("style, form, input, button, svg, script, iframe")).toBeNull();
+    for (const el of Array.from(doc.body.querySelectorAll("*"))) {
+      for (const attr of Array.from(el.attributes)) {
+        expect(attr.name.startsWith("on")).toBe(false);
+        expect(attr.name).not.toBe("style");
+      }
+    }
+    // Sanitiser-approved means a second pass changes nothing.
+    expect(sanitizeCommentHtml(out)).toBe(out);
   });
 });
 

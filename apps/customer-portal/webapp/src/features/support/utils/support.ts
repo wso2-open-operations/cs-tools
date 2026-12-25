@@ -1463,8 +1463,160 @@ export function hasDisplayableContent(comment: CaseComment): boolean {
 
 export type { InlineAttachment };
 
-/** DOMPurify config for inline comment HTML. */
-export const INLINE_COMMENT_HTML_PURIFY: Record<string, never> = {};
+/** Tags a comment body may carry: a formatting set, nothing that takes input or restyles the page. */
+const STRICT_ALLOWED_TAGS = [
+  "p", "br", "b", "strong", "i", "em", "u", "s", "span", "div", "a", "ul", "ol", "li",
+  "blockquote", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "img",
+  "table", "thead", "tbody", "tr", "td", "th",
+];
+
+/**
+ * Attributes a comment body may carry. Event handlers are not listed and `style`
+ * is forbidden. `class` is listed only so that {@link NESTED_LIST_ITEM_CLASS}
+ * reaches {@link tightenCommentFragment}, which removes every other class.
+ */
+const STRICT_ALLOWED_ATTR = [
+  "href", "title", "target", "rel", "src", "alt", "width", "height", "colspan", "rowspan", "align", "class",
+];
+
+/**
+ * The class the rich text editor puts on the wrapper item around a nested list,
+ * and the style it writes beside it so that views without the editor's own CSS
+ * show no bullet for it. This one marker is kept, on an `li` only, and the style
+ * is the fixed value below: it is written here, never copied from the input.
+ */
+const NESTED_LIST_ITEM_CLASS = "editor-list-item-nested";
+const NESTED_LIST_ITEM_STYLE = "list-style-type: none";
+
+const STRICT_FORBID_TAGS = [
+  "style", "form", "input", "button", "select", "textarea", "svg", "math", "iframe", "object", "embed", "script",
+];
+
+/** An anchor may only point at http(s) or mailto. */
+const STRICT_HREF_PATTERN = /^(?:https?|mailto):/i;
+
+/**
+ * An inline image is an attachment reference (see {@link BARE_ATTACHMENT_SRC})
+ * and nothing else. Any other image source (remote http(s), `data:`, `blob:`,
+ * protocol-relative) is refused. The only exceptions are the exact,
+ * already-resolved attachment URLs the caller passes in (`allowedImageSrcs`),
+ * and, for the final pass over resolved content, inline raster `data:` images
+ * (`allowDataImages`).
+ */
+const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+\/([a-f0-9]{32})\.iix$/i;
+const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp);base64,/i;
+
+/** What DOMPurify itself lets through for `href`/`src` before {@link tightenCommentFragment} narrows it per element. */
+const STRICT_URI_SOURCE =
+  String.raw`(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp);base64,|\/?(?:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[a-f0-9]{32})(?:\.iix)?$`;
+const STRICT_URI_PATTERN = new RegExp(`^(?:${STRICT_URI_SOURCE})`, "i");
+
+/**
+ * DOMPurify config for the strict comment profile. DOMPurify checks every kept
+ * attribute value against `ALLOWED_URI_REGEXP` unless the attribute is
+ * URI-safe, so the non-URL attributes are declared URI-safe; only `href` and
+ * `src` are held to the URI pattern (narrowed per element by
+ * `tightenCommentFragment` below).
+ */
+export const INLINE_COMMENT_HTML_PURIFY = {
+  ALLOWED_TAGS: STRICT_ALLOWED_TAGS,
+  ALLOWED_ATTR: STRICT_ALLOWED_ATTR,
+  FORBID_TAGS: STRICT_FORBID_TAGS,
+  FORBID_ATTR: ["style"],
+  ALLOW_DATA_ATTR: false,
+  ADD_URI_SAFE_ATTR: ["title", "target", "rel", "alt", "width", "height", "colspan", "rowspan", "align"],
+  ALLOWED_URI_REGEXP: STRICT_URI_PATTERN,
+};
+
+/** Extra image sources a caller has itself produced and so may keep. */
+export interface CommentSanitizeOptions {
+  /** Exact resolved attachment URLs (see {@link inlineAttachmentImageSrcs}). */
+  allowedImageSrcs?: ReadonlySet<string>;
+  /** Keep inline raster `data:` images (the output of resolving attachment references). */
+  allowDataImages?: boolean;
+}
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The exact display URLs an inline-attachment list resolves to, for passing to
+ * {@link sanitizeCommentHtml} as `allowedImageSrcs`.
+ */
+export function inlineAttachmentImageSrcs(
+  inlineAttachments?: InlineAttachment[] | null,
+): Set<string> {
+  const srcs = new Set<string>();
+  for (const a of inlineAttachments ?? []) {
+    for (const url of [a.previewUrl, a.downloadUrl, a.url]) {
+      if (url) srcs.add(url);
+    }
+  }
+  return srcs;
+}
+
+/**
+ * Applies the element-specific URL rules, class filtering and link hardening to
+ * an already sanitised fragment. Only ever removes or tightens markup. This runs
+ * on the fragment rather than in a DOMPurify hook so the rules do not depend on
+ * hook registration (and apply to this policy only).
+ */
+function tightenCommentFragment(
+  fragment: DocumentFragment,
+  { allowedImageSrcs, allowDataImages }: CommentSanitizeOptions,
+): void {
+  for (const node of Array.from(fragment.querySelectorAll("*"))) {
+    if (node.hasAttribute("class")) {
+      if (node.tagName === "LI" && node.classList.contains(NESTED_LIST_ITEM_CLASS)) {
+        node.setAttribute("class", NESTED_LIST_ITEM_CLASS);
+        node.setAttribute("style", NESTED_LIST_ITEM_STYLE);
+      } else {
+        node.removeAttribute("class");
+      }
+    }
+    if (node.tagName === "A") {
+      const href = node.getAttribute("href");
+      if (href !== null && !STRICT_HREF_PATTERN.test(href.trim())) node.removeAttribute("href");
+      if (node.getAttribute("target") === "_blank") {
+        node.setAttribute("rel", "noopener noreferrer");
+      } else {
+        node.removeAttribute("target");
+      }
+    } else if (node.tagName === "IMG") {
+      const src = (node.getAttribute("src") ?? "").trim();
+      const legacy = LEGACY_ABSOLUTE_IIX_SRC.exec(src);
+      if (allowedImageSrcs?.has(src) || BARE_ATTACHMENT_SRC.test(src)) {
+        continue;
+      } else if (legacy) {
+        // The host is never loaded: the reference is resolved by id.
+        node.setAttribute("src", `/${legacy[1]}.iix`);
+      } else if (!(allowDataImages && DATA_IMAGE_SRC.test(src))) {
+        node.remove();
+      }
+    } else if (node.hasAttribute("target")) {
+      node.removeAttribute("target");
+    }
+  }
+}
+
+/**
+ * Sanitizes comment/chat HTML with the strict comment profile
+ * ({@link INLINE_COMMENT_HTML_PURIFY}). Applied on display. It must be the LAST
+ * transformation before `dangerouslySetInnerHTML`.
+ */
+export function sanitizeCommentHtml(html: string, options: CommentSanitizeOptions = {}): string {
+  const extra = [...(options.allowedImageSrcs ?? [])].map(escapeRegExp);
+  const fragment = DOMPurify.sanitize(html, {
+    ...INLINE_COMMENT_HTML_PURIFY,
+    ALLOWED_URI_REGEXP: extra.length
+      ? new RegExp(`^(?:${STRICT_URI_SOURCE}|${extra.join("|")}$)`, "i")
+      : STRICT_URI_PATTERN,
+    RETURN_DOM_FRAGMENT: true,
+  });
+  tightenCommentFragment(fragment, options);
+  const holder = document.createElement("div");
+  holder.appendChild(fragment);
+  return holder.innerHTML;
+}
 
 /**
  * Matches a `src` that is exactly an attachment id: an optional single leading
@@ -1552,9 +1704,9 @@ export function replaceInlineImageSources(
   const normalizedHtml = html.replace(/\\\//g, "/");
 
   if (!inlineAttachments?.length) {
-    return String(
-      DOMPurify.sanitize(normalizedHtml, INLINE_COMMENT_HTML_PURIFY),
-    );
+    return sanitizeCommentHtml(normalizedHtml, {
+      allowedImageSrcs: inlineAttachmentImageSrcs(inlineAttachments),
+    });
   }
 
   const replaced = normalizedHtml.replace(
@@ -1591,7 +1743,9 @@ export function replaceInlineImageSources(
       return `<img${before} src=${quote}${newSrc}${quote}${after}>`;
     },
   );
-  return String(DOMPurify.sanitize(replaced, INLINE_COMMENT_HTML_PURIFY));
+  return sanitizeCommentHtml(replaced, {
+    allowedImageSrcs: inlineAttachmentImageSrcs(inlineAttachments),
+  });
 }
 
 /**
@@ -2481,8 +2635,20 @@ export function linkifyBareUrls(html: string): string {
       if (anchorDepth > 0) return part;
       return part.replace(
         /(https?:\/\/[^\s<>"']+)/g,
-        '<a href="$1" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;word-break:break-all;">$1</a>',
+        '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>',
       );
     })
     .join("");
+}
+
+/**
+ * Linkifies bare URLs in comment HTML, then sanitizes the result. Linkify first
+ * and sanitise last, so what reaches `dangerouslySetInnerHTML` is always
+ * sanitiser output.
+ */
+export function linkifyAndSanitizeComment(
+  html: string,
+  options: CommentSanitizeOptions = {},
+): string {
+  return sanitizeCommentHtml(linkifyBareUrls(html), options);
 }
