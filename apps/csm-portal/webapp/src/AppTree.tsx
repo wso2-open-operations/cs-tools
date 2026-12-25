@@ -24,6 +24,7 @@ import LoggerProvider from "@context/logger/LoggerProvider";
 import { ThemePreferenceProvider } from "@context/theme/ThemePreferenceContext";
 import { CaseTabsBehaviorProvider } from "@context/case-tabs/CaseTabsBehaviorContext";
 import { NewCaseDraftProvider } from "@context/new-case-draft/NewCaseDraftContext";
+import { shouldRetryQuery } from "@utils/shouldRetryQuery";
 
 // React-Query devtools ship from a devDependency and must not enter the
 // production bundle. Dynamic import + DEV check accomplishes both.
@@ -34,20 +35,6 @@ const ReactQueryDevtools = import.meta.env.DEV
       })),
     )
   : null;
-
-/**
- * Custom retry function for React Query queries.
- * Only retries on 502 (Bad Gateway) and 503 (Service Unavailable) errors.
- */
-function shouldRetryQuery(failureCount: number, error: Error): boolean {
-  if (failureCount >= 2) return false;
-  const errorWithStatus = error as Error & {
-    response?: { status?: number };
-    status?: number;
-  };
-  const statusCode = errorWithStatus.response?.status || errorWithStatus.status;
-  return statusCode === 502 || statusCode === 503;
-}
 
 /**
  * A query client with the portal's defaults and an empty cache.

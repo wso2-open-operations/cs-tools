@@ -30,6 +30,7 @@ import { useLoader } from "@context/linear-loader/LoaderContext";
 import { useErrorPageContext } from "@context/error-page/ErrorPageContext";
 import { useLocation, Outlet } from "react-router";
 import IdleTimeoutProvider from "@providers/IdleTimeoutProvider";
+import ProactiveTokenRefresh from "@components/ProactiveTokenRefresh";
 import { CaseTabsProvider } from "@context/case-tabs/CaseTabsContext";
 import {
   CaseTabsContentHost,
@@ -162,6 +163,7 @@ export default function AppLayout({
 
   return (
     <IdleTimeoutProvider>
+      <ProactiveTokenRefresh />
       <CaseTabsProvider>
         <Box
           className="csm-print-expand"
