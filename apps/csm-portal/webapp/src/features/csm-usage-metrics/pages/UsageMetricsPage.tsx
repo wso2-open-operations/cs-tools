@@ -275,15 +275,24 @@ export default function UsageMetricsPage(): JSX.Element {
         ...KNOWN_METRIC_KEY_ORDER.filter((k) => availableKeys.includes(k)),
         ...availableKeys.filter((k) => !KNOWN_METRIC_KEY_ORDER.includes(k)),
       ];
-      const usageChartData = usagesResp?.chartData ?? [];
       const summaryStats = metricKeys.map((key) => {
         const stat = countTypes[key];
         let value = 0;
         if (stat) {
-          value =
-            stat.aggregation === "sum"
-              ? usageChartData.reduce((total, point) => total + (point.counts[key]?.value ?? 0), 0)
-              : (stat[stat.aggregation as "min" | "max" | "avg"] ?? stat.avg);
+          // The backend labels its aggregation in upper case ("SUM") and its
+          // min/max/avg are per instance per day, so a total is not one of them.
+          // Same as the customer portal: min and avg are shown as named, anything
+          // else ("sum", unknown) falls back to max.
+          switch (stat.aggregation?.toLowerCase()) {
+            case "min":
+              value = stat.min;
+              break;
+            case "avg":
+              value = stat.avg;
+              break;
+            default:
+              value = stat.max ?? 0;
+          }
         }
         return {
           label: METRIC_CHART_CONFIG[key]?.title ?? key,
