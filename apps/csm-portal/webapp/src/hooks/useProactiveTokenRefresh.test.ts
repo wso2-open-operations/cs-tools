@@ -23,6 +23,8 @@ const POLL_INTERVAL_MS = 700;
 const getAccessTokenMock = vi.fn();
 const signInSilentlyMock = vi.fn();
 let isSignedIn = true;
+// Lets a test swap the token source the hook sees on a re-render.
+let tokenSourceOverride: typeof getAccessTokenMock | undefined;
 
 vi.mock("@asgardeo/react", () => ({
   useAsgardeo: () => ({
@@ -32,7 +34,7 @@ vi.mock("@asgardeo/react", () => ({
 }));
 
 vi.mock("@hooks/useTokenSource", () => ({
-  useTokenSource: () => ({ getAccessToken: getAccessTokenMock }),
+  useTokenSource: () => ({ getAccessToken: tokenSourceOverride ?? getAccessTokenMock }),
 }));
 
 vi.mock("@hooks/useLogger", () => ({
@@ -70,6 +72,7 @@ describe("useProactiveTokenRefresh", () => {
     vi.useFakeTimers();
     __resetTokenRecoveryForTests();
     isSignedIn = true;
+    tokenSourceOverride = undefined;
     currentToken = fakeJwt(inSeconds(3600), "initial");
     getAccessTokenMock.mockReset().mockImplementation(async () => currentToken);
     // A successful refresh rotates the token to one with a long lifetime.
@@ -232,6 +235,39 @@ describe("useProactiveTokenRefresh", () => {
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
     expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("the full tier after a light read uses the token source as it is then, not the one captured before", async () => {
+    const closing = fakeJwt(inSeconds(3), "closing");
+    currentToken = closing;
+    let reads = 0;
+    let releaseLightRead: (() => void) | undefined;
+    getAccessTokenMock.mockImplementation(async () => {
+      reads += 1;
+      if (reads === 2) {
+        await new Promise<void>((resolve) => {
+          releaseLightRead = resolve;
+        });
+      }
+      return currentToken;
+    });
+    const newSource = vi.fn(async (rejected?: string) =>
+      rejected === closing ? "token-from-new-source" : closing,
+    );
+
+    const { rerender } = renderHook(() => useProactiveTokenRefresh());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(releaseLightRead).toBeDefined();
+
+    // The token source changes while the light read is held, past exp.
+    tokenSourceOverride = newSource;
+    rerender();
+    await vi.advanceTimersByTimeAsync(4_000);
+    releaseLightRead?.();
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+    expect(newSource).toHaveBeenCalledWith(closing);
+    expect(signInSilentlyMock).not.toHaveBeenCalled();
   });
 
   it("does nothing once a recovery showed the device clock is wrong", async () => {

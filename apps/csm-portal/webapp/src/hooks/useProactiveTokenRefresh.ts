@@ -63,8 +63,11 @@ const RETRY_AFTER_FAILED_REFRESH_MS = 15_000;
  * after `exp`) and on a tab becoming visible, the window gaining focus and the
  * network coming back. Timers in background tabs are throttled, so the
  * wake-up check is what matters after a long sleep. Every check re-reads the
- * token. Nothing runs while signed out, while the session-warning prompt says
- * the tab is abandoned, or once the device clock proved wrong.
+ * token. No new check is scheduled or started while signed out, while the
+ * session-warning prompt says the tab is abandoned, after unmount, or once the
+ * device clock proved wrong. A recovery that is already running is not
+ * cancelled by that: it runs to completion, because aborting it would also cut
+ * off requests that joined it, and the idle warning does not end the session.
  *
  * Only `exp` is read from the token; this is token lifecycle, not authorization.
  */
@@ -151,8 +154,8 @@ export function useProactiveTokenRefresh(): void {
       if (expiryMs === undefined) return;
 
       const deps = depsRef.current;
-      // The exact `exp`, not the request path's skewed predicate: a token that
-      // still works must never reach silent sign-in.
+      // The exact `exp`: a token that still works must never reach silent
+      // sign-in.
       if (deps && expiryMs <= Date.now()) {
         if (!throttled("full", token)) {
           await recoverToken(token, deps, { proactive: true });
@@ -174,16 +177,18 @@ export function useProactiveTokenRefresh(): void {
       token = await readToken();
       if (cancelled) return;
       // A light read can outlast `exp`. Give the full tier its chance once
-      // here, since the timer for it would otherwise never be set.
+      // here, since the timer for it would otherwise never be set. The token
+      // source may have changed during the awaits above, so read it again.
+      const depsNow = depsRef.current;
       const expiryNow = getTokenExpiryMs(token);
       if (
-        deps &&
+        depsNow &&
         expiryNow !== undefined &&
         expiryNow <= Date.now() &&
         !isLocalClockUntrusted() &&
         !throttled("full", token)
       ) {
-        await recoverToken(token, deps, { proactive: true });
+        await recoverToken(token, depsNow, { proactive: true });
         if (cancelled) return;
         token = await readToken();
         if (cancelled) return;

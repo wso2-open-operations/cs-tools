@@ -480,7 +480,20 @@ describe("useAuthApiClient single-flight token recovery", () => {
     expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
   });
 
-  it("skipSignInRedirect: a token inside the expiry skew margin is sent, not refused locally", async () => {
+  it("a token 3 s from its exp is sent as it is: no local 401, no recovery", async () => {
+    const closing = fakeJwt(nowSeconds() + 3, "closing");
+    currentToken = closing;
+    acceptedTokens = new Set([closing]);
+
+    const { result } = renderHook(() => useAuthApiClient());
+    const response = await result.current(`${URL_BASE}/thing`);
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(signInSilentlyMock).not.toHaveBeenCalled();
+  });
+
+  it("skipSignInRedirect: a token just before its exp is sent, not refused locally", async () => {
     const nearExpiry = fakeJwt(nowSeconds() + 3, "near");
     currentToken = nearExpiry;
     acceptedTokens = new Set([nearExpiry]);
