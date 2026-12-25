@@ -83,6 +83,23 @@ describe("CloudRequestsPage", () => {
     expect(tabCount("My requests")).toBeNull();
   });
 
+  it("still queues a pending request that more than 2,000 newer ones came after", async () => {
+    const [old] = fakeCloudBackend.requests.filter((r) => r.status === "pending");
+    const newer = Array.from({ length: 2001 }, (_, i) => ({
+      ...old,
+      id: `decided-${i}`,
+      number: `WCR9${String(i).padStart(6, "0")}`,
+      status: "rejected" as const,
+      requestedOn: "2030-01-01T00:00:00Z",
+    }));
+    fakeCloudBackend.requests = [...newer, old];
+    renderPage("pending");
+
+    expect(await screen.findByText(old.number)).toBeInTheDocument();
+    expect(tabCount("Pending approvals")).toBe("1");
+    expect(screen.getByText(/Every pending request is listed/)).toBeInTheDocument();
+  });
+
   it("picks up a request raised by someone else without a reload", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     renderPage("pending");

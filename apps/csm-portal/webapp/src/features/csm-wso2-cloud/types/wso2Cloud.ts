@@ -64,9 +64,10 @@ export interface CloudUser {
 
 /**
  * Every change made from this section is a request, as in the Ops portal.
- * Someone other than the requester approves it, except a customer upgrade:
- * its active Salesforce subscription is the proof, so it is applied as soon as
- * it is raised and then linked in Salesforce.
+ * Someone other than the requester approves it, except a customer upgrade
+ * raised by someone who may approve requests: its active Salesforce
+ * subscription is the proof, so it is applied at once and then linked in
+ * Salesforce. Raised by anyone else, it waits for an approver.
  */
 export type CloudRequestType =
   | "upgrade_organization"
@@ -138,6 +139,8 @@ export interface CloudRequest {
 export interface CloudRequestList {
   requests: CloudRequest[];
   complete: boolean;
+  /** Whether every pending request is in the list, even when older decided ones were left out. */
+  pendingComplete?: boolean;
 }
 
 export interface NewCloudRequest {
@@ -211,9 +214,10 @@ export interface AICreditStats {
 /**
  * Whether an upgrade is for a paying customer or internal. A customer upgrade
  * names the customer's Salesforce account, which must have an active
- * subscription (an active opportunity); it needs no second person: it is
- * applied as soon as it is raised, and then the organisation is linked to that
- * account in Salesforce. An internal upgrade waits for someone else's approval
+ * subscription (an active opportunity). Raised by someone who may approve
+ * requests it needs no second person and is applied at once; otherwise it waits
+ * for an approver. Then the organisation is linked to that account in
+ * Salesforce. An internal upgrade waits for someone else's approval
  * and never touches Salesforce.
  */
 export type CloudUpgradeKind = "customer" | "internal";

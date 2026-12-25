@@ -114,8 +114,8 @@ export default function CloudRequestsPage(): JSX.Element {
       <Box>
         <Typography variant="h5">Requests</Typography>
         <Typography variant="body2" color="text.secondary">
-          A customer upgrade is applied as soon as it is raised. An internal upgrade or an AI credit raise takes
-          effect once someone else approves it. User and deletion requests are recorded but cannot be carried out yet.
+          A customer upgrade raised by an approver is applied at once; raised by anyone else, it waits for an approver.
+          An internal upgrade or an AI credit raise takes effect once someone else approves it. User and deletion requests are recorded but cannot be carried out yet.
         </Typography>
       </Box>
 
@@ -141,7 +141,10 @@ export default function CloudRequestsPage(): JSX.Element {
 
       {data && !data.complete && (
         <Alert severity="info" variant="outlined">
-          Showing the newest {all.length.toLocaleString()} requests. Older requests are not listed here.
+          Showing {all.length.toLocaleString()} requests.{" "}
+          {data.pendingComplete
+            ? "Every pending request is listed, but some older resolved ones may not be."
+            : "Some older requests may not be listed."}
         </Alert>
       )}
 

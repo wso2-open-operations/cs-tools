@@ -23,6 +23,7 @@ import {
   describeCloudRequest,
   getCloudRequest,
   getCloudTargetName,
+  listAllCloudRequests,
   listCloudPlans,
   listCloudRequests,
   linkCloudRequestSalesforce,
@@ -183,6 +184,44 @@ describe("listCloudRequests", () => {
     const list = await listCloudRequests(api({ post }));
     expect(list.requests.map((r) => r.id).filter((id) => id === "a-49")).toHaveLength(1);
     expect(list.complete).toBe(false);
+  });
+});
+
+describe("listAllCloudRequests", () => {
+  type SearchBody = { filters: { statuses?: string[] }; pagination: { offset: number } };
+
+  it("reads the list once when it is whole", async () => {
+    const post = vi.fn().mockResolvedValue({ requests: [be()], total: 1 });
+    const list = await listAllCloudRequests(api({ post }));
+    expect(list).toMatchObject({ complete: true, pendingComplete: true });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds a pending request older than the newest 2,000, at the end", async () => {
+    const old = be({ id: "old-pending", requestedOn: "2026-01-01T00:00:00Z" });
+    const post = vi.fn(async (_path: string, body: SearchBody) =>
+      body.filters.statuses
+        ? { requests: [old], total: 1 }
+        : {
+            requests: Array.from({ length: 50 }, (_, i) => be({ id: `r-${body.pagination.offset + i}`, status: "approved" })),
+            total: 2001,
+          },
+    );
+    const list = await listAllCloudRequests(api({ post }));
+    expect(list.requests).toHaveLength(2001);
+    expect(list.requests.at(-1)?.id).toBe("old-pending");
+    expect(list).toMatchObject({ complete: false, pendingComplete: true });
+  });
+
+  it("keeps a request found by both reads once, as the later read has it", async () => {
+    const post = vi.fn(async (_path: string, body: SearchBody) =>
+      body.filters.statuses
+        ? { requests: [be({ reason: "newer" })], total: 1 }
+        : { requests: [be({ reason: "older" })], total: 2 },
+    );
+    const list = await listAllCloudRequests(api({ post }));
+    expect(list.requests).toHaveLength(1);
+    expect(list.requests[0].reason).toBe("newer");
   });
 });
 

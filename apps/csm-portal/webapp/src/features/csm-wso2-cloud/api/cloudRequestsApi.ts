@@ -256,6 +256,20 @@ export async function listCloudRequests(api: BackendApi, filters: CloudRequestFi
   return { requests: [...byId.values()].map(toCloudRequest), complete };
 }
 
+/**
+ * Every request for the Requests page. When the whole list was cut short, the pending ones are also read on their
+ * own, so a request still waiting for approval is never missing from the queue however many came after it.
+ */
+export async function listAllCloudRequests(api: BackendApi): Promise<CloudRequestList> {
+  const list = await listCloudRequests(api);
+  if (list.complete) return { ...list, pendingComplete: true };
+  const pending = await listCloudRequests(api, { statuses: ["pending"] });
+  // The pending ones were read last, so theirs is the newer copy.
+  const byId = new Map([...list.requests, ...pending.requests].map((r) => [r.id, r]));
+  const requests = [...byId.values()].sort((a, b) => Date.parse(b.requestedOn) - Date.parse(a.requestedOn));
+  return { requests, complete: false, pendingComplete: pending.complete };
+}
+
 /** One request, or `null` when there is none with that id (it may have been cancelled). */
 export async function getCloudRequest(api: BackendApi, id: string): Promise<CloudRequest | null> {
   const be = await api.get<BeCloudRequest>(`${BASE}/${encodeURIComponent(id)}`);

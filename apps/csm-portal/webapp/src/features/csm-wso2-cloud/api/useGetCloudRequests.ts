@@ -16,7 +16,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
-import { listCloudRequests } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
+import { listAllCloudRequests, listCloudRequests } from "@features/csm-wso2-cloud/api/cloudRequestsApi";
 import { WSO2_CLOUD_QUERY_KEY, WSO2_CLOUD_REQUESTS_REFRESH_MS } from "@features/csm-wso2-cloud/api/queryKeys";
 import type { CloudRequest, CloudRequestList, CloudRequestTarget } from "@features/csm-wso2-cloud/types/wso2Cloud";
 
@@ -29,7 +29,7 @@ export function useGetCloudRequests() {
   const api = useBackendApi();
   return useQuery<CloudRequestList, Error>({
     queryKey: [WSO2_CLOUD_QUERY_KEY, "requests"],
-    queryFn: () => listCloudRequests(api),
+    queryFn: () => listAllCloudRequests(api),
     refetchInterval: WSO2_CLOUD_REQUESTS_REFRESH_MS,
     refetchOnWindowFocus: true,
   });
