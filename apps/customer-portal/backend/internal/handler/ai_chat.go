@@ -23,8 +23,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/aichatagent"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/middleware"
@@ -85,6 +87,30 @@ func (h *AIChatHandler) resolveAccountID(ctx context.Context, projectID string) 
 		return projectID, nil
 	}
 	return project.Account.ID, nil
+}
+
+// conversationReader is the one entity-client method
+// requireConversationInProject needs; AIChatHandler's entityConversationClient
+// and WebSocketHandler's entityCommentCreator both satisfy it.
+type conversationReader interface {
+	GetConversation(ctx context.Context, id string) (entity.ConversationDetails, error)
+}
+
+// requireConversationInProject reads the conversation with the caller's own
+// access and confirms it belongs to projectID. It must pass before a
+// conversation id taken from a request is handed to the AI chat agent, which
+// has no knowledge of who may see which conversation. A conversation under
+// another project is reported as not found, the same as one the caller cannot
+// read, so the two cases are indistinguishable to the caller.
+func requireConversationInProject(ctx context.Context, client conversationReader, projectID, conversationID string) error {
+	conv, err := client.GetConversation(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	if conv.Project == nil || !strings.EqualFold(conv.Project.ID, projectID) {
+		return &apierror.Error{StatusCode: http.StatusNotFound}
+	}
+	return nil
 }
 
 // ClassifyCase handles POST /cases/classify.
@@ -446,6 +472,12 @@ func (h *AIChatHandler) SendConversationMessage(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if err := requireConversationInProject(r.Context(), h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(r.Context(), "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to process conversation message.")
+		return
+	}
+
 	chatResp, err := h.ai.CreateChat(r.Context(), aichatagent.ChatPayload{
 		Message:        req.Message,
 		AccountID:      accountID,
@@ -587,6 +619,12 @@ func (h *AIChatHandler) GetConversationSummary(w http.ResponseWriter, r *http.Re
 	conversationID := r.PathValue("conversationId")
 	if !uuidRe.MatchString(projectID) || !uuidRe.MatchString(conversationID) {
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+
+	if err := requireConversationInProject(r.Context(), h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(r.Context(), "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to retrieve conversation summary.")
 		return
 	}
 

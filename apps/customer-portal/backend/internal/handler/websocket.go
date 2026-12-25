@@ -378,7 +378,7 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 	// a write-after-close race, and it would diverge from the Ballerina backend,
 	// whose onMessage also forwards these inline.
 	if msgType, _ := parsed["type"].(string); msgType == msgTypeFeedback || msgType == msgTypeTokenIncreaseRequest {
-		h.handleSideChannel(ctx, conn, user, projectID, activeConvID, msgType, parsed)
+		h.handleSideChannel(ctx, conn, user, projectID, accountID, activeConvID, msgType, parsed)
 		return
 	}
 
@@ -391,6 +391,13 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 			_ = writeWSJSON(conn, wsEvent{
 				Type:    "error",
 				Message: "Invalid conversation ID.",
+			})
+			return
+		}
+		if !h.conversationAllowed(ctx, user, projectID, conversationID, activeConvID) {
+			_ = writeWSJSON(conn, wsEvent{
+				Type:    "error",
+				Message: "Conversation not found.",
 			})
 			return
 		}
@@ -529,6 +536,22 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 	}
 }
 
+// conversationAllowed reports whether a conversation id supplied by the client
+// may be used on this connection: it has to belong to the connection's project
+// and be readable by the caller (see requireConversationInProject). The
+// connection's active conversation is only ever set to an id that was created
+// here or has already passed this check, so it is not read again.
+func (h *WebSocketHandler) conversationAllowed(ctx context.Context, user *middleware.UserInfo, projectID, conversationID string, activeConvID *string) bool {
+	if activeConvID != nil && *activeConvID != "" && strings.EqualFold(*activeConvID, conversationID) {
+		return true
+	}
+	if err := requireConversationInProject(ctx, h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(ctx, "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		return false
+	}
+	return true
+}
+
 // handleSideChannel forwards a rating or token-increase request to the AI agent
 // and pipes the acknowledgement back, bypassing the chat-turn path entirely.
 //
@@ -539,7 +562,7 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 // name into a durable audit row. So the field is either this session's user or
 // absent, never client-supplied — the upstream falls back to the account when it
 // is absent. Mirrors the Ballerina backend's onMessage side-channel branch.
-func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID string, activeConvID *string, msgType string, parsed map[string]any) {
+func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID, accountID string, activeConvID *string, msgType string, parsed map[string]any) {
 	conversationID, _ := parsed["conversationId"].(string)
 	conversationID = dashIfSysID(conversationID)
 	if conversationID == "" && activeConvID != nil && *activeConvID != "" {
@@ -553,6 +576,14 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 		slog.ErrorContext(ctx, "discarding side-channel message: no usable conversation id", "userID", user.UserID, "msgType", msgType)
 		return
 	}
+	if !h.conversationAllowed(ctx, user, projectID, conversationID, activeConvID) {
+		return
+	}
+
+	// Use the verified id for the whole frame.
+	setConversationID(parsed, conversationID)
+	// The account id comes from the session's project, as on the chat path.
+	setFrameField(parsed, "accountId", accountID)
 
 	payload, dropped, err := stampRequestedBy(parsed, user.Email)
 	if err != nil {
@@ -570,6 +601,27 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 	if err := h.ai.SendSideChannel(ctx, agentSessionID, string(payload), conn); err != nil {
 		slog.ErrorContext(ctx, "aichatagent SendSideChannel failed", "userID", user.UserID, "conversationID", conversationID, "msgType", msgType, "err", summarizeErr(err))
 	}
+}
+
+// setConversationID makes id the only conversation identifier in the frame.
+func setConversationID(parsed map[string]any, id string) {
+	setFrameField(parsed, "conversationId", id)
+}
+
+// setFrameField makes value the only occurrence of the field in the frame:
+// every key that spells it (any casing, with or without "_" or "-") is removed
+// and the canonical key is set to the given value.
+func setFrameField(parsed map[string]any, canonical, value string) {
+	norm := func(k string) string {
+		return strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(k))
+	}
+	want := norm(canonical)
+	for k := range parsed {
+		if norm(k) == want {
+			delete(parsed, k)
+		}
+	}
+	parsed[canonical] = value
 }
 
 // stampRequestedBy rewrites the requester on a side-channel payload from the
