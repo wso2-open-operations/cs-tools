@@ -258,7 +258,7 @@ export const TIME_CARDS_INPUT = {
  * The user the settings suite invites through Add User.
  *
  * ⚠️ A REAL CONTACT is created and an invitation is sent to the address. The
- * spec deletes it again (`POST /projects/{id}/contacts/remove`), so nothing
+ * spec deletes it again (`DELETE /projects/{id}/memberships/{membershipId}`), so nothing
  * accumulates — but the invitation email is already gone by then, and the
  * address below does not belong to a real mailbox.
  *

@@ -58,6 +58,8 @@ export type ContactDetails = {
 // Item type for a project contact.
 export type ProjectContact = {
   id: string;
+  /** Row id used for writes (PATCH/DELETE/resend); absent on legacy rows. */
+  membershipId?: string;
   email: string;
   firstName?: string | null;
   lastName: string;

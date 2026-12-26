@@ -241,7 +241,7 @@ describe("SettingsUserManagement", () => {
 
   it("offers a resend only on rows the backend marks as resendable, behind a confirmation", async () => {
     contactsState.data = [
-      { id: "c-1", email: "invited@acme.com", firstName: "Ina", lastName: "Vite", membershipStatus: "INVITED", canResendInvitation: true },
+      { id: "c-1", membershipId: "00000000-0000-0000-0000-000000000001", email: "invited@acme.com", firstName: "Ina", lastName: "Vite", membershipStatus: "INVITED", canResendInvitation: true },
       { id: "c-2", email: "registered@acme.com", membershipStatus: "REGISTERED" },
       // A pre-cutover row never carries the flag, even while INVITED.
       { id: "c-3", email: "legacy@acme.com", membershipStatus: "INVITED" },
@@ -263,7 +263,10 @@ describe("SettingsUserManagement", () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Yes, Resend" }));
     });
-    expect(resendMutate).toHaveBeenCalledWith("invited@acme.com");
+    expect(resendMutate).toHaveBeenCalledWith({
+      membershipId: "00000000-0000-0000-0000-000000000001",
+      email: "invited@acme.com",
+    });
     expect(showSuccess).toHaveBeenCalledWith("Invitation resent to invited@acme.com");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
