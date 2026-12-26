@@ -23,12 +23,14 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/mail"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	xhtml "golang.org/x/net/html"
 )
@@ -850,10 +852,91 @@ func sanitizeAnnouncementRichText(s string, budget *inlineImageBudget) (string, 
 	return sanitizeRichTextMode(s, budget, true)
 }
 
+// Limits on the work done when rendering email HTML. Normal comments are far
+// below both; they only bound oversized input.
+const (
+	// maxRichTextInput is the most HTML (in bytes) handed to the tokenizer. It
+	// sits above the inline image caps, since images arrive as base64 text.
+	maxRichTextInput = 16 << 20
+	// maxOpenTagDepth is the deepest open-tag stack kept. A tag opened beyond
+	// it is dropped, while its inner text is still rendered.
+	maxOpenTagDepth = 256
+)
+
+// droppedTrackedTags are the tag names that produce output when written, and
+// so the only ones whose dropped start tags are counted (see the depth check).
+var droppedTrackedTags = map[string]bool{
+	"p": true, "div": true, "span": true, "a": true, "blockquote": true,
+	"pre": true, "code": true, "li": true, "ul": true, "ol": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"b": true, "strong": true, "i": true, "em": true, "u": true, "s": true,
+	"table": true, "tr": true, "th": true, "td": true,
+}
+
+// truncateRichTextInput cuts s to at most maxRichTextInput bytes, on a rune
+// boundary and before any tag the cut would leave half written.
+func truncateRichTextInput(s string) string {
+	if len(s) <= maxRichTextInput {
+		return s
+	}
+	s = s[:maxRichTextInput]
+	// Cut at the start of the last rune only when that rune is incomplete.
+	if n := len(s); n > 0 {
+		i := n - 1
+		for i > 0 && !utf8.RuneStart(s[i]) {
+			i--
+		}
+		if !utf8.FullRuneInString(s[i:]) {
+			s = s[:i]
+		}
+	}
+	// A '<' after the last '>' starts either literal text ("1 < 2") or a tag
+	// the cut left half written. Only the tokenizer can tell: a tag it cannot
+	// finish ends in an error token that still holds the unread bytes, while
+	// literal text comes back as a text token and is kept.
+	if i := strings.LastIndexByte(s, '<'); i > strings.LastIndexByte(s, '>') {
+		z := xhtml.NewTokenizer(strings.NewReader(s[i:]))
+		if z.Next() == xhtml.ErrorToken && len(z.Raw()) > 0 {
+			s = s[:i]
+		}
+	}
+	return s
+}
+
+// truncatedNotice is appended to the rendered output when the input was cut at
+// maxRichTextInput, so a reader can tell the cut was deliberate.
+const truncatedNotice = "<br>[Content truncated]"
+
+// trimBoundaryBreaksBytes is trimBoundaryBreaks on a byte slice. It returns a
+// sub-slice of p and allocates nothing.
+func trimBoundaryBreaksBytes(p []byte) []byte {
+	br := []byte("<br>")
+	p = bytes.TrimSpace(p)
+	for bytes.HasSuffix(p, br) {
+		p = bytes.TrimSpace(p[:len(p)-len(br)])
+	}
+	for bytes.HasPrefix(p, br) {
+		p = bytes.TrimSpace(p[len(br):])
+	}
+	return p
+}
+
 func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) (string, []InlineImage) {
+	truncated := false
+	if len(s) > maxRichTextInput {
+		slog.Warn("rich text input truncated before rendering", "originalBytes", len(s), "limitBytes", maxRichTextInput)
+		s = truncateRichTextInput(s)
+		truncated = true
+	}
 	z := xhtml.NewTokenizer(strings.NewReader(s))
 	var b bytes.Buffer
 	var stack []openTag
+	// dropped counts start tags dropped past maxOpenTagDepth, by name, whose
+	// end tag has not been seen yet.
+	dropped := map[string]int{}
+	// cellDepth is the number of table cells currently open on the stack, so
+	// a paragraph can tell whether it is inside a cell without a stack scan.
+	cellDepth := 0
 	var images []InlineImage
 
 	// closeTopTag pops the stack's top entry and writes its close. A table
@@ -866,9 +949,15 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 		top := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if top.cell {
-			cell := trimBoundaryBreaks(string(b.Bytes()[top.cellStart:]))
-			b.Truncate(top.cellStart)
-			b.WriteString(cell)
+			cellDepth--
+			// Rewrite the cell only when trimming removed something, so the
+			// common case neither allocates nor copies.
+			buf := b.Bytes()
+			cell := buf[top.cellStart:]
+			if trimmed := trimBoundaryBreaksBytes(cell); len(trimmed) != len(cell) {
+				n := copy(cell, trimmed)
+				b.Truncate(top.cellStart + n)
+			}
 		}
 		b.WriteString(top.out)
 	}
@@ -884,7 +973,11 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 			for len(stack) > 0 {
 				closeTopTag()
 			}
-			return trimBoundaryBreaks(b.String()), images
+			out := trimBoundaryBreaks(b.String())
+			if truncated {
+				out += truncatedNotice
+			}
+			return out, images
 
 		case xhtml.TextToken:
 			b.WriteString(escapeHTML(string(z.Text())))
@@ -946,14 +1039,29 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 				continue
 			}
 
+			// Past the depth cap a tag is dropped: nothing is written for it
+			// and nothing is pushed, so its inner text is still rendered and
+			// every open tag that was written still gets its close. Dropped
+			// tags are counted by name so that their own end tags are
+			// consumed here and never close an outer tag that was written.
+			// Only names the sanitizer writes output for are counted: an
+			// unknown tag writes nothing, so its end tag closing an
+			// unknown entry early changes nothing, and counting it would
+			// let the map grow with every distinct name in the input. The
+			// map therefore never holds more than droppedTrackedTags.
+			if len(stack) >= maxOpenTagDepth {
+				drainAttrs(z, hasAttr)
+				if droppedTrackedTags[tag] {
+					dropped[tag]++
+				}
+				continue
+			}
+
 			switch tag {
 			case "p", "div":
 				// A table cell keeps the plain rule: its own paragraph breaks are
 				// trimmed so a row does not grow an empty line (see closeTopTag).
-				inCell := false
-				for _, open := range stack {
-					inCell = inCell || open.cell
-				}
+				inCell := cellDepth > 0
 				if keepStyles && !inCell {
 					style := inlineStyleAttr(z, hasAttr)
 					if tag == "p" {
@@ -1024,6 +1132,7 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 				}
 				b.WriteString(open)
 				stack = append(stack, openTag{name: tag, out: "</" + tag + ">", cell: true, cellStart: b.Len()})
+				cellDepth++
 			case "span":
 				style := ""
 				if keepStyles {
@@ -1064,6 +1173,10 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 
 		case xhtml.EndTagToken:
 			name, _ := z.TagName()
+			if n := dropped[string(name)]; n > 0 {
+				dropped[string(name)] = n - 1
+				continue
+			}
 			if len(stack) > 0 && stack[len(stack)-1].name == string(name) {
 				closeTopTag()
 			}
