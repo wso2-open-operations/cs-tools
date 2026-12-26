@@ -19,6 +19,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -113,15 +114,41 @@ func TestMembershipWrite_LockOrderAgainstIngestWithUserContactFallback(t *testin
 		EventType: domain.SalesforceEventUpdated, EventModifiedOn: time.Now().UTC(), Email: email,
 	}
 
+	// The ingest runs on its own pool whose connections carry a name unique to
+	// this run, so the wait below watches that backend and no other session.
+	ingestApp := fmt.Sprintf("lockorder-ingest-%d", time.Now().UnixNano())
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse dsn: %v", err)
+	}
+	cfg.ConnConfig.RuntimeParams["application_name"] = ingestApp
+	ingestPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("connect (ingest): %v", err)
+	}
+	t.Cleanup(ingestPool.Close)
+
 	repo := NewProjectMembershipRepository(NewScoped(pool))
+	ingestRepo := NewProjectMembershipRepository(NewScoped(ingestPool))
 	inPlan, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releasePlan := func() { releaseOnce.Do(func() { close(release) }) }
 	var writeErr, ingestErr error
 	var wg sync.WaitGroup
+	// Registered after the fixture cleanup, so it runs first: on any failure
+	// path the plan is released, outstanding database work is cancelled and
+	// both goroutines have ended before the fixture rows are deleted.
+	runCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(func() {
+		releasePlan()
+		cancel()
+		wg.Wait()
+	})
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, writeErr = repo.UpsertWithinRow(ctx, projectID, rowID, func(context.Context, MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
+		_, writeErr = repo.UpsertWithinRow(runCtx, projectID, rowID, func(context.Context, MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
 			close(inPlan)
 			<-release
 			return upsert(domain.PortalMembershipWriteActor), step, nil
@@ -137,29 +164,28 @@ func TestMembershipWrite_LockOrderAgainstIngestWithUserContactFallback(t *testin
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, ingestErr = repo.Upsert(ctx, upsert(""), step)
+		_, ingestErr = ingestRepo.Upsert(runCtx, upsert(""), step)
 	}()
 
-	// Wait, by condition, for the ingest to be blocked on a lock.
+	// Wait, by condition, for the ingest backend (and only it) to be blocked on
+	// a lock.
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		var waiting int
-		if err := pool.QueryRow(context.Background(), `
+		if err := pool.QueryRow(ctx, `
 			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			t.Fatalf("poll waiters: %v", err)
+			WHERE datname = current_database() AND application_name = $1 AND wait_event_type = 'Lock'`, ingestApp).Scan(&waiting); err != nil {
+			t.Fatalf("poll the ingest backend: %v", err)
 		}
 		if waiting > 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			close(release)
-			wg.Wait()
 			t.Fatal("the ingest never blocked on a lock while the write held its locks")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	close(release)
+	releasePlan()
 	wg.Wait()
 
 	for name, err := range map[string]error{"write": writeErr, "ingest": ingestErr} {
