@@ -41,6 +41,7 @@ const NONE = {
   canManagePlaybooks: false,
   canCreateAnnouncement: false,
   canApproveRequests: false,
+  canApproveWso2CloudRequests: false,
   canUpdateDeleteAnyComment: false,
   isSplAudience: false,
   canViewCustomerHealth: false,
@@ -218,6 +219,7 @@ describe("getPortalAccess", () => {
       canManagePlaybooks: false,
       canCreateAnnouncement: false,
       canApproveRequests: false,
+      canApproveWso2CloudRequests: false,
       canUpdateDeleteAnyComment: false,
       isAdmin: false,
     });
@@ -234,6 +236,7 @@ describe("getPortalAccess", () => {
       canManagePlaybooks: true,
       canCreateAnnouncement: true,
       canApproveRequests: true,
+      canApproveWso2CloudRequests: true,
       canUpdateDeleteAnyComment: true,
       isAdmin: true,
       canViewProductDiscussionDashboard: true,
@@ -554,6 +557,16 @@ describe("getPortalAccess", () => {
   // Mirrors the backend's PermCreateAnnouncement, which is checked on top of
   // PermWrite: the role narrows who may send an announcement, it does not make
   // anyone a writer.
+  describe("canApproveWso2CloudRequests", () => {
+    it("is held by admin and the wso2_cloud_approver role only", () => {
+      expect(getPortalAccess(["admin"]).canApproveWso2CloudRequests).toBe(true);
+      expect(getPortalAccess(["cs_engineer", "wso2_cloud_approver"]).canApproveWso2CloudRequests).toBe(true);
+      expect(getPortalAccess(["cs_engineer"]).canApproveWso2CloudRequests).toBe(false);
+      expect(getPortalAccess(["approver"]).canApproveWso2CloudRequests).toBe(false);
+      expect(getPortalAccess(undefined).canApproveWso2CloudRequests).toBe(false);
+    });
+  });
+
   describe("canApproveRequests", () => {
     it("is held by admin and the approver role only", () => {
       expect(getPortalAccess(["admin"]).canApproveRequests).toBe(true);
