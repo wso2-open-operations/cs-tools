@@ -6947,7 +6947,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: "As for PATCH /projects/{id}/contacts/{contactId}: a missing Salesforce id, or a deferred Salesforce write that is pending or failed. Also returned, before anything is written, when another request changed the membership between its lookup and its locking; the request can be repeated."
+          description: "As for PATCH /projects/{id}/contacts/{contactId}: a missing Salesforce id, or a deferred Salesforce write that is pending or failed. Also returned, before anything is written, on the Salesforce-backed path, when the membership email changed between lookup and locking; the request can be repeated. This is not general detection of concurrent updates."
           content:
             application/json:
               schema:
@@ -7019,7 +7019,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: "As for DELETE /projects/{id}/contacts/{contactId}: a missing Salesforce id, or a deferred Salesforce write that is still pending. Also returned, before anything is written, when another request changed the membership between its lookup and its locking; the request can be repeated."
+          description: "As for DELETE /projects/{id}/contacts/{contactId}: a missing Salesforce id, or a deferred Salesforce write that is still pending. Also returned, before anything is written, on the Salesforce-backed path, when the membership email changed between lookup and locking; the request can be repeated. This is not general detection of concurrent updates."
           content:
             application/json:
               schema:
