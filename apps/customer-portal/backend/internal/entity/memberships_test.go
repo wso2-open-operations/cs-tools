@@ -134,3 +134,54 @@ func TestValidateProjectMembership_PostsTheDryRun(t *testing.T) {
 		t.Errorf("answer = %+v", got)
 	}
 }
+
+// TestMembershipWritesByID_HitTheRowIDRoutes: the id-keyed writes call the
+// /memberships/{id} routes with the right verb, and ProjectContactID decodes
+// from the contact search.
+func TestMembershipWritesByID_HitTheRowIDRoutes(t *testing.T) {
+	const (
+		project = "11111111-2222-3333-4444-555555555555"
+		row     = "aaaaaaaa-0000-0000-0000-000000000001"
+	)
+	var got []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.EscapedPath())
+		if r.Method == http.MethodPatch {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"projectContactId":"` + row + `","roles":["Admin"]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "c", ClientSecret: "s"})
+	ctx := context.Background()
+
+	m, err := c.UpdateProjectMembershipRolesByID(ctx, project, row, UpdateProjectMembershipRolesRequest{Roles: []string{"Admin"}})
+	if err != nil || m.ProjectContactID != row {
+		t.Fatalf("update: %+v, %v", m, err)
+	}
+	if err := c.DeactivateProjectMembershipByID(ctx, project, row); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	if err := c.ResendProjectMembershipInvitationByID(ctx, project, row); err != nil {
+		t.Fatalf("resend: %v", err)
+	}
+
+	base := "/projects/" + project + "/memberships/" + row
+	want := fmt.Sprint([]string{"PATCH " + base, "DELETE " + base, "POST " + base + "/resend-invitation"})
+	if fmt.Sprint(got) != want {
+		t.Errorf("requests = %v, want %s", got, want)
+	}
+
+	var row2 ProjectContact
+	if err := json.Unmarshal([]byte(`{"projectContactId":"`+row+`","email":"jane.doe@example.com"}`), &row2); err != nil || row2.ProjectContactID != row {
+		t.Errorf("ProjectContactID not decoded: %+v, %v", row2, err)
+	}
+}

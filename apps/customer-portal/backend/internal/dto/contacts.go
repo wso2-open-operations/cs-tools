@@ -42,7 +42,13 @@ type ContactAccount struct {
 
 // Contact is a project contact.
 type Contact struct {
-	ID                  string          `json:"id"`
+	ID string `json:"id"`
+	// MembershipID is the membership row's own id, set on database-backed
+	// rows. The contact write routes (PATCH/DELETE
+	// /projects/{id}/memberships/{membershipId} and its resend-invitation)
+	// address a row by it, so no email address travels in a URL. Unlike ID it
+	// never falls back to the email.
+	MembershipID        string          `json:"membershipId,omitempty"`
 	Email               string          `json:"email"`
 	FirstName           *string         `json:"firstName,omitempty"`
 	LastName            string          `json:"lastName"`
@@ -170,22 +176,6 @@ type MembershipRoleUpdateRequest struct {
 	IsLead            bool `json:"isLead,omitempty"`
 	IsPortalUser      bool `json:"isPortalUser,omitempty"`
 	IsSecurityContact bool `json:"isSecurityContact,omitempty"`
-}
-
-// ContactEmailRequest is the body of the routes that act on one contact and
-// take the address in the body instead of the URL path (which gateway access
-// logs record): POST /projects/{id}/contacts/remove and
-// POST /projects/{id}/contacts/resend-invitation.
-type ContactEmailRequest struct {
-	Email string `json:"email"`
-}
-
-// MembershipRoleUpdateByEmailRequest is the body of
-// POST /projects/{id}/contacts/update-roles: the role flags of
-// MembershipRoleUpdateRequest plus the contact's address.
-type MembershipRoleUpdateByEmailRequest struct {
-	Email string `json:"email"`
-	MembershipRoleUpdateRequest
 }
 
 // BuildMembershipRolePayload builds the user-management client's request

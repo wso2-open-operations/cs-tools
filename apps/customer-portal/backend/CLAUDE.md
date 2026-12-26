@@ -53,8 +53,8 @@ instances fan-out (see "Instances — fan-out, not passed through" below),
 `GET /projects/{id}/integration-users`, `GET /projects/{id}/contacts`,
 `POST /projects/{id}/contacts`, `DELETE /projects/{id}/contacts/{email}`,
 `PATCH /projects/{id}/contacts/{email}`, `POST /projects/{id}/contacts/validate`,
-`POST /projects/{id}/contacts/remove`, `POST /projects/{id}/contacts/update-roles`,
-`POST /projects/{id}/contacts/resend-invitation`,
+`PATCH /projects/{id}/memberships/{membershipId}`, `DELETE /projects/{id}/memberships/{membershipId}`,
+`POST /projects/{id}/memberships/{membershipId}/resend-invitation`,
 `GET /updates/product-update-levels`, `POST /updates/levels/search`.
 
 The existing backend exposes a handful more routes still not ported here: escalations/incidents/
@@ -376,9 +376,15 @@ It backs five routes (`internal/handler/contacts.go`, `ContactHandler`):
   email, never client-supplied (`dto.BuildOnBoardContactPayload`).
 - `DELETE /projects/{id}/contacts/{email}` / `PATCH /projects/{id}/contacts/{email}` — remove /
   update role; same `adminEmail`-is-always-the-caller rule. **Deprecated**: the address in the URL
-  path lands in gateway access logs. Replacements take it in the JSON body and share the same inner
-  handlers: `POST /projects/{id}/contacts/remove`, `POST /projects/{id}/contacts/update-roles`,
-  `POST /projects/{id}/contacts/resend-invitation` (replaces the `{email}/resend-invitation` route).
+  path lands in gateway access logs. Replacements address the membership by its row id
+  (`membershipId`, listed on every `GET /projects/{id}/contacts` row) and share the same inner
+  handlers (`contactTarget` is the email or the id): `PATCH` and `DELETE
+  /projects/{id}/memberships/{membershipId}` and `POST
+  /projects/{id}/memberships/{membershipId}/resend-invitation` (replaces the `{email}/resend-invitation`
+  route). They exist only on the database-backed path (`404` with the flag off) and call entity-service's
+  matching row-id routes, which look the id up inside the project in the path (another project's id or an
+  unknown one is `404`). No write rule here depends on the target's address, so the id path skips nothing;
+  the caller checks are `requireProjectAdmin`, by the caller's own email.
   `middleware.Logger` redacts the address segment of the old routes in this service's own log.
 - `POST /projects/{id}/contacts/validate` — validates a contact before onboarding. The upstream
   service uses the **HTTP status code itself** to distinguish three outcomes (not just success/
@@ -1176,7 +1182,7 @@ The portal deliberately does **not** write to Salesforce itself for this. entity
 - **Adding a user to an Internal App Support project takes the name from SCIM, not the form.** With portal contacts on, `POST /projects/{id}/contacts/validate` and `POST /projects/{id}/contacts` read the project's `subscriptionType` (one `GetProject`) after `requireProjectAdmin`, and only for `internal_app_support` call SCIM `SearchUserWithName` for the email. Validate answers `contactDetails` with the SCIM first and last name, so the webapp shows them read-only; create overwrites the body's names with the SCIM ones (never trusts the browser). No SCIM user, a missing first or last name (the webapp needs both), or a SCIM failure is a 400 with a fixed message, as in the CSM portal's Add User. entity-service then adds the person as REGISTERED at once, creating the user only if missing and keeping an existing user's stored name, and sends the same "added to the project" email as the CSM portal. Other project types are untouched and never call SCIM; if the project read fails it is logged and the add takes that same flow, so this check never blocks an add. `ContactHandler.WithIdentityLookup` wires it; unset, nothing changes. Only `SearchUserWithName` requests the SCIM `name` attribute; the plain `SearchUser` (profile and phone) is unchanged.
 - **The portal authorizes every write itself.** entity-service only checks that the caller is an allow-listed internal client, so `requireProjectAdmin` refuses with `403` unless the caller is an admin by either signal and also has an active membership on the project being changed. The signals are the global account admin role (`customer_admin` or `partner_admin`, from `GET /users/me`) or the project-level `ADMIN` role on the caller's own, non-deactivated contact row in that project's list. On an Internal App Support project the global role does not count (one `GetProject` read of `subscriptionType`, made only when the caller holds it): only the project's own `ADMIN` does. The membership check is required in every case and is what ties an admin to a project, since `user_role` has no project column. The contact list keeps two separate flags: `isCsAdmin` is the project `ADMIN` role only and is the editable one (the webapp sends it back on edit), while `isAccountAdmin` is read-only and true when the contact row's `accountRoles` has an account admin role; it is never read on the write path. The Admin badge, `isCsAdmin || isAccountAdmin`, is for the UI to compose. Never add a write on this path without it. When this path is on, the route middleware for the five contact write routes (`middleware.RequireRolesOrDefer`, chosen in `registerContactRoutes` from `ContactHandler.PortalContactsEnabled()`) defers to that check, so a project-only admin reaches the handler; the internal-write-role gate still applies first. On the legacy path the routes keep `middleware.RequireRoles` and still require the account-level role.
 - **Writes outlive the request.** Each entity-service write runs on `entityWriteContext`: the request's values without its cancellation, bounded by `entityWriteTimeout`. A closed tab or dropped connection must not abandon a write that has already reached Salesforce. When the invite outlasts the entity client's 25-second timeout, `CreateProjectContact` answers `202` with `status: PROCESSING` instead of an error, because entity-service keeps going and commits; the webapp keeps the row pending and refreshes the list. Role change, remove and resend still report a timeout as an error.
-- **Resend invitation** (`POST /projects/{id}/contacts/resend-invitation`, email in the body; the old `{email}` path form is deprecated) exists only on the new path, so with the flag off it answers `404` rather than pretending to have resent anything.
+- **Resend invitation** (`POST /projects/{id}/memberships/{membershipId}/resend-invitation`; the old `{email}` path form is deprecated) exists only on the new path, so with the flag off it answers `404` rather than pretending to have resent anything.
 - **Roles change vocabulary at the boundary.** The portal's wire contract is four booleans; entity-service takes the raw Salesforce `Role__c` labels. `internal/dto/membership_roles.go` is the only place the two meet, and its labels must equal entity-service's own constants exactly, because Salesforce matches the picklist by literal string.
 - **The contact list is read from the CSM database too.** `GET /projects/{id}/contacts` calls entity-service `POST /projects/{id}/contacts/search`, paging through its 50-row limit, instead of the onboarding service's live Salesforce query. The database row has no integration-user flag, no split first and last name and no account block, so `dto.MapEntityProjectContact` splits the name at its first space, reports `isCsIntegrationUser` as false and omits the partner badge.
 

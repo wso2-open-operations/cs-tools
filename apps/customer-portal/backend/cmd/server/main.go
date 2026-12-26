@@ -797,11 +797,10 @@ func registerContactRoutes(mux *http.ServeMux, roleResolver middleware.RoleResol
 	mux.Handle("PATCH /projects/{id}/contacts/{email}", write(h.UpdateProjectContactRole))
 	mux.Handle("POST /projects/{id}/contacts/{email}/resend-invitation", write(h.ResendProjectContactInvitation))
 	mux.Handle("POST /projects/{id}/contacts/validate", write(h.ValidateProjectContact))
-	// Body-based replacements for the three {email} routes above, which are
-	// deprecated: the address in a URL path lands in gateway access logs. The
-	// segments below have no {email} sibling at the same depth for POST (the
-	// resend route above is one segment deeper), so they cannot collide.
-	mux.Handle("POST /projects/{id}/contacts/remove", write(h.RemoveProjectContactByBody))
-	mux.Handle("POST /projects/{id}/contacts/update-roles", write(h.UpdateProjectContactRoleByBody))
-	mux.Handle("POST /projects/{id}/contacts/resend-invitation", write(h.ResendProjectContactInvitationByBody))
+	// Replacements for the three deprecated {email} routes above: the address
+	// in a URL path lands in gateway access logs, so these address the
+	// membership by its row id (Contact.membershipId from the list).
+	mux.Handle("PATCH /projects/{id}/memberships/{membershipId}", write(h.UpdateProjectMembership))
+	mux.Handle("DELETE /projects/{id}/memberships/{membershipId}", write(h.RemoveProjectMembership))
+	mux.Handle("POST /projects/{id}/memberships/{membershipId}/resend-invitation", write(h.ResendProjectMembershipInvitation))
 }

@@ -6173,7 +6173,7 @@ paths:
   /projects/{id}/contacts/{email}:
     delete:
       summary: "Remove a contact from a project (deprecated)."
-      description: "Deprecated: the contact email travels in the URL path, which gateway access logs record. Use POST /projects/{id}/contacts/remove, which takes the email in the request body. Behaviour is identical. This route stays for clients that have not moved yet and will be removed later."
+      description: "Deprecated: the contact email travels in the URL path, which gateway access logs record. Use DELETE /projects/{id}/memberships/{membershipId}, which addresses the membership by its row id (Contact.membershipId). Behaviour is identical. This route stays for clients that have not moved yet and will be removed later."
       deprecated: true
       operationId: deleteProjectsIdContactsEmail
       parameters:
@@ -6227,7 +6227,7 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
     patch:
       summary: "Update a project contact's membership roles (deprecated)."
-      description: "Deprecated: the contact email travels in the URL path, which gateway access logs record. Use POST /projects/{id}/contacts/update-roles, which takes the email in the request body. Behaviour is identical. This route stays for clients that have not moved yet and will be removed later. adminEmail is never client-supplied; it is always the caller's own email."
+      description: "Deprecated: the contact email travels in the URL path, which gateway access logs record. Use PATCH /projects/{id}/memberships/{membershipId}, which addresses the membership by its row id (Contact.membershipId). Behaviour is identical. This route stays for clients that have not moved yet and will be removed later. adminEmail is never client-supplied; it is always the caller's own email."
       deprecated: true
       operationId: patchProjectsIdContactsEmail
       parameters:
@@ -6295,7 +6295,7 @@ paths:
   /projects/{id}/contacts/{email}/resend-invitation:
     post:
       summary: "Re-send a contact's invitation (deprecated)."
-      description: "Deprecated: the contact email travels in the URL path, which gateway access logs record. Use POST /projects/{id}/contacts/resend-invitation, which takes the email in the request body. Behaviour is identical. This route stays for clients that have not moved yet and will be removed later. Republishes the invitation for a contact still in INVITED or RE-INVITED, so csm-notification-service sends the reminder email. Only when CSM_MIGRATION_PORTAL_CONTACTS_ENABLED is on (404 otherwise). The caller must be an admin with an active membership on the project."
+      description: "Deprecated: the contact email travels in the URL path, which gateway access logs record. Use POST /projects/{id}/memberships/{membershipId}/resend-invitation, which addresses the membership by its row id (Contact.membershipId). Behaviour is identical. This route stays for clients that have not moved yet and will be removed later. Republishes the invitation for a contact still in INVITED or RE-INVITED, so csm-notification-service sends the reminder email. Only when CSM_MIGRATION_PORTAL_CONTACTS_ENABLED is on (404 otherwise). The caller must be an admin with an active membership on the project."
       deprecated: true
       operationId: postProjectsIdContactsEmailResendInvitation
       parameters:
@@ -6360,11 +6360,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
-  /projects/{id}/contacts/remove:
-    post:
-      summary: "Remove a contact from a project."
-      description: "Same behaviour as DELETE /projects/{id}/contacts/{email}, with the contact email in the request body so it stays out of URL logs. The email is trimmed and must not be empty (400 otherwise)."
-      operationId: postProjectsIdContactsRemove
+  /projects/{id}/memberships/{membershipId}:
+    patch:
+      summary: "Update a project contact's membership roles by membership id."
+      description: "Same behaviour as PATCH /projects/{id}/contacts/{email}, addressed by the membership row id so no email address reaches a URL. Only when CSM_MIGRATION_PORTAL_CONTACTS_ENABLED is on (404 otherwise). The caller must be an admin with an active membership on the project."
+      operationId: patchProjectsIdMembershipsMembershipId
       parameters:
         - name: id
           in: path
@@ -6372,65 +6372,10 @@ paths:
           schema:
             type: string
             format: uuid
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ContactEmailRequest'
-        required: true
-      responses:
-        "200":
-          description: "Ok"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DeleteResponse'
-        "400":
-          description: "BadRequest"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-        "401":
-          description: "Unauthorized"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-        "403":
-          description: "Forbidden"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-        "404":
-          description: "NotFound"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-        "413":
-          description: "RequestEntityTooLarge"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-        "500":
-          description: "InternalServerError"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-
-  /projects/{id}/contacts/update-roles:
-    post:
-      summary: "Update a project contact's membership roles."
-      description: "Same behaviour as PATCH /projects/{id}/contacts/{email}, with the contact email in the request body so it stays out of URL logs. The email is trimmed and must not be empty (400 otherwise). adminEmail is never client-supplied; it is always the caller's own email."
-      operationId: postProjectsIdContactsUpdateRoles
-      parameters:
-        - name: id
+        - name: membershipId
           in: path
           required: true
+          description: "The membership row id (Contact.membershipId from GET /projects/{id}/contacts)."
           schema:
             type: string
             format: uuid
@@ -6438,7 +6383,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/MembershipRoleUpdateByEmailRequest'
+              $ref: '#/components/schemas/MembershipRoleUpdateRequest'
         required: true
       responses:
         "200":
@@ -6448,7 +6393,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Membership'
         "400":
-          description: "BadRequest"
+          description: "BadRequest (project or membership id is not a UUID)"
           content:
             application/json:
               schema:
@@ -6460,19 +6405,74 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
-          description: "Forbidden"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-        "404":
-          description: "NotFound"
+          description: "Forbidden (the caller is not an admin with an active membership on the project)"
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "413":
           description: "RequestEntityTooLarge"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "NotFound (the membership id is unknown or belongs to another project, or the database-backed contacts path is off)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "InternalServerError"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: "Remove a contact from a project by membership id."
+      description: "Same behaviour as DELETE /projects/{id}/contacts/{email}, addressed by the membership row id so no email address reaches a URL. Only when CSM_MIGRATION_PORTAL_CONTACTS_ENABLED is on (404 otherwise). The caller must be an admin with an active membership on the project."
+      operationId: deleteProjectsIdMembershipsMembershipId
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: membershipId
+          in: path
+          required: true
+          description: "The membership row id (Contact.membershipId from GET /projects/{id}/contacts)."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "Ok"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResponse'
+        "400":
+          description: "BadRequest (project or membership id is not a UUID)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden (the caller is not an admin with an active membership on the project)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "NotFound (the membership id is unknown or belongs to another project, or the database-backed contacts path is off)"
           content:
             application/json:
               schema:
@@ -6484,11 +6484,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
-  /projects/{id}/contacts/resend-invitation:
+  /projects/{id}/memberships/{membershipId}/resend-invitation:
     post:
-      summary: "Re-send a contact's invitation."
-      description: "Same behaviour as POST /projects/{id}/contacts/{email}/resend-invitation, with the contact email in the request body so it stays out of URL logs. The email is trimmed and must not be empty (400 otherwise). Only when CSM_MIGRATION_PORTAL_CONTACTS_ENABLED is on (404 otherwise). The caller must be an admin with an active membership on the project."
-      operationId: postProjectsIdContactsResendInvitation
+      summary: "Re-send a contact's invitation by membership id."
+      description: "Same behaviour as POST /projects/{id}/contacts/{email}/resend-invitation, addressed by the membership row id so no email address reaches a URL. Republishes the invitation for a contact still in INVITED or RE-INVITED. Only when CSM_MIGRATION_PORTAL_CONTACTS_ENABLED is on (404 otherwise). The caller must be an admin with an active membership on the project."
+      operationId: postProjectsIdMembershipsMembershipIdResendInvitation
       parameters:
         - name: id
           in: path
@@ -6496,12 +6496,13 @@ paths:
           schema:
             type: string
             format: uuid
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ContactEmailRequest'
-        required: true
+        - name: membershipId
+          in: path
+          required: true
+          description: "The membership row id (Contact.membershipId from GET /projects/{id}/contacts)."
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: "Ok"
@@ -6510,7 +6511,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/DeleteResponse'
         "400":
-          description: "BadRequest"
+          description: "BadRequest (project or membership id is not a UUID)"
           content:
             application/json:
               schema:
@@ -6522,19 +6523,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
-          description: "Forbidden"
+          description: "Forbidden (the caller is not an admin with an active membership on the project)"
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "404":
-          description: "NotFound"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorPayload'
-        "413":
-          description: "RequestEntityTooLarge"
+          description: "NotFound (the membership id is unknown or belongs to another project, or the database-backed contacts path is off)"
           content:
             application/json:
               schema:
@@ -11218,6 +11213,10 @@ components:
       properties:
         id:
           type: string
+        membershipId:
+          type: string
+          format: uuid
+          description: "The membership row's own id, present on rows served from the CSM database (CSM_MIGRATION_PORTAL_CONTACTS_ENABLED on). Use it in the /projects/{id}/memberships/{membershipId} routes so no email address travels in a URL. Unlike id, it never falls back to the email."
         email:
           type: string
         firstName:
@@ -11304,34 +11303,6 @@ components:
         caller's own email.
       type: object
       properties:
-        isCsAdmin:
-          type: boolean
-        isLead:
-          type: boolean
-        isPortalUser:
-          type: boolean
-        isSecurityContact:
-          type: boolean
-
-    ContactEmailRequest:
-      description: "Identifies one project contact by email. The address is in the body, not the URL, so it is not recorded in access logs."
-      type: object
-      required: [email]
-      properties:
-        email:
-          type: string
-          description: "The contact's email address. Trimmed; must not be empty."
-          example: "jane.doe@example.com"
-
-    MembershipRoleUpdateByEmailRequest:
-      description: "The role flags of MembershipRoleUpdateRequest plus the contact's email. adminEmail is never client-supplied; it is always injected as the caller's own email."
-      type: object
-      required: [email]
-      properties:
-        email:
-          type: string
-          description: "The contact's email address. Trimmed; must not be empty."
-          example: "jane.doe@example.com"
         isCsAdmin:
           type: boolean
         isLead:

@@ -77,6 +77,21 @@ func (f *contactEntityFake) ResendProjectMembershipInvitation(context.Context, s
 	return nil
 }
 
+func (f *contactEntityFake) UpdateProjectMembershipRolesByID(context.Context, string, string, entity.UpdateProjectMembershipRolesRequest) (entity.ProjectMembership, error) {
+	f.writes++
+	return entity.ProjectMembership{}, nil
+}
+
+func (f *contactEntityFake) DeactivateProjectMembershipByID(context.Context, string, string) error {
+	f.writes++
+	return nil
+}
+
+func (f *contactEntityFake) ResendProjectMembershipInvitationByID(context.Context, string, string) error {
+	f.writes++
+	return nil
+}
+
 func (f *contactEntityFake) ValidateProjectMembership(context.Context, string, entity.ValidateProjectMembershipRequest) (entity.ProjectMembershipValidation, error) {
 	f.writes++
 	return entity.ProjectMembershipValidation{Valid: true}, nil
@@ -119,15 +134,16 @@ func TestContactRouteGating(t *testing.T) {
 		return []entity.ProjectContact{{Email: contactTestCaller, RegistrationState: "REGISTERED", Roles: roles}}
 	}
 	base := "/projects/" + contactTestProject + "/contacts"
+	byID := "/projects/" + contactTestProject + "/memberships/22222222-2222-2222-2222-222222222222"
 	type route struct{ name, method, path, body string }
 	routes := []route{
 		{"invite", http.MethodPost, base, `{"contactEmail":"john.roe@example.com","contactFirstName":"John","contactLastName":"Roe","isPortalUser":true}`},
 		{"remove", http.MethodDelete, base + "/john.roe@example.com", ``},
 		{"change role", http.MethodPatch, base + "/john.roe@example.com", `{"isCsAdmin":true}`},
 		{"resend", http.MethodPost, base + "/john.roe@example.com/resend-invitation", ``},
-		{"remove by body", http.MethodPost, base + "/remove", `{"email":"john.roe@example.com"}`},
-		{"change role by body", http.MethodPost, base + "/update-roles", `{"email":"john.roe@example.com","isCsAdmin":true}`},
-		{"resend by body", http.MethodPost, base + "/resend-invitation", `{"email":"john.roe@example.com"}`},
+		{"remove by id", http.MethodDelete, byID, ``},
+		{"change role by id", http.MethodPatch, byID, `{"isCsAdmin":true}`},
+		{"resend by id", http.MethodPost, byID + "/resend-invitation", ``},
 		{"validate", http.MethodPost, base + "/validate", `{"contactEmail":"john.roe@example.com"}`},
 	}
 

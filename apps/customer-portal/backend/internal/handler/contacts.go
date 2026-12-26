@@ -104,6 +104,11 @@ type membershipsClient interface {
 	UpdateProjectMembershipRoles(ctx context.Context, projectID, email string, req entity.UpdateProjectMembershipRolesRequest) (entity.ProjectMembership, error)
 	DeactivateProjectMembership(ctx context.Context, projectID, email string) error
 	ResendProjectMembershipInvitation(ctx context.Context, projectID, email string) error
+	// The same three writes keyed by the membership row id, so no address
+	// travels in a URL. entity-service looks the id up inside projectID only.
+	UpdateProjectMembershipRolesByID(ctx context.Context, projectID, membershipID string, req entity.UpdateProjectMembershipRolesRequest) (entity.ProjectMembership, error)
+	DeactivateProjectMembershipByID(ctx context.Context, projectID, membershipID string) error
+	ResendProjectMembershipInvitationByID(ctx context.Context, projectID, membershipID string) error
 	// ValidateProjectMembership is the invitation's dry run: the same checks
 	// CreateProjectMembership makes, with nothing written.
 	ValidateProjectMembership(ctx context.Context, projectID string, req entity.ValidateProjectMembershipRequest) (entity.ProjectMembershipValidation, error)
@@ -296,43 +301,74 @@ func (h *ContactHandler) CreateProjectContact(w http.ResponseWriter, r *http.Req
 	writeJSONValue(w, http.StatusOK, dto.MapMembership(result))
 }
 
+// contactTarget names the membership a write acts on: by the contact's
+// address (the deprecated {email} routes) or by the membership row id (the
+// /memberships routes). Exactly one is set.
+//
+// No write rule in this handler depends on the target's address: the
+// authorization is about the caller (requireProjectAdmin, by the caller's own
+// verified email), and the "self-removal" and "last admin" style rules, if
+// any, are entity-service's and run on the row it resolves. So the id path
+// needs no email lookup, and cannot skip a check the email path makes.
+type contactTarget struct {
+	email        string
+	membershipID string
+}
+
 // RemoveProjectContact handles DELETE /projects/{id}/contacts/{email}.
 //
 // Deprecated: the address travels in the URL path, so it ends up in gateway
 // access logs. Kept for clients that have not moved to
-// POST /projects/{id}/contacts/remove (RemoveProjectContactByBody).
+// DELETE /projects/{id}/memberships/{membershipId} (RemoveProjectMembership).
 func (h *ContactHandler) RemoveProjectContact(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
 		return
 	}
-	h.removeProjectContact(w, r, user, r.PathValue("id"), r.PathValue("email"))
-}
-
-// RemoveProjectContactByBody handles POST /projects/{id}/contacts/remove with
-// the contact's address in the JSON body. Same behaviour as
-// RemoveProjectContact.
-func (h *ContactHandler) RemoveProjectContactByBody(w http.ResponseWriter, r *http.Request) {
-	user := middleware.UserInfoFromContext(r.Context())
-	if user == nil {
-		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-	body, ok := readJSONBody(w, r)
-	if !ok {
-		return
-	}
-	var req dto.ContactEmailRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	email := r.PathValue("email")
+	if email == "" {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
-	h.removeProjectContact(w, r, user, r.PathValue("id"), strings.TrimSpace(req.Email))
+	h.removeProjectContact(w, r, user, r.PathValue("id"), contactTarget{email: email})
 }
 
-func (h *ContactHandler) removeProjectContact(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID, email string) {
-	if projectID == "" || !uuidRe.MatchString(projectID) || email == "" {
+// RemoveProjectMembership handles DELETE /projects/{id}/memberships/{membershipId}.
+// Same behaviour as RemoveProjectContact, addressed by the membership row id.
+// Only available on the database-backed contacts path.
+func (h *ContactHandler) RemoveProjectMembership(w http.ResponseWriter, r *http.Request) {
+	user, target, ok := h.membershipRouteTarget(w, r)
+	if !ok {
+		return
+	}
+	h.removeProjectContact(w, r, user, r.PathValue("id"), target)
+}
+
+// membershipRouteTarget is the entry shared by the three /memberships
+// routes: authentication first, then the flag, then the two path ids. With the
+// database-backed contacts path off the routes answer 404, as the resend route
+// does: there is no pre-cutover equivalent of a row id.
+func (h *ContactHandler) membershipRouteTarget(w http.ResponseWriter, r *http.Request) (*middleware.UserInfo, contactTarget, bool) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return nil, contactTarget{}, false
+	}
+	if !h.portalContactsEnabled {
+		writeError(w, http.StatusNotFound, "Membership routes are not available.")
+		return nil, contactTarget{}, false
+	}
+	projectID, membershipID := r.PathValue("id"), r.PathValue("membershipId")
+	if projectID == "" || !uuidRe.MatchString(projectID) || membershipID == "" || !uuidRe.MatchString(membershipID) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return nil, contactTarget{}, false
+	}
+	return user, contactTarget{membershipID: membershipID}, true
+}
+
+func (h *ContactHandler) removeProjectContact(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID string, target contactTarget) {
+	if projectID == "" || !uuidRe.MatchString(projectID) {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
@@ -343,7 +379,13 @@ func (h *ContactHandler) removeProjectContact(w http.ResponseWriter, r *http.Req
 		}
 		wctx, cancel := entityWriteContext(r)
 		defer cancel()
-		if err := h.memberships.DeactivateProjectMembership(wctx, projectID, email); err != nil {
+		var err error
+		if target.membershipID != "" {
+			err = h.memberships.DeactivateProjectMembershipByID(wctx, projectID, target.membershipID)
+		} else {
+			err = h.memberships.DeactivateProjectMembership(wctx, projectID, target.email)
+		}
+		if err != nil {
 			slog.ErrorContext(r.Context(), "entity DeactivateProjectMembership failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 			writeUpstreamMessage(w, err, "Failed to remove project contact.")
 			return
@@ -359,7 +401,7 @@ func (h *ContactHandler) removeProjectContact(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	result, err := h.contacts.RemoveProjectContact(r.Context(), project.SfID, email, user.Email)
+	result, err := h.contacts.RemoveProjectContact(r.Context(), project.SfID, target.email, user.Email)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "usermanagement RemoveProjectContact failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 		writeUpstreamMessage(w, err, "Failed to remove project contact.")
@@ -374,7 +416,7 @@ func (h *ContactHandler) removeProjectContact(w http.ResponseWriter, r *http.Req
 //
 // Deprecated: the address travels in the URL path, so it ends up in gateway
 // access logs. Kept for clients that have not moved to
-// POST /projects/{id}/contacts/update-roles (UpdateProjectContactRoleByBody).
+// PATCH /projects/{id}/memberships/{membershipId} (UpdateProjectMembership).
 func (h *ContactHandler) UpdateProjectContactRole(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -398,51 +440,46 @@ func (h *ContactHandler) UpdateProjectContactRole(w http.ResponseWriter, r *http
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
-	h.updateProjectContactRole(w, r, user, projectID, email, req)
+	h.updateProjectContactRole(w, r, user, projectID, contactTarget{email: email}, req)
 }
 
-// UpdateProjectContactRoleByBody handles POST /projects/{id}/contacts/update-roles
-// with the contact's address next to the role flags in the JSON body. Same
-// behaviour as UpdateProjectContactRole.
-func (h *ContactHandler) UpdateProjectContactRoleByBody(w http.ResponseWriter, r *http.Request) {
-	user := middleware.UserInfoFromContext(r.Context())
-	if user == nil {
-		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+// UpdateProjectMembership handles PATCH /projects/{id}/memberships/{membershipId}.
+// Same behaviour and body as UpdateProjectContactRole, addressed by the
+// membership row id. Only available on the database-backed contacts path.
+func (h *ContactHandler) UpdateProjectMembership(w http.ResponseWriter, r *http.Request) {
+	user, target, ok := h.membershipRouteTarget(w, r)
+	if !ok {
 		return
 	}
-
-	projectID := r.PathValue("id")
-	if projectID == "" || !uuidRe.MatchString(projectID) {
-		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
-		return
-	}
-
 	body, ok := readJSONBody(w, r)
 	if !ok {
 		return
 	}
-	var req dto.MembershipRoleUpdateByEmailRequest
+	var req dto.MembershipRoleUpdateRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
-	email := strings.TrimSpace(req.Email)
-	if email == "" {
-		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
-		return
-	}
-	h.updateProjectContactRole(w, r, user, projectID, email, req.MembershipRoleUpdateRequest)
+	h.updateProjectContactRole(w, r, user, r.PathValue("id"), target, req)
 }
 
-func (h *ContactHandler) updateProjectContactRole(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID, email string, req dto.MembershipRoleUpdateRequest) {
+func (h *ContactHandler) updateProjectContactRole(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID string, target contactTarget, req dto.MembershipRoleUpdateRequest) {
 	if h.portalContactsEnabled {
 		if !h.requireProjectAdmin(w, r, user, projectID) {
 			return
 		}
 		wctx, cancel := entityWriteContext(r)
 		defer cancel()
-		membership, err := h.memberships.UpdateProjectMembershipRoles(wctx, projectID, email,
-			entity.UpdateProjectMembershipRolesRequest{Roles: dto.RolesFromRoleUpdateRequest(req)})
+		entityReq := entity.UpdateProjectMembershipRolesRequest{Roles: dto.RolesFromRoleUpdateRequest(req)}
+		var (
+			membership entity.ProjectMembership
+			err        error
+		)
+		if target.membershipID != "" {
+			membership, err = h.memberships.UpdateProjectMembershipRolesByID(wctx, projectID, target.membershipID, entityReq)
+		} else {
+			membership, err = h.memberships.UpdateProjectMembershipRoles(wctx, projectID, target.email, entityReq)
+		}
 		if err != nil {
 			slog.ErrorContext(r.Context(), "entity UpdateProjectMembershipRoles failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 			writeUpstreamMessage(w, err, "Failed to update project contact.")
@@ -459,7 +496,7 @@ func (h *ContactHandler) updateProjectContactRole(w http.ResponseWriter, r *http
 		return
 	}
 
-	result, err := h.contacts.UpdateMembershipRole(r.Context(), project.SfID, email, dto.BuildMembershipRolePayload(req, user.Email))
+	result, err := h.contacts.UpdateMembershipRole(r.Context(), project.SfID, target.email, dto.BuildMembershipRolePayload(req, user.Email))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "usermanagement UpdateMembershipRole failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 		writeUpstreamMessage(w, err, "Failed to update project contact.")
@@ -691,8 +728,8 @@ func writeEntityContactValidation(w http.ResponseWriter, r *http.Request, user *
 //
 // Deprecated: the address travels in the URL path, so it ends up in gateway
 // access logs. Kept for clients that have not moved to
-// POST /projects/{id}/contacts/resend-invitation
-// (ResendProjectContactInvitationByBody).
+// POST /projects/{id}/memberships/{membershipId}/resend-invitation
+// (ResendProjectMembershipInvitation).
 func (h *ContactHandler) ResendProjectContactInvitation(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -704,50 +741,40 @@ func (h *ContactHandler) ResendProjectContactInvitation(w http.ResponseWriter, r
 		writeError(w, http.StatusNotFound, "Resending invitations is not available.")
 		return
 	}
-	h.resendProjectContactInvitation(w, r, user, r.PathValue("id"), r.PathValue("email"))
-}
-
-// ResendProjectContactInvitationByBody handles
-// POST /projects/{id}/contacts/resend-invitation with the contact's address in
-// the JSON body. Same behaviour as ResendProjectContactInvitation, including
-// the 404 when the database-backed contacts path is off.
-func (h *ContactHandler) ResendProjectContactInvitationByBody(w http.ResponseWriter, r *http.Request) {
-	user := middleware.UserInfoFromContext(r.Context())
-	if user == nil {
-		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
-		return
-	}
-
-	if !h.portalContactsEnabled {
-		writeError(w, http.StatusNotFound, "Resending invitations is not available.")
-		return
-	}
-
-	body, ok := readJSONBody(w, r)
-	if !ok {
-		return
-	}
-	var req dto.ContactEmailRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
-		return
-	}
-	h.resendProjectContactInvitation(w, r, user, r.PathValue("id"), strings.TrimSpace(req.Email))
-}
-
-func (h *ContactHandler) resendProjectContactInvitation(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID, email string) {
+	projectID, email := r.PathValue("id"), r.PathValue("email")
 	if projectID == "" || !uuidRe.MatchString(projectID) || email == "" {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
+	h.resendProjectContactInvitation(w, r, user, projectID, contactTarget{email: email})
+}
 
+// ResendProjectMembershipInvitation handles
+// POST /projects/{id}/memberships/{membershipId}/resend-invitation. Same
+// behaviour as ResendProjectContactInvitation, addressed by the membership row
+// id, including the 404 when the database-backed contacts path is off.
+func (h *ContactHandler) ResendProjectMembershipInvitation(w http.ResponseWriter, r *http.Request) {
+	user, target, ok := h.membershipRouteTarget(w, r)
+	if !ok {
+		return
+	}
+	h.resendProjectContactInvitation(w, r, user, r.PathValue("id"), target)
+}
+
+func (h *ContactHandler) resendProjectContactInvitation(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID string, target contactTarget) {
 	if !h.requireProjectAdmin(w, r, user, projectID) {
 		return
 	}
 
 	wctx, cancel := entityWriteContext(r)
 	defer cancel()
-	if err := h.memberships.ResendProjectMembershipInvitation(wctx, projectID, email); err != nil {
+	var err error
+	if target.membershipID != "" {
+		err = h.memberships.ResendProjectMembershipInvitationByID(wctx, projectID, target.membershipID)
+	} else {
+		err = h.memberships.ResendProjectMembershipInvitation(wctx, projectID, target.email)
+	}
+	if err != nil {
 		slog.ErrorContext(r.Context(), "entity ResendProjectMembershipInvitation failed", "userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 		writeUpstreamMessage(w, err, "Failed to resend the invitation.")
 		return
