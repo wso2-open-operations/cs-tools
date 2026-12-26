@@ -26,7 +26,7 @@ import { ApiQueryKeys } from "@constants/apiConstants";
 import { parseApiResponseMessage } from "@utils/ApiError";
 
 /**
- * Hook to delete a project contact (DELETE /projects/:projectId/contacts/:email).
+ * Hook to delete a project contact (POST /projects/:projectId/contacts/remove, email in the body).
  *
  * @param {string} projectId - The ID of the project.
  * @returns {UseMutationResult<void, Error, string>} Mutation result (pass contact email to mutate).
@@ -41,7 +41,7 @@ export function useDeleteProjectContact(
 
   return useMutation<void, Error, string>({
     mutationFn: async (contactEmail): Promise<void> => {
-      logger.debug("[useDeleteProjectContact] Deleting contact:", contactEmail);
+      logger.debug("[useDeleteProjectContact] Deleting project contact");
 
       try {
         if (!isSignedIn || isAuthLoading) {
@@ -53,10 +53,10 @@ export function useDeleteProjectContact(
           throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
         }
 
-        const encodedEmail = encodeURIComponent(contactEmail);
-        const requestUrl = `${baseUrl}/projects/${projectId}/contacts/${encodedEmail}`;
+        const requestUrl = `${baseUrl}/projects/${projectId}/contacts/remove`;
         const response = await authFetch(requestUrl, {
-          method: "DELETE",
+          method: "POST",
+          body: JSON.stringify({ email: contactEmail }),
         });
 
         logger.debug(

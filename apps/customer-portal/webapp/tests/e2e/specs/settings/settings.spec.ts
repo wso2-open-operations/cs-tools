@@ -334,7 +334,7 @@ test.describe("Settings", () => {
     } finally {
       // Always cleaned up, including when an assertion above failed after the
       // contact was created. Without this the project accumulates a user per
-      // run, and `DELETE /contacts/{email}` is the only way back.
+      // run, and `POST /contacts/remove` is the only way back.
       if (created) await removeAndConfirmGone(page, settings, email);
     }
   });

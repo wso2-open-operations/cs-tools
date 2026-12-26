@@ -153,15 +153,24 @@ describe("settings API hooks", () => {
       wrapper: createWrapper(),
     });
     await result.current.mutateAsync({
-      email: "abc+1@test.dev",
+      email: "jane.doe@example.com",
       isCsAdmin: true,
       isLead: false,
       isPortalUser: true,
       isSecurityContact: false,
     });
     expect(authFetchMock).toHaveBeenCalledWith(
-      "https://api.test/projects/p-1/contacts/abc%2B1%40test.dev",
-      expect.objectContaining({ method: "PATCH" }),
+      "https://api.test/projects/p-1/contacts/update-roles",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          email: "jane.doe@example.com",
+          isCsAdmin: true,
+          isLead: false,
+          isPortalUser: true,
+          isSecurityContact: false,
+        }),
+      }),
     );
   });
 
@@ -170,10 +179,13 @@ describe("settings API hooks", () => {
     const { result } = renderHook(() => useDeleteProjectContact("p-1"), {
       wrapper: createWrapper(),
     });
-    await result.current.mutateAsync("delete@test.dev");
+    await result.current.mutateAsync("jane.doe@example.com");
     expect(authFetchMock).toHaveBeenCalledWith(
-      "https://api.test/projects/p-1/contacts/delete%40test.dev",
-      expect.objectContaining({ method: "DELETE" }),
+      "https://api.test/projects/p-1/contacts/remove",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ email: "jane.doe@example.com" }),
+      }),
     );
   });
 
@@ -182,11 +194,16 @@ describe("settings API hooks", () => {
     const { result } = renderHook(() => useResendProjectContactInvitation("p-1"), {
       wrapper: createWrapper(),
     });
-    await result.current.mutateAsync("invite@test.dev");
+    await result.current.mutateAsync("jane.doe@example.com");
     expect(authFetchMock).toHaveBeenCalledWith(
-      "https://api.test/projects/p-1/contacts/invite%40test.dev/resend-invitation",
-      expect.objectContaining({ method: "POST" }),
+      "https://api.test/projects/p-1/contacts/resend-invitation",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ email: "jane.doe@example.com" }),
+      }),
     );
+    const [url] = authFetchMock.mock.calls[authFetchMock.mock.calls.length - 1];
+    expect(url).not.toContain("example.com");
   });
 
   it("explains a resend inside the cooldown and one for a contact no longer invited", async () => {

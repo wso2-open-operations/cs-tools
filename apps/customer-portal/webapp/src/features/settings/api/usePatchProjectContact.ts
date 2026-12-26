@@ -35,7 +35,7 @@ export interface PatchProjectContactVariables {
 
 /**
  * Hook to update a project contact's membership roles
- * (PATCH /projects/:projectId/contacts/:email).
+ * (POST /projects/:projectId/contacts/update-roles, email in the body).
  *
  * @param {string} projectId - The ID of the project.
  * @returns {UseMutationResult<void, Error, PatchProjectContactVariables>} Mutation result.
@@ -62,10 +62,10 @@ export function usePatchProjectContact(
           throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
         }
 
-        const requestUrl = `${baseUrl}/projects/${projectId}/contacts/${encodeURIComponent(email)}`;
+        const requestUrl = `${baseUrl}/projects/${projectId}/contacts/update-roles`;
         const response = await authFetch(requestUrl, {
-          method: "PATCH",
-          body: JSON.stringify({ isCsAdmin, isLead, isPortalUser, isSecurityContact }),
+          method: "POST",
+          body: JSON.stringify({ email, isCsAdmin, isLead, isPortalUser, isSecurityContact }),
         });
 
         if (!response.ok) {

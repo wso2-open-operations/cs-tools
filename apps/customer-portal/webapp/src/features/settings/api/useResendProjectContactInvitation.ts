@@ -26,7 +26,7 @@ import {
 
 /**
  * Hook to re-send a contact's invitation
- * (POST /projects/:projectId/contacts/:email/resend-invitation).
+ * (POST /projects/:projectId/contacts/resend-invitation, email in the body).
  *
  * A 429 means an invitation went out within the last few minutes, and a 409
  * that the contact is no longer waiting on one; both get a plain message.
@@ -43,7 +43,7 @@ export function useResendProjectContactInvitation(
 
   return useMutation<void, Error, string>({
     mutationFn: async (contactEmail): Promise<void> => {
-      logger.debug("[useResendProjectContactInvitation] Resending to:", contactEmail);
+      logger.debug("[useResendProjectContactInvitation] Resending invitation");
 
       try {
         if (!isSignedIn || isAuthLoading) {
@@ -55,9 +55,11 @@ export function useResendProjectContactInvitation(
           throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
         }
 
-        const encodedEmail = encodeURIComponent(contactEmail);
-        const requestUrl = `${baseUrl}/projects/${projectId}/contacts/${encodedEmail}/resend-invitation`;
-        const response = await authFetch(requestUrl, { method: "POST" });
+        const requestUrl = `${baseUrl}/projects/${projectId}/contacts/resend-invitation`;
+        const response = await authFetch(requestUrl, {
+          method: "POST",
+          body: JSON.stringify({ email: contactEmail }),
+        });
 
         logger.debug(
           `[useResendProjectContactInvitation] Response status: ${response.status}`,
