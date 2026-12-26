@@ -57,14 +57,6 @@ type scimSchema struct {
 	LastPasswordUpdateTime *string `json:"lastPasswordUpdateTime,omitempty"`
 }
 
-type scimUpdateRequest struct {
-	PhoneNumber *scimPhonePayload `json:"phoneNumber,omitempty"`
-}
-
-type scimPhonePayload struct {
-	Mobile string `json:"mobile"`
-}
-
 // ---- public types ----
 
 // UserInfo holds the SCIM-derived fields for a user, already in

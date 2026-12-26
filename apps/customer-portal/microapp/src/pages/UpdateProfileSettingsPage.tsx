@@ -18,7 +18,6 @@ import {
   Button,
   Stack,
   Typography,
-  TextField,
   pxToRem,
   Card,
   colors,
@@ -31,17 +30,15 @@ import {
 } from "@wso2/oxygen-ui";
 import { Link, useNavigate } from "react-router-dom";
 import { SectionCard } from "@components/shared";
-import { Clock, Phone } from "@wso2/oxygen-ui-icons-react";
+import { Clock } from "@wso2/oxygen-ui-icons-react";
 import { useMutation, useQueryClient, useSuspenseQueries } from "@tanstack/react-query";
 import { users } from "../services/users";
 import { useFormik } from "formik";
 import { useNotify } from "../context/snackbar";
 import * as Yup from "yup";
 import { metadata } from "../services/metadata";
-import type { EditMeDto } from "../types";
 
 type UpdateProfileFormValues = {
-  phoneNumber: string;
   timeZone: string;
 };
 
@@ -62,11 +59,8 @@ export default function UpdateProfileSettingsPage() {
       const updatedMe = queryClient.getQueryData(users.me().queryKey);
 
       const normalizedTimezone = updatedMe?.timezone === "--None--" ? "" : (updatedMe?.timezone ?? "");
-      const normalizedPhone = updatedMe?.phoneNumber ?? "";
 
-      const isUpdated = normalizedPhone === formik.values.phoneNumber && normalizedTimezone === formik.values.timeZone;
-
-      if (isUpdated) navigate("/profile");
+      if (normalizedTimezone === formik.values.timeZone) navigate("/profile");
       else notify.error("Failed to update profile. Please try again.");
     },
     onError: () => {
@@ -76,7 +70,6 @@ export default function UpdateProfileSettingsPage() {
 
   const formik = useFormik<UpdateProfileFormValues>({
     initialValues: {
-      phoneNumber: me.phoneNumber ?? "",
       timeZone: me.timezone !== "--None--" ? (me.timezone ?? "") : "",
     },
     validationSchema: updatetProfileValidationSchema,
@@ -84,17 +77,13 @@ export default function UpdateProfileSettingsPage() {
     validateOnChange: true,
     onSubmit: async (values, { setSubmitting }) => {
       try {
-        const payload: Partial<EditMeDto> = {};
-
-        if (values.phoneNumber !== me.phoneNumber) {
-          payload.phoneNumber = values.phoneNumber;
+        // The API rejects an empty update, so there is nothing to send when the time zone is unchanged.
+        if (values.timeZone === me.timezone) {
+          navigate("/profile");
+          return;
         }
 
-        if (values.timeZone !== me.timezone) {
-          payload.timeZone = values.timeZone;
-        }
-
-        await mutation.mutateAsync(payload);
+        await mutation.mutateAsync({ timeZone: values.timeZone });
       } finally {
         setSubmitting(false);
       }
@@ -111,31 +100,11 @@ export default function UpdateProfileSettingsPage() {
           sx={(theme) => ({ bgcolor: alpha(theme.palette.info.main, 0.2), p: 1.5 })}
         >
           <Typography variant="subtitle2" color="text.secondary">
-            Keep your contact information up to date for better communication with our support team.
+            Keep your time zone up to date for better communication with our support team.
           </Typography>
         </Card>
         <SectionCard>
           <Stack gap={3}>
-            <Stack gap={1}>
-              <Stack direction="row" gap={1}>
-                <Phone size={pxToRem(16)} color={colors.blue[500]} />
-                <Typography variant="subtitle2">Phone Number</Typography>
-              </Stack>
-              <FormControl>
-                <TextField
-                  name="phoneNumber"
-                  size="small"
-                  placeholder="+0 (00) 0000 0000"
-                  value={formik.values.phoneNumber}
-                  onChange={formik.handleChange}
-                  error={formik.touched.phoneNumber && Boolean(formik.errors.phoneNumber)}
-                  helperText={
-                    formik.touched.phoneNumber && formik.errors.phoneNumber ? formik.errors.phoneNumber : undefined
-                  }
-                />
-                <FormHelperText>Include country code for international numbers</FormHelperText>
-              </FormControl>
-            </Stack>
             <Stack gap={1}>
               <Stack direction="row" gap={1}>
                 <Clock size={pxToRem(16)} color={colors.purple[500]} />
@@ -190,9 +159,5 @@ export default function UpdateProfileSettingsPage() {
 }
 
 const updatetProfileValidationSchema = Yup.object({
-  phoneNumber: Yup.string()
-    .required("Phone number is required")
-    .matches(/^\+[1-9]\d{1,14}$/, "Enter a valid phone number"),
-
   timeZone: Yup.string().required("Please select a timezone").notOneOf([""], "Please select a timezone"),
 });

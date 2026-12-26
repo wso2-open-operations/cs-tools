@@ -66,10 +66,6 @@ func (noopSCIMUserClient) SearchUser(context.Context, string) (*scim.UserInfo, e
 	return nil, nil
 }
 
-func (noopSCIMUserClient) UpdateUserPhone(context.Context, string, string, string) (*string, error) {
-	return nil, nil
-}
-
 func getMeRequest() *http.Request {
 	req := httptest.NewRequest(http.MethodGet, "/users/me", nil)
 	return req.WithContext(middleware.WithUserInfo(req.Context(), &middleware.UserInfo{UserID: "u-1", Email: "jane@acme.com"}))

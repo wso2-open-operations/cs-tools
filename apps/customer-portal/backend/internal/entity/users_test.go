@@ -50,25 +50,11 @@ func patchMeBody(t *testing.T, req PatchUserMeRequest) map[string]any {
 	return got
 }
 
-func TestPatchMe_TimeZoneOnlyOmitsPhoneKey(t *testing.T) {
+func TestPatchMe_SendsOnlyTimeZone(t *testing.T) {
 	tz := "Asia/Colombo"
 	got := patchMeBody(t, PatchUserMeRequest{TimeZone: &tz})
-	if _, has := got["phone"]; has {
-		t.Fatalf("phone key sent: %v", got)
-	}
-	if got["timeZone"] != tz {
+	if len(got) != 1 || got["timeZone"] != tz {
 		t.Fatalf("body = %v", got)
-	}
-}
-
-func TestPatchMe_PhoneOnlyOmitsTimeZoneAndKeepsEmptyPhone(t *testing.T) {
-	empty := ""
-	got := patchMeBody(t, PatchUserMeRequest{Phone: &empty})
-	if _, has := got["timeZone"]; has {
-		t.Fatalf("timeZone key sent: %v", got)
-	}
-	if v, has := got["phone"]; !has || v != "" {
-		t.Fatalf("empty phone must be sent, body = %v", got)
 	}
 }
 

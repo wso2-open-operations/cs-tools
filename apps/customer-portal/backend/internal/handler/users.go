@@ -45,7 +45,6 @@ type entityUserClient interface {
 // scimUserClient abstracts the SCIM operations used by UserHandler.
 type scimUserClient interface {
 	SearchUser(ctx context.Context, email string) (*scim.UserInfo, error)
-	UpdateUserPhone(ctx context.Context, userID, email, mobile string) (*string, error)
 }
 
 // UserHandler handles HTTP requests for the logged-in user's own profile.
@@ -95,11 +94,11 @@ const firstAccessTimeout = 20 * time.Second
 // a slow search cannot hold up the profile.
 const contactProjectsTimeout = 3 * time.Second
 
-// userUpdateRequest is the PATCH /users/me request shape. At least one field
-// must be set.
+// userUpdateRequest is the PATCH /users/me request shape. timeZone is
+// required. Unknown fields are ignored, so a client that still sends other
+// profile fields can update its time zone.
 type userUpdateRequest struct {
-	PhoneNumber *string `json:"phoneNumber,omitempty"`
-	TimeZone    *string `json:"timeZone,omitempty"`
+	TimeZone *string `json:"timeZone,omitempty"`
 }
 
 // GetMe handles GET /users/me.
@@ -203,12 +202,8 @@ func (h *UserHandler) completeFirstAccess(ctx context.Context, userID string) {
 	}
 }
 
-// PatchMe handles PATCH /users/me. phoneNumber is updated via SCIM first;
-// the phone number SCIM stored (or the requested one if SCIM returns none) and
-// any timeZone are then mirrored to entity-service in a single PATCH. At least
-// one field must be provided. If SCIM fails entity-service is not called; if
-// the entity call fails the request fails, and a retry is safe because the
-// SCIM update is idempotent.
+// PatchMe handles PATCH /users/me. timeZone is the only field that can be
+// updated; it is written to entity-service.
 func (h *UserHandler) PatchMe(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -226,44 +221,23 @@ func (h *UserHandler) PatchMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
-	if payload.PhoneNumber == nil && payload.TimeZone == nil {
-		writeError(w, http.StatusBadRequest, "At least one field must be provided for update.")
+	if payload.TimeZone == nil {
+		writeError(w, http.StatusBadRequest, "timeZone is required.")
 		return
 	}
 
-	if payload.TimeZone != nil && strings.TrimSpace(*payload.TimeZone) == "" {
+	if strings.TrimSpace(*payload.TimeZone) == "" {
 		writeError(w, http.StatusBadRequest, "timeZone must not be empty.")
 		return
 	}
 
-	resp := dto.UserUpdateResponse{}
-
-	entityReq := entity.PatchUserMeRequest{TimeZone: payload.TimeZone}
-
-	if payload.PhoneNumber != nil {
-		updatedPhone, err := h.scim.UpdateUserPhone(r.Context(), user.UserID, user.Email, *payload.PhoneNumber)
-		if err != nil {
-			slog.ErrorContext(r.Context(), "scim UpdateUserPhone failed", "userID", user.UserID, "err", summarizeErr(err))
-			mapUpstreamError(w, err, "Failed to update phone number.")
-			return
-		}
-		resp.PhoneNumber = updatedPhone
-		stored := payload.PhoneNumber
-		if updatedPhone != nil {
-			stored = updatedPhone
-		}
-		entityReq.Phone = stored
+	if _, err := h.entity.PatchMe(r.Context(), entity.PatchUserMeRequest{TimeZone: payload.TimeZone}); err != nil {
+		slog.ErrorContext(r.Context(), "entity PatchMe failed", "userID", user.UserID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to update profile.")
+		return
 	}
 
-	if entityReq.Phone != nil || entityReq.TimeZone != nil {
-		if _, err := h.entity.PatchMe(r.Context(), entityReq); err != nil {
-			slog.ErrorContext(r.Context(), "entity PatchMe failed", "userID", user.UserID,
-				"phoneUpdated", entityReq.Phone != nil, "timeZoneUpdated", entityReq.TimeZone != nil, "err", summarizeErr(err))
-			mapUpstreamError(w, err, "Failed to update profile.")
-			return
-		}
-		resp.TimeZone = payload.TimeZone
-	}
+	resp := dto.UserUpdateResponse{TimeZone: payload.TimeZone}
 
 	writeJSONValue(w, http.StatusOK, resp)
 }
