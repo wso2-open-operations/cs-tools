@@ -70,6 +70,7 @@ import type {
   CsmCaseComment,
   CsmCommentAuthorRole,
 } from "@features/csm-cases/types/csmCases";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 interface CsmCaseCommentBubbleProps {
   comment: CsmCaseComment;
@@ -585,13 +586,11 @@ export default function CsmCaseCommentBubble({
             ref={contentRef}
             sx={{
               flex: 1,
-              minWidth: 0,
               // A system entry is backend HTML too, so it needs the same width
               // containment as a regular comment body — see the full note on the
               // rich-text host below for why `min-width: 0` alone doesn't hold.
-              maxWidth: "100%",
-              contain: "inline-size",
-              overflowX: "auto",
+              ...RICH_TEXT_CONTAINMENT_SX,
+              contain: "inline-size paint",
               overflowWrap: "anywhere",
               wordBreak: "break-word",
               "& p": { m: 0 },
@@ -805,8 +804,6 @@ export default function CsmCaseCommentBubble({
         ) : (
         <Box
           sx={{
-            minWidth: 0,
-            maxWidth: "100%",
             // A soft-deleted comment reads as muted/italic — distinct from a
             // normal bubble — while still rendering whatever `content` the
             // backend actually returned for this caller (the real text for an
@@ -840,10 +837,10 @@ export default function CsmCaseCommentBubble({
             // verified empirically against this exact layout chain, where the
             // page still blew out to 3080px with overflow set but no containment.
             //
-            // `overflowX` then makes that over-wide content reachable by
-            // scrolling inside the comment, rather than being clipped away.
-            contain: "inline-size",
-            overflowX: "auto",
+            // The shared containment then makes that over-wide content reachable
+            // by scrolling inside the comment, rather than being clipped away.
+            ...RICH_TEXT_CONTAINMENT_SX,
+            contain: "inline-size paint",
             overflowWrap: "anywhere",
             wordBreak: "break-word",
             "& p": { m: 0 },

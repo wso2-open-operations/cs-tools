@@ -22,6 +22,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { linkifyAndSanitizeComment } from "@features/support/utils/support";
 import { NESTED_LIST_SX } from "@components/rich-text-editor/nestedListSx";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 const SAFE_PROTOCOLS = ["http:", "https:"];
 
@@ -342,7 +343,7 @@ export default function ChatMessageCard({
         ) : (
           <Box
             dangerouslySetInnerHTML={{ __html: linkedHtml }}
-            sx={{ minWidth: 0 }}
+            sx={RICH_TEXT_CONTAINMENT_SX}
           />
         )}
       </Box>

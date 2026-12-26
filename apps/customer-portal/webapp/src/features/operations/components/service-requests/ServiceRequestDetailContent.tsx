@@ -92,6 +92,7 @@ import { useInlineImageUploads } from "@features/support/hooks/useInlineImageUpl
 import { CASE_STATUS } from "@features/project-details/constants/projectDetailsConstants";
 import { parseBackendTimestamp } from "@utils/dateTime";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 /**
  * Renders a service request comment's HTML. Attachment image references are
@@ -137,7 +138,13 @@ function ServiceRequestCommentBody({
     );
   }
   // biome-ignore security/noDangerouslySetInnerHtml: sanitized with DOMPurify
-  return <Box component="div" sx={sx} dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <Box
+      component="div"
+      sx={[RICH_TEXT_CONTAINMENT_SX, ...(Array.isArray(sx) ? sx : [sx])]}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
 }
 
 export interface ServiceRequestDetailContentProps {

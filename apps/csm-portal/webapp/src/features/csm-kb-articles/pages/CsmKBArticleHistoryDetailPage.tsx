@@ -23,6 +23,7 @@ import { useGetKBArticle } from "@features/csm-kb-articles/api/useGetKBArticle";
 import { useKBArticleTimelineEvents } from "@features/csm-kb-articles/api/useKBArticleTimelineEvents";
 import { stripHtml, wordDiff } from "@features/csm-kb-articles/utils/simpleWordDiff";
 import { sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 function formatDateTime(value: string): string {
   const d = new Date(value);
@@ -95,7 +96,7 @@ function SideBySideView({ oldBody, newBody }: { oldBody: string; newBody: string
           Previous version
         </Typography>
         <Box
-          sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, lineHeight: 1.7 }}
+          sx={{ ...RICH_TEXT_CONTAINMENT_SX, border: 1, borderColor: "divider", borderRadius: 1, p: 2, lineHeight: 1.7 }}
           // author-authored rich text HTML from our own Lexical editor.
           dangerouslySetInnerHTML={{ __html: sanitizeRichTextHtml(oldBody) }}
         />
@@ -105,7 +106,7 @@ function SideBySideView({ oldBody, newBody }: { oldBody: string; newBody: string
           This version
         </Typography>
         <Box
-          sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2, lineHeight: 1.7 }}
+          sx={{ ...RICH_TEXT_CONTAINMENT_SX, border: 1, borderColor: "divider", borderRadius: 1, p: 2, lineHeight: 1.7 }}
           dangerouslySetInnerHTML={{ __html: sanitizeRichTextHtml(newBody) }}
         />
       </Box>

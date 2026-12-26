@@ -35,6 +35,7 @@ import type { BeEntityRef, BeProblemRef, BeUpdateProblemPayload } from "@api/bac
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useNormalizedIdParam } from "@hooks/useNormalizedIdParam";
 import { useRecordRecentView } from "@features/csm-recent/hooks/useRecentViews";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 const OPERATIONS_PROBLEMS_PATH = "/operations?tab=problems";
 
@@ -115,6 +116,7 @@ function ProblemDescription({ text }: { text: string }): JSX.Element {
   return (
     <Box
       sx={{
+        ...RICH_TEXT_CONTAINMENT_SX,
         typography: "body2",
         overflowWrap: "anywhere",
         "& p:first-of-type": { mt: 0 },

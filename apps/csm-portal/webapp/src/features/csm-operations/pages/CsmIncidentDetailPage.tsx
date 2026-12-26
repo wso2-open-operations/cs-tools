@@ -142,6 +142,7 @@ import type { CreateProblemFromIncidentNavState } from "@features/csm-operations
 import { looksLikeHtml, sanitizeStructuredHtml } from "@utils/sanitizeHtml";
 import { hasCommentContent, linkifyBareUrls } from "@features/csm-cases/utils/commentContent";
 import { withRenderedIncidentNotes } from "@features/csm-operations/utils/incidentNoteHtml";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 const OPERATIONS_INCIDENTS_PATH = "/operations/incidents";
 
@@ -170,6 +171,7 @@ function IncidentDescription({ text }: { text: string }): JSX.Element {
     <Box
       data-testid="incident-description-html"
       sx={{
+        ...RICH_TEXT_CONTAINMENT_SX,
         typography: "body2",
         overflowWrap: "anywhere",
         "& p:first-of-type": { mt: 0 },
