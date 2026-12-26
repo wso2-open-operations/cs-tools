@@ -379,6 +379,11 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 	if err := lockMembershipRows(ctx, tx, projectID, email); err != nil {
 		return domain.SalesforceMembershipUpsertResult{}, err
 	}
+	if projectContactID != "" {
+		if err := lockTargetMembershipRow(ctx, tx, projectID, projectContactID, email); err != nil {
+			return domain.SalesforceMembershipUpsertResult{}, err
+		}
+	}
 
 	target, err := resolveWriteTarget(ctx, tx, projectID)
 	if err != nil {
@@ -502,6 +507,32 @@ func lockMembershipRows(ctx context.Context, tx pgx.Tx, projectID, email string)
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("membership write: lock membership rows: %w", err)
+	}
+	return nil
+}
+
+// msgContactChanged is the 409 for a write by row id whose row changed address
+// between its resolution and its locking.
+const msgContactChanged = "the contact was changed by another request; try again"
+
+// lockTargetMembershipRow locks the row a write by id names (a row lock, no
+// further advisory lock) and checks it still holds the address the locks above
+// were taken for. A concurrent ingest can move the row to another address
+// between the resolution and the locking; the locks then missed it, and the
+// write is refused before its plan runs rather than reading and writing the row
+// unlocked.
+func lockTargetMembershipRow(ctx context.Context, tx pgx.Tx, projectID, projectContactID, email string) error {
+	var current string
+	err := tx.QueryRow(ctx, `SELECT LOWER(email) FROM project_contact WHERE id = $1::uuid AND project_id = $2::uuid FOR UPDATE`,
+		projectContactID, projectID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &apierror.NotFoundError{Msg: msgContactNotOnProject}
+	}
+	if err != nil {
+		return fmt.Errorf("membership write: lock membership row: %w", err)
+	}
+	if current != strings.ToLower(strings.TrimSpace(email)) {
+		return &apierror.ConflictError{Msg: msgContactChanged}
 	}
 	return nil
 }
