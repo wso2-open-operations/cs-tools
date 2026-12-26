@@ -82,7 +82,11 @@ import {
   ALLOWED_INLINE_IMAGE_TYPES,
   RICH_TEXT_BLOCK_TAGS,
 } from "@features/support/constants/supportConstants";
-import { formatLimitMb } from "@config/attachmentLimitsConfig";
+import {
+  EMPTY_FILE_MESSAGE,
+  formatLimitMb,
+  isEmptyFile,
+} from "@config/attachmentLimitsConfig";
 import useAttachmentLimits from "@api/useAttachmentLimits";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import {
@@ -283,6 +287,11 @@ const Toolbar = ({
         showError(
           `Image "${file.name}" has an unsupported format. Allowed formats: ${ALLOWED_INLINE_IMAGE_EXTENSIONS.join(", ")}.`,
         );
+        resetInput();
+        return;
+      }
+      if (isEmptyFile(file)) {
+        showError(`Image "${file.name}": ${EMPTY_FILE_MESSAGE}`);
         resetInput();
         return;
       }

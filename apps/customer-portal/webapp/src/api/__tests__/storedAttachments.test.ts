@@ -25,10 +25,11 @@ import {
   isAbortError,
   toHyphenatedUuid,
   uploadStoredAttachment,
+  startStoredUpload,
   UPLOAD_CHUNK_BYTES,
   UploadConfirmPendingError,
 } from "@api/storedAttachments";
-import { downloadParallelism } from "@config/attachmentLimitsConfig";
+import { downloadParallelism, EMPTY_FILE_MESSAGE } from "@config/attachmentLimitsConfig";
 
 const BASE = "https://api.test";
 // The limits the caller passes in (the server's, read through useAttachmentLimits).
@@ -128,6 +129,31 @@ describe("storedAttachments", () => {
       });
       expect(retried.status).toBe("COMPLETE");
       expect(chunkCalls()).toHaveLength(1);
+    });
+
+    it("refuses an empty file before anything is sent", async () => {
+      const empty = new File([], "empty.txt", { type: "text/plain" });
+      await expect(
+        uploadStoredAttachment(authFetch, {
+          type: "work_item",
+          parentId: "case-1",
+          file: empty,
+          name: "empty.txt",
+        }),
+      ).rejects.toThrow(EMPTY_FILE_MESSAGE);
+      expect(authFetch).not.toHaveBeenCalled();
+    });
+
+    it("never starts an upload that declares a size of 0", async () => {
+      await expect(
+        startStoredUpload(authFetch, {
+          type: "work_item",
+          parentId: "case-1",
+          name: "empty.txt",
+          sizeBytes: 0,
+        }),
+      ).rejects.toThrow(EMPTY_FILE_MESSAGE);
+      expect(authFetch).not.toHaveBeenCalled();
     });
 
     it("refuses a file over the limit before anything is sent", async () => {

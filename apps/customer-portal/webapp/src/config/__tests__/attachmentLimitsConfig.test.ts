@@ -24,6 +24,7 @@ import {
   DEFAULT_INLINE_IMAGES_TOTAL_MAX_MB,
   formatLimit,
   formatLimitMb,
+  isEmptyFile,
 } from "@config/attachmentLimitsConfig";
 
 const MIB = 1024 * 1024;
@@ -48,6 +49,13 @@ describe("attachment size limits", () => {
     expect(formatLimit(1024 * MIB)).toBe("1 GB");
     expect(formatLimit(10 * 1024 * MIB)).toBe("10 GB");
     expect(formatLimit(1.5 * 1024 * MIB)).toBe("1.5 GB");
+  });
+});
+
+describe("isEmptyFile", () => {
+  it("is true only for a 0-byte file", () => {
+    expect(isEmptyFile(new File([], "empty.txt"))).toBe(true);
+    expect(isEmptyFile(new File(["x"], "one.txt"))).toBe(false);
   });
 });
 
