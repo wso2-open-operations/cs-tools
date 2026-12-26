@@ -1,0 +1,149 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Nightly full run of the integration branch. Resolves the current head of
+# dev-app-csm-portal to one exact commit sha and runs every component of the
+# PR test suite against it, in full, whatever changed during the day. It
+# covers what the pull request gate deliberately leaves out of its fast tier.
+#
+# GitHub only fires `schedule` from the workflow file on the repository's
+# default branch, so this file has to be on the default branch to run at all,
+# and the suite scripts and lists it uses are the default branch's
+# (github.sha), while the code under test is the head of the branch below.
+#
+# No secrets, read-only token, no cache. Scheduled runs are limited to the
+# upstream repository so forks do not burn minutes; a manual dispatch works
+# anywhere.
+name: "Nightly full suite"
+
+run-name: "Nightly full suite: ${{ inputs.branch || 'dev-app-csm-portal' }}"
+
+on:
+  schedule:
+    # 20:30 UTC every day.
+    - cron: "30 20 * * *"
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch whose head is tested"
+        required: false
+        default: "dev-app-csm-portal"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-full-suite-${{ inputs.branch || 'dev-app-csm-portal' }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    name: "Resolve branch head"
+    if: github.event_name != 'schedule' || github.repository == 'wso2-open-operations/cs-tools'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.head.outputs.ref }}
+    steps:
+      # The branch name reaches the shell through env only. The repository is
+      # public, so an anonymous ls-remote is enough: no token is used.
+      - name: Resolve head commit
+        id: head
+        env:
+          BRANCH: ${{ inputs.branch || 'dev-app-csm-portal' }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
+            echo "::error::branch has unusual characters"
+            exit 1
+          fi
+          sha=$(git ls-remote "$REPO_URL" "refs/heads/$BRANCH" | cut -f1)
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::could not resolve the head of the branch"
+            exit 1
+          fi
+          echo "ref=$sha" >> "$GITHUB_OUTPUT"
+          printf '## Nightly full suite\n\nBranch `%s`, tested commit `%s`\n' "$BRANCH" "$sha" >> "$GITHUB_STEP_SUMMARY"
+
+  entity-service:
+    name: "Entity service"
+    needs: resolve
+    uses: ./.github/workflows/_pr-entity-service.yml
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  go-services:
+    name: "Go services"
+    needs: resolve
+    uses: ./.github/workflows/_pr-go-services.yml
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  webapps:
+    name: "Webapps"
+    needs: resolve
+    uses: ./.github/workflows/_pr-webapps.yml
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  openapi:
+    name: "OpenAPI specs"
+    needs: resolve
+    uses: ./.github/workflows/_pr-openapi.yml
+    with:
+      repository: ${{ github.repository }}
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  report:
+    name: "Report"
+    needs: [resolve, entity-service, go-services, webapps, openapi]
+    if: always() && needs.resolve.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Summarize
+        env:
+          TESTED_REF: ${{ needs.resolve.outputs.ref }}
+          RESOLVE: ${{ needs.resolve.result }}
+          ENTITY_SERVICE: ${{ needs.entity-service.result }}
+          GO_SERVICES: ${{ needs.go-services.result }}
+          WEBAPPS: ${{ needs.webapps.result }}
+          OPENAPI: ${{ needs.openapi.result }}
+        run: |
+          set -u
+          failed=0
+          {
+            printf '## Result\n\nTested commit `%s`\n\n' "${TESTED_REF:-?}"
+            printf '| Component | Result |\n|---|---|\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for pair in "resolve:$RESOLVE" "entity-service:$ENTITY_SERVICE" "go-services:$GO_SERVICES" \
+                      "webapps:$WEBAPPS" "openapi:$OPENAPI"; do
+            if [ "${pair#*:}" = "success" ]; then
+              printf '| %s | passed |\n' "${pair%%:*}" >> "$GITHUB_STEP_SUMMARY"
+            else
+              printf '| %s | **%s** |\n' "${pair%%:*}" "${pair#*:}" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::At least one component did not pass (see the summary)."
+            exit 1
+          fi
