@@ -1472,7 +1472,9 @@ const STRICT_ALLOWED_TAGS = [
 
 /**
  * Attributes a comment body may carry. Event handlers are not listed and `style`
- * is forbidden. `class` is listed only so that {@link NESTED_LIST_ITEM_CLASS}
+ * is not listed: the only styles in the output are the ones
+ * {@link tightenCommentFragment} rebuilds (see {@link textAlignDeclaration} and
+ * {@link NESTED_LIST_ITEM_STYLE}). `class` is listed only so that {@link NESTED_LIST_ITEM_CLASS}
  * reaches {@link tightenCommentFragment}, which removes every other class.
  */
 const STRICT_ALLOWED_ATTR = [
@@ -1487,6 +1489,29 @@ const STRICT_ALLOWED_ATTR = [
  */
 const NESTED_LIST_ITEM_CLASS = "editor-list-item-nested";
 const NESTED_LIST_ITEM_STYLE = "list-style-type: none; counter-increment: list-item 0";
+
+/**
+ * Block elements whose text alignment is kept: those the rich text editor can
+ * align (paragraph, heading, quote, list item), plus `div`.
+ */
+const ALIGNABLE_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "DIV"]);
+const TEXT_ALIGN_VALUES = new Set(["left", "center", "right", "justify", "start", "end"]);
+
+/**
+ * The only part of an incoming `style` attribute that survives: a rebuilt
+ * `text-align` declaration with a value from {@link TEXT_ALIGN_VALUES}, or null.
+ * The input string is never returned. As in CSS, the last valid declaration wins.
+ */
+function textAlignDeclaration(style: string | null): string | null {
+  let alignment: string | null = null;
+  for (const declaration of (style ?? "").split(";")) {
+    const colon = declaration.indexOf(":");
+    if (colon < 0 || declaration.slice(0, colon).trim().toLowerCase() !== "text-align") continue;
+    const value = declaration.slice(colon + 1).trim().toLowerCase();
+    if (TEXT_ALIGN_VALUES.has(value)) alignment = value;
+  }
+  return alignment ? `text-align: ${alignment}` : null;
+}
 
 const STRICT_FORBID_TAGS = [
   "style", "form", "input", "button", "select", "textarea", "svg", "math", "iframe", "object", "embed", "script",
@@ -1576,8 +1601,9 @@ export function inlineAttachmentImageSrcs(
 }
 
 /**
- * Applies the element-specific URL rules, class filtering and link hardening to
- * an already sanitised fragment. Only ever removes or tightens markup. This runs
+ * Applies the element-specific URL rules, style and class filtering and link
+ * hardening to an already sanitised fragment. Only ever removes or tightens
+ * markup. This runs
  * on the fragment rather than in a DOMPurify hook so the rules do not depend on
  * hook registration (and apply to this policy only).
  */
@@ -1586,14 +1612,21 @@ function tightenCommentFragment(
   { allowedImageSrcs, onlyResolvedImages }: CommentSanitizeOptions,
 ): void {
   for (const node of Array.from(fragment.querySelectorAll("*"))) {
+    const alignment = ALIGNABLE_TAGS.has(node.tagName)
+      ? textAlignDeclaration(node.getAttribute("style"))
+      : null;
+    node.removeAttribute("style");
+    const styles: string[] = [];
     if (node.hasAttribute("class")) {
       if (node.tagName === "LI" && node.classList.contains(NESTED_LIST_ITEM_CLASS)) {
         node.setAttribute("class", NESTED_LIST_ITEM_CLASS);
-        node.setAttribute("style", NESTED_LIST_ITEM_STYLE);
+        styles.push(NESTED_LIST_ITEM_STYLE);
       } else {
         node.removeAttribute("class");
       }
     }
+    if (alignment) styles.push(alignment);
+    if (styles.length > 0) node.setAttribute("style", styles.join("; "));
     if (node.tagName === "A") {
       const href = node.getAttribute("href");
       if (href !== null && !STRICT_HREF_PATTERN.test(href.trim())) node.removeAttribute("href");
@@ -1632,6 +1665,10 @@ export function sanitizeCommentHtml(html: string, options: CommentSanitizeOption
   const extra = [...(options.allowedImageSrcs ?? [])].map(escapeRegExp);
   const fragment = DOMPurify.sanitize(html, {
     ...INLINE_COMMENT_HTML_PURIFY,
+    // `style` is let through this first pass only so the alignment can be read:
+    // tightenCommentFragment removes every `style` and rebuilds what is kept.
+    ALLOWED_ATTR: [...STRICT_ALLOWED_ATTR, "style"],
+    FORBID_ATTR: [],
     ALLOWED_URI_REGEXP: extra.length
       ? new RegExp(`^(?:${STRICT_URI_SOURCE}|${extra.join("|")}$)`, "i")
       : STRICT_URI_PATTERN,

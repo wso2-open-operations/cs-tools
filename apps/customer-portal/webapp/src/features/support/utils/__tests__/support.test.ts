@@ -1046,3 +1046,75 @@ describe("sanitizeCommentHtml onlyResolvedImages", () => {
     expect(sanitizeCommentHtml(`<img src="/0123456789abcdef0123456789abcdef.iix" alt="x">`)).toContain(`src="/0123456789abcdef0123456789abcdef.iix"`);
   });
 });
+
+describe("sanitizeCommentHtml text alignment", () => {
+  it.each(["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "div"])(
+    "keeps the alignment of a <%s>",
+    (tag) => {
+      const html = `<${tag} style="text-align: center;">x</${tag}>`;
+      expect(sanitizeCommentHtml(html)).toBe(`<${tag} style="text-align: center">x</${tag}>`);
+    },
+  );
+
+  it.each(["left", "center", "right", "justify", "start", "end"])("keeps text-align: %s", (value) => {
+    expect(sanitizeCommentHtml(`<ul><li style="text-align: ${value}">x</li></ul>`)).toBe(
+      `<ul><li style="text-align: ${value}">x</li></ul>`,
+    );
+  });
+
+  it("keeps only text-align from a style with other declarations", () => {
+    expect(sanitizeCommentHtml('<p style="color:red; text-align:center; position:fixed">x</p>')).toBe(
+      '<p style="text-align: center">x</p>',
+    );
+  });
+
+  it("normalises upper case", () => {
+    expect(sanitizeCommentHtml('<p style="TEXT-ALIGN: JUSTIFY">x</p>')).toBe('<p style="text-align: justify">x</p>');
+  });
+
+  it.each([
+    "text-align: expression(alert(1))",
+    "text-align: url(https://example.com/x)",
+    "text-align: center !important",
+    "text-align: inherit",
+    "text-align:",
+    "text-align-last: center",
+    "background: url(https://example.com/x)",
+  ])("drops the whole style for: %s", (style) => {
+    expect(sanitizeCommentHtml(`<p style="${style}">x</p>`)).toBe("<p>x</p>");
+  });
+
+  it("takes the last valid declaration", () => {
+    expect(sanitizeCommentHtml('<p style="text-align:left; text-align:right; text-align:bogus">x</p>')).toBe(
+      '<p style="text-align: right">x</p>',
+    );
+  });
+
+  it("does not keep a style on an element the editor does not align", () => {
+    const out = sanitizeCommentHtml(
+      '<p><span style="text-align:center">a</span></p><table><tbody><tr><td style="text-align:center">b</td></tr></tbody></table>',
+    );
+    expect(out).not.toContain("style=");
+  });
+
+  it("keeps the nested-list wrapper's marker style together with its alignment", () => {
+    const out = sanitizeCommentHtml(
+      '<ul><li class="editor-list-item-nested" style="text-align: center; list-style-type: none; color: red"><ul><li>b</li></ul></li></ul>',
+    );
+    expect(out).toBe(
+      '<ul><li class="editor-list-item-nested" style="list-style-type: none; counter-increment: list-item 0; text-align: center"><ul><li>b</li></ul></li></ul>',
+    );
+    // Sanitiser output is stable under a second pass.
+    expect(sanitizeCommentHtml(out)).toBe(out);
+  });
+
+  it("keeps the alignment in the editor's exported markup", () => {
+    const exported =
+      '<p style="text-align: center;">p</p><h1 style="text-align: justify;">h</h1>' +
+      '<ul class="editor-list-ul"><li value="1" style="text-align: right;">a</li></ul>';
+    expect(sanitizeCommentHtml(exported)).toBe(
+      '<p style="text-align: center">p</p><h1 style="text-align: justify">h</h1>' +
+        '<ul><li style="text-align: right">a</li></ul>',
+    );
+  });
+});
