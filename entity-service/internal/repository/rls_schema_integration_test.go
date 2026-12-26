@@ -85,6 +85,12 @@ var rlsProtectedTables = []string{
 	"product_discussion_sla_snapshot",
 	"github_command",
 	"pending_verification", // migration 100025
+	"alert",                // migration 100036
+	"smart_incident",       // migration 100038, as are the four below
+	"smart_incident_member",
+	"smart_incident_root_cause",
+	"smart_incident_window",
+	"smart_incident_window_alert",
 }
 
 // TestRLSSchemaIntegration_EveryProtectedTableHasForceRowLevelSecurity is the

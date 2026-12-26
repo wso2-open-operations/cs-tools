@@ -2895,7 +2895,9 @@ func (r *caseRepo) SearchWorkItemAttachments(ctx context.Context, workItemID str
 			ORDER BY u3.id
 			LIMIT 1
 		) d ON TRUE` + where + `
-		ORDER BY (wa.status IN ('DELETED', 'EXPIRED')), wa.created_on DESC, wa.id
+		ORDER BY (wa.status IN ('DELETED', 'EXPIRED')),
+		         CASE WHEN wa.status = 'DELETED' THEN wa.deleted_on END DESC NULLS LAST,
+		         wa.created_on DESC, wa.id
 		LIMIT $3 OFFSET $4`
 
 	var total int
