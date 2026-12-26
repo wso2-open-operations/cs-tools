@@ -682,6 +682,63 @@ describe("announcement renderers keep the same advisory formatting", () => {
   });
 });
 
+describe("inline style value limits", () => {
+  const kept = (declaration: string) => sanitizeCommentHtml(`<p style="${declaration}">x</p>`) !== "<p>x</p>";
+
+  it.each([
+    "color", "background-color", "font-size", "line-height", "letter-spacing", "width", "height", "min-width",
+    "max-width", "vertical-align", "border", "border-top", "border-width", "border-top-width", "border-radius",
+    "border-top-left-radius", "border-spacing", "padding", "padding-left", "margin", "margin-top",
+  ])("never keeps a negative value for %s", (property) => {
+    for (const value of ["-1px", "-0.5em", "-10%", "-5", "1px -2px", "-0px"]) {
+      if (property.includes("color")) continue;
+      expect(kept(`${property}:${value}`), `${property}:${value}`).toBe(false);
+    }
+  });
+
+  it.each([
+    ["padding:32px", true], ["padding:33px", false], ["padding:2rem", true], ["padding:2.1em", false],
+    ["padding:100%", true], ["padding:101%", false], ["padding:2px 4px 8px 12px", true], ["padding:1px 2px 3px 4px 5px", false],
+    ["padding:24pt", true], ["padding:25pt", false], ["padding-top:9999px", false],
+    ["margin:32px", true], ["margin:33px", false], ["margin:0 auto", true], ["margin-left:auto", true], ["margin:100%", true], ["margin:150%", false],
+    ["border-width:32px", true], ["border-width:33px", false], ["border-width:thick", true], ["border-top-width:99px", false], ["border-width:50%", false],
+    ["border:1px solid #999999", true], ["border:40px solid red", false], ["border:1px solid", true], ["border:1px solid red dotted", false],
+    ["border-radius:100px", true], ["border-radius:101px", false], ["border-radius:50%", true], ["border-radius:51%", false],
+    ["border-spacing:32px", true], ["border-spacing:33px", false], ["border-collapse:collapse", true], ["border-collapse:wide", false],
+    ["font-size:8px", true], ["font-size:7px", false], ["font-size:48px", true], ["font-size:49px", false], ["font-size:3rem", true],
+    ["font-size:3.1rem", false], ["font-size:0.5em", true], ["font-size:0.4em", false], ["font-size:300%", true], ["font-size:301%", false],
+    ["font-size:50%", true], ["font-size:49%", false], ["font-size:12pt", true], ["font-size:37pt", false], ["font-size:large", true],
+    ["font-size:enormous", false], ["font-size:12", false],
+    ["line-height:3", true], ["line-height:3.1", false], ["line-height:1.5", true], ["line-height:64px", true], ["line-height:65px", false],
+    ["line-height:normal", true], ["line-height:300%", true], ["line-height:301%", false], ["line-height:4em", true], ["line-height:4.1em", false],
+    ["letter-spacing:8px", true], ["letter-spacing:9px", false], ["letter-spacing:0.5em", true], ["letter-spacing:0.6em", false],
+    ["letter-spacing:normal", true], ["letter-spacing:5%", false],
+    ["width:2000px", true], ["width:2001px", false], ["width:100%", true], ["width:101%", false], ["width:auto", true], ["width:125rem", true],
+    ["width:126rem", false], ["height:99999px", false], ["height:2000px", true], ["min-width:3000px", false], ["max-width:none", true],
+    ["max-width:100%", true], ["max-width:5000px", false],
+    ["vertical-align:middle", true], ["vertical-align:top", true], ["vertical-align:16px", true], ["vertical-align:17px", false],
+    ["vertical-align:50%", false], ["vertical-align:sideways", false],
+    ["width:10vw", false], ["width:10ch", false], ["padding:10cm", false], ["font-size:12vh", false], ["width:10", false],
+    ["width:abc", false], ["padding:1px;", true], ["font-weight:bold", true], ["font-weight:700", true], ["font-weight:9999", false],
+    ["text-decoration:underline", true], ["text-decoration:underline red", true], ["text-decoration:blink5", false],
+    ["text-align:center", true], ["text-align:5px", false], ["white-space:pre-wrap", true], ["list-style-type:decimal", true],
+    ["font-family:Arial, sans-serif", true], ["font-family:12px", false],
+  ])("%s is kept: %s", (declaration, expected) => {
+    expect(kept(declaration)).toBe(expected);
+  });
+
+  it("keeps the badge, the table border and the column widths of the advisory fixture", () => {
+    const out = sanitizeCommentHtml(
+      '<span style="background-color: #ffe0e0; color: #b00020; padding: 2px 6px; border-radius: 4px; font-size: 0.9em">High</span>' +
+        '<table style="border-collapse: collapse; border: 1px solid #999999; width: 100%"><colgroup><col style="width: 30%"></colgroup></table>',
+    );
+    expect(out).toContain("padding: 2px 6px");
+    expect(out).toContain("font-size: 0.9em");
+    expect(out).toContain("border: 1px solid #999999");
+    expect(out).toContain("width: 30%");
+  });
+});
+
 describe("linkifyAndSanitizeComment", () => {
   const mixedInputs = [
     'see https://example.com/a<img src=x onerror=alert(1)>',

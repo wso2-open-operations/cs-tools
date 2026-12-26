@@ -83,8 +83,153 @@ const PLAIN_COLOUR =
 
 const COLOUR_PROPERTIES = new Set(["color", "background-color"]);
 
-/** Margins pull content out of its box; padding and the rest only push it in. */
-const NEGATIVE_NUMBER = /(?:^|[\s(,])-\s*[0-9.]/;
+/** A sign in front of a number, anywhere outside a colour. No kept value is negative. */
+const NEGATIVE_NUMBER = /(?:^|[\s(,])[-+]\s*[0-9.]/;
+
+/** One whitespace separated token, with brackets and quotes kept whole. */
+function tokenize(value: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let depth = 0;
+  for (const ch of value) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth -= 1;
+    if (/\s/.test(ch) && depth === 0) {
+      if (current) tokens.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+const PX_PER_UNIT: Record<string, number> = { px: 1, pt: 4 / 3, em: 16, rem: 16 };
+const LENGTH_TOKEN = /^(\d+(?:\.\d+)?|\.\d+)(px|pt|em|rem|%)?$/i;
+
+interface Limit {
+  /** Largest length in px (em and rem count as 16px, pt as 4/3 px). */
+  maxPx: number;
+  /** Largest percentage, or undefined when a percentage is not accepted. */
+  maxPercent?: number;
+  /** Smallest length in px, default 0. */
+  minPx?: number;
+  minPercent?: number;
+}
+
+/** True for an unsigned number with an optional known unit that sits inside the limit. */
+function isLengthWithin(token: string, limit: Limit): boolean {
+  const match = LENGTH_TOKEN.exec(token);
+  if (!match) return false;
+  const amount = Number(match[1]);
+  const unit = (match[2] ?? "").toLowerCase();
+  if (unit === "") return amount === 0;
+  if (unit === "%") {
+    return limit.maxPercent !== undefined && amount <= limit.maxPercent && amount >= (limit.minPercent ?? 0);
+  }
+  const px = amount * PX_PER_UNIT[unit];
+  return px <= limit.maxPx && px >= (limit.minPx ?? 0);
+}
+
+const BOX_LIMIT: Limit = { maxPx: 32, maxPercent: 100 };
+const BORDER_WIDTH_LIMIT: Limit = { maxPx: 32 };
+const RADIUS_LIMIT: Limit = { maxPx: 100, maxPercent: 50 };
+const SIZE_LIMIT: Limit = { maxPx: 2000, maxPercent: 100 };
+const FONT_SIZE_LIMIT: Limit = { maxPx: 48, minPx: 8, maxPercent: 300, minPercent: 50 };
+const LINE_HEIGHT_LIMIT: Limit = { maxPx: 64, maxPercent: 300 };
+const LETTER_SPACING_LIMIT: Limit = { maxPx: 8 };
+const VERTICAL_ALIGN_LIMIT: Limit = { maxPx: 16 };
+
+const FONT_SIZE_KEYWORDS = new Set([
+  "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "smaller", "larger",
+]);
+const VERTICAL_ALIGN_KEYWORDS = new Set([
+  "baseline", "sub", "super", "top", "text-top", "middle", "bottom", "text-bottom",
+]);
+const BORDER_WIDTH_KEYWORDS = new Set(["thin", "medium", "thick"]);
+const BORDER_STYLE_KEYWORDS = new Set([
+  "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset",
+]);
+const TEXT_DECORATION_KEYWORDS = new Set([
+  "none", "underline", "overline", "line-through", "solid", "double", "dotted", "dashed", "wavy",
+]);
+const PLAIN_WORDS = /^[a-z-]+(?: [a-z-]+)*$/i;
+
+function all(tokens: string[], min: number, max: number, test: (token: string) => boolean): boolean {
+  return tokens.length >= min && tokens.length <= max && tokens.every(test);
+}
+
+function isBorderWidth(token: string): boolean {
+  return BORDER_WIDTH_KEYWORDS.has(token.toLowerCase()) || isLengthWithin(token, BORDER_WIDTH_LIMIT);
+}
+
+/** Checks the numbers and keywords of one declaration. The value has already passed the character checks. */
+function isAllowedNumericForm(property: string, value: string): boolean {
+  const tokens = tokenize(value);
+  const lower = value.toLowerCase();
+  if (property.startsWith("margin")) {
+    return all(tokens, 1, 4, (t) => t.toLowerCase() === "auto" || isLengthWithin(t, BOX_LIMIT));
+  }
+  if (property.startsWith("padding")) return all(tokens, 1, 4, (t) => isLengthWithin(t, BOX_LIMIT));
+  switch (property) {
+    case "font-size":
+      return tokens.length === 1 && (FONT_SIZE_KEYWORDS.has(lower) || isLengthWithin(value, FONT_SIZE_LIMIT));
+    case "line-height":
+      return (
+        tokens.length === 1 &&
+        (lower === "normal" || (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) && Number(value) <= 3) || isLengthWithin(value, LINE_HEIGHT_LIMIT))
+      );
+    case "letter-spacing":
+      return tokens.length === 1 && (lower === "normal" || isLengthWithin(value, LETTER_SPACING_LIMIT));
+    case "width":
+    case "height":
+    case "min-width":
+    case "max-width":
+      return tokens.length === 1 && (lower === "auto" || lower === "none" || isLengthWithin(value, SIZE_LIMIT));
+    case "vertical-align":
+      return tokens.length === 1 && (VERTICAL_ALIGN_KEYWORDS.has(lower) || isLengthWithin(value, VERTICAL_ALIGN_LIMIT));
+    case "font-weight":
+      return tokens.length === 1 && (/^[a-z]+$/i.test(value) || /^[1-9]00$/.test(value));
+    case "border-spacing":
+      return all(tokens, 1, 2, (t) => isLengthWithin(t, BORDER_WIDTH_LIMIT));
+    case "border-collapse":
+      return lower === "collapse" || lower === "separate";
+    case "border-radius":
+    case "border-top-left-radius":
+    case "border-top-right-radius":
+    case "border-bottom-left-radius":
+    case "border-bottom-right-radius":
+      return all(tokens, 1, 4, (t) => isLengthWithin(t, RADIUS_LIMIT));
+    case "border-width":
+      return all(tokens, 1, 4, isBorderWidth);
+    case "border-color":
+      return all(tokens, 1, 4, (t) => PLAIN_COLOUR.test(t));
+    case "border-style":
+      return all(tokens, 1, 4, (t) => BORDER_STYLE_KEYWORDS.has(t.toLowerCase()));
+    case "text-decoration":
+      return all(tokens, 1, 3, (t) => TEXT_DECORATION_KEYWORDS.has(t.toLowerCase()) || PLAIN_COLOUR.test(t));
+    case "font-family":
+      return !/\d\s*(?:px|pt|em|rem|%)/i.test(value);
+    default:
+      break;
+  }
+  if (property.endsWith("-width")) return tokens.length === 1 && isBorderWidth(value);
+  if (property.endsWith("-style")) return tokens.length === 1 && BORDER_STYLE_KEYWORDS.has(lower);
+  if (property.endsWith("-color")) return tokens.length === 1 && PLAIN_COLOUR.test(value);
+  if (property === "border" || property.startsWith("border-")) {
+    // The border shorthands: any of a width, a style and a colour.
+    return all(
+      tokens,
+      1,
+      3,
+      (t) => isBorderWidth(t) || BORDER_STYLE_KEYWORDS.has(t.toLowerCase()) || PLAIN_COLOUR.test(t),
+    );
+  }
+  // Remaining keyword properties (text-align, font-style, white-space, list-style-type, text-transform,
+  // word-break, overflow-wrap): plain words only, no numbers.
+  return PLAIN_WORDS.test(value);
+}
 
 /** Splits a declaration list on `;` outside quotes and brackets. Null when it does not balance. */
 function splitDeclarations(style: string): string[] | null {
@@ -121,8 +266,8 @@ function isAllowedValue(property: string, value: string): boolean {
     if (!ALLOWED_FUNCTIONS.has(call[1].toLowerCase())) return false;
   }
   if (COLOUR_PROPERTIES.has(property)) return PLAIN_COLOUR.test(value);
-  if (property.startsWith("margin") && NEGATIVE_NUMBER.test(value)) return false;
-  return true;
+  if (NEGATIVE_NUMBER.test(value.replace(/(?:rgba?|hsla?)\([^)]*\)/gi, ""))) return false;
+  return isAllowedNumericForm(property, value);
 }
 
 /**
