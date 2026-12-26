@@ -195,23 +195,40 @@ func TestMembershipWriteByID_LocksTheNamedRowAgainstConcurrentChanges(t *testing
 		}
 		t.Cleanup(deactPool.Close)
 
-		_, err = NewProjectMembershipRepository(NewScoped(pool)).UpsertWithinRow(ctx, projectID, rowID,
+		// Everything below runs under one bounded context, and the deactivation
+		// goroutine has ended before its pool is closed.
+		bctx, bcancel := context.WithTimeout(ctx, 30*time.Second)
+		defer bcancel()
+		deactDone := make(chan struct{})
+		deactStarted := false
+		t.Cleanup(func() {
+			bcancel()
+			if deactStarted {
+				<-deactDone
+			}
+		})
+		_, err = NewProjectMembershipRepository(NewScoped(pool)).UpsertWithinRow(bctx, projectID, rowID,
 			func(context.Context, MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
-				deactDone := make(chan struct{})
+				deactStarted = true
 				go func() {
 					defer close(deactDone)
-					_, _ = deactPool.Exec(ctx, deactivate, rowID)
+					_, _ = deactPool.Exec(bctx, deactivate, rowID)
 				}()
 				// Until the deactivation is either blocked on the row or done.
 				for {
 					select {
 					case <-deactDone:
 						return upsert, step, nil
+					case <-bctx.Done():
+						return domain.SalesforceMembershipUpsert{}, domain.UpsertOnboardingStepRequest{}, bctx.Err()
 					default:
 					}
 					var waiting int
-					if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-						WHERE datname = current_database() AND application_name = $1 AND wait_event_type = 'Lock'`, app).Scan(&waiting); err == nil && waiting > 0 {
+					if err := pool.QueryRow(bctx, `SELECT count(*) FROM pg_stat_activity
+						WHERE datname = current_database() AND application_name = $1 AND wait_event_type = 'Lock'`, app).Scan(&waiting); err != nil {
+						return domain.SalesforceMembershipUpsert{}, domain.UpsertOnboardingStepRequest{}, fmt.Errorf("poll the deactivation backend: %w", err)
+					}
+					if waiting > 0 {
 						return upsert, step, nil
 					}
 					time.Sleep(20 * time.Millisecond)
