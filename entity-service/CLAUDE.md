@@ -2987,8 +2987,11 @@ hands the plan exactly the named row, `UpsertWithinRow`). It is read from
 the invite and role-change responses; `id` on a contact row is still the user
 id. The id is looked up inside the project in the path: a row of another
 project is a 404, like an unknown id, and a value that is not a UUID is a 400.
-It takes the same `(project, address)` advisory lock as the address form, so
-the two never race on one person. The route lives under `/memberships/`, not
+Role update and deactivation by id take the same `(project, address)` advisory
+lock as the address form (and then the row locks), so the two never race on one
+person. Resend takes no lock in either form: it reads the membership once,
+checks the state and the cooldown, and publishes the invitation event, writing
+no membership row. The route lives under `/memberships/`, not
 `/contacts/`, because `GET /projects/{id}/contacts/{contactId}` (a user id)
 already owns that wildcard position and `ServeMux` refuses a second wildcard
 name there. On an internal project the id form calls the internal repository's
