@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
@@ -41,6 +42,17 @@ type entityInstanceClient interface {
 	// see requireProjectAccess. Its result is discarded; only the error
 	// (entity-service returns one for a project the caller cannot see) matters.
 	GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error)
+	// SearchDeployments resolves a deployment by its own id for the
+	// deployment-scoped routes' membership check (see requireDeploymentAccess).
+	// The search runs as the caller, so a deployment outside the caller's
+	// projects simply does not come back.
+	SearchDeployments(ctx context.Context, req entity.SearchDeploymentsRequest) (entity.SearchDeploymentsResponse, error)
+	// SearchDeployedProducts lists the caller's own deployed products for the
+	// deployed-product-scoped routes' membership check (see
+	// requireDeployedProductAccess). Entity-service exposes no deployed-product
+	// lookup by its own id, so visibility is established by paging the caller's
+	// own set and matching the id.
+	SearchDeployedProducts(ctx context.Context, req entity.SearchDeployedProductsRequest) (entity.SearchDeployedProductsResponse, error)
 	SearchInstances(ctx context.Context, req entity.SearchInstancesRequest) (entity.SearchInstancesResponse, error)
 	SearchInstanceMetrics(ctx context.Context, req entity.InstanceMetricsRequest) (entity.InstanceMetricsResponse, error)
 	SearchInstanceUsage(ctx context.Context, req entity.InstanceUsageRequest) (entity.InstanceUsageResponse, error)
@@ -62,35 +74,54 @@ func NewInstanceHandler(entityClient entityInstanceClient) *InstanceHandler {
 // always nil, since project/deployment/deployedProduct scoping is mutually
 // exclusive by construction (each portal route only ever sets one).
 //
-// accessProjectID, when non-empty, is the project whose access is verified
-// before the search runs (see requireProjectAccess). Only the project-scoped
-// routes set it, matching the access check the other project-scoped routes in
-// this backend make. The deployment-/deployed-product-scoped routes leave it
-// empty; entity-service scopes those reads itself.
+// Exactly one of the access* fields is set to the same id, naming the resource
+// whose visibility requireScopeAccess verifies before the read runs. The read
+// never reaches entity-service until the caller is shown to be a member of the
+// owning project. This is a portal-side re-check that does not depend on
+// entity-service applying its own scoping.
 type instanceIDFilters struct {
 	projectIDs         []string
 	deploymentIDs      []string
 	deployedProductIDs []string
-	accessProjectID    string
+
+	accessProjectID         string
+	accessDeploymentID      string
+	accessDeployedProductID string
 }
 
 func projectScope(id string) instanceIDFilters {
 	return instanceIDFilters{projectIDs: []string{id}, accessProjectID: id}
 }
 func deploymentScope(id string) instanceIDFilters {
-	return instanceIDFilters{deploymentIDs: []string{id}}
+	return instanceIDFilters{deploymentIDs: []string{id}, accessDeploymentID: id}
 }
 func deployedProductScope(id string) instanceIDFilters {
-	return instanceIDFilters{deployedProductIDs: []string{id}}
+	return instanceIDFilters{deployedProductIDs: []string{id}, accessDeployedProductID: id}
 }
 
-// requireProjectAccess verifies the caller may see scope.accessProjectID before
-// a project-scoped instance read runs, mirroring the license route's gate: a
+// requireScopeAccess runs the membership check that matches the route's scope
+// before the instance read: the project gate for project-scoped routes, and a
+// deployment- or deployed-product-visibility check for the other two. The
+// returned bool reports whether the caller may proceed; on false the response
+// has already been written.
+func (h *InstanceHandler) requireScopeAccess(w http.ResponseWriter, r *http.Request, userID string, scope instanceIDFilters) bool {
+	switch {
+	case scope.accessProjectID != "":
+		return h.requireProjectAccess(w, r, userID, scope.accessProjectID)
+	case scope.accessDeploymentID != "":
+		return h.requireDeploymentAccess(w, r, userID, scope.accessDeploymentID)
+	case scope.accessDeployedProductID != "":
+		return h.requireDeployedProductAccess(w, r, userID, scope.accessDeployedProductID)
+	}
+	return true
+}
+
+// requireProjectAccess verifies the caller may see scopeProjectID before a
+// project-scoped instance read runs, mirroring the license route's gate: a
 // GetProject that entity-service refuses for a project the caller cannot access
-// is mapped straight to the client, and the handler must not proceed. It is a
-// no-op (returns true) for the deployment-/deployed-product-scoped routes, which
-// set no accessProjectID. The returned bool reports whether the caller may
-// proceed; on false the response has already been written.
+// is mapped straight to the client, and the handler must not proceed. The
+// returned bool reports whether the caller may proceed; on false the response
+// has already been written.
 func (h *InstanceHandler) requireProjectAccess(w http.ResponseWriter, r *http.Request, userID, scopeProjectID string) bool {
 	if scopeProjectID == "" {
 		return true
@@ -102,6 +133,92 @@ func (h *InstanceHandler) requireProjectAccess(w http.ResponseWriter, r *http.Re
 		return false
 	}
 	return true
+}
+
+// requireDeploymentAccess verifies the caller may see the deployment before a
+// deployment-scoped instance read runs. There is no project in the path, so the
+// deployment is resolved by its own id with a caller-scoped search (the same
+// lookup checkUsageReportVisible and deploymentBelongsToProject rely on):
+// entity-service returns the deployment only to a member of its owning project,
+// so an empty result means "not yours or not found". That pairing stays
+// indistinguishable on purpose: the answer is a 404, never a 403, so the route
+// cannot be used to tell another tenant's deployment id apart from a nonexistent
+// one.
+func (h *InstanceHandler) requireDeploymentAccess(w http.ResponseWriter, r *http.Request, userID, deploymentID string) bool {
+	resp, err := h.entity.SearchDeployments(r.Context(), entity.SearchDeploymentsRequest{
+		IDs:             []string{deploymentID},
+		IncludeInactive: true,
+		Pagination:      entity.Pagination{Limit: 1},
+	})
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity SearchDeployments access check failed",
+			"userID", userID, "deploymentID", deploymentID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to verify deployment access.")
+		return false
+	}
+	for _, d := range resp.Deployments {
+		if strings.EqualFold(d.ID, deploymentID) {
+			return true
+		}
+	}
+	writeError(w, http.StatusNotFound, "Deployment not found.")
+	return false
+}
+
+// requireDeployedProductAccess verifies the caller may see the deployed product
+// before a deployed-product-scoped instance read runs. As with
+// requireDeploymentAccess the refusal is a 404, keeping "not yours" and "does
+// not exist" indistinguishable.
+func (h *InstanceHandler) requireDeployedProductAccess(w http.ResponseWriter, r *http.Request, userID, deployedProductID string) bool {
+	visible, err := h.deployedProductVisibleToCaller(r.Context(), deployedProductID)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity SearchDeployedProducts access check failed",
+			"userID", userID, "deployedProductID", deployedProductID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to verify deployed product access.")
+		return false
+	}
+	if !visible {
+		writeError(w, http.StatusNotFound, "Deployed product not found.")
+		return false
+	}
+	return true
+}
+
+// deployedProductVisibleToCaller reports whether deployedProductID is one of the
+// deployed products the calling user can see.
+//
+// Entity-service exposes no deployed-product get-by-id or by-own-id filter, so
+// the only portal-side way to establish the pairing is to page the caller's own
+// deployed products and look for the id. The search runs as the caller
+// (row-scoped upstream), so the id is present only when the caller is a member
+// of its owning project. This mirrors deploymentBelongsToProject's bounded,
+// stop-on-empty walk and reuses its page-size and page-cap bounds.
+//
+// The walk uses the default (active) filter, matching how the portal lists
+// deployed products for navigation (dto.BuildEntitySearchDeployedProductsRequest
+// sets no Active filter either); a soft-deleted deployed product is not a
+// reachable instance view.
+func (h *InstanceHandler) deployedProductVisibleToCaller(ctx context.Context, deployedProductID string) (bool, error) {
+	for page := 0; page < deploymentScopeCheckMaxPages; page++ {
+		offset := page * deploymentScopeCheckPageLimit
+		resp, err := h.entity.SearchDeployedProducts(ctx, entity.SearchDeployedProductsRequest{
+			Pagination: entity.Pagination{Limit: deploymentScopeCheckPageLimit, Offset: offset},
+		})
+		if err != nil {
+			return false, err
+		}
+		for _, dp := range resp.DeployedProducts {
+			if strings.EqualFold(dp.ID, deployedProductID) {
+				return true, nil
+			}
+		}
+		// Stop on an empty page as well as on HasMore, so a response that never
+		// clears HasMore cannot spin this loop to its page cap.
+		if len(resp.DeployedProducts) == 0 || !resp.HasMore {
+			return false, nil
+		}
+	}
+	return false, nil
 }
 
 // --- POST .../instances/search ---
@@ -116,7 +233,7 @@ func (h *InstanceHandler) searchInstances(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}
-	if !h.requireProjectAccess(w, r, user.UserID, scope.accessProjectID) {
+	if !h.requireScopeAccess(w, r, user.UserID, scope) {
 		return
 	}
 
@@ -186,7 +303,7 @@ func (h *InstanceHandler) searchInstanceMetrics(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}
-	if !h.requireProjectAccess(w, r, user.UserID, scope.accessProjectID) {
+	if !h.requireScopeAccess(w, r, user.UserID, scope) {
 		return
 	}
 
@@ -249,7 +366,7 @@ func (h *InstanceHandler) searchInstanceUsage(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}
-	if !h.requireProjectAccess(w, r, user.UserID, scope.accessProjectID) {
+	if !h.requireScopeAccess(w, r, user.UserID, scope) {
 		return
 	}
 
@@ -317,7 +434,7 @@ func (h *InstanceHandler) searchInstanceMetricsStats(w http.ResponseWriter, r *h
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}
-	if !h.requireProjectAccess(w, r, user.UserID, scope.accessProjectID) {
+	if !h.requireScopeAccess(w, r, user.UserID, scope) {
 		return
 	}
 
@@ -380,7 +497,7 @@ func (h *InstanceHandler) searchInstanceUsageStats(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
 		return
 	}
-	if !h.requireProjectAccess(w, r, user.UserID, scope.accessProjectID) {
+	if !h.requireScopeAccess(w, r, user.UserID, scope) {
 		return
 	}
 

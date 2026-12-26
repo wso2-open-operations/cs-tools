@@ -21561,6 +21561,11 @@ paths:
       description: >
         projectIds, deploymentIds, and deployedProductIds in filters are mutually exclusive —
         at most one may be non-empty.
+        For a caller restricted to specific projects, the whole request is accepted or refused as one unit:
+        every ID in the one non-empty ID filter must resolve to a project the caller can use. If any
+        single ID does not, the request fails with 404 and no rows are returned for the other IDs. The
+        response does not say which ID caused the failure. To recover, refresh the ID list from a current
+        source, or send the IDs in separate requests and skip the ones that fail.
       operationId: searchInstances
       requestBody:
         required: true
@@ -21587,6 +21592,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: A requested ID is not available to the caller. The whole request is refused and no rows are returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -21606,6 +21617,11 @@ paths:
       description: >
         filters.startDate/endDate are required. projectIds, deploymentIds, and
         deployedProductIds are mutually exclusive — at most one may be non-empty.
+        For a caller restricted to specific projects, the whole request is accepted or refused as one unit:
+        every ID in the one non-empty ID filter must resolve to a project the caller can use. If any
+        single ID does not, the request fails with 404 and no rows are returned for the other IDs. The
+        response does not say which ID caused the failure. To recover, refresh the ID list from a current
+        source, or send the IDs in separate requests and skip the ones that fail.
       operationId: searchInstanceMetrics
       requestBody:
         required: true
@@ -21628,6 +21644,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: A requested ID is not available to the caller. The whole request is refused and no rows are returned.
           content:
             application/json:
               schema:

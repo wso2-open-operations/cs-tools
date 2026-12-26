@@ -904,7 +904,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	deployedProductRepo := repository.NewDeployedProductRepository(repository.NewScoped(db))
-	activeDeployedProductSvc := service.NewDeployedProductService(deployedProductRepo)
+	activeDeployedProductSvc := service.NewDeployedProductService(deployedProductRepo, accessSvc)
 	deployedProductHandler := handler.NewDeployedProductHandler(activeDeployedProductSvc)
 
 	// This service's own in-process SLA engine (internal/service/sla_engine_service.go)
@@ -1508,7 +1508,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// instance's project/deployment/deployed-product references on this data
 	// source.
 	instanceRepo := repository.NewInstanceRepository(repository.NewScoped(db))
-	activeInstanceSvc := service.NewInstanceService(instanceRepo)
+	activeInstanceSvc := service.NewInstanceService(instanceRepo, accessSvc)
 	instanceHandler := handler.NewInstanceHandler(activeInstanceSvc)
 
 	// Postgres-only: ServiceNow has no air-gapped field to read or mirror.

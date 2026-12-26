@@ -33,6 +33,10 @@ import (
 // for the caveats around resolving an instance's project/deployment/
 // deployed-product references.
 type InstanceRepository interface {
+	// ProjectIDsFor maps the supplied (mutually exclusive) project / deployment /
+	// deployed-product ids to their owning project ids; "" marks an unknown id.
+	ProjectIDsFor(ctx context.Context, projectIDs, deploymentIDs, deployedProductIDs []string) ([]string, error)
+
 	// SearchInstances returns a paginated list of instances (deployment_node
 	// rows), each enriched with its latest deployment_information snapshot as
 	// Metadata, filtered by optional project/deployment/deployed-product IDs
@@ -62,6 +66,50 @@ type InstanceRepository interface {
 
 type instanceRepo struct {
 	db *Scoped
+}
+
+// ProjectIDsFor resolves the supplied project / deployment / deployed-product ids
+// to their owning project ids (one entry per supplied id, same order). An id that
+// matches no record resolves to "" so a caller can refuse it rather than skip it.
+func (r *instanceRepo) ProjectIDsFor(ctx context.Context, projectIDs, deploymentIDs, deployedProductIDs []string) ([]string, error) {
+	var query string
+	var ids []string
+	switch {
+	case len(projectIDs) > 0:
+		query = `SELECT i::text, p.id::text FROM unnest($1::uuid[]) AS t(i) LEFT JOIN project p ON p.id = i`
+		ids = projectIDs
+	case len(deploymentIDs) > 0:
+		query = `SELECT i::text, d.project_id::text FROM unnest($1::uuid[]) AS t(i) LEFT JOIN deployment d ON d.id = i`
+		ids = deploymentIDs
+	case len(deployedProductIDs) > 0:
+		query = `SELECT i::text, d.project_id::text FROM unnest($1::uuid[]) AS t(i)
+			LEFT JOIN deployed_product dp ON dp.id = i LEFT JOIN deployment d ON d.id = dp.deployment_id`
+		ids = deployedProductIDs
+	default:
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, query, ids)
+	if err != nil {
+		return nil, fmt.Errorf("resolve instance filter projects: %w", err)
+	}
+	defer rows.Close()
+	out := make([]string, 0, len(ids))
+	for rows.Next() {
+		var in string
+		var proj *string
+		if err := rows.Scan(&in, &proj); err != nil {
+			return nil, fmt.Errorf("scan instance filter project: %w", err)
+		}
+		if proj == nil {
+			out = append(out, "")
+		} else {
+			out = append(out, *proj)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("resolve instance filter projects: %w", err)
+	}
+	return out, nil
 }
 
 // NewInstanceRepository constructs an InstanceRepository whose queries run under
