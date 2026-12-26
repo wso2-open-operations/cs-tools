@@ -880,8 +880,15 @@ func truncateRichTextInput(s string) string {
 			s = s[:i]
 		}
 	}
+	// A '<' after the last '>' starts either literal text ("1 < 2") or a tag
+	// the cut left half written. Only the tokenizer can tell: a tag it cannot
+	// finish ends in an error token that still holds the unread bytes, while
+	// literal text comes back as a text token and is kept.
 	if i := strings.LastIndexByte(s, '<'); i > strings.LastIndexByte(s, '>') {
-		s = s[:i]
+		z := xhtml.NewTokenizer(strings.NewReader(s[i:]))
+		if z.Next() == xhtml.ErrorToken && len(z.Raw()) > 0 {
+			s = s[:i]
+		}
 	}
 	return s
 }
@@ -914,6 +921,9 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 	z := xhtml.NewTokenizer(strings.NewReader(s))
 	var b bytes.Buffer
 	var stack []openTag
+	// dropped counts start tags dropped past maxOpenTagDepth, by name, whose
+	// end tag has not been seen yet.
+	dropped := map[string]int{}
 	// cellDepth is the number of table cells currently open on the stack, so
 	// a paragraph can tell whether it is inside a cell without a stack scan.
 	cellDepth := 0
@@ -1021,12 +1031,14 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 
 			// Past the depth cap a tag is dropped: nothing is written for it
 			// and nothing is pushed, so its inner text is still rendered and
-			// every open tag that was written still gets its close. A dropped
-			// start tag's end tag is later compared against the top of the
-			// stack like any other, so if it shares a name with the entry on
-			// top it closes that outer tag early. The output stays balanced.
+			// every open tag that was written still gets its close. Dropped
+			// tags are counted by name so that their own end tags are
+			// consumed here and never close an outer tag that was written.
+			// The count is per name, so memory stays bounded however much
+			// input is dropped.
 			if len(stack) >= maxOpenTagDepth {
 				drainAttrs(z, hasAttr)
+				dropped[tag]++
 				continue
 			}
 
@@ -1146,6 +1158,10 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 
 		case xhtml.EndTagToken:
 			name, _ := z.TagName()
+			if n := dropped[string(name)]; n > 0 {
+				dropped[string(name)] = n - 1
+				continue
+			}
 			if len(stack) > 0 && stack[len(stack)-1].name == string(name) {
 				closeTopTag()
 			}

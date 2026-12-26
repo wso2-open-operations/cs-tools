@@ -123,6 +123,13 @@ func TestTruncateRichTextInput(t *testing.T) {
 	if got = truncateRichTextInput(long); len(got) != maxRichTextInput {
 		t.Errorf("ascii cut lost bytes: len=%d", len(got))
 	}
+	// A literal '<' is text, not a half-written tag: it and the text after it
+	// stay.
+	long = "1 < 2 " + strings.Repeat("x", maxRichTextInput)
+	got = truncateRichTextInput(long)
+	if !strings.HasPrefix(got, "1 < 2 x") || len(got) != maxRichTextInput {
+		t.Errorf("literal '<' text lost: len=%d", len(got))
+	}
 	// A tag cut in half is dropped whole.
 	long = strings.Repeat("a", maxRichTextInput-3) + "<a href=\"x\">more"
 	got = truncateRichTextInput(long)
@@ -218,5 +225,20 @@ func TestSanitizeRichText_TruncationNoticeKeepsOutputBalanced(t *testing.T) {
 	small, _ := sanitizeRichText("<p>short</p>", &inlineImageBudget{})
 	if strings.Contains(small, "truncated") {
 		t.Error("notice added to an input under the limit")
+	}
+}
+
+func TestSanitizeRichText_DroppedTagsDoNotCloseWrittenOnes(t *testing.T) {
+	in := strings.Repeat("<div>", maxOpenTagDepth-3) +
+		"<table><tr><td><table><tr><td>inner</td></tr></table>" +
+		"<p>tail</p></td></tr></table>" +
+		strings.Repeat("</div>", maxOpenTagDepth-3)
+	out, _ := sanitizeRichText(in, &inlineImageBudget{})
+	tail, closeTable := strings.Index(out, "tail"), strings.Index(out, "</table>")
+	if tail < 0 || closeTable < 0 || tail > closeTable {
+		t.Errorf("tail left the outer table cell: tail=%d </table>=%d", tail, closeTable)
+	}
+	if strings.Count(out, "<table") != 1 || strings.Count(out, "</table>") != 1 {
+		t.Errorf("want exactly one table, got %q", out[len(out)-200:])
 	}
 }
