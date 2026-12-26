@@ -125,6 +125,9 @@ func TestContactRouteGating(t *testing.T) {
 		{"remove", http.MethodDelete, base + "/john.roe@example.com", ``},
 		{"change role", http.MethodPatch, base + "/john.roe@example.com", `{"isCsAdmin":true}`},
 		{"resend", http.MethodPost, base + "/john.roe@example.com/resend-invitation", ``},
+		{"remove by body", http.MethodPost, base + "/remove", `{"email":"john.roe@example.com"}`},
+		{"change role by body", http.MethodPost, base + "/update-roles", `{"email":"john.roe@example.com","isCsAdmin":true}`},
+		{"resend by body", http.MethodPost, base + "/resend-invitation", `{"email":"john.roe@example.com"}`},
 		{"validate", http.MethodPost, base + "/validate", `{"contactEmail":"john.roe@example.com"}`},
 	}
 
@@ -150,7 +153,7 @@ func TestContactRouteGating(t *testing.T) {
 	for _, tc := range cases {
 		for _, rt := range routes {
 			t.Run(tc.name+"/"+rt.name, func(t *testing.T) {
-				if !tc.portalOn && rt.name == "resend" {
+				if !tc.portalOn && strings.HasPrefix(rt.name, "resend") {
 					t.Skip("resend is not offered on the legacy path")
 				}
 				ent := &contactEntityFake{roles: tc.roles, userType: tc.userType, contacts: tc.contacts}

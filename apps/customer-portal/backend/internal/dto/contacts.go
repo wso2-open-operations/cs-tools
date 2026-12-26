@@ -172,6 +172,22 @@ type MembershipRoleUpdateRequest struct {
 	IsSecurityContact bool `json:"isSecurityContact,omitempty"`
 }
 
+// ContactEmailRequest is the body of the routes that act on one contact and
+// take the address in the body instead of the URL path (which gateway access
+// logs record): POST /projects/{id}/contacts/remove and
+// POST /projects/{id}/contacts/resend-invitation.
+type ContactEmailRequest struct {
+	Email string `json:"email"`
+}
+
+// MembershipRoleUpdateByEmailRequest is the body of
+// POST /projects/{id}/contacts/update-roles: the role flags of
+// MembershipRoleUpdateRequest plus the contact's address.
+type MembershipRoleUpdateByEmailRequest struct {
+	Email string `json:"email"`
+	MembershipRoleUpdateRequest
+}
+
 // BuildMembershipRolePayload builds the user-management client's request
 // from the portal request plus the caller's own email as AdminEmail.
 func BuildMembershipRolePayload(req MembershipRoleUpdateRequest, adminEmail string) usermanagement.MembershipRolePayload {

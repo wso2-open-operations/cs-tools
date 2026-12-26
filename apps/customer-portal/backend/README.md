@@ -413,8 +413,9 @@ backend/
 - `GET /projects/{id}/integration-users` — list a project's integration (service-account) users
 - `GET /projects/{id}/contacts` — list a project's contacts
 - `POST /projects/{id}/contacts` — add a contact to a project (`adminEmail` is always the caller)
-- `DELETE /projects/{id}/contacts/{email}` — remove a contact from a project
-- `PATCH /projects/{id}/contacts/{email}` — update a contact's membership roles
+- `DELETE /projects/{id}/contacts/{email}` — remove a contact from a project (deprecated, use `POST .../contacts/remove`)
+- `PATCH /projects/{id}/contacts/{email}` — update a contact's membership roles (deprecated, use `POST .../contacts/update-roles`)
+- `POST /projects/{id}/contacts/remove`, `POST /projects/{id}/contacts/update-roles`, `POST /projects/{id}/contacts/resend-invitation` — the same operations with the contact's email in the JSON body so it stays out of URL logs
 - `POST /projects/{id}/contacts/validate` — validate whether a contact can be onboarded before adding them (may return a conflict, a reactivatable existing contact, or a green light)
 
 Full request/response schemas are documented in [openapi.yaml](./openapi.yaml). All entity-service

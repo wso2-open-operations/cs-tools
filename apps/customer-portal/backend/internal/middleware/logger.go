@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"time"
 )
 
@@ -89,9 +90,32 @@ func Logger(next http.Handler) http.Handler {
 		next.ServeHTTP(rw, r)
 		slog.InfoContext(r.Context(), "request completed",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", redactContactEmailPath(r.URL.Path),
 			"status", rw.status,
 			"elapsed", time.Since(start).String(),
 		)
 	})
+}
+
+// contactEmailPathRe matches the deprecated routes that carry a contact's
+// address as a path segment: /projects/{id}/contacts/{email} and
+// .../{email}/resend-invitation. The static siblings (validate, remove,
+// update-roles, resend-invitation) are not addresses and stay readable.
+var contactEmailPathRe = regexp.MustCompile(`^(/projects/[^/]+/contacts/)([^/]+)(/resend-invitation)?$`)
+
+// redactContactEmailPath keeps contact addresses out of this service's own
+// request log, as the body-based replacement routes keep them out of the
+// gateway's.
+func redactContactEmailPath(path string) string {
+	m := contactEmailPathRe.FindStringSubmatch(path)
+	if m == nil {
+		return path
+	}
+	switch m[2] {
+	case "validate", "remove", "update-roles", "resend-invitation":
+		if m[3] == "" {
+			return path
+		}
+	}
+	return m[1] + "{email}" + m[3]
 }

@@ -226,6 +226,9 @@ func newContactMux(portalContacts, withClient bool) (*http.ServeMux, contactFake
 	mux.HandleFunc("PATCH /projects/{id}/contacts/{email}", h.UpdateProjectContactRole)
 	mux.HandleFunc("POST /projects/{id}/contacts/{email}/resend-invitation", h.ResendProjectContactInvitation)
 	mux.HandleFunc("POST /projects/{id}/contacts/validate", h.ValidateProjectContact)
+	mux.HandleFunc("POST /projects/{id}/contacts/remove", h.RemoveProjectContactByBody)
+	mux.HandleFunc("POST /projects/{id}/contacts/update-roles", h.UpdateProjectContactRoleByBody)
+	mux.HandleFunc("POST /projects/{id}/contacts/resend-invitation", h.ResendProjectContactInvitationByBody)
 	return mux, f
 }
 

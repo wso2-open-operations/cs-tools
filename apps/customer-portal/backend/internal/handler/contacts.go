@@ -297,15 +297,41 @@ func (h *ContactHandler) CreateProjectContact(w http.ResponseWriter, r *http.Req
 }
 
 // RemoveProjectContact handles DELETE /projects/{id}/contacts/{email}.
+//
+// Deprecated: the address travels in the URL path, so it ends up in gateway
+// access logs. Kept for clients that have not moved to
+// POST /projects/{id}/contacts/remove (RemoveProjectContactByBody).
 func (h *ContactHandler) RemoveProjectContact(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
 		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
 		return
 	}
+	h.removeProjectContact(w, r, user, r.PathValue("id"), r.PathValue("email"))
+}
 
-	projectID := r.PathValue("id")
-	email := r.PathValue("email")
+// RemoveProjectContactByBody handles POST /projects/{id}/contacts/remove with
+// the contact's address in the JSON body. Same behaviour as
+// RemoveProjectContact.
+func (h *ContactHandler) RemoveProjectContactByBody(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	body, ok := readJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var req dto.ContactEmailRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	h.removeProjectContact(w, r, user, r.PathValue("id"), strings.TrimSpace(req.Email))
+}
+
+func (h *ContactHandler) removeProjectContact(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID, email string) {
 	if projectID == "" || !uuidRe.MatchString(projectID) || email == "" {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
@@ -345,6 +371,10 @@ func (h *ContactHandler) RemoveProjectContact(w http.ResponseWriter, r *http.Req
 }
 
 // UpdateProjectContactRole handles PATCH /projects/{id}/contacts/{email}.
+//
+// Deprecated: the address travels in the URL path, so it ends up in gateway
+// access logs. Kept for clients that have not moved to
+// POST /projects/{id}/contacts/update-roles (UpdateProjectContactRoleByBody).
 func (h *ContactHandler) UpdateProjectContactRole(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -368,7 +398,43 @@ func (h *ContactHandler) UpdateProjectContactRole(w http.ResponseWriter, r *http
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
+	h.updateProjectContactRole(w, r, user, projectID, email, req)
+}
 
+// UpdateProjectContactRoleByBody handles POST /projects/{id}/contacts/update-roles
+// with the contact's address next to the role flags in the JSON body. Same
+// behaviour as UpdateProjectContactRole.
+func (h *ContactHandler) UpdateProjectContactRoleByBody(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+
+	projectID := r.PathValue("id")
+	if projectID == "" || !uuidRe.MatchString(projectID) {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+
+	body, ok := readJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var req dto.MembershipRoleUpdateByEmailRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	email := strings.TrimSpace(req.Email)
+	if email == "" {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	h.updateProjectContactRole(w, r, user, projectID, email, req.MembershipRoleUpdateRequest)
+}
+
+func (h *ContactHandler) updateProjectContactRole(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID, email string, req dto.MembershipRoleUpdateRequest) {
 	if h.portalContactsEnabled {
 		if !h.requireProjectAdmin(w, r, user, projectID) {
 			return
@@ -622,6 +688,11 @@ func writeEntityContactValidation(w http.ResponseWriter, r *http.Request, user *
 // csm-notification-service bypass its duplicate-invitation guard and send the
 // reminder wording. That guard exists to stop an accidental second
 // invitation, and a requested resend is by definition not that.
+//
+// Deprecated: the address travels in the URL path, so it ends up in gateway
+// access logs. Kept for clients that have not moved to
+// POST /projects/{id}/contacts/resend-invitation
+// (ResendProjectContactInvitationByBody).
 func (h *ContactHandler) ResendProjectContactInvitation(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -633,9 +704,38 @@ func (h *ContactHandler) ResendProjectContactInvitation(w http.ResponseWriter, r
 		writeError(w, http.StatusNotFound, "Resending invitations is not available.")
 		return
 	}
+	h.resendProjectContactInvitation(w, r, user, r.PathValue("id"), r.PathValue("email"))
+}
 
-	projectID := r.PathValue("id")
-	email := r.PathValue("email")
+// ResendProjectContactInvitationByBody handles
+// POST /projects/{id}/contacts/resend-invitation with the contact's address in
+// the JSON body. Same behaviour as ResendProjectContactInvitation, including
+// the 404 when the database-backed contacts path is off.
+func (h *ContactHandler) ResendProjectContactInvitationByBody(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+
+	if !h.portalContactsEnabled {
+		writeError(w, http.StatusNotFound, "Resending invitations is not available.")
+		return
+	}
+
+	body, ok := readJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var req dto.ContactEmailRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	h.resendProjectContactInvitation(w, r, user, r.PathValue("id"), strings.TrimSpace(req.Email))
+}
+
+func (h *ContactHandler) resendProjectContactInvitation(w http.ResponseWriter, r *http.Request, user *middleware.UserInfo, projectID, email string) {
 	if projectID == "" || !uuidRe.MatchString(projectID) || email == "" {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
