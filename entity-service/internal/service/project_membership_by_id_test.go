@@ -363,8 +363,11 @@ func TestMembershipWriteByID_AcceptsAnEquivalentSalesforceIDForm(t *testing.T) {
 			if err := op.byID(h, secondRowID); err != nil {
 				t.Fatalf("err = %v, want the write to go ahead", err)
 			}
-			if len(h.se.updates) != 1 {
-				t.Errorf("Salesforce updates = %+v, want one PATCH", h.se.updates)
+			if len(h.se.updates) != 1 || h.se.updates[0].id != secondMembershipSfID {
+				t.Errorf("Salesforce updates = %+v, want one PATCH of the stored id %s", h.se.updates, secondMembershipSfID)
+			}
+			if len(h.repo.upserts) != 1 || h.repo.upserts[0].MembershipSfID != secondMembershipSfID {
+				t.Errorf("row write = %+v, want the stored membership id %s", h.repo.upserts, secondMembershipSfID)
 			}
 		})
 	}

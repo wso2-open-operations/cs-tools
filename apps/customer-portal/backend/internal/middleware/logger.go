@@ -118,11 +118,25 @@ func redactContactEmailPath(p string) string {
 		return out
 	}
 	if strings.Contains(p, "..") {
-		if out, ok := redactCleanContactPath(p); ok {
+		if out, ok := redactCleanContactPath(foldDotsKeepingParents(p)); ok {
 			return out
 		}
 	}
 	return p
+}
+
+// foldDotsKeepingParents drops empty and "." segments (duplicate slashes, "/./")
+// from p but leaves ".." segments in place, so the address segment survives.
+func foldDotsKeepingParents(p string) string {
+	segs := strings.Split(p, "/")
+	kept := segs[:0]
+	for _, s := range segs {
+		if s == "" || s == "." {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return "/" + strings.Join(kept, "/")
 }
 
 func redactCleanContactPath(p string) (string, bool) {

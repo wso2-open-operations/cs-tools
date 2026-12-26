@@ -450,12 +450,47 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 // under email, in a fixed order, until the transaction ends. A write that finds
 // no row (an invitation) locks nothing, and nothing can deactivate a row that
 // does not exist yet.
+//
+// Lock order: the ingest upsert takes the Salesforce Contact lock first and then
+// updates membership rows, so this write takes the Contact lock of each row's
+// contact (sorted, so two writes agree) before the rows themselves; the
+// advisory locks are re-entrant, so upsertMembershipTx taking the same one again
+// is harmless. DeactivateBySfID takes no advisory lock and only waits for rows.
 func lockMembershipRows(ctx context.Context, tx pgx.Tx, projectID, email string) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	cs, err := tx.Query(ctx, `
+		SELECT DISTINCT ac.sf_id
+		FROM project_contact pc
+		JOIN account_contact ac ON ac.id = pc.account_contact_id
+		WHERE pc.project_id = $1::uuid AND LOWER(pc.email) = LOWER($2) AND NULLIF(TRIM(ac.sf_id), '') IS NOT NULL
+		ORDER BY ac.sf_id`, projectID, email)
+	if err != nil {
+		return fmt.Errorf("membership write: find contacts to lock: %w", err)
+	}
+	var contactSfIDs []string
+	for cs.Next() {
+		var id string
+		if err := cs.Scan(&id); err != nil {
+			cs.Close()
+			return fmt.Errorf("membership write: scan contacts to lock: %w", err)
+		}
+		contactSfIDs = append(contactSfIDs, id)
+	}
+	cs.Close()
+	if err := cs.Err(); err != nil {
+		return fmt.Errorf("membership write: find contacts to lock: %w", err)
+	}
+	for _, id := range contactSfIDs {
+		if err := lockSalesforceContact(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+
 	rows, err := tx.Query(ctx, `
 		SELECT id FROM project_contact
 		WHERE project_id = $1::uuid AND LOWER(email) = LOWER($2)
 		ORDER BY id
-		FOR UPDATE`, projectID, strings.ToLower(strings.TrimSpace(email)))
+		FOR UPDATE`, projectID, email)
 	if err != nil {
 		return fmt.Errorf("membership write: lock membership rows: %w", err)
 	}

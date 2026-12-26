@@ -1399,6 +1399,9 @@ func (s *projectMembershipWriteService) writeSalesforce(ctx context.Context, wc 
 				"found", mFound, "foundMembershipSfId", membership.ID)
 			return domain.SalesforceMembershipUpsert{}, rec, &apierror.ConflictError{Msg: msgRowLinksNotExact}
 		}
+		// The same record may come back as its 15 or 18 character form; the row
+		// keeps the id it was stored under, so use that from here on.
+		membership.ID = strings.TrimSpace(wc.Existing.MembershipSfID)
 	}
 	switch {
 	case !mFound:
@@ -1447,6 +1450,10 @@ func (s *projectMembershipWriteService) writeSalesforce(ctx context.Context, wc 
 				rec.StoredState = storedMembershipState(membership)
 			}
 		}
+	}
+	if intent.ExactRow {
+		// The PATCH answer may spell the id in the other form: keep the stored one.
+		membership.ID = strings.TrimSpace(wc.Existing.MembershipSfID)
 	}
 	rec.MembershipSfID = strings.TrimSpace(membership.ID)
 	if rec.MembershipSfID == "" {

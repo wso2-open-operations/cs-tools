@@ -33,6 +33,8 @@ func TestRedactContactEmailPath(t *testing.T) {
 		{"duplicate slash before contacts", "/projects/00000000-0000-0000-0000-000000000000//contacts/jane.doe@example.com", p + "/{email}"},
 		{"dot segment before contacts", "/projects/00000000-0000-0000-0000-000000000000/./contacts/jane.doe@example.com", p + "/{email}"},
 		{"dot segments around the address", p + "/jane.doe@example.com/../remove", p + "/{email}"},
+		{"duplicate slash with parent segment", "/projects/00000000-0000-0000-0000-000000000000//contacts/jane.doe@example.com/../remove", p + "/{email}"},
+		{"dot segment with parent segment", "/projects/00000000-0000-0000-0000-000000000000/./contacts/jane.doe@example.com/../remove", p + "/{email}"},
 		{"list", p, p},
 		{"unrelated", "/projects/00000000-0000-0000-0000-000000000000/cases/search", "/projects/00000000-0000-0000-0000-000000000000/cases/search"},
 	}
