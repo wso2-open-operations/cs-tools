@@ -18,13 +18,11 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getAccessTokenMock = vi.fn();
-const getIdTokenMock = vi.fn();
 const signInMock = vi.fn();
 const signInSilentlyMock = vi.fn();
 vi.mock("@asgardeo/react", () => ({
   useAsgardeo: () => ({
     getAccessToken: getAccessTokenMock,
-    getIdToken: getIdTokenMock,
     signIn: signInMock,
     signInSilently: signInSilentlyMock,
   }),
@@ -48,17 +46,15 @@ const tokenExpiredError = { code: "SPA-AUTH_CLIENT-VM-IV02" };
 describe("useAuthTokens", () => {
   beforeEach(() => {
     getAccessTokenMock.mockReset().mockResolvedValue("access-token");
-    getIdTokenMock.mockReset().mockResolvedValue("id-token");
     signInMock.mockReset().mockResolvedValue(undefined);
     signInSilentlyMock.mockReset().mockResolvedValue(undefined);
     debugMock.mockReset();
   });
 
-  it("resolves token and idToken on the happy path", async () => {
+  it("resolves the access token on the happy path", async () => {
     const { result } = renderHook(() => useAuthTokens());
     await expect(result.current()).resolves.toEqual({
       token: "access-token",
-      idToken: "id-token",
     });
     expect(signInMock).not.toHaveBeenCalled();
     expect(signInSilentlyMock).not.toHaveBeenCalled();
@@ -92,7 +88,6 @@ describe("useAuthTokens", () => {
     const { result } = renderHook(() => useAuthTokens());
     await expect(result.current()).resolves.toEqual({
       token: "access-token",
-      idToken: "id-token",
     });
     expect(getAccessTokenMock).toHaveBeenCalledTimes(2);
     expect(signInSilentlyMock).not.toHaveBeenCalled();
@@ -103,12 +98,11 @@ describe("useAuthTokens", () => {
       .mockRejectedValueOnce(tokenExpiredError)
       .mockRejectedValueOnce(tokenExpiredError)
       .mockResolvedValue("access-token");
-    signInSilentlyMock.mockResolvedValue({ idToken: "id-token" });
+    signInSilentlyMock.mockResolvedValue(true);
 
     const { result } = renderHook(() => useAuthTokens());
     await expect(result.current()).resolves.toEqual({
       token: "access-token",
-      idToken: "id-token",
     });
     expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
     expect(signInMock).not.toHaveBeenCalled();

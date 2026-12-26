@@ -28,14 +28,12 @@ const POLL_BUDGET_MS = 8_000;
 const ASGARDEO_UNAUTHENTICATED_CODE = "SPA-AUTH_CLIENT-VM-IV02";
 
 const getAccessTokenMock = vi.fn();
-const getIdTokenMock = vi.fn();
 const signInMock = vi.fn();
 const signInSilentlyMock = vi.fn();
 
 vi.mock("@asgardeo/react", () => ({
   useAsgardeo: () => ({
     getAccessToken: getAccessTokenMock,
-    getIdToken: getIdTokenMock,
     signIn: signInMock,
     signInSilently: signInSilentlyMock,
   }),
@@ -81,7 +79,6 @@ describe("useAuthApiClient", () => {
     fetchMock.mockReset();
     currentToken = "access-token";
     getAccessTokenMock.mockReset().mockImplementation(async () => currentToken);
-    getIdTokenMock.mockReset().mockResolvedValue("id-token");
     signInMock.mockReset().mockResolvedValue(undefined);
     signInSilentlyMock.mockReset().mockImplementation(async () => {
       currentToken = "refreshed-token";
@@ -106,6 +103,17 @@ describe("useAuthApiClient", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signInSilentlyMock).not.toHaveBeenCalled();
     expect(signInMock).not.toHaveBeenCalled();
+  });
+
+  it("sends the access token as the bearer and no x-user-id-token header", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
+
+    const { result } = renderHook(() => useAuthApiClient());
+    await result.current("https://example.test/api/thing");
+
+    const sentHeaders = fetchMock.mock.calls[0][1].headers as Headers;
+    expect(sentHeaders.get("Authorization")).toBe("Bearer access-token");
+    expect(sentHeaders.has("x-user-id-token")).toBe(false);
   });
 
   it("propagates a non-401 error response (e.g. 500) untouched, without retrying or signing in", async () => {

@@ -336,7 +336,6 @@ export function useCaseActivityStream(caseId: string | undefined): void {
       const es = new EventSourcePolyfill(url, {
         headers: {
           Authorization: `Bearer ${idToken}`,
-          "x-user-id-token": idToken,
         },
       });
       if (role === "replacement") {
