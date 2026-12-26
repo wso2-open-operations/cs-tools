@@ -165,7 +165,7 @@ func TestProductDiscussionCommands_ReopenCommentWaitsWhileTheReopenIsPending(t *
 func TestProductDiscussionCommands_LiveReadIssueNotFoundIsPermanent(t *testing.T) {
 	const reason = "The issue no longer exists on GitHub or cannot be read."
 	e := pwcSetup(t)
-	e.eng.on("GET", pwcDetail, answer(404, ""))
+	e.eng.on("GET", pwcDetail, answer(404, "", "X-GitHub-Status", "404"))
 	c := e.enqueue(repository.CommandSetState)
 	e.run()
 	if r := e.row(c.ID); r.status != "FAILED" || r.lastError != reason || r.attempts != 1 || e.eng.count("PATCH", pwcIssue) != 0 {
@@ -175,7 +175,7 @@ func TestProductDiscussionCommands_LiveReadIssueNotFoundIsPermanent(t *testing.T
 	for name, status := range map[string]string{"history 404": "404", "history 422": "422"} {
 		e := pwcSetup(t)
 		e.waitingOnCS()
-		e.eng.on("GET", pwcHistory, answer(atoi(status), ""))
+		e.eng.on("GET", pwcHistory, answer(atoi(status), "", "X-GitHub-Status", status))
 		c := e.enqueueExpecting(repository.CommandSetBoardStatus, `{"githubState":"OPEN","boardStatusRaw":"WOC"}`)
 		e.run()
 		if r := e.row(c.ID); r.status != "FAILED" || r.lastError != reason || r.attempts != 1 || e.eng.total() != 1 {

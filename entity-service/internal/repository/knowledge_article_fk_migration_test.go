@@ -26,7 +26,7 @@
 // one about lock_timeout holds a lock on work_item from a second connection
 // for about five seconds:
 //
-//	CASE_STATS_TEST_DSN=postgres://... go test ./internal/repository/ -run KnowledgeArticleFKMigration
+//	MIGRATION_TEST_DSN=postgres://... go test ./internal/repository/ -run KnowledgeArticleFKMigration
 
 package repository_test
 

@@ -28,7 +28,7 @@
 // about lock_timeout holds a lock on "user" from a second connection for about
 // five seconds:
 //
-//	CASE_STATS_TEST_DSN=postgres://... go test ./internal/repository/ -run 'KBManager|KBLegacyStragglers|MigrationLocking'
+//	MIGRATION_TEST_DSN=postgres://... go test ./internal/repository/ -run 'KBManager|KBLegacyStragglers|MigrationLocking'
 
 package repository_test
 
@@ -390,9 +390,9 @@ func (w *migrationWarnings) expectWarnings(t *testing.T, what string, want ...st
 // WARNINGs are collected.
 func kbManagerMigrationTx(t *testing.T, schemas ...string) (context.Context, pgx.Tx, *migrationWarnings) {
 	t.Helper()
-	dsn := os.Getenv("CASE_STATS_TEST_DSN")
+	dsn := os.Getenv("MIGRATION_TEST_DSN")
 	if dsn == "" {
-		t.Skip("CASE_STATS_TEST_DSN not set")
+		t.Skip("MIGRATION_TEST_DSN not set")
 	}
 	ctx := context.Background()
 	cfg, err := pgx.ParseConfig(dsn)
