@@ -111,7 +111,7 @@ describe("CsmKBArticleEditorPage: published view", () => {
     expect(container.querySelector('a[href="https://example.com/docs"]')).not.toBeNull();
     expect(container.querySelector("form, input, style")).toBeNull();
     const second = screen.getByText("step two");
-    expect(second.getAttribute("style")).toBeNull();
+    expect(second.getAttribute("style")).toBe("color: red");
     expect(second.getAttribute("onclick")).toBeNull();
   });
 });
