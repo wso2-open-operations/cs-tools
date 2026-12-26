@@ -22,7 +22,6 @@ export type UserDetails = {
   lastName: string;
   firstName: string;
   timeZone: string;
-  phoneNumber?: string | null;
   avatar?: string | null;
   roles?: string[];
   lastPasswordUpdateTime?: string;
@@ -91,7 +90,6 @@ export type IntegrationUser = {
 
 // Request type for patching the current user's profile.
 export type PatchUserMeRequest = {
-  phoneNumber?: string;
   timeZone?: string;
   firstName?: string;
   lastName?: string;

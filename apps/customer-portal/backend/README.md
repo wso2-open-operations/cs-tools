@@ -43,7 +43,7 @@ Backend starts at `http://localhost:8080`.
 - A running instance of `cs-tools/entity-service` (PostgreSQL is its only data source; a
   leftover `DATA_SOURCE` setting is ignored)
 - A running instance of the WSO2 Updates service and the SCIM operations service (for the
-  `/updates/*` routes and phone-number fields on `/users/me`)
+  `/updates/*` routes and the `phoneNumber` field on `GET /users/me`)
 - A running instance of the AI chat agent (a separate Python service, not entity-service — for
   `/cases/classify`, `/conversations/*`, `/projects/*/conversations/*`, and `/ws`)
 - A running instance of the product-consumption service (a separate service, not entity-service —
@@ -250,7 +250,7 @@ backend/
 │   ├── scim/                    # OAuth2 HTTP client for the SCIM operations service
 │   │   ├── client.go            # Config/Client/do()
 │   │   ├── types.go
-│   │   └── scim.go              # SearchUser, UpdateUserPhone
+│   │   └── scim.go              # SearchUser, SearchUserWithName
 │   ├── aichatagent/              # OAuth2 HTTP + WebSocket client for the AI chat agent (not entity-service)
 │   │   ├── client.go            # Config/Client/do()/getJSON()/postJSON()
 │   │   ├── types.go             # AI chat agent's wire-format structs
@@ -327,7 +327,7 @@ backend/
 
 - `GET /health` — liveness check, no auth
 - `GET /users/me` — current user's profile; name/timezone/roles from entity-service, phone number from SCIM
-- `PATCH /users/me` — update phone number (SCIM) and/or timezone (entity-service); at least one required
+- `PATCH /users/me` — update timezone (entity-service); `timeZone` is required
 - `POST /accounts/search` — search accounts (normalizes entity-service's Postgres/ServiceNow shapes into one)
 - `GET /accounts/{id}` — get account by ID (same normalization)
 - `POST /projects/search` — search projects
