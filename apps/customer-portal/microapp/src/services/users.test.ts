@@ -16,8 +16,8 @@
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock("@src/services/apiClient", () => ({ default: { post } }));
+const { del, patch } = vi.hoisted(() => ({ del: vi.fn(), patch: vi.fn() }));
+vi.mock("@src/services/apiClient", () => ({ default: { delete: del, patch } }));
 
 let users: typeof import("@src/services/users").users;
 
@@ -28,22 +28,36 @@ beforeAll(async () => {
 
 const EMAIL = "jane.doe@example.com";
 const PROJECT = "00000000-0000-0000-0000-000000000000";
+const MEMBERSHIP = "00000000-0000-0000-0000-000000000001";
+const roles = { isCsAdmin: true, isPortalUser: true, isSecurityContact: false };
 
-describe("contact actions send the email in the body, not the URL", () => {
+describe("contact writes", () => {
   beforeEach(() => {
-    post.mockReset();
-    post.mockResolvedValue({ data: {} });
+    del.mockReset();
+    patch.mockReset();
+    del.mockResolvedValue({ data: {} });
+    patch.mockResolvedValue({ data: {} });
   });
 
-  it("delete posts to /contacts/remove", async () => {
+  it("delete uses DELETE on the membership with no email in the URL", async () => {
+    await users.delete(PROJECT, EMAIL, MEMBERSHIP).mutationFn!(undefined as never, undefined as never);
+    expect(del).toHaveBeenCalledWith(`/projects/${PROJECT}/memberships/${MEMBERSHIP}`);
+    expect(String(del.mock.calls[0][0])).not.toContain("example.com");
+  });
+
+  it("edit uses PATCH on the membership with only the role fields in the body", async () => {
+    await users.edit(PROJECT, EMAIL, MEMBERSHIP).mutationFn!(roles, undefined as never);
+    expect(patch).toHaveBeenCalledWith(`/projects/${PROJECT}/memberships/${MEMBERSHIP}`, roles);
+    expect(String(patch.mock.calls[0][0])).not.toContain("example.com");
+  });
+
+  it("delete falls back to the deprecated email route when membershipId is absent", async () => {
     await users.delete(PROJECT, EMAIL).mutationFn!(undefined as never, undefined as never);
-    expect(post).toHaveBeenCalledWith(`/projects/${PROJECT}/contacts/remove`, { email: EMAIL });
+    expect(del).toHaveBeenCalledWith(`/projects/${PROJECT}/contacts/jane.doe%40example.com`);
   });
 
-  it("edit posts to /contacts/update-roles with the role fields", async () => {
-    const roles = { isCsAdmin: true, isPortalUser: true, isSecurityContact: false };
+  it("edit falls back to the deprecated email route when membershipId is absent", async () => {
     await users.edit(PROJECT, EMAIL).mutationFn!(roles, undefined as never);
-    expect(post).toHaveBeenCalledWith(`/projects/${PROJECT}/contacts/update-roles`, { email: EMAIL, ...roles });
-    expect(String(post.mock.calls[0][0])).not.toContain("example.com");
+    expect(patch).toHaveBeenCalledWith(`/projects/${PROJECT}/contacts/jane.doe%40example.com`, roles);
   });
 });

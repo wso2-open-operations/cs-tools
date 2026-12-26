@@ -52,9 +52,9 @@ export const CHAT_DETAILS_ENDPOINT = (id: string) => `/conversations/${id}`;
 export const CHANGE_REQUEST_DETAILS_ENDPOINT = (id: string) => `/change-requests/${id}`;
 export const CHANGE_REQUEST_APPROVALS_ENDPOINT = (id: string) => `/change-requests/${id}/approvals`;
 export const CHANGE_REQUEST_STATS_ENDPOINT = (id: string) => `/projects/${id}/stats/change-requests`;
-// Contact email travels in the JSON body of these POST routes, never in the URL (it would leak into access logs).
-export const CONTACT_REMOVE_ENDPOINT = (id: string) => `/projects/${id}/contacts/remove`;
-export const CONTACT_UPDATE_ROLES_ENDPOINT = (id: string) => `/projects/${id}/contacts/update-roles`;
+// Contact writes address the membership by id so no email ends up in the URL (and access logs).
+export const PROJECT_MEMBERSHIP_ENDPOINT = (projectId: string, membershipId: string) =>
+  `/projects/${projectId}/memberships/${membershipId}`;
 export const METADATA_ENDPOINT = "/metadata";
 // Stored attachments: uploaded in chunks after the record exists, read back as a stream.
 export const ATTACHMENT_UPLOAD_ENDPOINT = "/attachments/upload";
