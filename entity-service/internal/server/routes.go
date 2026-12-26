@@ -2248,12 +2248,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /users/me/memberships/register", membershipRegistrationHandler.RegisterInvitedMemberships)
 	}
 
-	mux.HandleFunc("GET /users/{id}", userHandler.GetUser)
+	// internalOnly on the by-id reads and on create: the user repository is
+	// not scoped by caller and only the internal portal backend calls them.
+	// POST /users/search stays open because the customer portal backend
+	// resolves watch-list emails with it.
+	mux.HandleFunc("GET /users/{id}", internalOnly(accessSvc, userHandler.GetUser))
 	mux.HandleFunc("GET /users/me", userHandler.GetMe)
 	mux.HandleFunc("PATCH /users/me", userHandler.PatchMe)
 	mux.HandleFunc("POST /users/search", userHandler.SearchUsers)
-	mux.HandleFunc("POST /users/by-ids", userHandler.GetUsersByIDs)
-	mux.HandleFunc("POST /users", userHandler.CreateUser)
+	mux.HandleFunc("POST /users/by-ids", internalOnly(accessSvc, userHandler.GetUsersByIDs))
+	mux.HandleFunc("POST /users", internalOnly(accessSvc, userHandler.CreateUser))
 	mux.HandleFunc("PATCH /users/{id}", userHandler.UpdateUser)
 	mux.HandleFunc("GET /accounts/{id}", internalOnly(accessSvc, accountHandler.GetAccount))
 	mux.HandleFunc("POST /accounts/search", internalOnly(accessSvc, accountHandler.SearchAccounts))
@@ -2388,24 +2392,30 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// construction above) -- matches the eventPublishFailureHandler
 	// pattern below: referencing a method on a nil handler here would
 	// panic at server startup, before any request ever arrives.
+	//
+	// Writes, and the manager and history reads, are internalOnly: these
+	// tables have no row-level security and the services take no caller
+	// scope. The three reads left open (the knowledge-base list, article
+	// search and article by id) are also made by the public knowledge
+	// portal's backend with its own service credential.
 	if kbArticleHandler != nil {
-		mux.HandleFunc("POST /kb-articles", kbArticleHandler.CreateKBArticle)
+		mux.HandleFunc("POST /kb-articles", internalOnly(accessSvc, kbArticleHandler.CreateKBArticle))
 		mux.HandleFunc("GET /kb-articles/{id}", kbArticleHandler.GetKBArticle)
 		mux.HandleFunc("POST /kb-articles/search", kbArticleHandler.SearchKBArticles)
-		mux.HandleFunc("PATCH /kb-articles/{id}/state", kbArticleHandler.PatchKBArticleState)
-		mux.HandleFunc("POST /kb-manager-users/search", kbManagerUserHandler.SearchKBManagerUsers)
-		mux.HandleFunc("POST /kb-manager-users", kbManagerUserHandler.CreateKBManagerUser)
-		mux.HandleFunc("DELETE /kb-manager-users", kbManagerUserHandler.DeleteKBManagerUser)
-		mux.HandleFunc("POST /kb-manager-groups/search", kbManagerGroupHandler.SearchKBManagerGroups)
-		mux.HandleFunc("POST /kb-manager-groups", kbManagerGroupHandler.CreateKBManagerGroup)
-		mux.HandleFunc("DELETE /kb-manager-groups", kbManagerGroupHandler.DeleteKBManagerGroup)
-		mux.HandleFunc("PATCH /kb-articles/{id}", kbArticleHandler.PatchKBArticleContent)
+		mux.HandleFunc("PATCH /kb-articles/{id}/state", internalOnly(accessSvc, kbArticleHandler.PatchKBArticleState))
+		mux.HandleFunc("POST /kb-manager-users/search", internalOnly(accessSvc, kbManagerUserHandler.SearchKBManagerUsers))
+		mux.HandleFunc("POST /kb-manager-users", internalOnly(accessSvc, kbManagerUserHandler.CreateKBManagerUser))
+		mux.HandleFunc("DELETE /kb-manager-users", internalOnly(accessSvc, kbManagerUserHandler.DeleteKBManagerUser))
+		mux.HandleFunc("POST /kb-manager-groups/search", internalOnly(accessSvc, kbManagerGroupHandler.SearchKBManagerGroups))
+		mux.HandleFunc("POST /kb-manager-groups", internalOnly(accessSvc, kbManagerGroupHandler.CreateKBManagerGroup))
+		mux.HandleFunc("DELETE /kb-manager-groups", internalOnly(accessSvc, kbManagerGroupHandler.DeleteKBManagerGroup))
+		mux.HandleFunc("PATCH /kb-articles/{id}", internalOnly(accessSvc, kbArticleHandler.PatchKBArticleContent))
 		mux.HandleFunc("GET /knowledge-bases", knowledgeBaseHandler.ListKnowledgeBases)
-		mux.HandleFunc("POST /knowledge-bases", knowledgeBaseHandler.CreateKnowledgeBase)
-		mux.HandleFunc("PATCH /knowledge-bases/{id}", knowledgeBaseHandler.UpdateKnowledgeBaseName)
-		mux.HandleFunc("PATCH /knowledge-bases/{id}/active", knowledgeBaseHandler.SetKnowledgeBaseActive)
-		mux.HandleFunc("DELETE /kb-articles/{id}", kbArticleHandler.DeleteKBArticle)
-		mux.HandleFunc("GET /kb-articles/{id}/history", kbArticleHandler.ListKBArticleHistory)
+		mux.HandleFunc("POST /knowledge-bases", internalOnly(accessSvc, knowledgeBaseHandler.CreateKnowledgeBase))
+		mux.HandleFunc("PATCH /knowledge-bases/{id}", internalOnly(accessSvc, knowledgeBaseHandler.UpdateKnowledgeBaseName))
+		mux.HandleFunc("PATCH /knowledge-bases/{id}/active", internalOnly(accessSvc, knowledgeBaseHandler.SetKnowledgeBaseActive))
+		mux.HandleFunc("DELETE /kb-articles/{id}", internalOnly(accessSvc, kbArticleHandler.DeleteKBArticle))
+		mux.HandleFunc("GET /kb-articles/{id}/history", internalOnly(accessSvc, kbArticleHandler.ListKBArticleHistory))
 	}
 
 	mux.HandleFunc("POST /call-requests", callRequestHandler.CreateCallRequest)
@@ -2644,14 +2654,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("GET /outages/{number}/communication-log", outageCommunicationHandler.GetOutageCommunicationLog)
 	}
 
+	// internalOnly: the outage tables have no row-level security and the
+	// service takes no caller scope, so the route is the boundary.
 	if outageHandler != nil {
-		mux.HandleFunc("POST /outages", outageHandler.CreateOutage)
-		mux.HandleFunc("POST /outages/search", outageHandler.SearchOutages)
-		mux.HandleFunc("GET /outages/metadata", outageHandler.GetOutageMetadata)
-		mux.HandleFunc("GET /outages/{id}", outageHandler.GetOutage)
-		mux.HandleFunc("PATCH /outages/{id}", outageHandler.PatchOutage)
-		mux.HandleFunc("POST /outages/{id}/communications", outageHandler.AddOutageCommunication)
-		mux.HandleFunc("POST /outages/{id}/communications/search", outageHandler.SearchOutageCommunications)
+		mux.HandleFunc("POST /outages", internalOnly(accessSvc, outageHandler.CreateOutage))
+		mux.HandleFunc("POST /outages/search", internalOnly(accessSvc, outageHandler.SearchOutages))
+		mux.HandleFunc("GET /outages/metadata", internalOnly(accessSvc, outageHandler.GetOutageMetadata))
+		mux.HandleFunc("GET /outages/{id}", internalOnly(accessSvc, outageHandler.GetOutage))
+		mux.HandleFunc("PATCH /outages/{id}", internalOnly(accessSvc, outageHandler.PatchOutage))
+		mux.HandleFunc("POST /outages/{id}/communications", internalOnly(accessSvc, outageHandler.AddOutageCommunication))
+		mux.HandleFunc("POST /outages/{id}/communications/search", internalOnly(accessSvc, outageHandler.SearchOutageCommunications))
 	}
 
 	// Cloud status webhooks: service-to-service, called by csm-scheduled-tasks.
@@ -2670,10 +2682,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("POST /internal/availability/sweep", internalOnly(accessSvc, availabilityHandler.Sweep))
 	}
 	if cloudStatusHandler != nil {
-		mux.HandleFunc("POST /internal/cloud-status/sweep", cloudStatusHandler.Sweep)
-		mux.HandleFunc("GET /internal/cloud-status/pending", cloudStatusHandler.Pending)
-		mux.HandleFunc("POST /internal/cloud-status/{id}/delivery", cloudStatusHandler.RecordDelivery)
-		mux.HandleFunc("POST /internal/cloud-status/{id}/claim", cloudStatusHandler.Claim)
+		// serviceOnly: the scheduled tasks and the notification service call
+		// these with a service credential; no person does.
+		mux.HandleFunc("POST /internal/cloud-status/sweep", serviceOnly(accessSvc, cloudStatusHandler.Sweep))
+		mux.HandleFunc("GET /internal/cloud-status/pending", serviceOnly(accessSvc, cloudStatusHandler.Pending))
+		mux.HandleFunc("POST /internal/cloud-status/{id}/delivery", serviceOnly(accessSvc, cloudStatusHandler.RecordDelivery))
+		mux.HandleFunc("POST /internal/cloud-status/{id}/claim", serviceOnly(accessSvc, cloudStatusHandler.Claim))
 	}
 
 	mux.HandleFunc("POST /problems", internalOnly(accessSvc, problemHandler.CreateProblem))
