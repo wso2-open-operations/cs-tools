@@ -161,6 +161,15 @@ type commentCallerVisibility struct {
 	IsAdmin    bool
 }
 
+// commentCallerIsInternal reports whether the caller the request middleware
+// placed on ctx is internal (Unrestricted, or with internal access). A request
+// with no placed caller is not: this answer only ever narrows what is served or
+// written.
+func commentCallerIsInternal(ctx context.Context) bool {
+	scope, ok := repository.CallerIdentityFromContext(ctx)
+	return ok && isInternalScope(scope)
+}
+
 // resolveCommentCallerVisibility never returns an error: every failure mode
 // (no token, malformed token, unknown email, repository error) degrades to
 // the conservative zero value rather than failing the whole search -- see
@@ -221,6 +230,15 @@ func (s *commentService) SearchComments(ctx context.Context, req domain.SearchCo
 
 	vis := s.resolveCommentCallerVisibility(ctx)
 
+	// Work notes are support-team records. The comment table's row policy hides
+	// them from a customer-side session at the source; the checks here keep this
+	// path correct on its own, and fail closed for a caller whose scope the
+	// request middleware could not place.
+	hideWorkNotes := !commentCallerIsInternal(ctx)
+	if hideWorkNotes && typeFilter != nil && *typeFilter == commentTypeToEnum[domain.CommentTypeWorkNote] {
+		return domain.SearchCommentsResponse{}, &apierror.ForbiddenError{Msg: "only internal users may read work notes"}
+	}
+
 	rows, total, err := s.repo.SearchComments(ctx, req.ReferenceID, req.ReferenceType, typeFilter, vis.IsCustomer, req.Pagination)
 	if err != nil {
 		return domain.SearchCommentsResponse{}, err
@@ -228,6 +246,10 @@ func (s *commentService) SearchComments(ctx context.Context, req domain.SearchCo
 
 	comments := make([]domain.Comment, 0, len(rows))
 	for _, row := range rows {
+		if hideWorkNotes && row.Type != nil && *row.Type == commentTypeToEnum[domain.CommentTypeWorkNote] {
+			total--
+			continue
+		}
 		c := commentRowToDomain(row)
 		if row.DeletedAt != nil && !vis.IsAdmin {
 			c.Content = commentDeletedPlaceholder
@@ -255,6 +277,10 @@ func (s *commentService) CreateComment(ctx context.Context, req domain.CreateCom
 	}
 	if req.Content == "" {
 		return domain.CreateCommentResponse{}, &apierror.ValidationError{Msg: "content is required"}
+	}
+	// A work note is a support-team record: only an internal caller may write one.
+	if req.Type == domain.CommentTypeWorkNote && !commentCallerIsInternal(ctx) {
+		return domain.CreateCommentResponse{}, &apierror.ForbiddenError{Msg: "only internal users may add a work_note entry"}
 	}
 
 	// req.CreatedBy is a caller-supplied override, documented on

@@ -6102,6 +6102,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may set the closure-state, closureState, suspension process and onboarding fields."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Missing or invalid x-user-id-token header, and not an allow-listed internal client.
           content:
@@ -9299,6 +9305,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may add a work_note or activity entry."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -9332,6 +9344,12 @@ paths:
                 $ref: '#/components/schemas/SearchCaseCommentsResponse'
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may read work notes."
           content:
             application/json:
               schema:
@@ -9386,6 +9404,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may tag a case."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
           content:
@@ -9433,6 +9457,12 @@ paths:
           description: Tag detached.
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may remove a case tag."
           content:
             application/json:
               schema:
@@ -9595,6 +9625,12 @@ paths:
                 $ref: '#/components/schemas/CreateCommentResponse'
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may add a work_note entry."
           content:
             application/json:
               schema:
@@ -22773,6 +22809,12 @@ paths:
                 $ref: '#/components/schemas/SearchCommentsResponse'
         "400":
           description: Bad request (missing or invalid referenceId/referenceType).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may read work notes."
           content:
             application/json:
               schema:

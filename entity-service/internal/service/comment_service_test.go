@@ -33,6 +33,7 @@ type stubCommentRepo struct {
 	createComment         func(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeEnum, content, createdBy string) (repository.CommentRow, error)
 	getCommentByID        func(ctx context.Context, id string) (repository.CommentRow, error)
 	getCommentEditHistory func(ctx context.Context, id string) ([]repository.CommentEditHistoryRow, error)
+	searchComments        func(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeFilter *string, excludeDeleted bool, p domain.Pagination) ([]repository.CommentRow, int, error)
 }
 
 func (s *stubCommentRepo) CreateComment(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeEnum, content, createdBy string) (repository.CommentRow, error) {
@@ -41,7 +42,10 @@ func (s *stubCommentRepo) CreateComment(ctx context.Context, referenceID string,
 	}
 	panic("not implemented")
 }
-func (s *stubCommentRepo) SearchComments(context.Context, string, domain.ReferenceType, *string, bool, domain.Pagination) ([]repository.CommentRow, int, error) {
+func (s *stubCommentRepo) SearchComments(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeFilter *string, excludeDeleted bool, p domain.Pagination) ([]repository.CommentRow, int, error) {
+	if s.searchComments != nil {
+		return s.searchComments(ctx, referenceID, referenceType, typeFilter, excludeDeleted, p)
+	}
 	panic("not implemented")
 }
 func (s *stubCommentRepo) UpdateComment(context.Context, string, string, string) (repository.CommentRow, error) {
