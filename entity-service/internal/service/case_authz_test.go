@@ -271,9 +271,15 @@ func TestCaseComments_NonPublicTypesNeedAnInternalCaller(t *testing.T) {
 
 	t.Run("customer side public comment is allowed", func(t *testing.T) {
 		svc := &caseService{
-			repo: &stubCaseRepo{createCaseComment: func(context.Context, domain.CreateCaseCommentRequest, *time.Time) (domain.CaseComment, error) {
-				return domain.CaseComment{ID: "c-1"}, nil
-			}},
+			repo: &stubCaseRepo{
+				createCaseComment: func(context.Context, domain.CreateCaseCommentRequest, *time.Time) (domain.CaseComment, error) {
+					return domain.CaseComment{ID: "c-1"}, nil
+				},
+				// A customer reply reads the case to decide a state change.
+				getCaseByID: func(_ context.Context, id string, _ repository.SearchScope) (domain.CaseView, error) {
+					return domain.CaseView{ID: id}, nil
+				},
+			},
 			userRepo: actorUserRepo(t),
 			access:   stubAccess{scope: customerSideScope},
 		}
