@@ -1134,8 +1134,24 @@ func (s *caseService) commentAuthor(ctx context.Context) (email, name string, er
 	return user.Email, name, nil
 }
 
+// requireInternalForNonPublicComment refuses a customer-side caller writing
+// anything but a public comment: work notes and activity entries are
+// support-team records. Only CreateCaseComment, the entry point that acts for the
+// signed-in caller, calls it; CreateCaseCommentAs and CreateInternalCaseComment
+// are for allow-listed clients and for the service's own bookkeeping writes.
+// An invalid type is left for createCaseCommentAs to report.
+func (s *caseService) requireInternalForNonPublicComment(ctx context.Context, req domain.CreateCaseCommentRequest) error {
+	if req.Type == domain.CommentTypeComment || !validCommentType[req.Type] {
+		return nil
+	}
+	return s.requireInternalCaseCaller(ctx, "only internal users may add a "+string(req.Type)+" entry")
+}
+
 // CreateCaseComment implements CaseService.
 func (s *caseService) CreateCaseComment(ctx context.Context, req domain.CreateCaseCommentRequest) (domain.CreateCaseCommentResponse, error) {
+	if err := s.requireInternalForNonPublicComment(ctx, req); err != nil {
+		return domain.CreateCaseCommentResponse{}, err
+	}
 	email, name, err := s.commentAuthor(ctx)
 	if err != nil {
 		return domain.CreateCaseCommentResponse{}, err
@@ -1146,6 +1162,10 @@ func (s *caseService) CreateCaseComment(ctx context.Context, req domain.CreateCa
 // CreateInternalCaseComment implements CaseService: CreateCaseComment with the
 // row itself written as the system identity (see the interface comment).
 func (s *caseService) CreateInternalCaseComment(ctx context.Context, req domain.CreateCaseCommentRequest) (domain.CreateCaseCommentResponse, error) {
+	// Not gated by the caller's scope: this is the service's own bookkeeping
+	// write (for example the work note recorded when a customer escalates their
+	// case), made after the caller's action was already authorised, and no
+	// handler exposes it.
 	email, name, err := s.commentAuthor(ctx)
 	if err != nil {
 		return domain.CreateCaseCommentResponse{}, err
@@ -1530,9 +1550,23 @@ func (s *caseService) SearchCaseComments(ctx context.Context, req domain.SearchC
 	if req.Filters != nil && req.Filters.Type != nil && !validCommentType[*req.Filters.Type] {
 		return domain.SearchCaseCommentsResponse{}, &apierror.ValidationError{Msg: "filters.type contains invalid value: " + string(*req.Filters.Type)}
 	}
+	// Work notes are support-team records. The comment table's row policy hides
+	// them from a customer-side session; the checks here keep this path correct
+	// on its own.
+	internalCaller := s.callerIsInternal(ctx)
+	if !internalCaller && req.Filters != nil && req.Filters.Type != nil && *req.Filters.Type == domain.CommentTypeWorkNote {
+		return domain.SearchCaseCommentsResponse{}, &apierror.ForbiddenError{Msg: "only internal users may read work notes"}
+	}
+	// The exclusion is part of the query, so the rows and the total agree and
+	// every page is full; the in-memory filter below is defence only and leaves
+	// total as the repository reported it.
+	req.ExcludeWorkNotes = !internalCaller
 	comments, total, err := s.repo.SearchCaseComments(ctx, req)
 	if err != nil {
 		return domain.SearchCaseCommentsResponse{}, err
+	}
+	if !internalCaller {
+		comments = withoutWorkNotes(comments)
 	}
 	return domain.SearchCaseCommentsResponse{
 		Comments: comments,
@@ -1678,6 +1712,18 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	}
 	if req.ReopenReason != nil && (req.AdminReopen == nil || !*req.AdminReopen) {
 		return domain.UpdateCaseResponse{}, &apierror.ValidationError{Msg: "reopenReason is only allowed when adminReopen is true"}
+	}
+	// Who may change what: the fields only the support team owns are refused up
+	// front for a customer-side caller (see case_authz.go for the table). A
+	// registered contact passes the row-level policies on their own project's
+	// cases, which do not tell one column from another. Decided before dispatch
+	// so no branch runs for a caller it is not meant for. The scope is only
+	// resolved when the request names such a field, so a request made of
+	// customer-side fields behaves as before.
+	if fields := internalOnlyCaseUpdateFields(req); len(fields) > 0 {
+		if err := s.requireInternalCaseCaller(ctx, "only internal users may change "+strings.Join(fields, ", ")); err != nil {
+			return domain.UpdateCaseResponse{}, err
+		}
 	}
 	if req.WatchList != nil {
 		return s.updateCaseWatchList(ctx, req)
@@ -2046,9 +2092,9 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 
 // validateWatchListProjectMembership rejects a watch-list update wholesale
 // (never partially applied) if any of userIDs is neither an INTERNAL user
-// (WSO2 staff, who watch cases across every project) nor a REGISTERED
-// project_contact on the case's own project (the customer's own users, scoped
-// to a project). Unlike an assignee, which is normally an internal engineer
+// (WSO2 staff, who watch cases across every project, and who only an internal
+// caller may add) nor a REGISTERED project_contact on the case's own project
+// (the customer's own users, scoped to a project). Unlike an assignee, which is normally an internal engineer
 // with no project_contact row at all, a watcher can be either kind; this check
 // deliberately covers updateCaseWatchList only, not updateCaseAssignee.
 // updateCaseWatchList calls it only with the NEWLY ADDED watchers (see
@@ -2077,6 +2123,14 @@ func (s *caseService) validateWatchListProjectMembership(ctx context.Context, cv
 	if cv.ProjectDetails == nil {
 		return nil
 	}
+	// This is a write path: a failed scope lookup is returned as it is, never
+	// downgraded to customer-side (which would report a registered staff
+	// caller's request as "not a registered contact").
+	scope, err := s.callerScope(ctx)
+	if err != nil {
+		return err
+	}
+	internalCaller := isInternalScope(scope)
 	for _, userID := range userIDs {
 		contact, err := s.projectContactRepo.GetProjectContactByUserID(ctx, cv.ProjectDetails.ID, userID, "")
 		if err == nil && contact.RegistrationState == "REGISTERED" {
@@ -2101,7 +2155,10 @@ func (s *caseService) validateWatchListProjectMembership(ctx context.Context, cv
 			}
 			return uerr
 		}
-		if user.UserType == domain.UserTypeInternal {
+		// Staff who are not registered contacts can be added by an internal
+		// caller only; a customer-side caller may add registered contacts and
+		// nothing else, the same rule validateCreateWatchList applies at creation.
+		if user.UserType == domain.UserTypeInternal && internalCaller {
 			continue
 		}
 		who := user.Email
@@ -3742,9 +3799,23 @@ func (s *caseService) SearchCaseActivities(ctx context.Context, req domain.Searc
 		return domain.SearchCaseActivitiesResponse{}, err
 	}
 
+	// A customer-side caller never gets work notes in the feed. They are left
+	// out in the query (so the total agrees) and dropped again below as a
+	// second line, should a row come back anyway.
+	internalCaller := s.callerIsInternal(ctx)
+	if !internalCaller {
+		exclude := true
+		req.ExcludeWorkNotes = &exclude
+	}
+
 	activity, total, err := s.repo.SearchCaseActivities(ctx, req)
 	if err != nil {
 		return domain.SearchCaseActivitiesResponse{}, err
+	}
+	if !internalCaller {
+		kept := withoutWorkNoteActivity(activity)
+		total -= len(activity) - len(kept)
+		activity = kept
 	}
 
 	return domain.SearchCaseActivitiesResponse{
@@ -3767,6 +3838,9 @@ func (s *caseService) SearchCaseActivities(ctx context.Context, req domain.Searc
 // override now lives entirely in the repository's own transaction, not
 // here.
 func (s *caseService) AddCaseTag(ctx context.Context, caseID, label string) (domain.Tag, error) {
+	if err := s.requireInternalCaseCaller(ctx, "only internal users may tag a case"); err != nil {
+		return domain.Tag{}, err
+	}
 	actor, err := s.resolveActor(ctx)
 	if err != nil {
 		return domain.Tag{}, err
@@ -3810,6 +3884,9 @@ func (s *caseService) RemoveCaseTag(ctx context.Context, caseID, tagID string) e
 		return err
 	}
 	if err := validateUUIDs("tagId", []string{tagID}); err != nil {
+		return err
+	}
+	if err := s.requireInternalCaseCaller(ctx, "only internal users may remove a case tag"); err != nil {
 		return err
 	}
 	actor, err := s.resolveActor(ctx)

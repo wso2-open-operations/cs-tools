@@ -72,6 +72,7 @@ type stubCaseRepo struct {
 	addCaseWatcherIfAbsent        func(ctx context.Context, caseID, userID string) error
 	addCaseWatcherByEmailIfAbsent func(ctx context.Context, caseID, email string) error
 	searchCaseComments            func(ctx context.Context, req domain.SearchCaseCommentsRequest) ([]domain.CaseComment, int, error)
+	searchCaseActivities          func(ctx context.Context, req domain.SearchCaseActivitiesRequest) ([]domain.CaseActivity, int, error)
 	updateCase                    func(ctx context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error)
 	// updateCasePrev, when set, takes precedence over updateCase and also
 	// reports the repository's under-lock previous state.
@@ -419,7 +420,10 @@ func (s *stubCaseRepo) MarkCaseFixIssued(ctx context.Context, caseID string) (ti
 	panic("not implemented")
 }
 
-func (s *stubCaseRepo) SearchCaseActivities(context.Context, domain.SearchCaseActivitiesRequest) ([]domain.CaseActivity, int, error) {
+func (s *stubCaseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCaseActivitiesRequest) ([]domain.CaseActivity, int, error) {
+	if s.searchCaseActivities != nil {
+		return s.searchCaseActivities(ctx, req)
+	}
 	panic("not implemented")
 }
 
@@ -1437,16 +1441,17 @@ func TestCaseService_UpdateCase_M2MCallerCanSetCombinableFields(t *testing.T) {
 
 // TestCaseService_UpdateCase_M2MCallerWithRestrictedScopeStillRejected proves
 // the M2M fallback above only applies to an Unrestricted caller -- a request
-// with no token and no Unrestricted scope still gets the original 401,
-// rather than the fallback silently widening who may PATCH these fields.
+// with no token and no Unrestricted scope is still refused (now with a 403 from
+// the field rules, since the fix ETAs are internal only), rather than the
+// fallback silently widening who may PATCH these fields.
 func TestCaseService_UpdateCase_M2MCallerWithRestrictedScopeStillRejected(t *testing.T) {
 	bestCaseFixEta := "2026-10-15"
 	svc := NewCaseService(&stubCaseRepo{}, stubUserRepo{}, nil, stubAccess{scope: AccessScope{Unrestricted: false}}, nil)
 
 	_, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, BestCaseFixEta: &bestCaseFixEta})
-	var unauthorized *apierror.UnauthorizedError
-	if !errors.As(err, &unauthorized) {
-		t.Fatalf("expected UnauthorizedError, got %v", err)
+	var forbidden *apierror.ForbiddenError
+	if !errors.As(err, &forbidden) {
+		t.Fatalf("expected ForbiddenError, got %v", err)
 	}
 }
 

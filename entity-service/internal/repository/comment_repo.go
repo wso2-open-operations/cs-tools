@@ -113,7 +113,9 @@ type CommentRepository interface {
 	// level -- not in the caller -- so total/pagination stay consistent for a
 	// customer caller, who must never see a soft-deleted comment at all (see
 	// commentService.SearchComments's own visibility-rule doc comment).
-	SearchComments(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeEnumFilter *string, excludeDeleted bool, pagination domain.Pagination) ([]CommentRow, int, error)
+	// excludeWorkNotes, when true, filters out WORK_NOTE rows the same way, so a
+	// customer-side caller's total and pages never count a work note.
+	SearchComments(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeEnumFilter *string, excludeDeleted, excludeWorkNotes bool, pagination domain.Pagination) ([]CommentRow, int, error)
 	// UpdateComment edits a comment's content, recording the pre-edit body as
 	// a new comment_edit_history row in the same transaction. Returns a
 	// NotFoundError if id does not exist, or a ValidationError if the
@@ -258,7 +260,7 @@ func (r *commentRepo) CreateComment(ctx context.Context, referenceID string, ref
 }
 
 // SearchComments implements CommentRepository.
-func (r *commentRepo) SearchComments(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeEnumFilter *string, excludeDeleted bool, pagination domain.Pagination) ([]CommentRow, int, error) {
+func (r *commentRepo) SearchComments(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeEnumFilter *string, excludeDeleted, excludeWorkNotes bool, pagination domain.Pagination) ([]CommentRow, int, error) {
 	workItemTypes, ok := ReferenceTypeToWorkItemType[referenceType]
 	if !ok {
 		return nil, 0, &apierror.ValidationError{Msg: "referenceType is not supported by the Postgres data source: " + string(referenceType)}
@@ -274,6 +276,11 @@ func (r *commentRepo) SearchComments(ctx context.Context, referenceID string, re
 	if typeEnumFilter != nil {
 		args = append(args, *typeEnumFilter)
 		where += fmt.Sprintf(" AND c.type = $%d::comment_type_enum", len(args))
+	}
+	// excludeWorkNotes is set for a customer-side caller so the total and the
+	// pages agree; a NULL type stays visible, as in the case comment search.
+	if excludeWorkNotes {
+		where += " AND c.type IS DISTINCT FROM 'WORK_NOTE'::comment_type_enum"
 	}
 	// excludeDeleted is the service's token-based customer check; the
 	// caller's resolved identity is a second, independent one, so a customer
