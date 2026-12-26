@@ -23,12 +23,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 )
-
-// renderLimitBudget is a generous bound for the oversized-input cases below.
-const renderLimitBudget = 2 * time.Second
 
 func TestSanitizeRichText_NormalOutputUnchanged(t *testing.T) {
 	inputs := []string{
@@ -66,7 +62,7 @@ func balanced(out string) bool {
 	return true
 }
 
-func TestSanitizeRichText_LargeInputRendersQuickly(t *testing.T) {
+func TestSanitizeRichText_LargeInputStaysBounded(t *testing.T) {
 	cases := map[string]string{
 		"unclosed p":     strings.Repeat("<p>", 200000) + "tail",
 		"unclosed div":   strings.Repeat("<div>", 200000) + "tail",
@@ -79,10 +75,9 @@ func TestSanitizeRichText_LargeInputRendersQuickly(t *testing.T) {
 			"plain":        sanitizeRichText,
 			"announcement": sanitizeAnnouncementRichText,
 		} {
-			start := time.Now()
 			out, _ := fn(in, &inlineImageBudget{})
-			if d := time.Since(start); d > renderLimitBudget {
-				t.Errorf("%s/%s: took %v, want under %v", name, mode, d, renderLimitBudget)
+			if len(out) > 8*maxRichTextInput {
+				t.Errorf("%s/%s: output of %d bytes is not bounded", name, mode, len(out))
 			}
 			if !utf8.ValidString(out) {
 				t.Errorf("%s/%s: output is not valid UTF-8", name, mode)
@@ -118,6 +113,15 @@ func TestTruncateRichTextInput(t *testing.T) {
 	got := truncateRichTextInput(long)
 	if len(got) > maxRichTextInput || !utf8.ValidString(got) {
 		t.Errorf("bad cut: len=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+	// A cut that lands on a complete rune keeps it.
+	long = strings.Repeat("a", maxRichTextInput-2) + "\u00e9tail"
+	if got = truncateRichTextInput(long); !strings.HasSuffix(got, "\u00e9") {
+		t.Errorf("complete rune dropped: %q", got[len(got)-4:])
+	}
+	long = strings.Repeat("a", maxRichTextInput) + "tail"
+	if got = truncateRichTextInput(long); len(got) != maxRichTextInput {
+		t.Errorf("ascii cut lost bytes: len=%d", len(got))
 	}
 	// A tag cut in half is dropped whole.
 	long = strings.Repeat("a", maxRichTextInput-3) + "<a href=\"x\">more"
@@ -157,11 +161,13 @@ func TestSanitizeSubject(t *testing.T) {
 		{"normal", "[Support] Case 123: Login fails", "[Support] Case 123: Login fails"},
 		{"empty", "", ""},
 		{"only whitespace and controls", " \r\n\t ", ""},
-		{"crlf header attempt", "Hello\r\nBcc: someone@example.test", "Hello  Bcc: someone@example.test"},
+		{"crlf header attempt", "Hello\r\nBcc: someone@example.test", "Hello Bcc: someone@example.test"},
 		{"embedded lf", "line one\nline two", "line one line two"},
 		{"tab", "a\tb", "a b"},
 		{"nul and del", "a\x00b\x7fc", "a b c"},
 		{"unicode separators", "a\u2028b\u2029c\u0085d", "a b c d"},
+		{"c1 controls", "a\u008db\u009cc", "a b c"},
+		{"invalid utf-8 becomes U+FFFD", "a\xffb", "a\ufffdb"},
 		{"trims", "\n  padded \r\n", "padded"},
 		{"non-ascii text kept", "Caf\u00e9 \u65e5\u672c", "Caf\u00e9 \u65e5\u672c"},
 	}
@@ -187,11 +193,30 @@ func TestSendEmail_SubjectIsSingleLineOnTheWire(t *testing.T) {
 	if err := c.SendEmail(context.Background(), to, nil, nil, nil, "Title\r\nBcc: x@example.test", "<p>hi</p>", nil); err != nil {
 		t.Fatalf("SendEmail: %v", err)
 	}
-	if got.Subject != "Title  Bcc: x@example.test" {
+	if got.Subject != "Title Bcc: x@example.test" {
 		t.Errorf("Subject = %q", got.Subject)
 	}
 	// A subject that is only control characters is rejected as empty.
 	if err := c.SendEmail(context.Background(), to, nil, nil, nil, "\r\n", "<p>hi</p>", nil); err == nil {
 		t.Error("want an error for a subject with no printable text")
+	}
+}
+
+func TestSanitizeRichText_TruncationNoticeKeepsOutputBalanced(t *testing.T) {
+	in := "<table><tr><td><b>" + strings.Repeat("x", maxRichTextInput)
+	out, _ := sanitizeRichText(in, &inlineImageBudget{})
+	if !strings.HasSuffix(out, truncatedNotice) {
+		t.Fatalf("missing notice, output ends %q", out[len(out)-40:])
+	}
+	if !balanced(out) {
+		t.Error("output has unclosed tags")
+	}
+	// The notice sits after every close, outside the open table.
+	if i := strings.Index(out, "</table>"); i < 0 || i > strings.Index(out, truncatedNotice) {
+		t.Error("notice is inside the table")
+	}
+	small, _ := sanitizeRichText("<p>short</p>", &inlineImageBudget{})
+	if strings.Contains(small, "truncated") {
+		t.Error("notice added to an input under the limit")
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -869,11 +870,15 @@ func truncateRichTextInput(s string) string {
 		return s
 	}
 	s = s[:maxRichTextInput]
-	for len(s) > 0 && !utf8.RuneStart(s[len(s)-1]) {
-		s = s[:len(s)-1]
-	}
-	if len(s) > 0 {
-		s = s[:len(s)-1]
+	// Cut at the start of the last rune only when that rune is incomplete.
+	if n := len(s); n > 0 {
+		i := n - 1
+		for i > 0 && !utf8.RuneStart(s[i]) {
+			i--
+		}
+		if !utf8.FullRuneInString(s[i:]) {
+			s = s[:i]
+		}
 	}
 	if i := strings.LastIndexByte(s, '<'); i > strings.LastIndexByte(s, '>') {
 		s = s[:i]
@@ -881,8 +886,31 @@ func truncateRichTextInput(s string) string {
 	return s
 }
 
+// truncatedNotice is appended to the rendered output when the input was cut at
+// maxRichTextInput, so a reader can tell the cut was deliberate.
+const truncatedNotice = "<br>[Content truncated]"
+
+// trimBoundaryBreaksBytes is trimBoundaryBreaks on a byte slice. It returns a
+// sub-slice of p and allocates nothing.
+func trimBoundaryBreaksBytes(p []byte) []byte {
+	br := []byte("<br>")
+	p = bytes.TrimSpace(p)
+	for bytes.HasSuffix(p, br) {
+		p = bytes.TrimSpace(p[:len(p)-len(br)])
+	}
+	for bytes.HasPrefix(p, br) {
+		p = bytes.TrimSpace(p[len(br):])
+	}
+	return p
+}
+
 func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) (string, []InlineImage) {
-	s = truncateRichTextInput(s)
+	truncated := false
+	if len(s) > maxRichTextInput {
+		slog.Warn("rich text input truncated before rendering", "originalBytes", len(s), "limitBytes", maxRichTextInput)
+		s = truncateRichTextInput(s)
+		truncated = true
+	}
 	z := xhtml.NewTokenizer(strings.NewReader(s))
 	var b bytes.Buffer
 	var stack []openTag
@@ -902,9 +930,14 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 		stack = stack[:len(stack)-1]
 		if top.cell {
 			cellDepth--
-			cell := trimBoundaryBreaks(string(b.Bytes()[top.cellStart:]))
-			b.Truncate(top.cellStart)
-			b.WriteString(cell)
+			// Rewrite the cell only when trimming removed something, so the
+			// common case neither allocates nor copies.
+			buf := b.Bytes()
+			cell := buf[top.cellStart:]
+			if trimmed := trimBoundaryBreaksBytes(cell); len(trimmed) != len(cell) {
+				n := copy(cell, trimmed)
+				b.Truncate(top.cellStart + n)
+			}
 		}
 		b.WriteString(top.out)
 	}
@@ -920,7 +953,11 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 			for len(stack) > 0 {
 				closeTopTag()
 			}
-			return trimBoundaryBreaks(b.String()), images
+			out := trimBoundaryBreaks(b.String())
+			if truncated {
+				out += truncatedNotice
+			}
+			return out, images
 
 		case xhtml.TextToken:
 			b.WriteString(escapeHTML(string(z.Text())))
@@ -984,7 +1021,10 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 
 			// Past the depth cap a tag is dropped: nothing is written for it
 			// and nothing is pushed, so its inner text is still rendered and
-			// every open tag that was written still gets its close.
+			// every open tag that was written still gets its close. A dropped
+			// start tag's end tag is later compared against the top of the
+			// stack like any other, so if it shares a name with the entry on
+			// top it closes that outer tag early. The output stays balanced.
 			if len(stack) >= maxOpenTagDepth {
 				drainAttrs(z, hasAttr)
 				continue
