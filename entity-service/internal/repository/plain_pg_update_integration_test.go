@@ -100,7 +100,7 @@ func TestPlainPostgresUpdateDeployedProduct(t *testing.T) {
 	pool := caseStatsPool(t)
 	seedPlainPostgresUpdateFixture(t, pool)
 	ctx := ppuContext(t, "jane.doe@example.com")
-	svc := service.NewDeployedProductService(repository.NewDeployedProductRepository(repository.NewScoped(pool)))
+	svc := service.NewDeployedProductService(repository.NewDeployedProductRepository(repository.NewScoped(pool)), ppuUnrestrictedAccess{})
 
 	cores, tps, category, inactive := 16, 42.5, "pdp", false
 	steps := []struct {
@@ -173,4 +173,11 @@ func TestPlainPostgresUpdateDeployment(t *testing.T) {
 	if active {
 		t.Error("deployment still active after deactivate")
 	}
+}
+
+// ppuUnrestrictedAccess answers every scope as unrestricted.
+type ppuUnrestrictedAccess struct{}
+
+func (ppuUnrestrictedAccess) ResolveScope(context.Context) (service.AccessScope, error) {
+	return service.AccessScope{Unrestricted: true}, nil
 }

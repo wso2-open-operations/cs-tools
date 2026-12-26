@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import UserProfileModal from "@components/header/UserProfileModal";
 import { getRoleLabel } from "@features/settings/utils/settings";
@@ -24,7 +24,6 @@ let mockUserDetails: Partial<UserDetails> | undefined = {
   firstName: "Ada",
   lastName: "Lovelace",
   email: "ada@test.dev",
-  phoneNumber: "",
   roles: ["customer_admin"],
 };
 
@@ -36,11 +35,16 @@ vi.mock("@features/settings/api/useGetUserDetails", () => ({
 }));
 
 vi.mock("@api/useGetMetadata", () => ({
-  default: () => ({ data: { timeZones: [] }, isLoading: false }),
+  default: () => ({
+    data: { timeZones: [{ id: "Etc/UTC", label: "UTC" }] },
+    isLoading: false,
+  }),
 }));
 
+const mockMutate = vi.fn();
+
 vi.mock("@features/settings/api/usePatchUserMe", () => ({
-  usePatchUserMe: () => ({ mutate: vi.fn(), isPending: false }),
+  usePatchUserMe: () => ({ mutate: mockMutate, isPending: false }),
 }));
 
 vi.mock("@context/error-banner/ErrorBannerContext", () => ({
@@ -134,7 +138,6 @@ describe("UserProfileModal", () => {
       firstName: "Ada",
       lastName: "Lovelace",
       email: "ada@test.dev",
-      phoneNumber: "",
       roles: ["customer_admin"],
     };
     render(<UserProfileModal open onClose={() => {}} />);
@@ -147,10 +150,34 @@ describe("UserProfileModal", () => {
       firstName: "Ada",
       lastName: "Lovelace",
       email: "ada@test.dev",
-      phoneNumber: "",
       roles: ["sn_customerservice.customer_admin"],
     };
     render(<UserProfileModal open onClose={() => {}} />);
     expect(screen.getByText("Admin")).toBeInTheDocument();
+  });
+
+  it("saves only the time zone when it is changed", async () => {
+    mockUserDetails = { firstName: "Ada", lastName: "Lovelace", email: "ada@test.dev" };
+    mockMutate.mockClear();
+    render(<UserProfileModal open onClose={() => {}} />);
+
+    expect(screen.queryByText("Mobile Number")).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("UTC"));
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(mockMutate).toHaveBeenCalledWith({ timeZone: "Etc/UTC" }, expect.anything());
+  });
+
+  it("closes without a request when nothing changed", () => {
+    mockUserDetails = { firstName: "Ada", lastName: "Lovelace", email: "ada@test.dev" };
+    mockMutate.mockClear();
+    const onClose = vi.fn();
+    render(<UserProfileModal open onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(onClose).toHaveBeenCalled();
+    expect(mockMutate).not.toHaveBeenCalled();
   });
 });

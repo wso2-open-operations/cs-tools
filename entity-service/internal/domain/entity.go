@@ -4565,6 +4565,10 @@ type SearchCaseCommentsRequest struct {
 	CaseID     string          `json:"-"`
 	Filters    *CommentFilters `json:"filters"`
 	Pagination Pagination      `json:"pagination"`
+	// ExcludeWorkNotes leaves WORK_NOTE comments out of both the rows and the
+	// total. The service sets it for a customer-side caller; it is not part of
+	// the request body.
+	ExcludeWorkNotes bool `json:"-"`
 }
 
 // CommentFilters holds optional filter criteria for searching case comments.

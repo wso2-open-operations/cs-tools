@@ -98,6 +98,15 @@ describe("UploadAttachmentModal (chunked upload to Azure Blob through the backen
     expect(screen.getByText(/exceeds 10 MB limit/i)).toBeInTheDocument();
   });
 
+  it("refuses an empty file with a clear message and never uploads it", () => {
+    const { pick } = renderModal({ caseId: "case-1" });
+    pick(new File([], "empty.txt", { type: "text/plain" }));
+    expect(screen.getByText(/file is empty/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^upload$/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /^upload$/i }));
+    expect(uploadMutate).not.toHaveBeenCalled();
+  });
+
   it("uses the configured file size limit in the check and the message", () => {
     (window as unknown as { config?: unknown }).config = { CUSTOMER_PORTAL_ENTITY_ATTACHMENT_MAX_MB: 25 };
     try {

@@ -29,6 +29,12 @@ import (
 // identity that cannot be resolved is returned as ResolveScope reports it
 // (Unauthorized / ServiceUnavailable), never downgraded to Forbidden.
 //
+// This is the strict rule: a user who also holds a customer record
+// (HasInternalAccess without Unrestricted) is refused. The case, comment and
+// project-settings field rules use the wider isInternalScope (Unrestricted OR
+// HasInternalAccess) instead, matching UpdateCase's state-transition guard;
+// see isInternalScope for why the two differ.
+//
 // Every service-level requireInternalCaller and the route-level internalOnly
 // middleware (internal/server) delegate here, so the rule lives in one place.
 func RequireInternalCaller(ctx context.Context, access AccessService, forbiddenMsg string) error {
@@ -37,6 +43,20 @@ func RequireInternalCaller(ctx context.Context, access AccessService, forbiddenM
 		return err
 	}
 	if !scope.Unrestricted {
+		return &apierror.ForbiddenError{Msg: forbiddenMsg}
+	}
+	return nil
+}
+
+// RequireInternalWriter is RequireInternalCaller for an action that changes
+// data: it also refuses a caller whose resolved scope is ReadOnly (an account
+// owner with read-only access to every project), with the same forbiddenMsg.
+func RequireInternalWriter(ctx context.Context, access AccessService, forbiddenMsg string) error {
+	scope, err := access.ResolveScope(ctx)
+	if err != nil {
+		return err
+	}
+	if !scope.Unrestricted || scope.ReadOnly {
 		return &apierror.ForbiddenError{Msg: forbiddenMsg}
 	}
 	return nil

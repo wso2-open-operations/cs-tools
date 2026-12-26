@@ -235,7 +235,7 @@ func (h *AIChatHandler) GetConversationMessages(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	limit, offset, ok := parseLimitOffset(w, r)
+	limit, offset, ok := parseLimitOffsetMax(w, r, maxConversationMessagesLimit)
 	if !ok {
 		return
 	}
@@ -638,17 +638,30 @@ func (h *AIChatHandler) GetConversationSummary(w http.ResponseWriter, r *http.Re
 	writeJSONValue(w, http.StatusOK, dto.MapConversationSummary(result))
 }
 
-// parseLimitOffset parses the limit/offset query parameters, defaulting to
-// 20/0. Writes a 400 response and returns ok=false on an invalid value.
 // maxConversationMessagesLimit caps GetConversationMessages' limit query
-// param, matching this backend's other search endpoints' page-size ceiling.
-const maxConversationMessagesLimit = 100
+// param. Messages are served by entity-service's comment search, which rejects
+// anything above dto.MaxEntityCommentSearchLimit, so the two must stay equal:
+// a limit that cannot be honoured gets a 400 here instead of a silent
+// truncation.
+const maxConversationMessagesLimit = dto.MaxEntityCommentSearchLimit
 
+// defaultMaxListLimit is the page-size ceiling of parseLimitOffset for the
+// endpoints that have no tighter upstream cap.
+const defaultMaxListLimit = 100
+
+// parseLimitOffset parses the limit/offset query parameters, defaulting to
+// 20/0, with a limit ceiling of defaultMaxListLimit. Writes a 400 response and
+// returns ok=false on an invalid value.
 func parseLimitOffset(w http.ResponseWriter, r *http.Request) (limit, offset int, ok bool) {
+	return parseLimitOffsetMax(w, r, defaultMaxListLimit)
+}
+
+// parseLimitOffsetMax is parseLimitOffset with an explicit limit ceiling.
+func parseLimitOffsetMax(w http.ResponseWriter, r *http.Request, maxLimit int) (limit, offset int, ok bool) {
 	limit, offset = 20, 0
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		v, err := strconv.Atoi(raw)
-		if err != nil || v < 1 || v > maxConversationMessagesLimit {
+		if err != nil || v < 1 || v > maxLimit {
 			writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 			return 0, 0, false
 		}

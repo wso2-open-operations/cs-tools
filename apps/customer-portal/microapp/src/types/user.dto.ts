@@ -19,7 +19,6 @@ export interface MeDto {
   email: string;
   firstName: string;
   lastName: string;
-  phoneNumber: string | null;
   timeZone: string | null;
   roles: string[];
   /** True for staff outside the write groups: they cannot submit feedback or other writes. */
@@ -68,6 +67,5 @@ export interface ValidateContactResponseDto {
 }
 
 export interface EditMeDto {
-  phoneNumber: string;
   timeZone: string;
 }

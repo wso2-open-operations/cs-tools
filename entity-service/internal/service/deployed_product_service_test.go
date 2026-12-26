@@ -42,6 +42,10 @@ type stubDeployedProductRepo struct {
 	getDeployedProductCategory          func(ctx context.Context, id string) (*string, error)
 }
 
+func (s *stubDeployedProductRepo) ProjectIDsForDeployedProductReads(context.Context, string, string) ([]string, error) {
+	panic("ProjectIDsForDeployedProductReads not stubbed")
+}
+
 func (s *stubDeployedProductRepo) SearchDeployedProducts(ctx context.Context, req domain.SearchDeployedProductsRequest) ([]domain.DeployedProductView, int, error) {
 	if s.searchDeployedProducts != nil {
 		return s.searchDeployedProducts(ctx, req)
@@ -132,7 +136,7 @@ func TestDeployedProductService_UpdateDeployedProduct_PlainPostgres(t *testing.T
 					return domain.UpdatedDeployedProduct{ID: r.ID, UpdatedBy: updatedBy}, nil
 				},
 			}
-			svc := NewDeployedProductService(repo)
+			svc := NewDeployedProductService(repo, alwaysUnrestrictedAccess{})
 			req := tc.req
 			req.ID = testDeploymentUUID
 
@@ -157,7 +161,7 @@ func TestDeployedProductService_UpdateDeployedProduct_PlainPostgres(t *testing.T
 // Plain PostgreSQL runs the same validation and never
 // reaches the repository with an invalid request.
 func TestDeployedProductService_UpdateDeployedProduct_PlainPostgres_Validation(t *testing.T) {
-	svc := NewDeployedProductService(&stubDeployedProductRepo{}) // repo panics if called
+	svc := NewDeployedProductService(&stubDeployedProductRepo{}, alwaysUnrestrictedAccess{}) // repo panics if called
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 
 	_, err := svc.UpdateDeployedProduct(ctx, domain.UpdateDeployedProductRequest{ID: testDeploymentUUID})
@@ -175,7 +179,7 @@ func TestDeployedProductService_UpdateDeployedProduct_PlainPostgres_Validation(t
 // writing an otherwise-rejected request straight to Postgres.
 func TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidRequest(t *testing.T) {
 	repo := &stubDeployedProductRepo{}
-	svc := NewDeployedProductService(repo)
+	svc := NewDeployedProductService(repo, alwaysUnrestrictedAccess{})
 
 	// Neither a detail field nor Active is set.
 	_, err := svc.UpdateDeployedProduct(context.Background(), domain.UpdateDeployedProductRequest{ID: testDeploymentUUID})
@@ -191,7 +195,7 @@ func TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidRequest(t *t
 // enum-cast error.
 func TestDeployedProductService_UpdateDeployedProduct_RejectsInvalidCategory(t *testing.T) {
 	repo := &stubDeployedProductRepo{}
-	svc := NewDeployedProductService(repo)
+	svc := NewDeployedProductService(repo, alwaysUnrestrictedAccess{})
 
 	bogus := "not-a-real-category"
 	_, err := svc.UpdateDeployedProduct(context.Background(), domain.UpdateDeployedProductRequest{ID: testDeploymentUUID, Category: &bogus})
@@ -215,7 +219,7 @@ func TestDeployedProductService_UpdateDeployedProduct_CategoryAloneIsSufficient(
 			return domain.UpdatedDeployedProduct{ID: req.ID}, nil
 		},
 	}
-	svc := NewDeployedProductService(repo)
+	svc := NewDeployedProductService(repo, alwaysUnrestrictedAccess{})
 
 	ms := "ms"
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
@@ -240,7 +244,7 @@ func TestDeployedProductService_SearchDeployedProducts_ForwardsProductCategories
 			gotCategories = req.ProductCategories
 			return nil, 0, nil
 		},
-	})
+	}, alwaysUnrestrictedAccess{})
 
 	_, err := svc.SearchDeployedProducts(context.Background(), domain.SearchDeployedProductsRequest{
 		ProductCategories: []string{"pdp"},
@@ -260,7 +264,7 @@ func TestDeployedProductService_SearchDeployedProducts_NoProductCategoriesReache
 			called = true
 			return nil, 0, nil
 		},
-	})
+	}, alwaysUnrestrictedAccess{})
 
 	_, err := svc.SearchDeployedProducts(context.Background(), domain.SearchDeployedProductsRequest{})
 	if err != nil {
@@ -272,7 +276,7 @@ func TestDeployedProductService_SearchDeployedProducts_NoProductCategoriesReache
 }
 
 func TestDeployedProductService_SearchProjectsByProductVersion_RejectsInvalidProductID(t *testing.T) {
-	svc := NewDeployedProductService(&stubDeployedProductRepo{})
+	svc := NewDeployedProductService(&stubDeployedProductRepo{}, alwaysUnrestrictedAccess{})
 
 	_, err := svc.SearchProjectsByProductVersion(context.Background(), domain.SearchProjectsByProductVersionRequest{
 		ProductID:        "not-a-uuid",
@@ -285,7 +289,7 @@ func TestDeployedProductService_SearchProjectsByProductVersion_RejectsInvalidPro
 }
 
 func TestDeployedProductService_SearchProjectsByProductVersion_RejectsInvalidProductVersionID(t *testing.T) {
-	svc := NewDeployedProductService(&stubDeployedProductRepo{})
+	svc := NewDeployedProductService(&stubDeployedProductRepo{}, alwaysUnrestrictedAccess{})
 
 	_, err := svc.SearchProjectsByProductVersion(context.Background(), domain.SearchProjectsByProductVersionRequest{
 		ProductID:        "11111111-1111-1111-1111-111111111111",
@@ -315,7 +319,7 @@ func TestDeployedProductService_SearchProjectsByProductVersion_AppliesMandatoryE
 			gotSubscriptionTypes = excludeSubscriptionTypes
 			return []domain.EntityRef{{ID: "p1", Name: "Project One"}}, 1, nil
 		},
-	})
+	}, alwaysUnrestrictedAccess{})
 
 	resp, err := svc.SearchProjectsByProductVersion(context.Background(), domain.SearchProjectsByProductVersionRequest{
 		ProductID:        "11111111-1111-1111-1111-111111111111",
@@ -345,7 +349,7 @@ func TestDeployedProductService_SearchDeployedProducts_ProjectSfIDs(t *testing.T
 			gotSfIDs = req.ProjectSfIDs
 			return nil, 0, nil
 		},
-	})
+	}, alwaysUnrestrictedAccess{})
 
 	if _, err := svc.SearchDeployedProducts(context.Background(), domain.SearchDeployedProductsRequest{ProjectSfIDs: []string{"SF001"}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -370,7 +374,7 @@ func TestDeployedProductService_SearchDeployedProducts_ActiveFilter(t *testing.T
 			gotReq = req
 			return nil, 0, nil
 		},
-	})
+	}, alwaysUnrestrictedAccess{})
 	no := false
 
 	if _, err := svc.SearchDeployedProducts(context.Background(), domain.SearchDeployedProductsRequest{}); err != nil || gotReq.Active != nil {
@@ -399,7 +403,7 @@ func TestDeployedProductService_CreateDeployedProduct_PostgresCreatesTheRow(t *t
 			gotReq, gotBy = r, createdBy
 			return domain.CreatedDeployedProduct{ID: "33333333-3333-4333-8333-333333333333", CreatedBy: createdBy}, nil
 		},
-	})
+	}, alwaysUnrestrictedAccess{})
 
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	resp, err := svc.CreateDeployedProduct(ctx, req)
@@ -432,7 +436,7 @@ func TestDeployedProductService_CreateDeployedProduct_PostgresRefusesBadInput(t 
 		"versionId":    func(r *domain.CreateDeployedProductRequest) { r.VersionID = "x" },
 		"category":     func(r *domain.CreateDeployedProductRequest) { r.Category = &badCategory },
 	}
-	svc := NewDeployedProductService(&stubDeployedProductRepo{})
+	svc := NewDeployedProductService(&stubDeployedProductRepo{}, alwaysUnrestrictedAccess{})
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
 	for name, mutate := range cases {
 		req := valid

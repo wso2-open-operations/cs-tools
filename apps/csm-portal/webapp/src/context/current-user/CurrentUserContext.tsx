@@ -50,6 +50,8 @@ interface CurrentUserContextType {
    * while it loads or if it failed. Feeds `canViewTeamSchedule`.
    */
   smeMembership: boolean | undefined;
+  /** Re-runs the `/users/me` fetch (the "Try again" of a failed load). */
+  refetch: () => void;
 }
 
 const CurrentUserContext = createContext<CurrentUserContextType | undefined>(
@@ -73,7 +75,7 @@ interface CurrentUserProviderProps {
 export function CurrentUserProvider({
   children,
 }: CurrentUserProviderProps): JSX.Element {
-  const { data, isLoading, isError, error } = useGetUsersMe();
+  const { data, isLoading, isError, error, refetch } = useGetUsersMe();
 
   // Seed the app-wide preferred-timezone store (used for view-only date
   // formatting) from the profile, so dates render in the user's own zone.
@@ -92,8 +94,15 @@ export function CurrentUserProvider({
       : undefined;
 
   const value = useMemo<CurrentUserContextType>(
-    () => ({ user: data, isLoading, isError, error: error ?? null, smeMembership }),
-    [data, isLoading, isError, error, smeMembership],
+    () => ({
+      user: data,
+      isLoading,
+      isError,
+      error: error ?? null,
+      smeMembership,
+      refetch: () => void refetch(),
+    }),
+    [data, isLoading, isError, error, smeMembership, refetch],
   );
 
   return (

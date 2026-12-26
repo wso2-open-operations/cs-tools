@@ -159,6 +159,15 @@ export const COMMENT_MAX_ATTACHMENTS = 1;
 export const CREATE_FORM_ATTACHMENT_LIMIT_MESSAGE =
   "Only one file allowed.";
 
+/** Shown when a chosen file has no content: the backend refuses a size of 0. */
+export const EMPTY_FILE_MESSAGE =
+  "This file is empty and cannot be uploaded. Please choose a different file.";
+
+/** Whether a file has no content (0 bytes). */
+export function isEmptyFile(file: { size: number }): boolean {
+  return file.size <= 0;
+}
+
 /** Whether a create form holding `count` attachments takes no more. */
 export function createFormAttachmentsFull(count: number): boolean {
   return count >= CREATE_FORM_MAX_ATTACHMENTS;

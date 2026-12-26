@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { JSX } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { linkifyBareUrls } from "@features/support/utils/support";
+import { linkifyAndSanitizeComment } from "@features/support/utils/support";
 import { NESTED_LIST_SX } from "@components/rich-text-editor/nestedListSx";
 
 const SAFE_PROTOCOLS = ["http:", "https:"];
@@ -120,6 +120,7 @@ const markdownComponents: React.ComponentProps<
  */
 export default function ChatMessageCard({
   htmlContent,
+  allowedImageSrcs,
   markdownContent,
   renderAsMarkdown = false,
   isCurrentUser,
@@ -127,7 +128,14 @@ export default function ChatMessageCard({
   onImageClick,
 }: ChatMessageCardProps): JSX.Element {
   const contentRef = useRef<HTMLDivElement>(null);
-  const linkedHtml = useMemo(() => linkifyBareUrls(htmlContent), [htmlContent]);
+  // Linkify, then sanitise last: what is handed to dangerouslySetInnerHTML
+  // must always be sanitiser output, whatever the caller already did to it.
+  // `allowDataImages`: by here attachment references have been resolved to
+  // inline `data:` images, which make no network request.
+  const linkedHtml = useMemo(
+    () => linkifyAndSanitizeComment(htmlContent, { allowedImageSrcs, allowDataImages: true }),
+    [htmlContent, allowedImageSrcs],
+  );
 
   const setImageA11yAttributes = useCallback((root: HTMLDivElement) => {
     const images = root.querySelectorAll("img");

@@ -5518,6 +5518,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may set the closure-state, closureState, suspension process and onboarding fields."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Missing or invalid x-user-id-token header, and not an allow-listed internal client.
           content:
@@ -8125,7 +8131,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: The caller may not do this (a type transfer is for internal callers only).
+          description: "The caller may not do this. A type transfer is for internal callers only, and so are the support-team-owned fields: severity, workState, assigneeEmail, parentId, acknowledge, markFixIssued, the three fix ETAs, relatedCaseId, workaroundProvided and autocloseHoldUntil."
           content:
             application/json:
               schema:
@@ -8616,6 +8622,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may add a work_note or activity entry."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -8649,6 +8661,12 @@ paths:
                 $ref: '#/components/schemas/SearchCaseCommentsResponse'
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may read work notes."
           content:
             application/json:
               schema:
@@ -8703,6 +8721,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may tag a case."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
           content:
@@ -8750,6 +8774,12 @@ paths:
           description: Tag detached.
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may remove a case tag."
           content:
             application/json:
               schema:
@@ -8912,6 +8942,12 @@ paths:
                 $ref: '#/components/schemas/CreateCommentResponse'
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may add a work_note entry."
           content:
             application/json:
               schema:
@@ -17524,6 +17560,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may read work notes."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
           content:
@@ -21561,6 +21603,11 @@ paths:
       description: >
         projectIds, deploymentIds, and deployedProductIds in filters are mutually exclusive —
         at most one may be non-empty.
+        For a caller restricted to specific projects, the whole request is accepted or refused as one unit:
+        every ID in the one non-empty ID filter must resolve to a project the caller can use. If any
+        single ID does not, the request fails with 404 and no rows are returned for the other IDs. The
+        response does not say which ID caused the failure. To recover, refresh the ID list from a current
+        source, or send the IDs in separate requests and skip the ones that fail.
       operationId: searchInstances
       requestBody:
         required: true
@@ -21587,6 +21634,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: A requested ID is not available to the caller. The whole request is refused and no rows are returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -21606,6 +21659,11 @@ paths:
       description: >
         filters.startDate/endDate are required. projectIds, deploymentIds, and
         deployedProductIds are mutually exclusive — at most one may be non-empty.
+        For a caller restricted to specific projects, the whole request is accepted or refused as one unit:
+        every ID in the one non-empty ID filter must resolve to a project the caller can use. If any
+        single ID does not, the request fails with 404 and no rows are returned for the other IDs. The
+        response does not say which ID caused the failure. To recover, refresh the ID list from a current
+        source, or send the IDs in separate requests and skip the ones that fail.
       operationId: searchInstanceMetrics
       requestBody:
         required: true
@@ -21628,6 +21686,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: A requested ID is not available to the caller. The whole request is refused and no rows are returned.
           content:
             application/json:
               schema:

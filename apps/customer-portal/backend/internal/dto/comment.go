@@ -71,9 +71,26 @@ type CommentSearchRequest struct {
 	Pagination    entity.Pagination `json:"pagination"`
 }
 
+// MaxEntityCommentSearchLimit is the largest page size entity-service accepts
+// on its comment search; a larger limit is rejected with a 400 ("limit cannot
+// exceed 50"), which surfaced to customers as a failed comments load.
+const MaxEntityCommentSearchLimit = 50
+
 // BuildEntitySearchCommentsRequest converts the portal's search request into
-// entity-service's request shape, always filtering to Type "comment".
+// entity-service's request shape, always filtering to Type "comment". The page
+// size is clamped to MaxEntityCommentSearchLimit and negative limit or offset
+// values are clamped to 0; a missing (zero) limit is left for entity-service to
+// default.
 func BuildEntitySearchCommentsRequest(req CommentSearchRequest) entity.SearchCommentsRequest {
+	if req.Pagination.Limit < 0 {
+		req.Pagination.Limit = 0
+	}
+	if req.Pagination.Offset < 0 {
+		req.Pagination.Offset = 0
+	}
+	if req.Pagination.Limit > MaxEntityCommentSearchLimit {
+		req.Pagination.Limit = MaxEntityCommentSearchLimit
+	}
 	commentType := entity.CommentTypeComment
 	return entity.SearchCommentsRequest{
 		ReferenceID:   req.ReferenceID,

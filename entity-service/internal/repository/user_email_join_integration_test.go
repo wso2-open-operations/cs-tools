@@ -164,7 +164,7 @@ func TestUserEmailJoinIntegration_GenericCommentSearchIsNotMultiplied(t *testing
 	ctx := seedUserEmailJoinFixture(t)
 	repo := repository.NewCommentRepository(repository.NewScoped(caseStatsPool(t)))
 
-	rows, total, err := repo.SearchComments(ctx, uejCaseID, domain.ReferenceTypeCase, nil, false, domain.Pagination{Limit: 50})
+	rows, total, err := repo.SearchComments(ctx, uejCaseID, domain.ReferenceTypeCase, nil, false, false, domain.Pagination{Limit: 50})
 	if err != nil {
 		t.Fatalf("SearchComments: %v", err)
 	}
