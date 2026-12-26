@@ -199,6 +199,9 @@ func internalOnlyProjectFields(req domain.ProjectUpdateRequest) []string {
 	add(req.InvoiceDueDateClosureState != nil, "invoiceDueDateClosureState")
 	add(req.ComplianceViolationClosureState != nil, "complianceViolationClosureState")
 	add(req.ClosureState != nil, "closureState")
+	// != nil, not len > 0: an explicit JSON null is stored by the repository as
+	// the literal null (like hasStoredProjectFields), so it must be refused here
+	// too rather than treated as "not provided".
 	add(req.SuspensionProcessState != nil, "suspensionProcessState")
 	add(req.SuspensionProcessOverridden != nil, "suspensionProcessOverridden")
 	add(req.OnboardingStatus != nil, "onboardingStatus")

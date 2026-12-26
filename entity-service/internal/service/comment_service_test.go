@@ -35,7 +35,7 @@ type stubCommentRepo struct {
 	getCommentEditHistory func(ctx context.Context, id string) ([]repository.CommentEditHistoryRow, error)
 	updateComment         func(ctx context.Context, id, content, editedBy string) (repository.CommentRow, error)
 	softDeleteComment     func(ctx context.Context, id, deletedBy string) error
-	searchComments        func(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeFilter *string, excludeDeleted bool, p domain.Pagination) ([]repository.CommentRow, int, error)
+	searchComments        func(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeFilter *string, excludeDeleted, excludeWorkNotes bool, p domain.Pagination) ([]repository.CommentRow, int, error)
 }
 
 func (s *stubCommentRepo) CreateComment(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeEnum, content, createdBy string) (repository.CommentRow, error) {
@@ -44,9 +44,9 @@ func (s *stubCommentRepo) CreateComment(ctx context.Context, referenceID string,
 	}
 	panic("not implemented")
 }
-func (s *stubCommentRepo) SearchComments(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeFilter *string, excludeDeleted bool, p domain.Pagination) ([]repository.CommentRow, int, error) {
+func (s *stubCommentRepo) SearchComments(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeFilter *string, excludeDeleted, excludeWorkNotes bool, p domain.Pagination) ([]repository.CommentRow, int, error) {
 	if s.searchComments != nil {
-		return s.searchComments(ctx, referenceID, referenceType, typeFilter, excludeDeleted, p)
+		return s.searchComments(ctx, referenceID, referenceType, typeFilter, excludeDeleted, excludeWorkNotes, p)
 	}
 	panic("not implemented")
 }

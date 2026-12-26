@@ -1550,14 +1550,16 @@ func (s *caseService) SearchCaseComments(ctx context.Context, req domain.SearchC
 	if !internalCaller && req.Filters != nil && req.Filters.Type != nil && *req.Filters.Type == domain.CommentTypeWorkNote {
 		return domain.SearchCaseCommentsResponse{}, &apierror.ForbiddenError{Msg: "only internal users may read work notes"}
 	}
+	// The exclusion is part of the query, so the rows and the total agree and
+	// every page is full; the in-memory filter below is defence only and leaves
+	// total as the repository reported it.
+	req.ExcludeWorkNotes = !internalCaller
 	comments, total, err := s.repo.SearchCaseComments(ctx, req)
 	if err != nil {
 		return domain.SearchCaseCommentsResponse{}, err
 	}
 	if !internalCaller {
-		kept := withoutWorkNotes(comments)
-		total -= len(comments) - len(kept)
-		comments = kept
+		comments = withoutWorkNotes(comments)
 	}
 	return domain.SearchCaseCommentsResponse{
 		Comments: comments,
@@ -2108,13 +2110,20 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 // persisted watch list rather than a new submission -- that one drops a
 // now-ineligible watcher silently instead of rejecting a request.
 func (s *caseService) validateWatchListProjectMembership(ctx context.Context, cv domain.CaseView, userIDs []string) error {
-	internalCaller := s.callerIsInternal(ctx)
 	if len(userIDs) == 0 {
 		return nil
 	}
 	if cv.ProjectDetails == nil {
 		return nil
 	}
+	// This is a write path: a failed scope lookup is returned as it is, never
+	// downgraded to customer-side (which would report a registered staff
+	// caller's request as "not a registered contact").
+	scope, err := s.callerScope(ctx)
+	if err != nil {
+		return err
+	}
+	internalCaller := isInternalScope(scope)
 	for _, userID := range userIDs {
 		contact, err := s.projectContactRepo.GetProjectContactByUserID(ctx, cv.ProjectDetails.ID, userID, "")
 		if err == nil && contact.RegistrationState == "REGISTERED" {

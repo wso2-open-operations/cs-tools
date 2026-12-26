@@ -351,7 +351,12 @@ func TestCaseReads_WorkNotesAbsentForCustomerSidePresentForInternal(t *testing.T
 	history := domain.CommentTypeActivity
 
 	t.Run("comments", func(t *testing.T) {
-		rows := func(context.Context, domain.SearchCaseCommentsRequest) ([]domain.CaseComment, int, error) {
+		var sawExclude bool
+		rows := func(_ context.Context, req domain.SearchCaseCommentsRequest) ([]domain.CaseComment, int, error) {
+			sawExclude = req.ExcludeWorkNotes
+			if req.ExcludeWorkNotes {
+				return []domain.CaseComment{{ID: "1", Type: public}, {ID: "3", Type: history}}, 2, nil
+			}
 			return []domain.CaseComment{
 				{ID: "1", Type: public},
 				{ID: "2", Type: workNote},
@@ -371,11 +376,30 @@ func TestCaseReads_WorkNotesAbsentForCustomerSidePresentForInternal(t *testing.T
 				t.Error("work note served to a customer-side caller")
 			}
 		}
+		if !sawExclude {
+			t.Error("the work note exclusion was not passed to the repository for a customer-side caller")
+		}
 
 		svc.access = stubAccess{scope: internalScope}
 		resp, err = svc.SearchCaseComments(context.Background(), domain.SearchCaseCommentsRequest{CaseID: caseID})
 		if err != nil || len(resp.Comments) != 3 {
 			t.Fatalf("internal caller: %d comments, err %v; want 3", len(resp.Comments), err)
+		}
+		if sawExclude {
+			t.Error("the work note exclusion was passed for an internal caller")
+		}
+	})
+
+	t.Run("comments: defence filter leaves total as the repository reported it", func(t *testing.T) {
+		// A repository that ignored the exclusion: the page is filtered, the
+		// total is not adjusted page-locally.
+		rows := func(context.Context, domain.SearchCaseCommentsRequest) ([]domain.CaseComment, int, error) {
+			return []domain.CaseComment{{ID: "1", Type: public}, {ID: "2", Type: workNote}}, 7, nil
+		}
+		svc := &caseService{repo: &stubCaseRepo{searchCaseComments: rows}, access: stubAccess{scope: customerSideScope}}
+		resp, err := svc.SearchCaseComments(context.Background(), domain.SearchCaseCommentsRequest{CaseID: caseID})
+		if err != nil || len(resp.Comments) != 1 || resp.Total != 7 {
+			t.Fatalf("got %d comments, total %d, err %v; want 1, 7", len(resp.Comments), resp.Total, err)
 		}
 	})
 
@@ -441,7 +465,10 @@ func TestCommentService_WorkNotes(t *testing.T) {
 		}
 		return repository.WithCallerIdentity(jane, *scope)
 	}
-	list := &stubCommentRepo{searchComments: func(context.Context, string, domain.ReferenceType, *string, bool, domain.Pagination) ([]repository.CommentRow, int, error) {
+	list := &stubCommentRepo{searchComments: func(_ context.Context, _ string, _ domain.ReferenceType, _ *string, _, excludeWorkNotes bool, _ domain.Pagination) ([]repository.CommentRow, int, error) {
+		if excludeWorkNotes {
+			return []repository.CommentRow{{ID: "1", Type: &public}}, 1, nil
+		}
 		return []repository.CommentRow{{ID: "1", Type: &public}, {ID: "2", Type: &workNote}}, 2, nil
 	}}
 
@@ -465,6 +492,20 @@ func TestCommentService_WorkNotes(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("read passes the work note exclusion down and leaves total alone", func(t *testing.T) {
+		var gotExclude bool
+		repo := &stubCommentRepo{searchComments: func(_ context.Context, _ string, _ domain.ReferenceType, _ *string, _, excludeWorkNotes bool, _ domain.Pagination) ([]repository.CommentRow, int, error) {
+			gotExclude = excludeWorkNotes
+			// A repository that ignored the exclusion, with more rows on other pages.
+			return []repository.CommentRow{{ID: "1", Type: &public}, {ID: "2", Type: &workNote}}, 9, nil
+		}}
+		svc := NewCommentService(repo, users)
+		resp, err := svc.SearchComments(withScope(&customerSideScope), domain.SearchCommentsRequest{ReferenceID: refID, ReferenceType: domain.ReferenceTypeCase})
+		if err != nil || !gotExclude || len(resp.Comments) != 1 || resp.Total != 9 {
+			t.Fatalf("exclude=%v comments=%d total=%d err=%v; want true, 1, 9", gotExclude, len(resp.Comments), resp.Total, err)
+		}
+	})
 
 	t.Run("read of the work note type is refused for a customer side", func(t *testing.T) {
 		svc := NewCommentService(list, users)
@@ -640,5 +681,26 @@ func TestCommentService_EditAndDeleteNeedAnInternalCaller(t *testing.T) {
 	}
 	if writes != 2 {
 		t.Errorf("internal writes = %d, want 2", writes)
+	}
+}
+
+// TestValidateWatchList_ScopeLookupFailureIsReturned pins that a failed scope
+// lookup on this write path is reported as itself, not as the misleading
+// "not a registered contact" 400 a customer-side downgrade would give, and that
+// the no-op path does not resolve the scope at all.
+func TestValidateWatchList_ScopeLookupFailureIsReturned(t *testing.T) {
+	const projectID = "6fa0b42d-1bfa-a694-a002-c9d3604bcb77"
+	cv := domain.CaseView{ProjectDetails: &domain.EntityRef{ID: projectID}}
+	lookupErr := &apierror.ServiceUnavailableError{Msg: "access lookup unavailable"}
+	svc := &caseService{access: stubAccess{err: lookupErr}}
+
+	err := svc.validateWatchListProjectMembership(context.Background(), cv, []string{"11111111-1111-1111-1111-111111111111"})
+	var unavailable *apierror.ServiceUnavailableError
+	if !errors.As(err, &unavailable) {
+		t.Fatalf("want the ServiceUnavailableError from the lookup, got %v", err)
+	}
+
+	if err := svc.validateWatchListProjectMembership(context.Background(), cv, nil); err != nil {
+		t.Fatalf("an empty list must not resolve the scope, got %v", err)
 	}
 }

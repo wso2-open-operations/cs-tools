@@ -29,6 +29,12 @@ import (
 // identity that cannot be resolved is returned as ResolveScope reports it
 // (Unauthorized / ServiceUnavailable), never downgraded to Forbidden.
 //
+// This is the strict rule: a user who also holds a customer record
+// (HasInternalAccess without Unrestricted) is refused. The case, comment and
+// project-settings field rules use the wider isInternalScope (Unrestricted OR
+// HasInternalAccess) instead, matching UpdateCase's state-transition guard;
+// see isInternalScope for why the two differ.
+//
 // Every service-level requireInternalCaller and the route-level internalOnly
 // middleware (internal/server) delegate here, so the rule lives in one place.
 func RequireInternalCaller(ctx context.Context, access AccessService, forbiddenMsg string) error {

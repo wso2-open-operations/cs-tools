@@ -69,6 +69,14 @@ import (
 //	comment type "work_note", "activity"   internal only
 //	add or remove a case tag               internal only   the customer portal has no tag route.
 //	edit or delete a comment               internal only   the customer portal has no such call; the routes are internal only too.
+//	adminReopen, reopenReason              internal only   accepted only from the CSM portal backend's client id,
+//	                                                       checked where UpdateCase decides the state
+//	                                                       transition (the adminReopen condition in
+//	                                                       case_service.go).
+//	actorEmail                             M2M only        honored only for a trusted M2M client, and only
+//	                                                       with markFixIssued: checked in CaseHandler.PatchCase
+//	                                                       (case_handler.go) and by UpdateCase's own
+//	                                                       "only meaningful with markFixIssued" check.
 //	read of work notes (comment or         internal only   work notes are removed from the comment and
 //	  activity listings)                                   activity listings of a customer-side caller;
 //	                                                       "activity" typed rows stay visible.
@@ -113,7 +121,20 @@ func internalOnlyCaseUpdateFields(req domain.UpdateCaseRequest) []string {
 }
 
 // isInternalScope reports whether scope belongs to an internal caller, by the
-// same two-flag test UpdateCase's state-transition guard uses.
+// same two-flag test UpdateCase's state-transition guard uses: Unrestricted
+// (an internal user or an allow-listed internal client) OR HasInternalAccess
+// (a user with both an internal and a customer record, whose data visibility
+// is still the customer's projects).
+//
+// Which rule applies where: this one decides who may set a support-team field,
+// write or edit a comment, tag a case, or read work notes, in the case,
+// comment and project-settings services, because a person who is staff stays
+// staff for those actions. RequireInternalCaller (Unrestricted only) is the
+// stricter test used for route-level and service-level gates that open
+// data-wide access. A mixed user passes this test, but the comment table's
+// row policy keys on Unrestricted alone, so such a user's work-note write or
+// read is still decided by the database: the policy, not this guard, is what
+// limits them to the customer-visible rows.
 func isInternalScope(scope AccessScope) bool {
 	return scope.Unrestricted || scope.HasInternalAccess
 }

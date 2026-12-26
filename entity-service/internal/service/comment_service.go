@@ -239,15 +239,16 @@ func (s *commentService) SearchComments(ctx context.Context, req domain.SearchCo
 		return domain.SearchCommentsResponse{}, &apierror.ForbiddenError{Msg: "only internal users may read work notes"}
 	}
 
-	rows, total, err := s.repo.SearchComments(ctx, req.ReferenceID, req.ReferenceType, typeFilter, vis.IsCustomer, req.Pagination)
+	rows, total, err := s.repo.SearchComments(ctx, req.ReferenceID, req.ReferenceType, typeFilter, vis.IsCustomer, hideWorkNotes, req.Pagination)
 	if err != nil {
 		return domain.SearchCommentsResponse{}, err
 	}
 
 	comments := make([]domain.Comment, 0, len(rows))
 	for _, row := range rows {
+		// Defence only: the query already excludes work notes for this caller,
+		// so total (counted by the same query) is left as reported.
 		if hideWorkNotes && row.Type != nil && *row.Type == commentTypeToEnum[domain.CommentTypeWorkNote] {
-			total--
 			continue
 		}
 		c := commentRowToDomain(row)

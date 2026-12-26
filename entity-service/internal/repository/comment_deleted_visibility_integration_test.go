@@ -186,7 +186,7 @@ func TestDeletedCommentVisibility_GenericSearch(t *testing.T) {
 
 	// excludeDeleted=false mimics the service's token check failing to
 	// classify the caller: the resolved identity alone must still hide the row.
-	rows, total, err := repo.SearchComments(internal, dcCaseID, domain.ReferenceTypeCase, nil, false, page)
+	rows, total, err := repo.SearchComments(internal, dcCaseID, domain.ReferenceTypeCase, nil, false, false, page)
 	if err != nil {
 		t.Fatalf("internal: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestDeletedCommentVisibility_GenericSearch(t *testing.T) {
 	}
 
 	for name, ctx := range map[string]context.Context{"customer member": member, "staff via customer portal": staffViaPortal} {
-		rows, total, err := repo.SearchComments(ctx, dcCaseID, domain.ReferenceTypeCase, nil, false, page)
+		rows, total, err := repo.SearchComments(ctx, dcCaseID, domain.ReferenceTypeCase, nil, false, false, page)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

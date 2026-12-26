@@ -1965,6 +1965,11 @@ func (r *caseRepo) SearchCaseComments(ctx context.Context, req domain.SearchCase
 		args = append(args, caseCommentTypeEnum[*req.Filters.Type])
 		typeFilter = fmt.Sprintf(" AND cc.type = $%d::comment_type_enum", len(args))
 	}
+	// IS DISTINCT FROM, so a comment with no type still counts and shows (see
+	// SearchCaseActivities, which applies the same exclusion).
+	if req.ExcludeWorkNotes {
+		typeFilter += ` AND cc.type IS DISTINCT FROM 'WORK_NOTE'::comment_type_enum`
+	}
 
 	// A customer-portal caller never sees a soft-deleted comment, in the rows
 	// or in the total (see hidesDeletedComments). An internal caller's result
