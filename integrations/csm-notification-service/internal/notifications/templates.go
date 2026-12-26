@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	xhtml "golang.org/x/net/html"
 )
@@ -850,10 +851,44 @@ func sanitizeAnnouncementRichText(s string, budget *inlineImageBudget) (string, 
 	return sanitizeRichTextMode(s, budget, true)
 }
 
+// Limits on the work done when rendering email HTML. Normal comments are far
+// below both; they only bound oversized input.
+const (
+	// maxRichTextInput is the most HTML (in bytes) handed to the tokenizer. It
+	// sits above the inline image caps, since images arrive as base64 text.
+	maxRichTextInput = 16 << 20
+	// maxOpenTagDepth is the deepest open-tag stack kept. A tag opened beyond
+	// it is dropped, while its inner text is still rendered.
+	maxOpenTagDepth = 256
+)
+
+// truncateRichTextInput cuts s to at most maxRichTextInput bytes, on a rune
+// boundary and before any tag the cut would leave half written.
+func truncateRichTextInput(s string) string {
+	if len(s) <= maxRichTextInput {
+		return s
+	}
+	s = s[:maxRichTextInput]
+	for len(s) > 0 && !utf8.RuneStart(s[len(s)-1]) {
+		s = s[:len(s)-1]
+	}
+	if len(s) > 0 {
+		s = s[:len(s)-1]
+	}
+	if i := strings.LastIndexByte(s, '<'); i > strings.LastIndexByte(s, '>') {
+		s = s[:i]
+	}
+	return s
+}
+
 func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) (string, []InlineImage) {
+	s = truncateRichTextInput(s)
 	z := xhtml.NewTokenizer(strings.NewReader(s))
 	var b bytes.Buffer
 	var stack []openTag
+	// cellDepth is the number of table cells currently open on the stack, so
+	// a paragraph can tell whether it is inside a cell without a stack scan.
+	cellDepth := 0
 	var images []InlineImage
 
 	// closeTopTag pops the stack's top entry and writes its close. A table
@@ -866,6 +901,7 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 		top := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if top.cell {
+			cellDepth--
 			cell := trimBoundaryBreaks(string(b.Bytes()[top.cellStart:]))
 			b.Truncate(top.cellStart)
 			b.WriteString(cell)
@@ -946,14 +982,19 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 				continue
 			}
 
+			// Past the depth cap a tag is dropped: nothing is written for it
+			// and nothing is pushed, so its inner text is still rendered and
+			// every open tag that was written still gets its close.
+			if len(stack) >= maxOpenTagDepth {
+				drainAttrs(z, hasAttr)
+				continue
+			}
+
 			switch tag {
 			case "p", "div":
 				// A table cell keeps the plain rule: its own paragraph breaks are
 				// trimmed so a row does not grow an empty line (see closeTopTag).
-				inCell := false
-				for _, open := range stack {
-					inCell = inCell || open.cell
-				}
+				inCell := cellDepth > 0
 				if keepStyles && !inCell {
 					style := inlineStyleAttr(z, hasAttr)
 					if tag == "p" {
@@ -1024,6 +1065,7 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 				}
 				b.WriteString(open)
 				stack = append(stack, openTag{name: tag, out: "</" + tag + ">", cell: true, cellStart: b.Len()})
+				cellDepth++
 			case "span":
 				style := ""
 				if keepStyles {

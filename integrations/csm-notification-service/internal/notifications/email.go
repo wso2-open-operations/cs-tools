@@ -186,6 +186,7 @@ func (c *EmailClient) SendEmailFrom(ctx context.Context, from string, to, cc, bc
 	if len(to) == 0 {
 		return fmt.Errorf("notifications: at least one recipient (to) is required")
 	}
+	subject = sanitizeSubject(subject)
 	if subject == "" {
 		return fmt.Errorf("notifications: subject is required")
 	}
@@ -206,6 +207,19 @@ func (c *EmailClient) SendEmailFrom(ctx context.Context, from string, to, cc, bc
 
 	_, err = c.do(ctx, http.MethodPost, "/send-email", reqBody)
 	return err
+}
+
+// sanitizeSubject replaces every ASCII control character (including CR, LF
+// and tab), DEL and the Unicode line/paragraph separators (U+0085, U+2028,
+// U+2029) with a single space, then trims the result. Subjects are built from
+// user-entered text such as a case title, and a subject must stay on one line.
+func sanitizeSubject(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == 0x85 || r == 0x2028 || r == 0x2029 {
+			return ' '
+		}
+		return r
+	}, s))
 }
 
 // nonEmpty trims each address and drops blanks; nil when nothing is left.
