@@ -16,9 +16,11 @@
 
 import {
   downloadParallelism,
+  EMPTY_FILE_MESSAGE,
   entityAttachmentMaxBytes,
   formatLimit,
   inlineImageMaxBytes,
+  isEmptyFile,
 } from "@config/attachmentLimitsConfig";
 import { ApiError, parseApiResponseMessage } from "@utils/ApiError";
 import { openDiskTarget, type DiskSink } from "@api/downloadToDisk";
@@ -415,6 +417,8 @@ export async function startStoredUpload(
     signal?: AbortSignal;
   },
 ): Promise<StoredAttachmentUploadStart> {
+  // The backend refuses a size of 0; never send one, whatever the caller checked.
+  if (!(input.sizeBytes > 0)) throw new Error(EMPTY_FILE_MESSAGE);
   const response = await postJson(authFetch, "/attachments/upload", {
     type: input.type,
     ...(input.parentId ? { parentId: input.parentId } : {}),
@@ -599,6 +603,9 @@ export async function uploadStoredAttachment(
   },
 ): Promise<StoredAttachmentConfirmed> {
   const { type, parentId, projectId, file, name, onStep, signal, onProgress } = input;
+  if (isEmptyFile(file)) {
+    throw new Error(EMPTY_FILE_MESSAGE);
+  }
   // Only an early refusal: entity-service enforces its own limit, and the
   // `maxBytes` of the upload response is checked below too.
   const localMaxBytes =
