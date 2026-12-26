@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -240,5 +241,29 @@ func TestSanitizeRichText_DroppedTagsDoNotCloseWrittenOnes(t *testing.T) {
 	}
 	if strings.Count(out, "<table") != 1 || strings.Count(out, "</table>") != 1 {
 		t.Errorf("want exactly one table, got %q", out[len(out)-200:])
+	}
+}
+
+func TestSanitizeRichText_ManyUnknownTagsPastDepthCap(t *testing.T) {
+	var in strings.Builder
+	in.WriteString(strings.Repeat("<div>", maxOpenTagDepth-3))
+	in.WriteString("<table><tr><td>")
+	for i := 0; i < 20000; i++ {
+		in.WriteString("<x" + strconv.Itoa(i) + ">")
+	}
+	in.WriteString("text<p>tail</p>")
+	for i := 19999; i >= 0; i-- {
+		in.WriteString("</x" + strconv.Itoa(i) + ">")
+	}
+	in.WriteString("</td></tr></table>" + strings.Repeat("</div>", maxOpenTagDepth-3))
+	out, _ := sanitizeRichText(in.String(), &inlineImageBudget{})
+	if !strings.Contains(out, "text") || !strings.Contains(out, "tail") {
+		t.Fatalf("text lost")
+	}
+	if strings.Count(out, "<table") != 1 || strings.Count(out, "</table>") != 1 {
+		t.Errorf("table structure changed")
+	}
+	if strings.Index(out, "tail") > strings.Index(out, "</table>") {
+		t.Errorf("tail left the table")
 	}
 }

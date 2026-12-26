@@ -863,6 +863,16 @@ const (
 	maxOpenTagDepth = 256
 )
 
+// droppedTrackedTags are the tag names that produce output when written, and
+// so the only ones whose dropped start tags are counted (see the depth check).
+var droppedTrackedTags = map[string]bool{
+	"p": true, "div": true, "span": true, "a": true, "blockquote": true,
+	"pre": true, "code": true, "li": true, "ul": true, "ol": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"b": true, "strong": true, "i": true, "em": true, "u": true, "s": true,
+	"table": true, "tr": true, "th": true, "td": true,
+}
+
 // truncateRichTextInput cuts s to at most maxRichTextInput bytes, on a rune
 // boundary and before any tag the cut would leave half written.
 func truncateRichTextInput(s string) string {
@@ -1034,11 +1044,16 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 			// every open tag that was written still gets its close. Dropped
 			// tags are counted by name so that their own end tags are
 			// consumed here and never close an outer tag that was written.
-			// The count is per name, so memory stays bounded however much
-			// input is dropped.
+			// Only names the sanitizer writes output for are counted: an
+			// unknown tag writes nothing, so its end tag closing an
+			// unknown entry early changes nothing, and counting it would
+			// let the map grow with every distinct name in the input. The
+			// map therefore never holds more than droppedTrackedTags.
 			if len(stack) >= maxOpenTagDepth {
 				drainAttrs(z, hasAttr)
-				dropped[tag]++
+				if droppedTrackedTags[tag] {
+					dropped[tag]++
+				}
 				continue
 			}
 
