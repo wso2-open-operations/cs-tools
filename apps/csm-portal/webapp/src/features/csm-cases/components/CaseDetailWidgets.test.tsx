@@ -823,6 +823,18 @@ describe("AttachmentsWidget — Download all", () => {
     expect(onDownloadAll).toHaveBeenCalledTimes(1);
   });
 
+  it("while downloadingAll, reads Preparing zip… and is disabled", () => {
+    renderWithRouter(
+      <AttachmentsWidgetHarness
+        attachments={[ONE_ATTACHMENT]}
+        onDownloadAll={vi.fn()}
+        downloadingAll
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Preparing zip…" });
+    expect(button).toBeDisabled();
+  });
+
   it("without onDownloadAll, stays visible but disabled with a permission tooltip", async () => {
     renderWithRouter(
       <AttachmentsWidgetHarness attachments={[ONE_ATTACHMENT]} />,

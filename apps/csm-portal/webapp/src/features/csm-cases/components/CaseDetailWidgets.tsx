@@ -1052,8 +1052,8 @@ export function TimeLogsWidget({
 
 /**
  * Lists every attachment on the case in descending order of upload time, with
- * a "Download all" affordance. Downloads are surfaced through the parent's
- * action handler (mock) until the BE exposes attachment download URLs.
+ * a "Download all" affordance that downloads every attachment as one zip.
+ * Downloads are surfaced through the parent's action handler.
  */
 /** The admin-only "Deleted" tab of `AttachmentsWidget`: its rows and fetch state. */
 export interface DeletedAttachmentsTab {
@@ -1077,6 +1077,7 @@ export function AttachmentsWidget({
   uploadError,
   onUpload,
   onDownloadAll,
+  downloadingAll = false,
   onDownload,
   onDelete,
   canDeleteAttachment,
@@ -1108,6 +1109,8 @@ export function AttachmentsWidget({
   uploadError?: string | null;
   onUpload?: (file: File) => void;
   onDownloadAll?: () => void;
+  /** True while "Download all" is building the zip: the button is disabled and says so. */
+  downloadingAll?: boolean;
   onDownload?: (attachment: CaseAttachment) => void;
   /** Delete an attachment. Omit to hide the per-row delete affordance. */
   onDelete?: (attachment: CaseAttachment) => void;
@@ -1213,9 +1216,9 @@ export function AttachmentsWidget({
                   variant="text"
                   startIcon={<Download size={14} />}
                   onClick={onDownloadAll}
-                  disabled={!onDownloadAll || sorted.length === 0 || showingDeleted}
+                  disabled={!onDownloadAll || sorted.length === 0 || showingDeleted || downloadingAll}
                 >
-                  Download all
+                  {downloadingAll ? "Preparing zip…" : "Download all"}
                 </Button>
               </Box>
             </Tooltip>

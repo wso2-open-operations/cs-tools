@@ -91,9 +91,11 @@ import {
   useGetCsmCaseAttachments,
   usePostCsmCaseAttachment,
   useDownloadCsmCaseAttachment,
+  useDownloadCsmCaseAttachmentsZip,
   useDeleteCsmCaseAttachment,
   useGetCsmCaseAttachmentPreviewSource,
 } from "@features/csm-cases/api/useCsmCaseAttachments";
+import { AttachmentsZipTooLargeError } from "@features/csm-cases/api/attachmentsZip";
 import { useDeletedAttachmentsTab } from "@features/csm-cases/api/useDeletedAttachmentsTab";
 import CsmCaseCommentInput, {
   type CommentAttachmentDraft,
@@ -679,6 +681,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
   } = useGetCsmCaseAttachments(caseId);
   const postAttachment = usePostCsmCaseAttachment();
   const downloadAttachment = useDownloadCsmCaseAttachment();
+  const downloadAttachmentsZip = useDownloadCsmCaseAttachmentsZip();
   const getAttachmentPreviewContent = useGetCsmCaseAttachmentPreviewSource();
   const deleteAttachment = useDeleteCsmCaseAttachment();
   // Fetched unconditionally (not just while their tab is active) purely for
@@ -2304,6 +2307,11 @@ export default function CsmCaseDetailPage(): JSX.Element {
   // in-flight state to the case it actually belongs to.
   const isUploadingForThisCase =
     postAttachment.isPending && postAttachment.variables?.caseId === caseId;
+  // The page does not remount between cases, so "Download all" is busy per case:
+  // a zip started on one case keeps that case's button busy while another case
+  // is open and zipping. The ref guards against a second click before re-render.
+  const zippingCaseIdsRef = useRef<Set<string>>(new Set());
+  const [zippingCaseIds, setZippingCaseIds] = useState<ReadonlySet<string>>(() => new Set());
 
   // Case comments + the linked chat transcript, as one list for the activity
   // feed. Memoised so the feed's own sort doesn't rerun on every render.
@@ -2409,17 +2417,39 @@ export default function CsmCaseDetailPage(): JSX.Element {
   );
 
   const onDownloadAllAttachments = useCallback(() => {
-    // No bulk endpoint; fetch each sequentially (not a parallel burst) and save.
+    if (!caseId || zippingCaseIdsRef.current.has(caseId) || attachmentList.length === 0) return;
+    const forCase = caseId;
+    zippingCaseIdsRef.current.add(forCase);
+    setZippingCaseIds(new Set(zippingCaseIdsRef.current));
+    // One zip, `<case-number>_attachments.zip`; the files are fetched one after another.
     void (async () => {
-      for (const a of attachmentList) {
-        try {
-          await downloadAttachment(a);
-        } catch (err) {
-          showError(`Could not download ${a.filename}.`, err);
+      try {
+        const { zip, failed } = await downloadAttachmentsZip(
+          attachmentList,
+          data?.caseNumber || forCase,
+        );
+        if (failed.length > 0) {
+          const names = failed.map((f) => f.attachment.filename).join(", ");
+          showError(
+            zip
+              ? `The zip was saved without ${failed.length === 1 ? "this file, which" : "these files, which"} could not be downloaded: ${names}.`
+              : "Could not download the attachments.",
+            failed[0].error,
+          );
         }
+      } catch (err) {
+        showError(
+          err instanceof AttachmentsZipTooLargeError
+            ? err.message
+            : "Could not download the attachments.",
+          err,
+        );
+      } finally {
+        zippingCaseIdsRef.current.delete(forCase);
+        setZippingCaseIds(new Set(zippingCaseIdsRef.current));
       }
     })();
-  }, [attachmentList, downloadAttachment, showError]);
+  }, [attachmentList, caseId, data?.caseNumber, downloadAttachmentsZip, showError]);
 
   // Only the person who uploaded a file, or an admin, may delete it, and not
   // once the case is closed (not even an admin). The backend enforces the rule;
@@ -3414,6 +3444,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
             }
             onUpload={isClosed || !canWrite ? undefined : onUploadAttachment}
             onDownloadAll={canDownloadAttachment ? onDownloadAllAttachments : undefined}
+            downloadingAll={!!caseId && zippingCaseIds.has(caseId)}
             onDownload={canDownloadAttachment ? onDownloadAttachment : undefined}
             onDelete={canWrite ? setPendingDelete : undefined}
             canDeleteAttachment={canDeleteAttachmentRow}

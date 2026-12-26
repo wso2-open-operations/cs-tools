@@ -286,6 +286,11 @@ vi.mock("@features/csm-cases/api/useCsmCaseActivities", () => ({
 // cross-case upload-scoping regression below — can override its return value
 // per case, the same convention as `useGetCsmCaseDetailMock` above.
 const usePostCsmCaseAttachmentMock = vi.fn();
+// The case's attachment list and the "Download all" zip hook, set per test.
+const { attachmentsData, downloadZipMock } = vi.hoisted(() => ({
+  attachmentsData: { current: undefined as unknown },
+  downloadZipMock: vi.fn(),
+}));
 usePostCsmCaseAttachmentMock.mockReturnValue({
   mutate: vi.fn(),
   mutateAsync: vi.fn(),
@@ -317,7 +322,7 @@ vi.mock("@features/csm-cases/api/useCsmCaseAttachments", () => ({
     refetch: vi.fn(),
   }),
   useGetCsmCaseAttachments: () => ({
-    data: undefined,
+    data: attachmentsData.current,
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
@@ -326,6 +331,7 @@ vi.mock("@features/csm-cases/api/useCsmCaseAttachments", () => ({
   }),
   usePostCsmCaseAttachment: () => usePostCsmCaseAttachmentMock(),
   useDownloadCsmCaseAttachment: () => vi.fn(),
+  useDownloadCsmCaseAttachmentsZip: () => downloadZipMock,
   useDeleteCsmCaseAttachment: () => ({ mutate: vi.fn(), isPending: false }),
   useGetCsmCaseAttachmentPreviewSource: () => vi.fn(),
 }));
@@ -754,14 +760,24 @@ vi.mock("@features/csm-cases/components/CaseDetailWidgets", () => ({
     uploading,
     uploadProgress,
     uploadError,
+    onDownloadAll,
+    downloadingAll,
   }: {
     uploading?: boolean;
     uploadProgress?: number | null;
     uploadError?: string | null;
+    onDownloadAll?: () => void;
+    downloadingAll?: boolean;
   }) => (
-    <div data-testid="attachments-widget-probe">
-      {`uploading=${String(!!uploading)} uploadProgress=${String(uploadProgress ?? "null")} uploadError=${String(uploadError ?? "null")}`}
-    </div>
+    <>
+      <div data-testid="attachments-widget-probe">
+        {`uploading=${String(!!uploading)} uploadProgress=${String(uploadProgress ?? "null")} uploadError=${String(uploadError ?? "null")}`}
+      </div>
+      <button type="button" disabled={!onDownloadAll} onClick={onDownloadAll}>
+        probe download all
+      </button>
+      <span data-testid="attachments-downloading-all">{String(!!downloadingAll)}</span>
+    </>
   ),
   CustomerContextWidget: () => null,
   EscalationWidget: ({ onDeescalate }: { onDeescalate?: () => void }) => (
@@ -863,6 +879,10 @@ vi.mock("@features/csm-timecards/components/LogTimeCardDialog", () => ({
 // Imported after the mocks above so the module picks them up.
 import { BackendApiError } from "@api/backend/client";
 import CsmCaseDetailPage from "@features/csm-cases/pages/CsmCaseDetailPage";
+import {
+  ATTACHMENTS_ZIP_TOO_LARGE_MESSAGE,
+  AttachmentsZipTooLargeError,
+} from "@features/csm-cases/api/attachmentsZip";
 
 // Renders the real route pathname, so the test can assert the router itself
 // actually transitioned (not just that the page re-rendered) — same
@@ -3414,5 +3434,121 @@ describe("CsmCaseDetailPage — Back restores the list's own way back", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(navigateMock).toHaveBeenLastCalledWith(LIST, { state: undefined });
+  });
+});
+
+describe("CsmCaseDetailPage — Download all attachments as one zip", () => {
+  const ATTACHMENT = {
+    id: "att-1",
+    filename: "log.txt",
+    size: 3,
+    contentType: "text/plain",
+    uploadedBy: "Jane Doe",
+    uploadedAt: "2026-01-01T00:00:00Z",
+  };
+
+  function CaseSwitcher(): JSX.Element {
+    const navigate = useNavigate();
+    return (
+      <>
+        <button type="button" onClick={() => navigate("/cases/case-1")}>
+          Switch to case 1
+        </button>
+        <button type="button" onClick={() => navigate("/cases/case-2")}>
+          Switch to case 2
+        </button>
+      </>
+    );
+  }
+
+  function renderSwitchable(): void {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/cases/case-1"]}>
+          <CaseSwitcher />
+          <Routes>
+            <Route path="/cases/:caseId" element={<CsmCaseDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  function openAttachments(): void {
+    // With attachments listed, the tab's name carries their count.
+    fireEvent.click(screen.getByRole("tab", { name: /^attachments\b/i }));
+  }
+
+  function busy(): string | null {
+    return screen.getByTestId("attachments-downloading-all").textContent;
+  }
+
+  beforeEach(() => {
+    attachmentsData.current = [ATTACHMENT];
+    downloadZipMock.mockReset();
+    showErrorMock.mockClear();
+  });
+
+  afterEach(() => {
+    attachmentsData.current = undefined;
+    downloadZipMock.mockReset();
+  });
+
+  it("downloads the list as one zip named after the case number", async () => {
+    downloadZipMock.mockResolvedValue({ zip: new Blob(), included: [ATTACHMENT], failed: [] });
+    renderSwitchable();
+    openAttachments();
+    fireEvent.click(screen.getByRole("button", { name: "probe download all" }));
+    expect(downloadZipMock).toHaveBeenCalledWith([ATTACHMENT], "CS-case-1");
+    await waitFor(() => expect(busy()).toBe("false"));
+    expect(showErrorMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the too-large instruction rather than a generic error", async () => {
+    const tooLarge = new AttachmentsZipTooLargeError();
+    downloadZipMock.mockRejectedValue(tooLarge);
+    renderSwitchable();
+    openAttachments();
+    fireEvent.click(screen.getByRole("button", { name: "probe download all" }));
+    await waitFor(() =>
+      expect(showErrorMock).toHaveBeenCalledWith(ATTACHMENTS_ZIP_TOO_LARGE_MESSAGE, tooLarge),
+    );
+  });
+
+  it("keeps each case busy until its own zip is done", async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    downloadZipMock.mockImplementation(
+      () => new Promise((resolve) => pending.push(resolve)),
+    );
+    const done = { zip: new Blob(), included: [ATTACHMENT], failed: [] };
+    renderSwitchable();
+
+    openAttachments();
+    fireEvent.click(screen.getByRole("button", { name: "probe download all" }));
+    expect(busy()).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to case 2" }));
+    openAttachments();
+    expect(busy()).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "probe download all" }));
+    expect(busy()).toBe("true");
+
+    // Back on case 1, its zip is still running: no second download.
+    fireEvent.click(screen.getByRole("button", { name: "Switch to case 1" }));
+    openAttachments();
+    expect(busy()).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "probe download all" }));
+    expect(downloadZipMock).toHaveBeenCalledTimes(2);
+
+    // Case 1's zip finishing frees case 1 only.
+    await act(async () => pending[0](done));
+    expect(busy()).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Switch to case 2" }));
+    openAttachments();
+    expect(busy()).toBe("true");
+
+    await act(async () => pending[1](done));
+    expect(busy()).toBe("false");
   });
 });
