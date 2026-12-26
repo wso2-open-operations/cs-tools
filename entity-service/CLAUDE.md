@@ -13441,8 +13441,8 @@ approved change in WSO2 Cloud. An `upgrade_organization` request now carries `up
   ahead) and a `reason`, plus, for the approver, the `previousCreditLimit` and `creditPlanCode` the requester saw.
   Someone else approves it (no customer path); the CSM backend then creates a "replace" entitlement override in
   WSO2 Cloud's billing. One pending raise per org, like every other type.
-- A customer upgrade needs no approval, so `Resolve` lets its requester **approve** it (the CSM backend does so as
-  soon as it is raised); rejecting your own request, and approving your own internal upgrade or any other request,
+- `Resolve` lets a customer upgrade's requester **approve** it (the CSM backend does so as soon as it is raised by
+  someone with the approver role or admin, which only it checks; raised by anyone else it waits for an approver); rejecting your own request, and approving your own internal upgrade or any other request,
   stay refused. "Your own" is `sameWSO2CloudPerson`: the same email, or the same name before the @ on another
   domain (staff can hold accounts on more than one company domain), so a requester cannot approve from their other
   address. A claim's holder is matched the same way.

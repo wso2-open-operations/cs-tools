@@ -432,6 +432,7 @@ unset one (except the three marked optional).
 | `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` | No (optional) | Editing the product catalogue (the create, PATCH and retire routes under `/products`, `/product-versions` and `/release-lines`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can. entity-service re-checks the same role names |
 | `AUTH_CS_LEAD_ROLES` | No (optional) | The product discussion dashboard (`GET /product-work-items/dashboard`, present only with `GIT_INTERNALS_ENABLED=true`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
 | `AUTH_PRODUCT_CATALOG_MANAGER_ROLES` | No (optional) | Editing the product catalogue (the create, PATCH and retire routes under `/products`, `/product-versions` and `/release-lines`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can. This is the only check: entity-service accepts catalogue writes only from this backend's client id, as for banners |
+| `AUTH_WSO2_CLOUD_APPROVER_ROLES` | No (optional) | `approve_wso2_cloud_request`: approving or rejecting a WSO2 Cloud request (`POST /wso2-cloud-requests/{id}/resolve`), which changes the customer's plan in WSO2 Cloud at once, and retrying its Salesforce link; no read access and no other write. `admin` always can, `cs_engineer` cannot, and nobody can approve a request they raised, except a customer upgrade. This is the only check: entity-service checks this backend's client id, not the caller's roles. Unset means only `admin` can approve |
 | `AUTH_APPROVER_ROLES` | No (optional) | `approve_request` (approve or reject an approval request for a portal banner or customer announcement, `POST /approval-requests/{id}/approve` and `/reject`, and `POST /announcement-requests/{id}/approve`) and `view_approvals` (read the requests); no other read or write. `admin` always can, `cs_engineer` cannot, and nobody can decide a request they asked for themselves. Give the role an `ASGARDEO_ROLE_IDS` entry too: its members are emailed when something is sent for approval. Unset means only `admin` can approve and nobody is emailed (a startup warning says so) |
 | `AUTH_ONBOARDING_LEAD_ROLES` | No (optional) | Setting a project's onboarding status, owner and dates (`PATCH /projects/{id}`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
 | `AUTH_PROJECT_STATE_MANAGER_ROLES` | No (optional) | Setting a project's closure state (suspend, reactivate and the other states: `closureState` on `PATCH /projects/{id}`) and the automatic-closure switch (`suspensionProcessOverridden`) only; no read access and no other write. `admin` always can, `cs_engineer` cannot. Unset means only `admin` can |
@@ -468,7 +469,8 @@ Permissions and the routes they guard (`internal/handler/access.go` is the sourc
 | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates (`onboardingStartDate`, `onboardingGoLivePlanDate`, `onboardingGoLiveDate`, `onboardingExpiryDate`, `onboardingProductionReadinessCompletionDate`); checked inside the handler. `onboarding_lead` and `admin`. The route itself (`update_project`) admits `cs_engineer`, `admin` and `onboarding_lead`; any other field in the body still needs `write` |
 | `view_product_discussion_dashboard` | `GET /product-work-items/dashboard` (registered only with `GIT_INTERNALS_ENABLED=true`). `cs_lead` and `admin` only; `cs_lead` does not imply `view`. The product discussion search the dashboard widgets use (`POST /product-work-items/search`) stays `view` |
 | `manage_product_catalog` | `POST /products`, `PATCH /products/{id}`, `POST /products/{id}/versions`, `PATCH /product-versions/{id}`, `POST /product-versions/{id}/retire`, `POST /release-lines`, `PATCH /release-lines/{id}`, `POST /release-lines/{id}/retire` (applied at once). `product_catalog_manager` and `admin`. Reading the catalogue (`GET /products/{id}`, `POST /product-versions/search`, `GET /product-versions/{id}`, `GET /release-lines`, `GET /carbon-platform-history`, `GET /carbon-kernel-releases`) is `view` |
-| `use_plg`, `manage_playbooks` | The `/plg/*` routes: `cs_engineer` and `admin` use them; authoring playbook templates is `admin` only |
+| `approve_wso2_cloud_request` | `POST /wso2-cloud-requests/{id}/resolve` and `PUT /wso2-cloud-requests/{id}/salesforce-link`, and a customer upgrade its holder raises is applied at once. The WSO2 Cloud approver role and `admin`; not `cs_engineer` |
+| `use_plg`, `manage_playbooks` | The `/plg/*` routes, and the WSO2 Cloud tab's live lookups of an organization's name and handle or a user's email (`GET /wso2-cloud/organizations/{orgId}`, `POST /wso2-cloud/organizations/lookup`, `GET /wso2-cloud/users/{userId}`): `cs_engineer` and `admin` use them; authoring playbook templates is `admin` only |
 
 A caller with none of the required roles gets `403`. Some actions need more than the role: posting a
 public case comment also requires being the case's assigned engineer (the role is necessary, not
@@ -545,6 +547,24 @@ Notes:
   (`project_staff_service_requests.go`). On a project or product its own type doesn't allow service
   requests on, the entity service offers staff only staff-only (`csm_only`) items and skips the
   category check only for them, so no other item becomes raisable. The customer portal is unchanged.
+
+### WSO2 Cloud
+
+Used by the WSO2 Cloud tab. Leave all of it unset and the tab still lists and stores requests, but
+approvals are refused and nothing is read from WSO2 Cloud. `<REGION>` is `US` or `EU`; every base and
+token URL must be `https` (plain `http` only for a loopback host).
+
+| Variable | Required | Default | Description | Example |
+|---|---|---|---|---|
+| `WSO2_CLOUD_APPLY_MODE` | No | empty | How an approved request is applied. Empty: not connected, approvals are refused. `dry_run`: approvals are recorded and **nothing is changed** in WSO2 Cloud or Salesforce, with sample data; local and test stacks only, startup warns. `billing_api`: applied through WSO2 Cloud's billing admin API. Anything else is fatal | `billing_api` |
+| `WSO2_CLOUD_REGIONS` | With `billing_api` | none | The regions this deployment reaches, `us` and `eu`, comma list | `us,eu` |
+| `WSO2_CLOUD_<REGION>_BILLING_BASE_URL`, `_TOKEN_URL` | With `billing_api` | none | The region's billing admin API and its token endpoint | `https://<gateway-host>/<billing-admin-api-path>` |
+| `WSO2_CLOUD_<REGION>_CLIENT_ID`, `_CLIENT_SECRET` | No | `CLOUD_API_CLIENT_ID`, `CLOUD_API_CLIENT_SECRET` | A client of the region's own; set both or neither | `your-client-id` |
+| `WSO2_CLOUD_<REGION>_SCOPES`, `_TOKEN_RESOURCE` | No | what the tab needs; `urn:wso2:cloud:billing` | The token request's scopes and resource | |
+| `WSO2_CLOUD_<REGION>_DIRECTORY_BASE_URL`, `_DIRECTORY_TOKEN_URL` | No | Base URL: with one region, `CLOUD_API_BASE_URL`; else none. Token URL: `CLOUD_API_TOKEN_URL`, only when the base URL came from `CLOUD_API_BASE_URL`; else the region's `_TOKEN_URL` | The region's Directory API (organization handles, user emails). A region without one shows ids only, and its Salesforce links fail | `https://<api-host>/<directory-api-path>` |
+| `WSO2_CLOUD_ENTERPRISE_PLANS` | No | none (no upgrade can be raised) | JSON object: product code, as the subscription shows it, to its Enterprise plans | `{"<product-code>":[{"code":"<plan-code>","label":"Enterprise"}]}` |
+| `WSO2_CLOUD_DIRECTORY_LIMIT_PER_MINUTE`, `_PER_DAY` | No | `30`, `2000` | Most Directory lookups one user may make; one that names no region counts once per region, so the per-minute limit must not be below the number of regions (startup fails). Over it is a 429 with `Retry-After`. Counted per backend instance | `30` |
+| `WSO2_CLOUD_BILLING_READ_LIMIT_PER_MINUTE`, `_PER_DAY` | No | `60`, `2000` | The same for billing reads (subscriptions, AI credits), each of which writes a row to WSO2 Cloud's audit log | `60` |
 
 ### Feature flags
 
