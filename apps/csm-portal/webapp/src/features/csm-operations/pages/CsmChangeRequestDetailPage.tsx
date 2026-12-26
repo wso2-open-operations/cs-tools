@@ -52,6 +52,7 @@ import { useLocation } from "react-router";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { isBlankHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 import { BackendApiError } from "@api/backend/client";
 import ExportPdfButton from "@components/ExportPdfButton";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
@@ -274,6 +275,7 @@ function PlanSection({ title, html }: { title: string; html?: string | null }): 
       <Typography variant="subtitle2">{title}</Typography>
       <Box
         sx={{
+          ...RICH_TEXT_CONTAINMENT_SX,
           color: "text.secondary",
           fontSize: "0.875rem",
           lineHeight: 1.5,

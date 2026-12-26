@@ -85,6 +85,7 @@ import {
   type ChangeRequestApprovalsRead,
   type ProposeNewTimeAvailability,
 } from "@features/operations/types/changeRequests";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 /**
  * Where focus goes once the customer is done with an answer dialog or an answer
@@ -390,6 +391,7 @@ export default function ChangeRequestDetailsPage(): JSX.Element {
       <Box
         component="div"
         sx={{
+          ...RICH_TEXT_CONTAINMENT_SX,
           typography: "body2",
           color: "text.secondary",
           "& p": { mb: 0.5 },
