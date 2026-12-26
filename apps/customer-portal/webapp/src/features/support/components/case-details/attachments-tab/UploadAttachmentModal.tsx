@@ -31,7 +31,11 @@ import {
 } from "@wso2/oxygen-ui";
 import { X } from "@wso2/oxygen-ui-icons-react";
 import { useCallback, useRef, useState, type JSX } from "react";
-import { formatLimit } from "@config/attachmentLimitsConfig";
+import {
+  EMPTY_FILE_MESSAGE,
+  formatLimit,
+  isEmptyFile,
+} from "@config/attachmentLimitsConfig";
 import useAttachmentLimits from "@api/useAttachmentLimits";
 import { useStoredAttachmentUpload } from "@api/useStoredAttachments";
 import {
@@ -107,11 +111,14 @@ export default function UploadAttachmentModal({
   const [fileSizeErrorDismissed, setFileSizeErrorDismissed] = useState(false);
 
   const fileTooLarge = file ? file.size > maxBytes : false;
+  const fileEmpty = file ? isEmptyFile(file) : false;
   const fileSizeErrorVisible = fileTooLarge && !fileSizeErrorDismissed;
+  const fileEmptyErrorVisible = fileEmpty && !fileSizeErrorDismissed;
   const displayName = name.trim() || (file ? getBaseFileName(file.name) : "");
   const canUpload =
     !!file &&
     !fileTooLarge &&
+    !fileEmpty &&
     !!displayName &&
     (!!onSelect || (!isPending && (!!caseId || !!deploymentId)));
 
@@ -178,7 +185,7 @@ export default function UploadAttachmentModal({
   );
 
   const handleUpload = useCallback(() => {
-    if (!file || fileTooLarge) return;
+    if (!file || fileTooLarge || isEmptyFile(file)) return;
     const normalizedName = (name.trim() || getBaseFileName(file.name)).trim();
     const attachmentName = ensureExtension(
       normalizedName,
@@ -301,6 +308,15 @@ export default function UploadAttachmentModal({
             sx={{ mb: 2 }}
           >
             File size exceeds {maxLabel} limit.
+          </Alert>
+        )}
+        {fileEmptyErrorVisible && (
+          <Alert
+            severity="error"
+            onClose={() => setFileSizeErrorDismissed(true)}
+            sx={{ mb: 2 }}
+          >
+            {EMPTY_FILE_MESSAGE}
           </Alert>
         )}
         {storedError && (

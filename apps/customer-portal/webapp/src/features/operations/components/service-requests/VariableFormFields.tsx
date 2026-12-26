@@ -41,7 +41,11 @@ import {
 import { computeMinScheduleDatetimeLocalForTimeZone } from "@features/support/utils/support";
 import { resolveDisplayTimeZone } from "@utils/dateTime";
 import Editor from "@components/rich-text-editor/Editor";
-import { CREATE_FORM_MAX_ATTACHMENTS } from "@config/attachmentLimitsConfig";
+import {
+  CREATE_FORM_MAX_ATTACHMENTS,
+  EMPTY_FILE_MESSAGE,
+  isEmptyFile,
+} from "@config/attachmentLimitsConfig";
 import DateTimeLocalField from "@components/date-time-picker/DateTimeLocalField";
 import type { ImageUploadHandler } from "@components/rich-text-editor/localImageUpload";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
@@ -492,7 +496,8 @@ export default function VariableFormFields({
                     if (files?.length) {
                       for (let i = 0; i < files.length; i++) {
                         const f = files[i];
-                        if (f)
+                        if (f && isEmptyFile(f)) showError(EMPTY_FILE_MESSAGE);
+                        else if (f)
                           onAttachmentAdd(
                             f,
                             variable.questionText ?? undefined,

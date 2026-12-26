@@ -701,9 +701,20 @@ func (r *userRepo) UpdateUserProfile(ctx context.Context, userID string, timezon
 		return domain.UserProfileUpdate{}, &apierror.NotFoundError{Msg: "user not found"}
 	}
 	if err != nil {
-		return domain.UserProfileUpdate{}, fmt.Errorf("update user profile: %w", err)
+		return domain.UserProfileUpdate{}, mapUserProfileUpdateError(err)
 	}
 	return out, nil
+}
+
+// mapUserProfileUpdateError turns a foreign key violation on the user's
+// timezone column (a value that is not a row of the timezone reference table)
+// into a ValidationError so callers get a 400 naming the field. Any other
+// error is wrapped unchanged.
+func mapUserProfileUpdateError(err error) error {
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "user_timezone_fkey" {
+		return &apierror.ValidationError{Msg: "timeZone does not refer to a supported time zone"}
+	}
+	return fmt.Errorf("update user profile: %w", err)
 }
 
 // SetUserActive implements UserRepository.
