@@ -133,7 +133,6 @@ describe("sanitizeRichTextHtml strict comment profile", () => {
   it.each([
     "https://example.com/p.png",
     "http://example.com/p.png",
-    "data:image/png;base64,iVBORw0KGgo=",
     "blob:https://example.com/00000000-0000-0000-0000-000000000000",
     "//example.com/p.png",
     "/other/path.png",
@@ -546,7 +545,52 @@ describe("sanitizeBannerHtml", () => {
   });
 });
 
+const TINY_PNG = "data:image/png;base64,iVBORw0KGgo=";
+
+describe("sanitizeRichTextHtml inline data images", () => {
+  it.each([
+    "data:image/png;base64,iVBORw0KGgo=",
+    "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+    "data:image/jpg;base64,/9j/4AAQSkZJRg==",
+    "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+    "data:image/webp;base64,UklGRgAAAABXRUJQ",
+    "DATA:IMAGE/PNG;BASE64,iVBORw0KGgoAAAAN",
+  ])("keeps a raster base64 image: %s", (src) => {
+    expect(sanitizeRichTextHtml(`<p><img src="${src}" alt="x"></p>`)).toContain(`src="${src}"`);
+  });
+
+  it.each([
+    ["svg+xml", "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="],
+    ["text/html", "data:text/html;base64,PGI+eDwvYj4="],
+    ["non-base64", "data:image/png,iVBORw0KGgo"],
+    ["bad padding", "data:image/png;base64,iVBORw0KGgo"],
+    ["invalid chars", "data:image/png;base64,iVB<>ORw0K"],
+    ["inner whitespace", "data:image/png;base64,iVBO Rw0K"],
+    ["trailing junk", "data:image/png;base64,iVBORw0K\" onerror=\"x"],
+    ["empty payload", "data:image/png;base64,"],
+    ["javascript", "javascript:alert(1)"],
+    ["remote https", "https://example.com/p.png"],
+    ["remote http", "http://example.com/p.png"],
+  ])("drops an image with %s source", (_label, src) => {
+    const out = sanitizeRichTextHtml(`<p>a<img src='${src}' alt="x">b</p>`);
+    expect(out).not.toContain("<img");
+  });
+
+  it("keeps a data image next to a dropped remote image", () => {
+    const out = sanitizeRichTextHtml(
+      `<p><img src="https://example.com/p.png"><img src="${TINY_PNG}" alt="k"></p>`,
+    );
+    expect(out.match(/<img/g)).toHaveLength(1);
+    expect(out).toContain(TINY_PNG);
+    expect(out).not.toContain("example.com");
+  });
+});
+
 describe("sanitizeRichTextHtmlWithoutImages", () => {
+  it("drops a data image too", () => {
+    expect(sanitizeRichTextHtmlWithoutImages(`<p>a<img src="${TINY_PNG}">b</p>`)).toBe("<p>ab</p>");
+  });
+
   it.each([
     "/0123456789abcdef0123456789abcdef.iix",
     "0123456789abcdef0123456789abcdef",

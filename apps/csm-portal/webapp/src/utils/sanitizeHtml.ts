@@ -67,11 +67,26 @@ const STRICT_HREF_PATTERN = /^(?:https?|mailto):/i;
  * leading slash, a hyphenated UUID or 32 hex characters, and an optional `.iix`
  * suffix (what the editor writes after uploading an image, and what migrated
  * content carries). The case views resolve it through the authenticated backend
- * after sanitising. Any other image source (remote http(s), `data:`, `blob:`,
- * protocol-relative) is refused.
+ * after sanitising. The only other image source is an inline raster base64
+ * `data:` image (see {@link DATA_IMAGE_SRC}); remote http(s), `blob:` and
+ * protocol-relative sources are refused.
  */
 const BARE_ATTACHMENT_SRC =
   /^\/?([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[a-f0-9]{32})(?:\.iix)?$/i;
+
+/**
+ * An inline raster image: `data:image/(png|jpeg|jpg|gif|webp);base64,` followed
+ * only by base64 characters and at most two trailing `=`, with a total payload
+ * length that is a multiple of four. No whitespace, no other MIME type (not
+ * svg+xml, not text/html) and no non-base64 form. Existing comments carry such
+ * images inline, so they stay renderable.
+ */
+const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp);base64,([a-z0-9+/]+={0,2})$/i;
+
+function isInlineDataImageSrc(src: string): boolean {
+  const match = DATA_IMAGE_SRC.exec(src);
+  return match !== null && match[1].length % 4 === 0;
+}
 
 /**
  * A legacy absolute `https://<host>[/<path>]/<32 hex>.iix` image URL, optionally with a
@@ -132,7 +147,7 @@ commentPurify.addHook("afterSanitizeAttributes", (node) => {
     if (legacy) {
       // The host is never loaded: the reference is resolved by id.
       node.setAttribute("src", `/${legacy[1]}.iix`);
-    } else if (!BARE_ATTACHMENT_SRC.test(src)) {
+    } else if (!BARE_ATTACHMENT_SRC.test(src) && !isInlineDataImageSrc(src)) {
       node.remove();
     }
   } else if (node.hasAttribute("target")) {

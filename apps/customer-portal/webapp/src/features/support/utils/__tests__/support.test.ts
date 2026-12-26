@@ -358,7 +358,6 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
   it.each([
     "https://example.com/p.png",
     "http://example.com/p.png",
-    "data:image/png;base64,iVBORw0KGgo=",
     "blob:https://example.com/00000000-0000-0000-0000-000000000000",
     "//example.com/p.png",
     "/other/path.png",
@@ -423,13 +422,43 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
     ).toBe("");
   });
 
-  it("keeps inline raster data: images only on the final pass over resolved content", () => {
-    const html = '<img src="data:image/png;base64,iVBORw0KGgo=" alt="x">';
-    expect(sanitizeCommentHtml(html)).toBe("");
-    expect(sanitizeCommentHtml(html, { allowDataImages: true })).toContain("data:image/png;base64,");
-    expect(
-      sanitizeCommentHtml('<img src="data:image/svg+xml;base64,AAAA">', { allowDataImages: true }),
-    ).toBe("");
+  it.each([
+    "data:image/png;base64,iVBORw0KGgo=",
+    "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+    "data:image/jpg;base64,/9j/4AAQSkZJRg==",
+    "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+    "data:image/webp;base64,UklGRgAAAABXRUJQ",
+    "DATA:IMAGE/PNG;BASE64,iVBORw0KGgoAAAAN",
+  ])("keeps a raster base64 image by default: %s", (src) => {
+    expect(sanitizeCommentHtml(`<p><img src="${src}" alt="x"></p>`)).toContain(`src="${src}"`);
+    expect(sanitizeCommentHtml(`<p><img src="${src}" alt="x"></p>`, { allowDataImages: true })).toContain(
+      `src="${src}"`,
+    );
+  });
+
+  it.each([
+    ["svg+xml", "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="],
+    ["text/html", "data:text/html;base64,PGI+eDwvYj4="],
+    ["non-base64", "data:image/png,iVBORw0KGgo"],
+    ["bad padding", "data:image/png;base64,iVBORw0KGgo"],
+    ["invalid chars", "data:image/png;base64,iVB<>ORw0K"],
+    ["inner whitespace", "data:image/png;base64,iVBO Rw0K"],
+    ["trailing junk", 'data:image/png;base64,iVBORw0K" onerror="x'],
+    ["empty payload", "data:image/png;base64,"],
+    ["javascript", "javascript:alert(1)"],
+    ["remote https", "https://example.com/p.png"],
+    ["remote http", "http://example.com/p.png"],
+  ])("drops an image with %s source", (_label, src) => {
+    const out = sanitizeCommentHtml(`<p>a<img src='${src}' alt="x">b</p>`, { allowDataImages: true });
+    expect(out).not.toContain("<img");
+  });
+
+  it("keeps a data image next to a dropped remote image", () => {
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    const out = sanitizeCommentHtml(`<p><img src="https://example.com/p.png"><img src="${png}" alt="k"></p>`);
+    expect(out.match(/<img/g)).toHaveLength(1);
+    expect(out).toContain(png);
+    expect(out).not.toContain("example.com");
   });
 
   it("keeps safe formatting, lists, links, images and tables", () => {
@@ -985,6 +1014,11 @@ describe("getCallRequestStatusColor", () => {
 });
 
 describe("sanitizeCommentHtml onlyResolvedImages", () => {
+  it("drops a data image: only images resolved through the inline attachments are kept", () => {
+    const html = '<p><img src="data:image/png;base64,iVBORw0KGgo=" alt="d"></p>';
+    expect(sanitizeCommentHtml(html, { onlyResolvedImages: true })).toBe("<p></p>");
+  });
+
   const resolved = "https://files.example.com/download/00000000-0000-0000-0000-000000000000?v=1";
 
   it("keeps an allowlisted resolved image and drops every other image", () => {

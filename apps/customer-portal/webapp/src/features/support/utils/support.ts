@@ -1497,16 +1497,26 @@ const STRICT_HREF_PATTERN = /^(?:https?|mailto):/i;
 
 /**
  * An inline image is an attachment reference (see {@link BARE_ATTACHMENT_SRC})
- * and nothing else. Any other image source (remote http(s), `data:`, `blob:`,
- * protocol-relative) is refused. The only exceptions are the exact,
- * already-resolved attachment URLs the caller passes in (`allowedImageSrcs`),
- * and, for the final pass over resolved content, inline raster `data:` images
- * (`allowDataImages`).
+ * or an inline raster base64 `data:` image (see {@link DATA_IMAGE_SRC}). Any
+ * other image source (remote http(s), `blob:`, protocol-relative) is refused.
+ * The only exceptions are the exact, already-resolved attachment URLs the
+ * caller passes in (`allowedImageSrcs`).
  */
 // A legacy absolute `https://<host>[/<path>]/<32 hex>.iix` URL, optionally with a query or
 // fragment. Only the id is kept; the host and path are never loaded.
 const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+(?:\/[^?#\s]*)?\/([a-f0-9]{32})\.iix(?:[?#]\S*)?$/i;
-const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp);base64,/i;
+/**
+ * An inline raster image: `data:image/(png|jpeg|jpg|gif|webp);base64,` followed
+ * only by base64 characters and at most two trailing `=`, with a payload length
+ * that is a multiple of four. No whitespace, no other MIME type (not svg+xml,
+ * not text/html) and no non-base64 form.
+ */
+const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp);base64,([a-z0-9+/]+={0,2})$/i;
+
+function isInlineDataImageSrc(src: string): boolean {
+  const match = DATA_IMAGE_SRC.exec(src);
+  return match !== null && match[1].length % 4 === 0;
+}
 
 /** What DOMPurify itself lets through for `href`/`src` before {@link tightenCommentFragment} narrows it per element. */
 const STRICT_URI_SOURCE =
@@ -1534,7 +1544,10 @@ export const INLINE_COMMENT_HTML_PURIFY = {
 export interface CommentSanitizeOptions {
   /** Exact resolved attachment URLs (see {@link inlineAttachmentImageSrcs}). */
   allowedImageSrcs?: ReadonlySet<string>;
-  /** Keep inline raster `data:` images (the output of resolving attachment references). */
+  /**
+   * Retained for existing callers. Inline raster base64 `data:` images are kept
+   * by default (except under `onlyResolvedImages`), so this no longer changes the result.
+   */
   allowDataImages?: boolean;
   /**
    * For a view that renders the sanitised HTML directly, with no attachment
@@ -1570,7 +1583,7 @@ export function inlineAttachmentImageSrcs(
  */
 function tightenCommentFragment(
   fragment: DocumentFragment,
-  { allowedImageSrcs, allowDataImages, onlyResolvedImages }: CommentSanitizeOptions,
+  { allowedImageSrcs, onlyResolvedImages }: CommentSanitizeOptions,
 ): void {
   for (const node of Array.from(fragment.querySelectorAll("*"))) {
     if (node.hasAttribute("class")) {
@@ -1601,7 +1614,7 @@ function tightenCommentFragment(
       } else if (legacy) {
         // The host is never loaded: the reference is resolved by id.
         node.setAttribute("src", `/${legacy[1]}.iix`);
-      } else if (!(allowDataImages && DATA_IMAGE_SRC.test(src))) {
+      } else if (!isInlineDataImageSrc(src)) {
         node.remove();
       }
     } else if (node.hasAttribute("target")) {
