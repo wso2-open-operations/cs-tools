@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
@@ -198,14 +199,17 @@ func TestCaseService_CreateCaseComment_CustomerReplyMovesToWaitingOnWSO2(t *test
 
 // TestCaseService_CreateCaseComment_CustomerWorkNoteDoesNotMove: the rule is
 // for a customer-visible reply only. A work note from the same external
-// caller (were one ever written) leaves an Awaiting Info record alone.
+// caller is refused outright, so it neither saves nor moves an Awaiting Info
+// record.
 func TestCaseService_CreateCaseComment_CustomerWorkNoteDoesNotMove(t *testing.T) {
 	f := newCustomerReplyFixture("case", domain.CaseStateAwaitingInfo)
 	svc := NewCaseService(f.repo, f.userRepo, nil, customerReplyExternalAccess, nil)
 	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, customerReplyCustomerEmail))
 
-	if _, err := svc.CreateCaseComment(ctx, customerReplyRequest(domain.CommentTypeWorkNote)); err != nil {
-		t.Fatalf("CreateCaseComment: %v", err)
+	_, err := svc.CreateCaseComment(ctx, customerReplyRequest(domain.CommentTypeWorkNote))
+	var forbidden *apierror.ForbiddenError
+	if !errors.As(err, &forbidden) {
+		t.Fatalf("CreateCaseComment: want ForbiddenError, got %v", err)
 	}
 	if moves := f.movesTo(); len(moves) != 0 {
 		t.Fatalf("UpdateCase asked for %v after a work note, want no move", moves)
