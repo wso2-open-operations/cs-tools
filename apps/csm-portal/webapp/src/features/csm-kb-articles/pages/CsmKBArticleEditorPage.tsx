@@ -38,7 +38,7 @@ import { useState, type JSX } from "react";
 import { useParams } from "react-router";
 import Editor from "@components/rich-text-editor/Editor";
 import RequiredMark from "@components/RequiredMark";
-import { hasVisibleContent } from "@utils/sanitizeHtml";
+import { hasVisibleContent, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
 import QueryErrorState from "@components/QueryErrorState";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
@@ -386,9 +386,9 @@ export default function CsmKBArticleEditorPage(): JSX.Element {
               },
               "& pre": { p: 2, overflowX: "auto" },
             }}
-            // article.body is author-authored rich text HTML from our own Lexical editor,
-            // not third-party/user-submitted-elsewhere content.
-            dangerouslySetInnerHTML={{ __html: article?.body ?? "" }}
+            // article.body is rich text HTML from our own Lexical editor; it is
+            // rendered through the comment profile of the sanitiser on every render.
+            dangerouslySetInnerHTML={{ __html: sanitizeRichTextHtml(article?.body ?? "") }}
           />
           <Button
             variant="outlined"

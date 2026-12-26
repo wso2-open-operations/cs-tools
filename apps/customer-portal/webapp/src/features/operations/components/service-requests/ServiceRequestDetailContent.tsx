@@ -27,6 +27,8 @@ import {
   Avatar,
   alpha,
   useTheme,
+  type SxProps,
+  type Theme,
 } from "@wso2/oxygen-ui";
 import {
   ArrowLeft,
@@ -53,6 +55,7 @@ import useGetCaseCommentsInfinite from "@features/support/api/useGetCaseComments
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import { useCustomerPermissions } from "@hooks/useCustomerPermissions";
 import { usePostComment } from "@features/support/api/usePostComment";
+import { useResolvedInlineImageHtml } from "@features/support/hooks/useResolvedInlineImageHtml";
 import type { CaseDetails } from "@features/support/types/cases";
 import type { CaseComment } from "@features/support/types/cases";
 import {
@@ -73,7 +76,8 @@ import {
   trimLeadingBr,
   stripCustomerCommentAddedLabel,
   replaceInlineImageSources,
-  INLINE_COMMENT_HTML_PURIFY,
+  sanitizeCommentHtml,
+  inlineAttachmentImageSrcs,
   hasDisplayableContent,
   resolveActionStateKey,
   getAvailableCaseActions,
@@ -85,10 +89,56 @@ import ErrorIndicator from "@components/error-indicator/ErrorIndicator";
 import CaseDetailsAttachmentsPanel from "@case-details-attachments/CaseDetailsAttachmentsPanel";
 import Editor from "@components/rich-text-editor/Editor";
 import { useInlineImageUploads } from "@features/support/hooks/useInlineImageUploads";
-import DOMPurify from "dompurify";
 import { CASE_STATUS } from "@features/project-details/constants/projectDetailsConstants";
 import { parseBackendTimestamp } from "@utils/dateTime";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
+
+/**
+ * Renders a service request comment's HTML. Attachment image references are
+ * resolved through the authenticated attachment fetch (the activity feed does
+ * not carry per-comment attachment metadata), and the result is sanitised last.
+ * While previews are pending a loading placeholder shows; an image that cannot
+ * be resolved then shows the unavailable message, never a request to the
+ * portal's own origin.
+ */
+function ServiceRequestCommentBody({
+  content,
+  inlineAttachments,
+  sx,
+}: {
+  content: string;
+  inlineAttachments: CaseComment["inlineAttachments"];
+  sx: SxProps<Theme>;
+}): JSX.Element {
+  const allowedImageSrcs = useMemo(() => inlineAttachmentImageSrcs(inlineAttachments), [inlineAttachments]);
+  const sanitizedHtml = useMemo(() => {
+    const raw = plainTextCommentToHtml(collapseCommentSourceWhitespace(content));
+    const isFullCodeWrap = hasSingleCodeWrapper(raw);
+    const codeBlockCount = raw.match(/\[code\]/gi)?.length ?? 0;
+    const afterCode = isFullCodeWrap
+      ? stripCodeWrapper(raw)
+      : codeBlockCount > 1
+        ? stripAllCodeBlocks(raw)
+        : convertCodeTagsToHtml(raw);
+    const withoutLabel = stripCustomerCommentAddedLabel(trimLeadingBr(afterCode));
+    return sanitizeCommentHtml(replaceInlineImageSources(withoutLabel, inlineAttachments), { allowedImageSrcs });
+  }, [content, inlineAttachments, allowedImageSrcs]);
+  const { resolvedHtml, isLoading: isImagesLoading } = useResolvedInlineImageHtml(sanitizedHtml);
+  const html = useMemo(
+    () => sanitizeCommentHtml(resolvedHtml, { allowedImageSrcs }),
+    [resolvedHtml, allowedImageSrcs],
+  );
+  // Pending previews show a neutral placeholder; the unavailable message is for settled failures only.
+  if (isImagesLoading) {
+    return (
+      <Box sx={sx}>
+        <Skeleton variant="rectangular" width="100%" height={160} sx={{ borderRadius: 1 }} />
+      </Box>
+    );
+  }
+  // biome-ignore security/noDangerouslySetInnerHtml: sanitized with DOMPurify
+  return <Box component="div" sx={sx} dangerouslySetInnerHTML={{ __html: html }} />;
+}
 
 export interface ServiceRequestDetailContentProps {
   data: CaseDetails | undefined;
@@ -610,9 +660,9 @@ export default function ServiceRequestDetailContent({
                             {(comment.content ?? "").trim() || ""}
                           </Box>
                         ) : (
-                          // biome-ignore security/noDangerouslySetInnerHtml: sanitized with DOMPurify
-                          <Box
-                            component="div"
+                          <ServiceRequestCommentBody
+                            content={comment.content ?? ""}
+                            inlineAttachments={comment.inlineAttachments}
                             sx={{
                               mt: 0.5,
                               "& p": { mb: 0.5 },
@@ -628,35 +678,6 @@ export default function ServiceRequestDetailContent({
                                 whiteSpace: "pre-wrap",
                                 overflowWrap: "break-word",
                               },
-                            }}
-                            dangerouslySetInnerHTML={{
-                              __html: (() => {
-                                const raw = plainTextCommentToHtml(
-                                  collapseCommentSourceWhitespace(
-                                    comment.content ?? "",
-                                  ),
-                                );
-                                const isFullCodeWrap =
-                                  hasSingleCodeWrapper(raw);
-                                const codeBlockCount =
-                                  raw.match(/\[code\]/gi)?.length ?? 0;
-                                const afterCode = isFullCodeWrap
-                                  ? stripCodeWrapper(raw)
-                                  : codeBlockCount > 1
-                                    ? stripAllCodeBlocks(raw)
-                                    : convertCodeTagsToHtml(raw);
-                                const trimmedBr = trimLeadingBr(afterCode);
-                                const withoutLabel =
-                                  stripCustomerCommentAddedLabel(trimmedBr);
-                                const withImages = replaceInlineImageSources(
-                                  withoutLabel,
-                                  comment.inlineAttachments,
-                                );
-                                return DOMPurify.sanitize(
-                                  withImages,
-                                  INLINE_COMMENT_HTML_PURIFY,
-                                );
-                              })(),
                             }}
                           />
                         )}

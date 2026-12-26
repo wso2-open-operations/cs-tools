@@ -15,11 +15,14 @@
 // under the License.
 
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, type RenderResult } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import type { ApprovalRequest } from "@features/csm-approvals/types/approvalRequests";
+import PublishConfirmationDialog from "@features/csm-announcements/components/PublishConfirmationDialog";
+import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
+import { sanitizeAnnouncementHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
 import CsmApprovalDetailPage from "./CsmApprovalDetailPage";
 
 const mocks = vi.hoisted(() => ({ request: undefined as unknown, canViewProjects: true }));
@@ -36,6 +39,17 @@ vi.mock("@features/csm-approvals/api/useGetApprovalRequest", () => ({
   useGetApprovalRequest: () => ({ isPending: false, isError: false, data: mocks.request, refetch: vi.fn() }),
 }));
 vi.mock("@features/csm-approvals/components/ApprovalDecisionPanel", () => ({ default: () => <div /> }));
+vi.mock("@features/csm-announcements/api/useResolvedAudiencePreview", () => ({
+  useResolvedAudiencePreview: () => ({
+    resolve: vi.fn(),
+    projects: [],
+    total: 0,
+    isLoading: false,
+    isError: false,
+    truncated: false,
+  }),
+}));
+vi.mock("@features/csm-announcements/components/ResolvedAudienceList", () => ({ default: () => <div /> }));
 
 const base: ApprovalRequest = {
   id: "req-1",
@@ -67,8 +81,8 @@ const base: ApprovalRequest = {
   },
 };
 
-function renderPage(): void {
-  render(
+function renderPage(): RenderResult {
+  return render(
     <MemoryRouter initialEntries={["/approvals/req-1"]}>
       <Routes>
         <Route path="/approvals/:approvalId" element={<CsmApprovalDetailPage />} />
@@ -104,5 +118,48 @@ describe("CsmApprovalDetailPage", () => {
     mocks.request = { ...base, announcement: { ...base.announcement!, dryRunCaseId: undefined } };
     renderPage();
     expect(screen.queryByTestId("approval-sample-link")).not.toBeInTheDocument();
+  });
+
+  it("shows the description through the same sanitiser as the publish confirmation", () => {
+    // Fictional markup with a form and a style element: the announcement policy
+    // and the comment profile treat these differently, so a preview built on a
+    // different sanitiser than the published view would not match it.
+    const description =
+      '<p>Plan the upgrade</p><form action="/survey"><input name="answer" type="text"></form>' +
+      '<style>.note{color:#336699}</style><p class="note">See the schedule</p>';
+    // Guard: the comparison below proves something only while the two policies disagree here.
+    expect(sanitizeAnnouncementHtml(description)).not.toBe(sanitizeRichTextHtml(description));
+
+    mocks.request = { ...base, announcement: { ...base.announcement!, description } };
+    const page = renderPage();
+    const previewHtml = screen.getByText("Plan the upgrade").parentElement?.innerHTML;
+    page.unmount();
+
+    const published: AnnouncementRequest = {
+      id: "ann-req-1",
+      kind: "customer",
+      state: "approved",
+      subject: "Version end of life",
+      description,
+      isSecurityAnnouncement: false,
+      audienceDefinition: { scope: "specific", projectIds: ["p-1"] },
+      createdBy: "jane.doe@example.com",
+      createdAt: "2026-12-10T09:00:00Z",
+      updatedAt: "2026-12-10T09:00:00Z",
+    };
+    render(
+      <PublishConfirmationDialog
+        open
+        request={published}
+        isRetry={false}
+        confirming={false}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const publishedHtml = screen.getByText("Plan the upgrade").parentElement?.innerHTML;
+
+    expect(previewHtml).toBeTruthy();
+    expect(previewHtml).toBe(publishedHtml);
   });
 });
