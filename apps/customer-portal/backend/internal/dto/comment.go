@@ -78,9 +78,16 @@ const MaxEntityCommentSearchLimit = 50
 
 // BuildEntitySearchCommentsRequest converts the portal's search request into
 // entity-service's request shape, always filtering to Type "comment". The page
-// size is clamped to MaxEntityCommentSearchLimit; a missing (zero) limit is
-// left for entity-service to default.
+// size is clamped to MaxEntityCommentSearchLimit and negative limit or offset
+// values are clamped to 0; a missing (zero) limit is left for entity-service to
+// default.
 func BuildEntitySearchCommentsRequest(req CommentSearchRequest) entity.SearchCommentsRequest {
+	if req.Pagination.Limit < 0 {
+		req.Pagination.Limit = 0
+	}
+	if req.Pagination.Offset < 0 {
+		req.Pagination.Offset = 0
+	}
 	if req.Pagination.Limit > MaxEntityCommentSearchLimit {
 		req.Pagination.Limit = MaxEntityCommentSearchLimit
 	}

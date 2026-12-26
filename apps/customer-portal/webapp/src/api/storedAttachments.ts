@@ -18,6 +18,7 @@ import {
   downloadParallelism,
   EMPTY_FILE_MESSAGE,
   formatLimit,
+  isEmptyFile,
 } from "@config/attachmentLimitsConfig";
 import { ApiError, parseApiResponseMessage } from "@utils/ApiError";
 import { openDiskTarget, type DiskSink } from "@api/downloadToDisk";
@@ -924,7 +925,7 @@ export async function uploadStoredAttachment(
   },
 ): Promise<StoredAttachmentConfirmed> {
   const { type, parentId, projectId, file, name, maxBytes, onStep, signal, onProgress } = input;
-  if (file.size <= 0) {
+  if (isEmptyFile(file)) {
     throw new Error(EMPTY_FILE_MESSAGE);
   }
   // Only an early refusal: entity-service enforces its own limit, and the

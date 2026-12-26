@@ -291,7 +291,7 @@ const Toolbar = ({
         return;
       }
       if (isEmptyFile(file)) {
-        showError(EMPTY_FILE_MESSAGE);
+        showError(`Image "${file.name}": ${EMPTY_FILE_MESSAGE}`);
         resetInput();
         return;
       }

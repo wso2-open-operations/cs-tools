@@ -22,6 +22,17 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 )
 
+func TestBuildEntitySearchCommentsRequest_NegativeOffsetClamped(t *testing.T) {
+	got := BuildEntitySearchCommentsRequest(CommentSearchRequest{
+		ReferenceID:   "00000000-0000-0000-0000-000000000000",
+		ReferenceType: "case",
+		Pagination:    entity.Pagination{Limit: 10, Offset: -3},
+	})
+	if got.Pagination.Offset != 0 {
+		t.Fatalf("offset = %d, want 0", got.Pagination.Offset)
+	}
+}
+
 func TestBuildEntitySearchCommentsRequest_LimitClamp(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -33,6 +44,7 @@ func TestBuildEntitySearchCommentsRequest_LimitClamp(t *testing.T) {
 		{"at max unchanged", 50, 50},
 		{"below max unchanged", 20, 20},
 		{"missing limit left for entity default", 0, 0},
+		{"negative limit clamped to zero", -5, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

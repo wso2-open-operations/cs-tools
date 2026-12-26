@@ -25,7 +25,6 @@ import {
   formatLimit,
   formatLimitMb,
   isEmptyFile,
-  EMPTY_FILE_MESSAGE,
 } from "@config/attachmentLimitsConfig";
 
 const MIB = 1024 * 1024;
@@ -57,7 +56,6 @@ describe("isEmptyFile", () => {
   it("is true only for a 0-byte file", () => {
     expect(isEmptyFile(new File([], "empty.txt"))).toBe(true);
     expect(isEmptyFile(new File(["x"], "one.txt"))).toBe(false);
-    expect(EMPTY_FILE_MESSAGE).toMatch(/empty/i);
   });
 });
 

@@ -494,14 +494,20 @@ export default function VariableFormFields({
                   onChange={(e) => {
                     const files = e.target.files;
                     if (files?.length) {
+                      const emptyNames: string[] = [];
                       for (let i = 0; i < files.length; i++) {
                         const f = files[i];
-                        if (f && isEmptyFile(f)) showError(EMPTY_FILE_MESSAGE);
+                        if (f && isEmptyFile(f)) emptyNames.push(f.name);
                         else if (f)
                           onAttachmentAdd(
                             f,
                             variable.questionText ?? undefined,
                           );
+                      }
+                      if (emptyNames.length > 0) {
+                        showError(
+                          `${emptyNames.map((n) => `"${n}"`).join(", ")}: ${EMPTY_FILE_MESSAGE}`,
+                        );
                       }
                       e.target.value = "";
                     }

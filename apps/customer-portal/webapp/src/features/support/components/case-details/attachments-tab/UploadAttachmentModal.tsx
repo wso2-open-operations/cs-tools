@@ -108,12 +108,12 @@ export default function UploadAttachmentModal({
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [dragOver, setDragOver] = useState(false);
-  const [fileSizeErrorDismissed, setFileSizeErrorDismissed] = useState(false);
+  const [fileErrorDismissed, setFileErrorDismissed] = useState(false);
 
   const fileTooLarge = file ? file.size > maxBytes : false;
   const fileEmpty = file ? isEmptyFile(file) : false;
-  const fileSizeErrorVisible = fileTooLarge && !fileSizeErrorDismissed;
-  const fileEmptyErrorVisible = fileEmpty && !fileSizeErrorDismissed;
+  const fileSizeErrorVisible = fileTooLarge && !fileErrorDismissed;
+  const fileEmptyErrorVisible = fileEmpty && !fileErrorDismissed;
   const displayName = name.trim() || (file ? getBaseFileName(file.name) : "");
   const canUpload =
     !!file &&
@@ -125,7 +125,7 @@ export default function UploadAttachmentModal({
   const reset = useCallback(() => {
     setFile(null);
     setName("");
-    setFileSizeErrorDismissed(false);
+    setFileErrorDismissed(false);
     setUploadStep(null);
     setProgress(null);
     setStoredError(null);
@@ -144,7 +144,7 @@ export default function UploadAttachmentModal({
   const setFileWithValidation = useCallback(
     (selected: File | null) => {
       setFile(selected);
-      setFileSizeErrorDismissed(false);
+      setFileErrorDismissed(false);
       if (selected && !name.trim()) {
         setName(getBaseFileName(selected.name));
       }
@@ -304,7 +304,7 @@ export default function UploadAttachmentModal({
         {fileSizeErrorVisible && (
           <Alert
             severity="error"
-            onClose={() => setFileSizeErrorDismissed(true)}
+            onClose={() => setFileErrorDismissed(true)}
             sx={{ mb: 2 }}
           >
             File size exceeds {maxLabel} limit.
@@ -313,7 +313,7 @@ export default function UploadAttachmentModal({
         {fileEmptyErrorVisible && (
           <Alert
             severity="error"
-            onClose={() => setFileSizeErrorDismissed(true)}
+            onClose={() => setFileErrorDismissed(true)}
             sx={{ mb: 2 }}
           >
             {EMPTY_FILE_MESSAGE}

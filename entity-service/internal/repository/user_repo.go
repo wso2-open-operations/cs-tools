@@ -710,8 +710,14 @@ func (r *userRepo) UpdateUserProfile(ctx context.Context, userID string, timezon
 // timezone column (a value that is not a row of the timezone reference table)
 // into a ValidationError so callers get a 400 naming the field. Any other
 // error is wrapped unchanged.
+//
+// The constraint name is not declared anywhere: migration 0122 adds the column
+// with an unnamed inline REFERENCES, so "user_timezone_fkey" is the name
+// PostgreSQL generates by its <table>_<column>_fkey convention. If a later
+// migration re-adds or renames that constraint, update the name here.
 func mapUserProfileUpdateError(err error) error {
-	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "user_timezone_fkey" {
+	var pgErr *pgconn.PgError
+	if isForeignKeyViolation(err) && errors.As(err, &pgErr) && pgErr.ConstraintName == "user_timezone_fkey" {
 		return &apierror.ValidationError{Msg: "timeZone does not refer to a supported time zone"}
 	}
 	return fmt.Errorf("update user profile: %w", err)
