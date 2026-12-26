@@ -52,7 +52,9 @@ export const CHAT_DETAILS_ENDPOINT = (id: string) => `/conversations/${id}`;
 export const CHANGE_REQUEST_DETAILS_ENDPOINT = (id: string) => `/change-requests/${id}`;
 export const CHANGE_REQUEST_APPROVALS_ENDPOINT = (id: string) => `/change-requests/${id}/approvals`;
 export const CHANGE_REQUEST_STATS_ENDPOINT = (id: string) => `/projects/${id}/stats/change-requests`;
-export const USER_ACTIONS_ENDPOINT = (id: string, email: string) => `/projects/${id}/contacts/${email}`;
+// Contact writes address the membership by id so no email ends up in the URL (and access logs).
+export const PROJECT_MEMBERSHIP_ENDPOINT = (projectId: string, membershipId: string) =>
+  `/projects/${projectId}/memberships/${membershipId}`;
 export const METADATA_ENDPOINT = "/metadata";
 // Stored attachments: uploaded in chunks after the record exists, read back as a stream.
 export const ATTACHMENT_UPLOAD_ENDPOINT = "/attachments/upload";

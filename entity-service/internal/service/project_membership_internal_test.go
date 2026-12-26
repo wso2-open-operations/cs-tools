@@ -37,6 +37,39 @@ type fakeInternalMembers struct {
 	regrouped, deactivated  []string
 	changeErr               error
 	storedFirst, storedLast string // the existing user's own name, returned on an invite
+	// rows are the contact rows known by id (project, address), for the
+	// id-keyed changes; regroupedByID/deactivatedByID record the ids changed.
+	rows                           map[string]fakeInternalRow
+	regroupedByID, deactivatedByID []string
+}
+
+type fakeInternalRow struct{ projectID, email string }
+
+// row mirrors the repository: an id of another project is no row at all.
+func (f *fakeInternalMembers) row(projectID, id string) (fakeInternalRow, error) {
+	r, ok := f.rows[id]
+	if !ok || r.projectID != projectID {
+		return fakeInternalRow{}, &apierror.NotFoundError{Msg: "contact not found on this project"}
+	}
+	return r, nil
+}
+
+func (f *fakeInternalMembers) SetInternalMemberGroupsByID(_ context.Context, projectID, id string, _ []string, _ string) (domain.InternalMember, error) {
+	r, err := f.row(projectID, id)
+	if err != nil {
+		return domain.InternalMember{}, err
+	}
+	f.regroupedByID = append(f.regroupedByID, id)
+	return domain.InternalMember{ProjectID: projectID, ProjectContactID: id, UserID: "u-1", Email: r.email, State: domain.MembershipStateRegistered}, nil
+}
+
+func (f *fakeInternalMembers) DeactivateInternalMemberByID(_ context.Context, projectID, id, _ string) (domain.InternalMember, error) {
+	r, err := f.row(projectID, id)
+	if err != nil {
+		return domain.InternalMember{}, err
+	}
+	f.deactivatedByID = append(f.deactivatedByID, id)
+	return domain.InternalMember{ProjectID: projectID, ProjectContactID: id, UserID: "u-1", Email: r.email, State: domain.MembershipStateDeactivated}, nil
 }
 
 func (f *fakeInternalMembers) IsInternalProject(context.Context, string) (bool, error) {

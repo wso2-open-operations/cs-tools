@@ -28,12 +28,20 @@ import (
 	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/middleware"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
 // sanitizeLog strips CR/LF characters from a string to prevent log injection.
 // Apply to every user-derived operand before passing it to a log call.
 var sanitizeLog = strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace
+
+// logPath is the request path as it may appear in a log line: CR/LF stripped,
+// and a contact's address (carried in the path by the deprecated email-keyed
+// membership routes) replaced with {email}.
+func logPath(r *http.Request) string {
+	return sanitizeLog(middleware.RedactPath(r.Method, r.URL.Path))
+}
 
 // decodeRequest decodes a JSON request body into dst, enforcing unknown-field
 // rejection, a 1 MiB body cap, and no trailing data after the JSON object.
@@ -156,53 +164,53 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		// 400 – caller-supplied input is invalid; the message is safe to return.
 		// A refusal a client has to tell apart carries its machine-readable
 		// errorCode (apierror/codes.go); without one the body has no errorCode key.
-		log.Printf("Bad request: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(ve.Msg)) // #nosec G706 -- path and message sanitized
+		log.Printf("Bad request: %s %s: %s", r.Method, logPath(r), sanitizeLog(ve.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSONWithCode(w, http.StatusBadRequest, ve.Msg, ve.Code)
 
 	case errors.As(err, &ue):
 		// 401 – caller is not authenticated.
-		log.Printf("Unauthorized: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(ue.Msg)) // #nosec G706 -- path and message sanitized
+		log.Printf("Unauthorized: %s %s: %s", r.Method, logPath(r), sanitizeLog(ue.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSON(w, http.StatusUnauthorized, ue.Msg)
 
 	case errors.As(err, &fe):
 		// 403 – caller is authenticated but not permitted. A refusal a client has to
 		// tell apart carries its machine-readable errorCode (apierror/codes.go).
-		log.Printf("Forbidden: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(fe.Msg)) // #nosec G706 -- path and message sanitized
+		log.Printf("Forbidden: %s %s: %s", r.Method, logPath(r), sanitizeLog(fe.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSONWithCode(w, http.StatusForbidden, fe.Msg, fe.Code)
 
 	case repository.IsReadOnlyViolation(err):
 		// 403 – a read-only view (an account owner's) reached a write the
 		// request-level check did not catch; the database refused it.
-		log.Printf("Forbidden: %s %s: write in a read-only view", r.Method, sanitizeLog(r.URL.Path)) // #nosec G706 -- path sanitized
+		log.Printf("Forbidden: %s %s: write in a read-only view", r.Method, logPath(r)) // #nosec G706 -- path sanitized
 		apierror.WriteJSON(w, http.StatusForbidden, "this view is read only")
 
 	case errors.Is(err, repository.ErrNoCallerIdentity):
 		// 403 – the scoped repository was reached with no resolved caller
 		// identity. Fail closed with the same refusal the access service gives
 		// a caller it cannot grant any scope to; never fall back to unrestricted.
-		log.Printf("Forbidden: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(err.Error())) // #nosec G706 -- path and message sanitized
+		log.Printf("Forbidden: %s %s: %s", r.Method, logPath(r), sanitizeLog(err.Error())) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSON(w, http.StatusForbidden, "no access for this user")
 
 	case errors.As(err, &nfe):
 		// 404 – resource not found; message is safe to return.
-		log.Printf("Not found: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(nfe.Msg)) // #nosec G706 -- path and message sanitized
+		log.Printf("Not found: %s %s: %s", r.Method, logPath(r), sanitizeLog(nfe.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSONWithCode(w, http.StatusNotFound, nfe.Msg, nfe.Code)
 
 	case errors.As(err, &ge):
 		// 410 – the resource was removed on purpose; message is safe to return.
-		log.Printf("Gone: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(ge.Msg)) // #nosec G706 -- path and message sanitized
+		log.Printf("Gone: %s %s: %s", r.Method, logPath(r), sanitizeLog(ge.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSONWithCode(w, http.StatusGone, ge.Msg, ge.Code)
 
 	case errors.As(err, &ce):
 		// 409 – request conflicts with the current state of the resource; message is safe to return.
 		// A refusal a client has to tell apart carries its machine-readable errorCode (apierror/codes.go).
-		log.Printf("Conflict: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(ce.Msg)) // #nosec G706 -- path and message sanitized
+		log.Printf("Conflict: %s %s: %s", r.Method, logPath(r), sanitizeLog(ce.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSONWithCode(w, http.StatusConflict, ce.Msg, ce.Code)
 
 	case errors.As(err, &tme):
 		// 429 – the caller is repeating an operation inside its own cooldown;
 		// the message names the wait, so it is safe (and useful) to return.
-		log.Printf("Too many requests: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(tme.Msg)) // #nosec G706 -- path and message sanitized
+		log.Printf("Too many requests: %s %s: %s", r.Method, logPath(r), sanitizeLog(tme.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSON(w, http.StatusTooManyRequests, tme.Msg)
 
 	case errors.As(err, &de):
@@ -211,27 +219,27 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		// the reason: "internal server error" tells the caller nothing actionable
 		// when the real cause is, say, an illegal state transition. Msg is already
 		// a caller-safe extracted reason, not a raw body.
-		log.Printf("Downstream error: %s %s", r.Method, sanitizeLog(r.URL.Path)) // #nosec G706 -- path sanitized
+		log.Printf("Downstream error: %s %s", r.Method, logPath(r)) // #nosec G706 -- path sanitized
 		apierror.WriteJSON(w, http.StatusInternalServerError, de.Msg)
 
 	case errors.As(err, &sue):
 		// 503 – downstream dependency unavailable; log details, return generic message.
-		log.Printf("Service unavailable: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(sue.Msg)) // #nosec G706 -- path and message sanitized
+		log.Printf("Service unavailable: %s %s: %s", r.Method, logPath(r), sanitizeLog(sue.Msg)) // #nosec G706 -- path and message sanitized
 		apierror.WriteJSON(w, http.StatusServiceUnavailable, "service temporarily unavailable, please try again later")
 
 	case errors.Is(err, context.DeadlineExceeded):
 		// 408 – request timed out waiting for a downstream call or DB query.
-		log.Printf("Request timeout: %s %s", r.Method, sanitizeLog(r.URL.Path)) // #nosec G706 -- path sanitized
+		log.Printf("Request timeout: %s %s", r.Method, logPath(r)) // #nosec G706 -- path sanitized
 		apierror.WriteJSON(w, http.StatusRequestTimeout, "request timed out")
 
 	case errors.Is(err, context.Canceled):
 		// Client closed the connection — log it and return nothing; the response is already gone.
-		log.Printf("Request canceled: %s %s", r.Method, sanitizeLog(r.URL.Path)) // #nosec G706 -- path sanitized
+		log.Printf("Request canceled: %s %s", r.Method, logPath(r)) // #nosec G706 -- path sanitized
 
 	default:
 		// 500 – unexpected infrastructure error (DB, network, etc.).
 		// Log the full error for debugging; the client only receives the generic message.
-		log.Printf("Internal error: %s %s: %s", r.Method, sanitizeLog(r.URL.Path), sanitizeLog(err.Error())) // #nosec G706 -- path and error sanitized
+		log.Printf("Internal error: %s %s: %s", r.Method, logPath(r), sanitizeLog(err.Error())) // #nosec G706 -- path and error sanitized
 		apierror.WriteJSON(w, http.StatusInternalServerError, "internal server error")
 	}
 }

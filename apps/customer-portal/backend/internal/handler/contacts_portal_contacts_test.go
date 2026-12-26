@@ -112,16 +112,22 @@ func (f *fakeLegacyContacts) ValidateProjectContact(_ context.Context, req userm
 // admin check read; listing is not recorded in calls, so calls holds writes
 // only.
 type fakeMemberships struct {
-	calls       []string
-	projectID   string
-	email       string
-	create      entity.CreateProjectMembershipRequest
-	update      entity.UpdateProjectMembershipRolesRequest
-	result      entity.ProjectMembership
-	err         error
-	contacts    []entity.ProjectContact
-	contactsErr error
-	listed      int
+	calls     []string
+	projectID string
+	email     string
+	// membershipID is the row id the last id-keyed write addressed.
+	membershipID string
+	// membershipProject, when set, maps a known membership id to the project
+	// it belongs to; an id-keyed write for any other pair answers 404, as
+	// entity-service does for an unknown id or one from another project.
+	membershipProject map[string]string
+	create            entity.CreateProjectMembershipRequest
+	update            entity.UpdateProjectMembershipRolesRequest
+	result            entity.ProjectMembership
+	err               error
+	contacts          []entity.ProjectContact
+	contactsErr       error
+	listed            int
 	// seen records, for each write, what the context looked like when the
 	// call arrived: whether it was already cancelled, whether it carried a
 	// deadline, and whether the request's values survived.
@@ -184,6 +190,33 @@ func (f *fakeMemberships) ResendProjectMembershipInvitation(ctx context.Context,
 	return f.err
 }
 
+// byIDWrite records an id-keyed write and applies the 404 rule.
+func (f *fakeMemberships) byIDWrite(ctx context.Context, call, projectID, membershipID string) error {
+	f.record(ctx)
+	f.calls = append(f.calls, call)
+	f.projectID, f.membershipID = projectID, membershipID
+	if f.membershipProject != nil && f.membershipProject[membershipID] != projectID {
+		return &apierror.Error{StatusCode: http.StatusNotFound, Body: "membership not found"}
+	}
+	return f.err
+}
+
+func (f *fakeMemberships) UpdateProjectMembershipRolesByID(ctx context.Context, projectID, membershipID string, req entity.UpdateProjectMembershipRolesRequest) (entity.ProjectMembership, error) {
+	f.update = req
+	if err := f.byIDWrite(ctx, "update-id", projectID, membershipID); err != nil {
+		return entity.ProjectMembership{}, err
+	}
+	return f.result, nil
+}
+
+func (f *fakeMemberships) DeactivateProjectMembershipByID(ctx context.Context, projectID, membershipID string) error {
+	return f.byIDWrite(ctx, "deactivate-id", projectID, membershipID)
+}
+
+func (f *fakeMemberships) ResendProjectMembershipInvitationByID(ctx context.Context, projectID, membershipID string) error {
+	return f.byIDWrite(ctx, "resend-id", projectID, membershipID)
+}
+
 func (f *fakeMemberships) ValidateProjectMembership(_ context.Context, projectID string, req entity.ValidateProjectMembershipRequest) (entity.ProjectMembershipValidation, error) {
 	f.calls = append(f.calls, "validate")
 	f.projectID, f.validateReq = projectID, req
@@ -226,6 +259,9 @@ func newContactMux(portalContacts, withClient bool) (*http.ServeMux, contactFake
 	mux.HandleFunc("PATCH /projects/{id}/contacts/{email}", h.UpdateProjectContactRole)
 	mux.HandleFunc("POST /projects/{id}/contacts/{email}/resend-invitation", h.ResendProjectContactInvitation)
 	mux.HandleFunc("POST /projects/{id}/contacts/validate", h.ValidateProjectContact)
+	mux.HandleFunc("PATCH /projects/{id}/memberships/{membershipId}", h.UpdateProjectMembership)
+	mux.HandleFunc("DELETE /projects/{id}/memberships/{membershipId}", h.RemoveProjectMembership)
+	mux.HandleFunc("POST /projects/{id}/memberships/{membershipId}/resend-invitation", h.ResendProjectMembershipInvitation)
 	return mux, f
 }
 

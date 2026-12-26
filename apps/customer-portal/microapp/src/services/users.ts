@@ -34,7 +34,7 @@ import { toApiError } from "@utils/ApiError";
 import {
   PROJECT_USERS_ENDPOINT,
   PROJECT_USERS_VALIDATION_ENDPOINT,
-  USER_ACTIONS_ENDPOINT,
+  PROJECT_MEMBERSHIP_ENDPOINT,
   USERS_ME_ENDPOINT,
 } from "@config/endpoints";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
@@ -65,9 +65,17 @@ const validateContact = async (id: string, body: ValidateContactRequestDto): Pro
   }
 };
 
-const deleteContact = async (id: string, email: string): Promise<void> => {
+// Legacy rows have no membershipId, so the deprecated email path route is the only way to address them.
+// It puts the email in the URL; it exists only for those rows and can be deleted once the backend
+// returns membershipId for every contact.
+const legacyContactEndpoint = (projectId: string, email: string) =>
+  `${PROJECT_USERS_ENDPOINT(projectId)}/${encodeURIComponent(email)}`;
+
+const deleteContact = async (id: string, email: string, membershipId?: string): Promise<void> => {
   try {
-    await apiClient.delete(USER_ACTIONS_ENDPOINT(id, email));
+    await apiClient.delete(
+      membershipId ? PROJECT_MEMBERSHIP_ENDPOINT(id, membershipId) : legacyContactEndpoint(id, email),
+    );
   } catch (error) {
     throw toApiError(error, "Failed to delete user. Please try again.");
   }
@@ -77,9 +85,13 @@ const editContact = async (
   id: string,
   email: string,
   body: EditContactRequestDto,
+  membershipId?: string,
 ): Promise<void> => {
   try {
-    await apiClient.patch(USER_ACTIONS_ENDPOINT(id, email), body);
+    await apiClient.patch(
+      membershipId ? PROJECT_MEMBERSHIP_ENDPOINT(id, membershipId) : legacyContactEndpoint(id, email),
+      body,
+    );
   } catch (error) {
     throw toApiError(error, "Failed to edit user. Please try again.");
   }
@@ -120,6 +132,7 @@ function toUser(dto: UserDto): User {
     // membershipStatus stays INVITED indefinitely even though the account is fully active.
     status: dto.isCsIntegrationUser || dto.membershipStatus === "REGISTERED" ? "registered" : "invited",
     roles: roles,
+    membershipId: dto.membershipId,
     lastActive: new Date(), // TODO: Replace this placeholder with actual last active date from backend when available
   };
 }
@@ -145,13 +158,13 @@ export const users = {
       mutationFn: (body: ValidateContactRequestDto) => validateContact(projectId, body),
     }),
 
-  edit: (projectId: string, email: string) =>
+  edit: (projectId: string, email: string, membershipId?: string) =>
     mutationOptions({
-      mutationFn: (body: EditContactRequestDto) => editContact(projectId, email, body),
+      mutationFn: (body: EditContactRequestDto) => editContact(projectId, email, body, membershipId),
     }),
 
-  delete: (projectId: string, email: string) =>
+  delete: (projectId: string, email: string, membershipId?: string) =>
     mutationOptions({
-      mutationFn: () => deleteContact(projectId, email),
+      mutationFn: () => deleteContact(projectId, email, membershipId),
     }),
 };

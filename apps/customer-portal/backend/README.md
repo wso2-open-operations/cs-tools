@@ -413,8 +413,9 @@ backend/
 - `GET /projects/{id}/integration-users` — list a project's integration (service-account) users
 - `GET /projects/{id}/contacts` — list a project's contacts
 - `POST /projects/{id}/contacts` — add a contact to a project (`adminEmail` is always the caller)
-- `DELETE /projects/{id}/contacts/{email}` — remove a contact from a project
-- `PATCH /projects/{id}/contacts/{email}` — update a contact's membership roles
+- `DELETE /projects/{id}/contacts/{email}` — remove a contact from a project (deprecated, use `DELETE .../memberships/{membershipId}`)
+- `PATCH /projects/{id}/contacts/{email}` — update a contact's membership roles (deprecated, use `PATCH .../memberships/{membershipId}`)
+- `PATCH /projects/{id}/memberships/{membershipId}`, `DELETE /projects/{id}/memberships/{membershipId}`, `POST /projects/{id}/memberships/{membershipId}/resend-invitation` — the same operations addressed by the membership row id (`membershipId` on each `GET /projects/{id}/contacts` row) so no email address reaches a URL; only with `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` on (`404` otherwise)
 - `POST /projects/{id}/contacts/validate` — validate whether a contact can be onboarded before adding them (may return a conflict, a reactivatable existing contact, or a green light)
 
 Full request/response schemas are documented in [openapi.yaml](./openapi.yaml). All entity-service

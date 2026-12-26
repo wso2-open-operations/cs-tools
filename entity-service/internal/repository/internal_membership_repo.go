@@ -49,6 +49,13 @@ type InternalMembershipRepository interface {
 	// DeactivateInternalMember marks an existing contact DEACTIVATED, keeping
 	// their groups. A NotFoundError when the address is not a contact.
 	DeactivateInternalMember(ctx context.Context, projectID, email, actor string) (domain.InternalMember, error)
+	// SetInternalMemberGroupsByID and DeactivateInternalMemberByID are the
+	// two above for a caller that names the contact row (project_contact.id)
+	// instead of an address. They lock, read and update exactly that row, so a
+	// project holding the same address on more than one row is never ambiguous.
+	// A NotFoundError when the id is unknown or belongs to another project.
+	SetInternalMemberGroupsByID(ctx context.Context, projectID, projectContactID string, groups []string, actor string) (domain.InternalMember, error)
+	DeactivateInternalMemberByID(ctx context.Context, projectID, projectContactID, actor string) (domain.InternalMember, error)
 }
 
 type internalMembershipRepo struct {
@@ -203,27 +210,60 @@ func (r *internalMembershipRepo) InviteInternalMember(ctx context.Context, in do
 }
 
 func (r *internalMembershipRepo) SetInternalMemberGroups(ctx context.Context, projectID, email string, groups []string, actor string) (domain.InternalMember, error) {
-	return r.changeMember(ctx, projectID, email, func(tx pgx.Tx, m *domain.InternalMember) error {
-		return syncProjectGroups(ctx, tx, m.ProjectContactID, groups, false, actor)
-	})
+	return r.changeMember(ctx, projectID, "", email, setGroupsChange(ctx, groups, actor))
+}
+
+func (r *internalMembershipRepo) SetInternalMemberGroupsByID(ctx context.Context, projectID, projectContactID string, groups []string, actor string) (domain.InternalMember, error) {
+	return r.changeMember(ctx, projectID, projectContactID, "", setGroupsChange(ctx, groups, actor))
 }
 
 func (r *internalMembershipRepo) DeactivateInternalMember(ctx context.Context, projectID, email, actor string) (domain.InternalMember, error) {
-	return r.changeMember(ctx, projectID, email, func(tx pgx.Tx, m *domain.InternalMember) error {
+	return r.changeMember(ctx, projectID, "", email, deactivateChange(ctx, actor))
+}
+
+func (r *internalMembershipRepo) DeactivateInternalMemberByID(ctx context.Context, projectID, projectContactID, actor string) (domain.InternalMember, error) {
+	return r.changeMember(ctx, projectID, projectContactID, "", deactivateChange(ctx, actor))
+}
+
+func setGroupsChange(ctx context.Context, groups []string, actor string) func(tx pgx.Tx, m *domain.InternalMember) error {
+	return func(tx pgx.Tx, m *domain.InternalMember) error {
+		return syncProjectGroups(ctx, tx, m.ProjectContactID, groups, false, actor)
+	}
+}
+
+func deactivateChange(ctx context.Context, actor string) func(tx pgx.Tx, m *domain.InternalMember) error {
+	return func(tx pgx.Tx, m *domain.InternalMember) error {
 		m.State = domain.MembershipStateDeactivated
 		_, err := tx.Exec(ctx, `UPDATE project_contact SET state = $2::project_contact_state_enum, updated_on = NOW(), updated_by = $3 WHERE id = $1`,
 			m.ProjectContactID, m.State, actor)
 		return err
-	})
+	}
 }
 
 // changeMember runs change on an existing contact of an internal project.
 // Admin on an internal project is the project's Admin group alone: no
 // account-level customer_admin is granted or revoked, because that role has no
 // project column and would make the person an admin of every project.
-func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, email string, change func(tx pgx.Tx, m *domain.InternalMember) error) (domain.InternalMember, error) {
+//
+// A non-empty projectContactID names the row itself and email is ignored: the
+// row's address is read once only to learn the (project, address) write-lock
+// key, and the row is then read again under that lock by id, so the change is
+// made to exactly the named row. Otherwise the row is the one held by email.
+func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, projectContactID, email string, change func(tx pgx.Tx, m *domain.InternalMember) error) (domain.InternalMember, error) {
 	var out domain.InternalMember
 	err := r.db.InTx(WithSystemIdentity(ctx), func(tx pgx.Tx) error {
+		if projectContactID != "" {
+			var rowEmail string
+			err := tx.QueryRow(ctx, `SELECT LOWER(email) FROM project_contact WHERE id = $1::uuid AND project_id = $2::uuid`,
+				projectContactID, projectID).Scan(&rowEmail)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return &apierror.NotFoundError{Msg: msgContactNotOnProject}
+			}
+			if err != nil {
+				return fmt.Errorf("internal membership: resolve membership row: %w", err)
+			}
+			email = rowEmail
+		}
 		if err := lockMembershipWriteKey(ctx, tx, projectID, email); err != nil {
 			return err
 		}
@@ -234,14 +274,19 @@ func (r *internalMembershipRepo) changeMember(ctx context.Context, projectID, em
 		if !isLocalOnlyTarget(target) {
 			return &apierror.ValidationError{Msg: "this project is linked to Salesforce"}
 		}
-		row, err := membershipByEmail(ctx, tx, projectID, email)
+		var row *domain.ProjectMembershipRow
+		if projectContactID != "" {
+			row, err = membershipByID(ctx, tx, projectID, projectContactID)
+		} else {
+			row, err = membershipByEmail(ctx, tx, projectID, email)
+		}
 		if err != nil {
 			return err
 		}
 		if row == nil {
 			return &apierror.NotFoundError{Msg: "contact not found on this project"}
 		}
-		out = domain.InternalMember{ProjectID: projectID, ProjectContactID: row.ProjectContactID, UserID: row.UserID, State: row.State}
+		out = domain.InternalMember{ProjectID: projectID, ProjectContactID: row.ProjectContactID, UserID: row.UserID, Email: strings.ToLower(strings.TrimSpace(row.Email)), State: row.State}
 		return change(tx, &out)
 	})
 	return out, err

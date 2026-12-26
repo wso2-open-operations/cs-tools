@@ -121,6 +121,37 @@ func (c *Client) ResendProjectMembershipInvitation(ctx context.Context, projectI
 	return err
 }
 
+// membershipIDPath builds /projects/{id}/memberships/{projectContactId}. The
+// id is the membership row's UUID, so no address ever reaches the URL.
+func membershipIDPath(projectID, projectContactID string) string {
+	return fmt.Sprintf("/projects/%s/memberships/%s", url.PathEscape(projectID), url.PathEscape(projectContactID))
+}
+
+// UpdateProjectMembershipRolesByID calls
+// PATCH /projects/{id}/memberships/{projectContactId}, replacing the whole
+// role set of exactly that membership row. An id that belongs to another
+// project, or to no row, is a 404; a malformed one is a 400.
+func (c *Client) UpdateProjectMembershipRolesByID(ctx context.Context, projectID, projectContactID string, req UpdateProjectMembershipRolesRequest) (ProjectMembership, error) {
+	var out ProjectMembership
+	err := c.patchJSON(ctx, membershipIDPath(projectID, projectContactID), req, &out)
+	return out, err
+}
+
+// DeactivateProjectMembershipByID calls
+// DELETE /projects/{id}/memberships/{projectContactId}. Returns 204.
+func (c *Client) DeactivateProjectMembershipByID(ctx context.Context, projectID, projectContactID string) error {
+	_, err := c.do(ctx, http.MethodDelete, membershipIDPath(projectID, projectContactID), nil)
+	return err
+}
+
+// ResendProjectMembershipInvitationByID calls
+// POST /projects/{id}/memberships/{projectContactId}/resend-invitation.
+// Returns 204.
+func (c *Client) ResendProjectMembershipInvitationByID(ctx context.Context, projectID, projectContactID string) error {
+	_, err := c.do(ctx, http.MethodPost, membershipIDPath(projectID, projectContactID)+"/resend-invitation", nil)
+	return err
+}
+
 // ValidateProjectMembershipRequest is the body of
 // POST /projects/{id}/contacts/validate, the invitation's dry run.
 type ValidateProjectMembershipRequest struct {
@@ -196,6 +227,10 @@ const maxProjectContactPages = 40
 // ProjectContact is one row of POST /projects/{id}/contacts/search, read from
 // the CSM database rather than Salesforce.
 type ProjectContact struct {
+	// ProjectContactID is the membership row's own id (project_contact.id),
+	// present on every row, including one with no linked user. It is what the
+	// id-keyed write routes address.
+	ProjectContactID string `json:"projectContactId,omitempty"`
 	// ID is the contact's user id. Nil when the row has no user linked.
 	ID *string `json:"id,omitempty"`
 	// Name is the user's full name, nil when no user is linked.

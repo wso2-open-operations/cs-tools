@@ -334,3 +334,18 @@ func TestContact_IsAccountAdminJSON(t *testing.T) {
 		t.Errorf("true value missing: %s", on)
 	}
 }
+
+func TestMapEntityProjectContact_MembershipID(t *testing.T) {
+	userID := "00000000-0000-0000-0000-000000000001"
+	linked := MapEntityProjectContact(entity.ProjectContact{ProjectContactID: "aaaaaaaa-0000-0000-0000-000000000001", ID: &userID, Email: "jane.doe@example.com"})
+	if linked.ID != userID || linked.MembershipID != "aaaaaaaa-0000-0000-0000-000000000001" {
+		t.Errorf("linked: id %q membershipId %q", linked.ID, linked.MembershipID)
+	}
+	unlinked := MapEntityProjectContact(entity.ProjectContact{ProjectContactID: "aaaaaaaa-0000-0000-0000-000000000002", Email: "jane.doe@example.com"})
+	if unlinked.ID != "jane.doe@example.com" || unlinked.MembershipID != "aaaaaaaa-0000-0000-0000-000000000002" {
+		t.Errorf("unlinked: id %q membershipId %q", unlinked.ID, unlinked.MembershipID)
+	}
+	if none := MapEntityProjectContact(entity.ProjectContact{Email: "jane.doe@example.com"}); none.MembershipID != "" {
+		t.Errorf("membershipId = %q, want empty when the row has none", none.MembershipID)
+	}
+}

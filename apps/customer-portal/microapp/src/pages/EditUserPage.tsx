@@ -59,6 +59,7 @@ export default function EditUserPage({ mode = "invite" }: { mode?: "invite" | "e
     roles?: Role[];
     firstName?: string;
     lastName?: string;
+    membershipId?: string;
   };
 
   const defaultUserRole: Role[] = ["Portal User"];
@@ -102,7 +103,7 @@ export default function EditUserPage({ mode = "invite" }: { mode?: "invite" | "e
   });
 
   const editUserMutation = useMutation({
-    ...users.edit(projectId!, email),
+    ...users.edit(projectId!, email, state?.membershipId),
     onSuccess: () => {
       queryClient.resetQueries({ queryKey: ["users", projectId] });
       navigate("/users", {
@@ -119,7 +120,7 @@ export default function EditUserPage({ mode = "invite" }: { mode?: "invite" | "e
   });
 
   const deleteUserMutation = useMutation({
-    ...users.delete(projectId!, email),
+    ...users.delete(projectId!, email, state?.membershipId),
     onSuccess: () => {
       queryClient.resetQueries({ queryKey: ["users", projectId] });
       navigate("/users", {

@@ -309,7 +309,7 @@ export class SettingsPage {
    * Removes a user through the per-row control and its confirmation.
    *
    * @param email - The user to remove.
-   * @returns The DELETE /contacts/{email} response.
+   * @returns The DELETE response (/memberships/{membershipId}, or the legacy /contacts/{email} route for a row without a membership id).
    */
   async removeUser(email: string): Promise<Response> {
     await expect(this.removeUserButton(email)).toBeVisible({
@@ -326,7 +326,7 @@ export class SettingsPage {
       this.page.waitForResponse(
         (r) =>
           r.request().method() === "DELETE" &&
-          new URL(r.url()).pathname.includes("/contacts/"),
+          /\/(memberships|contacts)\/[^/]+$/.test(new URL(r.url()).pathname),
         { timeout: LOAD_TIMEOUT_MS },
       ),
       confirm
@@ -421,7 +421,7 @@ export class SettingsPage {
   }
 
   /**
-   * Saves the role change and waits for the PATCH to land.
+   * Saves the role change and waits for the membership PATCH to land.
    *
    * @param projectId - Project the contact belongs to.
    * @returns The update response.
@@ -430,9 +430,10 @@ export class SettingsPage {
     const [response] = await Promise.all([
       this.page.waitForResponse(
         (r) =>
-          new RegExp(`/projects/${idPattern(projectId)}/contacts/`).test(
-            new URL(r.url()).pathname,
-          ) && r.request().method() === "PATCH",
+          new RegExp(
+            `/projects/${idPattern(projectId)}/(?:memberships|contacts)/[^/]+$`,
+          ).test(new URL(r.url()).pathname) &&
+          r.request().method() === "PATCH",
         { timeout: LOAD_TIMEOUT_MS },
       ),
       this.saveRolesButton().click(),

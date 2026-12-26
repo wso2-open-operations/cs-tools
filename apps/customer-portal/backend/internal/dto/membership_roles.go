@@ -226,6 +226,7 @@ func MapEntityProjectContact(c entity.ProjectContact) Contact {
 	f := flagsFromProjectRoles(c.Roles)
 	out := Contact{
 		ID:                c.Email,
+		MembershipID:      c.ProjectContactID,
 		Email:             c.Email,
 		IsCsAdmin:         f.IsCsAdmin,
 		IsAccountAdmin:    HasAccountAdminRole(c.AccountRoles),

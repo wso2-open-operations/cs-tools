@@ -28,10 +28,14 @@ import (
 )
 
 // ProjectMembershipHandler handles the portal-driven membership writes under
-// /projects/{id}/contacts. They sit in the same namespace as the contacts
-// search and get that are already there, and key a membership by {email} —
-// the way the Customer Portal addresses a contact today, and the only
-// identifier a caller has before the person exists in either system.
+// /projects/{id}/contacts and /projects/{id}/memberships.
+//
+// Invite and validate are POSTs on /contacts. The change, deactivate and
+// resend writes exist in two forms: keyed by the membership row id
+// (/memberships/{projectContactId}, preferred: the id is unique and keeps the
+// address out of URLs and access logs) and keyed by {email} under /contacts
+// (deprecated, kept while clients move over). Both forms run the same service
+// code.
 //
 // Registered only when CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true"
 // (see routes.go); with the flag off these paths do not exist at all.
@@ -136,6 +140,46 @@ func (h *ProjectMembershipHandler) DeactivateProjectContact(w http.ResponseWrite
 func (h *ProjectMembershipHandler) ResendProjectContactInvitation(w http.ResponseWriter, r *http.Request) {
 	extendWriteDeadline(w, r)
 	if err := h.svc.ResendInvitation(r.Context(), r.PathValue("id"), pathEmail(r)); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// UpdateProjectMembershipRoles handles PATCH /projects/{id}/memberships/{projectContactId}:
+// UpdateProjectContactRoles for a membership named by its row id.
+func (h *ProjectMembershipHandler) UpdateProjectMembershipRoles(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r)
+	var req domain.UpdateProjectMembershipRolesRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.UpdateRolesByID(r.Context(), r.PathValue("id"), r.PathValue("projectContactId"), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// DeactivateProjectMembership handles DELETE /projects/{id}/memberships/{projectContactId}:
+// DeactivateProjectContact for a membership named by its row id.
+func (h *ProjectMembershipHandler) DeactivateProjectMembership(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r)
+	if err := h.svc.DeactivateByID(r.Context(), r.PathValue("id"), r.PathValue("projectContactId")); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ResendProjectMembershipInvitation handles
+// POST /projects/{id}/memberships/{projectContactId}/resend-invitation:
+// ResendProjectContactInvitation for a membership named by its row id.
+func (h *ProjectMembershipHandler) ResendProjectMembershipInvitation(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r)
+	if err := h.svc.ResendInvitationByID(r.Context(), r.PathValue("id"), r.PathValue("projectContactId")); err != nil {
 		writeServiceError(w, r, err)
 		return
 	}

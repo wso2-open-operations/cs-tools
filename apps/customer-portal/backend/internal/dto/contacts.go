@@ -42,7 +42,13 @@ type ContactAccount struct {
 
 // Contact is a project contact.
 type Contact struct {
-	ID                  string          `json:"id"`
+	ID string `json:"id"`
+	// MembershipID is the membership row's own id, set on database-backed
+	// rows. The contact write routes (PATCH/DELETE
+	// /projects/{id}/memberships/{membershipId} and its resend-invitation)
+	// address a row by it, so no email address travels in a URL. Unlike ID it
+	// never falls back to the email.
+	MembershipID        string          `json:"membershipId,omitempty"`
 	Email               string          `json:"email"`
 	FirstName           *string         `json:"firstName,omitempty"`
 	LastName            string          `json:"lastName"`

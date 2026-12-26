@@ -82,6 +82,7 @@ const registeredProjectContactState = "REGISTERED"
 
 func projectContactRowToDomain(row repository.ProjectContactRow) domain.ProjectContact {
 	pc := domain.ProjectContact{
+		ProjectContactID:  row.ProjectContactID,
 		Email:             row.Email,
 		RegistrationState: row.RegistrationState,
 		// NotificationsEnabled has no backing column anywhere in this

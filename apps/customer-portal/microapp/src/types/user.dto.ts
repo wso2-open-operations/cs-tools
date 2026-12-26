@@ -39,6 +39,7 @@ export interface UserDto {
   isPortalUser?: boolean;
   isSecurityContact: boolean;
   membershipStatus: string;
+  membershipId?: string;
 }
 
 export interface CreateContactRequestDto {

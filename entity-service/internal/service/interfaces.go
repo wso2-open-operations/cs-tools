@@ -548,6 +548,16 @@ type ProjectMembershipWriteService interface {
 	// Valid only while the membership is INVITED (ConflictError otherwise),
 	// and rate-limited per membership (TooManyRequestsError).
 	ResendInvitation(ctx context.Context, projectID, email string) error
+	// UpdateRolesByID, DeactivateByID and ResendInvitationByID are the three
+	// writes above for a membership named by its row id (project_contact.id)
+	// instead of its address: the same checks and the same code, but the id is
+	// unique where an address is not, and it keeps the address out of URLs and
+	// access logs. The row must belong to projectID. A ValidationError for an
+	// id that is not a UUID; a NotFoundError for an unknown id or one that
+	// belongs to another project.
+	UpdateRolesByID(ctx context.Context, projectID, projectContactID string, req domain.UpdateProjectMembershipRolesRequest) (domain.ProjectMembership, error)
+	DeactivateByID(ctx context.Context, projectID, projectContactID string) error
+	ResendInvitationByID(ctx context.Context, projectID, projectContactID string) error
 }
 
 // ScheduledTaskRunService defines the operations available on the

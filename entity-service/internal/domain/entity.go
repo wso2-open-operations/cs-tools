@@ -1063,6 +1063,12 @@ type SalesforceMembershipUpsert struct {
 	// transaction: the row was FAILED or never published, so there is no
 	// Salesforce half to undo and nothing may pick the request up later.
 	CancelsSalesforceWriteRequestID string
+	// TargetProjectContactID, when set, is the project_contact row of the
+	// project a write keyed by row id names. The upsert then writes that row
+	// rather than matching one afresh from the Salesforce ids (which can name
+	// another row when two rows share a membership id), and the deactivation
+	// fallback touches only it. Empty for every other caller.
+	TargetProjectContactID string
 }
 
 // SalesforceMembershipUpsertResult reports what the upsert resolved or created.
@@ -1196,9 +1202,12 @@ type InternalMember struct {
 	ProjectID        string
 	ProjectContactID string
 	UserID           string
-	State            string
-	ProjectName      string
-	ProjectKey       string
+	// Email is the address stored on the contact row, filled by the change
+	// operations (SetInternalMemberGroups*, DeactivateInternalMember*).
+	Email       string
+	State       string
+	ProjectName string
+	ProjectKey  string
 	// FirstName and LastName are the user's stored name (empty if none), which
 	// may differ from the name typed on the invitation.
 	FirstName string
@@ -5471,6 +5480,12 @@ type SearchContactsFilters struct {
 // ProjectContact is a contact associated with a project. For the Postgres
 // data source, backed by the project_contact table (migration 0027).
 type ProjectContact struct {
+	// ProjectContactID is this membership row's own id (project_contact.id): the
+	// key the membership writes (PATCH/DELETE /projects/{id}/memberships/{projectContactId}
+	// and the resend) take. Unlike ID it exists for every row, including one
+	// with no linked user, and it is unique where an address is not. Omitted
+	// when the data source cannot supply it.
+	ProjectContactID string `json:"projectContactId,omitempty"`
 	// ID is the contact's user id, for linking a row to that user's profile. Nil when
 	// the row has no contact record linked, or when the backing instance predates the
 	// field -- both are normal, so callers must render the row without a link rather
