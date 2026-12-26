@@ -132,6 +132,19 @@ describe("sanitizeRichTextHtml strict comment profile", () => {
   });
 
   it.each([
+    ["base64 svg", "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="],
+    ["base64 svg, upper case", "DATA:IMAGE/SVG+XML;BASE64,PHN2Zz48L3N2Zz4="],
+    ["base64 svg with a charset parameter", "data:image/svg+xml;charset=utf-8;base64,PHN2Zz48L3N2Zz4="],
+    ["non-base64 svg", "data:image/svg+xml,%3Csvg%3E%3C/svg%3E"],
+    ["utf8 svg", "data:image/svg+xml;utf8,%3Csvg%3E%3C/svg%3E"],
+  ])("removes the href of an anchor that points at a %s data URI", (_label, href) => {
+    const out = sanitizeRichTextHtml(`<p><a href="${href}">x</a></p>`);
+    expect(out).not.toContain("href=");
+    expect(out).not.toContain("data:");
+    expect(out).toContain("x</a>");
+  });
+
+  it.each([
     "https://example.com/p.png",
     "http://example.com/p.png",
     "blob:https://example.com/00000000-0000-0000-0000-000000000000",

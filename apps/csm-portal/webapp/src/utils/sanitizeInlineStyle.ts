@@ -14,7 +14,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-
 /**
  * Property-level filter for the inline `style` attribute of comment and
  * announcement HTML, plus per-element attribute rules for the table and list
@@ -154,6 +153,7 @@ const BORDER_STYLE_KEYWORDS = new Set([
 const TEXT_DECORATION_KEYWORDS = new Set([
   "none", "underline", "overline", "line-through", "solid", "double", "dotted", "dashed", "wavy",
 ]);
+const FONT_WEIGHT_KEYWORDS = new Set(["normal", "bold", "bolder", "lighter"]);
 const PLAIN_WORDS = /^[a-z-]+(?: [a-z-]+)*$/i;
 
 function all(tokens: string[], min: number, max: number, test: (token: string) => boolean): boolean {
@@ -190,7 +190,7 @@ function isAllowedNumericForm(property: string, value: string): boolean {
     case "vertical-align":
       return tokens.length === 1 && (VERTICAL_ALIGN_KEYWORDS.has(lower) || isLengthWithin(value, VERTICAL_ALIGN_LIMIT));
     case "font-weight":
-      return tokens.length === 1 && (/^[a-z]+$/i.test(value) || /^[1-9]00$/.test(value));
+      return tokens.length === 1 && (FONT_WEIGHT_KEYWORDS.has(lower) || /^[1-9]00$/.test(value));
     case "border-spacing":
       return all(tokens, 1, 2, (t) => isLengthWithin(t, BORDER_WIDTH_LIMIT));
     case "border-collapse":

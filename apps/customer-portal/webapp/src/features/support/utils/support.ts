@@ -1515,7 +1515,9 @@ const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+(?:\/[^?#\s]*)?\/([a-f0-9]
  * only by base64 characters and at most two trailing `=`, with a payload length
  * that is a multiple of four. No whitespace, no other MIME type (not text/html)
  * and no non-base64 (percent-encoded or plain) form. The svg form is honoured
- * on `<img src>` only, where the browser draws it as a picture.
+ * on `<img src>` only, where the browser draws it as a picture. The editor only
+ * accepts png, jpeg and webp, so base64 svg comes from other producers: CSM-side
+ * authors, legacy data and the announcement pipeline.
  */
 const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,([a-z0-9+/]+={0,2})$/i;
 
@@ -1636,8 +1638,9 @@ function tightenCommentFragment(
 
 /**
  * Sanitizes comment/chat HTML with the strict comment profile
- * ({@link INLINE_COMMENT_HTML_PURIFY}): inline styles reduced to a property allowlist. Applied on display. It must be the LAST
- * transformation before `dangerouslySetInnerHTML`.
+ * ({@link INLINE_COMMENT_HTML_PURIFY}): inline styles reduced to a property
+ * allowlist. Applied on display. It must be the LAST transformation before
+ * `dangerouslySetInnerHTML`.
  */
 export function sanitizeCommentHtml(html: string, options: CommentSanitizeOptions = {}): string {
   const extra = [...(options.allowedImageSrcs ?? [])].map(escapeRegExp);
