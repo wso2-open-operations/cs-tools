@@ -51,6 +51,7 @@ import { useSearchTeams } from "@features/csm-kb-articles/api/useSearchTeams";
 import { useGetKBArticleHistory } from "@features/csm-kb-articles/api/useGetKBArticleHistory";
 import { useDeleteKBArticle } from "@features/csm-kb-articles/api/useDeleteKBArticle";
 import KBArticleHistoryPanel from "@features/csm-kb-articles/components/KBArticleHistoryPanel";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 // Read-only status messaging for the author's own view -- never a button,
 // just a plain sentence describing where the article currently stands.
@@ -368,6 +369,7 @@ export default function CsmKBArticleEditorPage(): JSX.Element {
         <Box sx={{ display: "flex", flexDirection: "column", gap: 3, maxWidth: 1400, mx: "auto", width: "95%" }}>
           <Box
             sx={{
+              ...RICH_TEXT_CONTAINMENT_SX,
               border: 1,
               borderColor: "divider",
               borderRadius: 2,

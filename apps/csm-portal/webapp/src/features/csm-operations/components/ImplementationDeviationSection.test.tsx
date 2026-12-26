@@ -33,4 +33,11 @@ describe("ImplementationDeviationSection", () => {
     expect(section).toHaveTextContent("Restarted the nodes one at a time.");
     expect(section.innerHTML).not.toContain("onerror");
   });
+
+  it("keeps a wide body scrolling inside its own element", () => {
+    render(<ImplementationDeviationSection html={'<div style="width: 2000px">Wide block</div>'} />);
+    const style = getComputedStyle(screen.getByText("Wide block").parentElement as HTMLElement);
+    expect(style.overflow).toBe("auto");
+    expect(style.contain).toBe("paint");
+  });
 });

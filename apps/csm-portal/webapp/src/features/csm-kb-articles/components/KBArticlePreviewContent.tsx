@@ -20,6 +20,7 @@ import type { JSX } from "react";
 import { useNavTransition } from "@hooks/useNavTransition";
 import type { KBArticle, KBArticleState } from "@features/csm-kb-articles/types/csmKbArticles";
 import { sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 const STATE_LABELS: Record<KBArticleState, string> = {
   draft: "Draft",
@@ -103,8 +104,8 @@ export default function KBArticlePreviewContent({
           sx={{
             fontSize: "0.9rem",
             lineHeight: 1.6,
+            ...RICH_TEXT_CONTAINMENT_SX,
             maxHeight: 480,
-            overflowY: "auto",
             pr: 1,
           }}
           // article.body is author-authored rich text HTML from our own Lexical editor,

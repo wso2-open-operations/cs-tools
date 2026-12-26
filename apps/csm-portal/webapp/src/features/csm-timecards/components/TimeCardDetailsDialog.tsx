@@ -22,6 +22,7 @@ import { ACTIVITY_BUCKETS, billableLabel } from "@features/csm-timecards/constan
 import { decisionSummary } from "@features/csm-timecards/utils/timeCardDecision";
 import { isBlankHtml, sanitizeRichTextHtmlWithoutImages } from "@utils/sanitizeHtml";
 import type { CsmTimeCard } from "@features/csm-timecards/types/timeCards";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 interface TimeCardDetailsDialogProps {
   card: CsmTimeCard;
@@ -54,6 +55,7 @@ function WorkLogComment({ html }: { html?: string }): JSX.Element | null {
       value={
         <Box
           sx={{
+            ...RICH_TEXT_CONTAINMENT_SX,
             fontSize: "0.875rem",
             lineHeight: 1.5,
             wordBreak: "break-word",

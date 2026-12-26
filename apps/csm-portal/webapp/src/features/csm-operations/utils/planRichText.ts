@@ -14,8 +14,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
+
 /** How a change request's rich-text plan fields read on its Plan tab. */
 export const PLAN_RICH_TEXT_SX = {
+  ...RICH_TEXT_CONTAINMENT_SX,
   color: "text.secondary",
   fontSize: "0.875rem",
   lineHeight: 1.5,

@@ -29,6 +29,7 @@ import { isBlankHtml, sanitizeRichTextHtmlWithoutImages } from "@utils/sanitizeH
 import { useCloseOnOutsideClick } from "@hooks/useCloseOnOutsideClick";
 import type { TimecardAction } from "@features/csm-timecards/utils/timeSheetState";
 import type { CsmTimeCard } from "@features/csm-timecards/types/timeCards";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 interface TimeCardCasePreviewDrawerProps {
   /** The card being previewed. `null` keeps the drawer mounted-but-closed, so
@@ -68,6 +69,7 @@ function WorkLogComment({ html }: { html?: string }): JSX.Element | null {
       value={
         <Box
           sx={{
+            ...RICH_TEXT_CONTAINMENT_SX,
             fontSize: "0.875rem",
             lineHeight: 1.5,
             wordBreak: "break-word",
