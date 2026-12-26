@@ -24,24 +24,28 @@ import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import { useLogger } from "@hooks/useLogger";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { parseApiResponseMessage } from "@utils/ApiError";
+import {
+  projectContactWriteUrl,
+  type ProjectContactRef,
+} from "@features/settings/api/projectContactWriteUrl";
 
 /**
- * Hook to delete a project contact (DELETE /projects/:projectId/contacts/:email).
+ * Hook to delete a project contact (DELETE /projects/:projectId/memberships/:membershipId).
  *
  * @param {string} projectId - The ID of the project.
- * @returns {UseMutationResult<void, Error, string>} Mutation result (pass contact email to mutate).
+ * @returns {UseMutationResult<void, Error, ProjectContactRef>} Mutation result (pass the contact row to mutate).
  */
 export function useDeleteProjectContact(
   projectId: string,
-): UseMutationResult<void, Error, string> {
+): UseMutationResult<void, Error, ProjectContactRef> {
   const logger = useLogger();
   const queryClient = useQueryClient();
   const { isSignedIn, isLoading: isAuthLoading } = useAsgardeo();
   const authFetch = useAuthApiClient();
 
-  return useMutation<void, Error, string>({
-    mutationFn: async (contactEmail): Promise<void> => {
-      logger.debug("[useDeleteProjectContact] Deleting contact:", contactEmail);
+  return useMutation<void, Error, ProjectContactRef>({
+    mutationFn: async (contact): Promise<void> => {
+      logger.debug("[useDeleteProjectContact] Deleting project contact");
 
       try {
         if (!isSignedIn || isAuthLoading) {
@@ -53,8 +57,7 @@ export function useDeleteProjectContact(
           throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
         }
 
-        const encodedEmail = encodeURIComponent(contactEmail);
-        const requestUrl = `${baseUrl}/projects/${projectId}/contacts/${encodedEmail}`;
+        const requestUrl = projectContactWriteUrl(baseUrl, projectId, contact);
         const response = await authFetch(requestUrl, {
           method: "DELETE",
         });

@@ -31,7 +31,7 @@ export interface UserListItemProps {
   lastActive: string;
 }
 
-export function UserListItem({ firstName, lastName, email, roles, isHighlighted = false }: User & { isHighlighted?: boolean }) {
+export function UserListItem({ firstName, lastName, email, roles, membershipId, isHighlighted = false }: User & { isHighlighted?: boolean }) {
   const theme = useTheme();
 
   return (
@@ -39,7 +39,7 @@ export function UserListItem({ firstName, lastName, email, roles, isHighlighted 
       component={Link}
       elevation={0}
       to="/users/edit"
-      state={{ email, firstName, lastName, roles }}
+      state={{ email, firstName, lastName, roles, membershipId }}
       sx={{
         textDecoration: "none",
         p: 1,

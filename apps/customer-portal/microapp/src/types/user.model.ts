@@ -33,6 +33,7 @@ export interface User {
   roles: Role[];
   status: "invited" | "registered";
   lastActive: Date;
+  membershipId?: string;
 }
 
 export type Role = "Portal User" | "System User" | "Admin User" | "Security User";

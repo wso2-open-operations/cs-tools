@@ -797,4 +797,10 @@ func registerContactRoutes(mux *http.ServeMux, roleResolver middleware.RoleResol
 	mux.Handle("PATCH /projects/{id}/contacts/{email}", write(h.UpdateProjectContactRole))
 	mux.Handle("POST /projects/{id}/contacts/{email}/resend-invitation", write(h.ResendProjectContactInvitation))
 	mux.Handle("POST /projects/{id}/contacts/validate", write(h.ValidateProjectContact))
+	// Replacements for the three deprecated {email} routes above: the address
+	// in a URL path lands in gateway access logs, so these address the
+	// membership by its row id (Contact.membershipId from the list).
+	mux.Handle("PATCH /projects/{id}/memberships/{membershipId}", write(h.UpdateProjectMembership))
+	mux.Handle("DELETE /projects/{id}/memberships/{membershipId}", write(h.RemoveProjectMembership))
+	mux.Handle("POST /projects/{id}/memberships/{membershipId}/resend-invitation", write(h.ResendProjectMembershipInvitation))
 }

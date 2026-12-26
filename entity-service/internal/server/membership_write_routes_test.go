@@ -40,6 +40,10 @@ var membershipWriteRoutes = []struct {
 	{"deactivate", http.MethodDelete, "/projects/3f1e8d6a-3b4c-4d5e-8f90-123456789abc/contacts/jane%40acme.com", ""},
 	{"validate invitation", http.MethodPost, "/projects/3f1e8d6a-3b4c-4d5e-8f90-123456789abc/contacts/validate", `{"email":"jane@acme.com"}`},
 	{"resend invitation", http.MethodPost, "/projects/3f1e8d6a-3b4c-4d5e-8f90-123456789abc/contacts/jane%40acme.com/resend-invitation", ""},
+	// The same three writes keyed by membership row id: gated by the same flag.
+	{"change roles by id", http.MethodPatch, "/projects/3f1e8d6a-3b4c-4d5e-8f90-123456789abc/memberships/5b3e8d6a-3b4c-4d5e-8f90-123456789abc", `{"roles":["Portal user"]}`},
+	{"deactivate by id", http.MethodDelete, "/projects/3f1e8d6a-3b4c-4d5e-8f90-123456789abc/memberships/5b3e8d6a-3b4c-4d5e-8f90-123456789abc", ""},
+	{"resend invitation by id", http.MethodPost, "/projects/3f1e8d6a-3b4c-4d5e-8f90-123456789abc/memberships/5b3e8d6a-3b4c-4d5e-8f90-123456789abc/resend-invitation", ""},
 }
 
 // newPortalWriteRouter builds a Postgres-mode router with a lazily-connected

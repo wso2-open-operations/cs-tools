@@ -2309,9 +2309,22 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		// The invitation's dry run. The literal "validate" segment wins over
 		// {email} by specificity, and no POST is registered on {email} anyway.
 		mux.HandleFunc("POST /projects/{id}/contacts/validate", projectMembershipHandler.ValidateProjectContact)
+		//
+		// Deprecated: the three {email} routes put the address in the URL and
+		// so in access logs. They stay while clients move to the row-id routes
+		// below, and behave exactly as before.
 		mux.HandleFunc("PATCH /projects/{id}/contacts/{email}", projectMembershipHandler.UpdateProjectContactRoles)
 		mux.HandleFunc("DELETE /projects/{id}/contacts/{email}", projectMembershipHandler.DeactivateProjectContact)
 		mux.HandleFunc("POST /projects/{id}/contacts/{email}/resend-invitation", projectMembershipHandler.ResendProjectContactInvitation)
+		// The same three writes keyed by the membership row id
+		// (project_contact.id, returned as projectContactId by the contacts
+		// search and by the invite and role-update responses). A separate
+		// "memberships" segment, because /contacts/{x} is already taken by the
+		// GET above, whose {contactId} is a user id: ServeMux refuses two
+		// wildcards in one position that differ in name.
+		mux.HandleFunc("PATCH /projects/{id}/memberships/{projectContactId}", projectMembershipHandler.UpdateProjectMembershipRoles)
+		mux.HandleFunc("DELETE /projects/{id}/memberships/{projectContactId}", projectMembershipHandler.DeactivateProjectMembership)
+		mux.HandleFunc("POST /projects/{id}/memberships/{projectContactId}/resend-invitation", projectMembershipHandler.ResendProjectMembershipInvitation)
 	}
 	mux.HandleFunc("PATCH /projects/{id}", projectUpdateHandler.UpdateProject)
 	mux.HandleFunc("GET /projects/{id}/metadata", projectMetadataHandler.GetProjectMetadata)

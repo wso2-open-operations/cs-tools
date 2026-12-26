@@ -79,7 +79,7 @@ func Logger(next http.Handler) http.Handler {
 		rw := &responseWriter{ResponseWriter: w, status: http.StatusOK}
 		ctx, holder := auth.WithIdentityHolder(r.Context())
 		next.ServeHTTP(rw, r.WithContext(ctx))
-		log.Printf("%s %s correlationID=%s callerId=%s status=%d elapsed=%s", r.Method, sanitizePath(r.URL.Path), CorrelationIDFromContext(r.Context()), callerID(holder), rw.status, time.Since(start)) // #nosec G706 -- path sanitized above
+		log.Printf("%s %s correlationID=%s callerId=%s status=%d elapsed=%s", r.Method, sanitizePath(RedactPath(r.Method, r.URL.Path)), CorrelationIDFromContext(r.Context()), callerID(holder), rw.status, time.Since(start)) // #nosec G706 -- path sanitized above
 	})
 }
 

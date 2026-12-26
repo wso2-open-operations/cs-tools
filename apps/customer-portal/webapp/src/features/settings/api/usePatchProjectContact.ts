@@ -24,8 +24,10 @@ import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import { useLogger } from "@hooks/useLogger";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { parseApiResponseMessage } from "@utils/ApiError";
+import { projectContactWriteUrl } from "@features/settings/api/projectContactWriteUrl";
 
 export interface PatchProjectContactVariables {
+  membershipId?: string;
   email: string;
   isCsAdmin: boolean;
   isLead: boolean;
@@ -35,7 +37,7 @@ export interface PatchProjectContactVariables {
 
 /**
  * Hook to update a project contact's membership roles
- * (PATCH /projects/:projectId/contacts/:email).
+ * (PATCH /projects/:projectId/memberships/:membershipId).
  *
  * @param {string} projectId - The ID of the project.
  * @returns {UseMutationResult<void, Error, PatchProjectContactVariables>} Mutation result.
@@ -49,7 +51,7 @@ export function usePatchProjectContact(
   const authFetch = useAuthApiClient();
 
   return useMutation<void, Error, PatchProjectContactVariables>({
-    mutationFn: async ({ email, isCsAdmin, isLead, isPortalUser, isSecurityContact }): Promise<void> => {
+    mutationFn: async ({ membershipId, email, isCsAdmin, isLead, isPortalUser, isSecurityContact }): Promise<void> => {
       logger.debug("[usePatchProjectContact] Updating project contact membership roles");
 
       try {
@@ -62,7 +64,7 @@ export function usePatchProjectContact(
           throw new Error("CUSTOMER_PORTAL_BACKEND_BASE_URL is not configured");
         }
 
-        const requestUrl = `${baseUrl}/projects/${projectId}/contacts/${encodeURIComponent(email)}`;
+        const requestUrl = projectContactWriteUrl(baseUrl, projectId, { membershipId, email });
         const response = await authFetch(requestUrl, {
           method: "PATCH",
           body: JSON.stringify({ isCsAdmin, isLead, isPortalUser, isSecurityContact }),

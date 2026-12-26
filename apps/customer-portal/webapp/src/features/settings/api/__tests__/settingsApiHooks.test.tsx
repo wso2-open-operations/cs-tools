@@ -147,46 +147,97 @@ describe("settings API hooks", () => {
     ).resolves.toBe("processing");
   });
 
-  it("patches an existing project contact", async () => {
+  const MID = "00000000-0000-0000-0000-000000000001";
+  const EMAIL = "jane.doe@example.com";
+
+  it("patches a contact by membership id with the roles only in the body", async () => {
     authFetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
     const { result } = renderHook(() => usePatchProjectContact("p-1"), {
       wrapper: createWrapper(),
     });
     await result.current.mutateAsync({
-      email: "abc+1@test.dev",
+      membershipId: MID,
+      email: EMAIL,
       isCsAdmin: true,
       isLead: false,
       isPortalUser: true,
       isSecurityContact: false,
     });
-    expect(authFetchMock).toHaveBeenCalledWith(
-      "https://api.test/projects/p-1/contacts/abc%2B1%40test.dev",
-      expect.objectContaining({ method: "PATCH" }),
+    const [url, init] = authFetchMock.mock.calls[authFetchMock.mock.calls.length - 1];
+    expect(url).toBe(`https://api.test/projects/p-1/memberships/${MID}`);
+    expect(url).not.toContain("example.com");
+    expect(init.method).toBe("PATCH");
+    expect(init.body).toBe(
+      JSON.stringify({ isCsAdmin: true, isLead: false, isPortalUser: true, isSecurityContact: false }),
     );
   });
 
-  it("deletes a project contact", async () => {
+  it("patches through the deprecated email route when the row has no membership id", async () => {
     authFetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
+    const { result } = renderHook(() => usePatchProjectContact("p-1"), {
+      wrapper: createWrapper(),
+    });
+    await result.current.mutateAsync({
+      email: EMAIL,
+      isCsAdmin: false,
+      isLead: false,
+      isPortalUser: true,
+      isSecurityContact: false,
+    });
+    const [url, init] = authFetchMock.mock.calls[authFetchMock.mock.calls.length - 1];
+    expect(url).toBe(`https://api.test/projects/p-1/contacts/${encodeURIComponent(EMAIL)}`);
+    expect(init.method).toBe("PATCH");
+    expect(init.body).not.toContain("example.com");
+  });
+
+  it("deletes a contact by membership id", async () => {
+    authFetchMock.mockResolvedValueOnce({ ok: true, status: 204 });
     const { result } = renderHook(() => useDeleteProjectContact("p-1"), {
       wrapper: createWrapper(),
     });
-    await result.current.mutateAsync("delete@test.dev");
-    expect(authFetchMock).toHaveBeenCalledWith(
-      "https://api.test/projects/p-1/contacts/delete%40test.dev",
-      expect.objectContaining({ method: "DELETE" }),
-    );
+    await result.current.mutateAsync({ membershipId: MID, email: EMAIL });
+    const [url, init] = authFetchMock.mock.calls[authFetchMock.mock.calls.length - 1];
+    expect(url).toBe(`https://api.test/projects/p-1/memberships/${MID}`);
+    expect(url).not.toContain("example.com");
+    expect(init.method).toBe("DELETE");
+    expect(init.body).toBeUndefined();
   });
 
-  it("resends an invitation", async () => {
-    authFetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
+  it("deletes through the deprecated email route when the row has no membership id", async () => {
+    authFetchMock.mockResolvedValueOnce({ ok: true, status: 204 });
+    const { result } = renderHook(() => useDeleteProjectContact("p-1"), {
+      wrapper: createWrapper(),
+    });
+    await result.current.mutateAsync({ email: EMAIL });
+    const [url, init] = authFetchMock.mock.calls[authFetchMock.mock.calls.length - 1];
+    expect(url).toBe(`https://api.test/projects/p-1/contacts/${encodeURIComponent(EMAIL)}`);
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("resends an invitation by membership id without a body", async () => {
+    authFetchMock.mockResolvedValueOnce({ ok: true, status: 204 });
     const { result } = renderHook(() => useResendProjectContactInvitation("p-1"), {
       wrapper: createWrapper(),
     });
-    await result.current.mutateAsync("invite@test.dev");
-    expect(authFetchMock).toHaveBeenCalledWith(
-      "https://api.test/projects/p-1/contacts/invite%40test.dev/resend-invitation",
-      expect.objectContaining({ method: "POST" }),
+    await result.current.mutateAsync({ membershipId: MID, email: EMAIL });
+    const [url, init] = authFetchMock.mock.calls[authFetchMock.mock.calls.length - 1];
+    expect(url).toBe(`https://api.test/projects/p-1/memberships/${MID}/resend-invitation`);
+    expect(url).not.toContain("example.com");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("resends through the deprecated email route when the row has no membership id", async () => {
+    authFetchMock.mockResolvedValueOnce({ ok: true, status: 204 });
+    const { result } = renderHook(() => useResendProjectContactInvitation("p-1"), {
+      wrapper: createWrapper(),
+    });
+    await result.current.mutateAsync({ email: EMAIL });
+    const [url, init] = authFetchMock.mock.calls[authFetchMock.mock.calls.length - 1];
+    expect(url).toBe(
+      `https://api.test/projects/p-1/contacts/${encodeURIComponent(EMAIL)}/resend-invitation`,
     );
+    expect(init.method).toBe("POST");
   });
 
   it("explains a resend inside the cooldown and one for a contact no longer invited", async () => {
@@ -194,9 +245,9 @@ describe("settings API hooks", () => {
       wrapper: createWrapper(),
     });
     authFetchMock.mockResolvedValueOnce({ ok: false, status: 429, text: async () => "" });
-    await expect(result.current.mutateAsync("a@test.dev")).rejects.toThrow(SETTINGS_USER_RESEND_COOLDOWN);
+    await expect(result.current.mutateAsync({ membershipId: MID, email: "a@test.dev" })).rejects.toThrow(SETTINGS_USER_RESEND_COOLDOWN);
     authFetchMock.mockResolvedValueOnce({ ok: false, status: 409, text: async () => "" });
-    await expect(result.current.mutateAsync("a@test.dev")).rejects.toThrow(SETTINGS_USER_RESEND_ALREADY_ACCEPTED);
+    await expect(result.current.mutateAsync({ membershipId: MID, email: "a@test.dev" })).rejects.toThrow(SETTINGS_USER_RESEND_ALREADY_ACCEPTED);
   });
 
   it("patches current user profile", async () => {

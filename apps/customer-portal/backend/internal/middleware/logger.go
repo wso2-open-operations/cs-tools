@@ -22,6 +22,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -89,9 +92,63 @@ func Logger(next http.Handler) http.Handler {
 		next.ServeHTTP(rw, r)
 		slog.InfoContext(r.Context(), "request completed",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", redactContactEmailPath(r.URL.Path),
 			"status", rw.status,
 			"elapsed", time.Since(start).String(),
 		)
 	})
+}
+
+// contactEmailPathRe matches the deprecated routes that carry a contact's
+// address as a path segment: /projects/{id}/contacts/{email} and
+// .../{email}/resend-invitation. The segment is the decoded path, so an address
+// holding an encoded slash or newline spreads over several path elements; it is
+// matched loosely for that reason. The static siblings (validate, remove,
+// update-roles, resend-invitation) are not addresses and stay readable.
+var contactEmailPathRe = regexp.MustCompile(`(?is)^(/projects/[^/]+/contacts/)(.+?)(/resend-invitation)?$`)
+
+// redactContactEmailPath keeps contact addresses out of this service's own
+// request log, as the body-based replacement routes keep them out of the
+// gateway's. The path is matched cleaned (duplicate slashes and dot segments
+// folded) and, when it holds a ".." element, as given too, because cleaning can
+// fold an address away together with a following "/..". A path nothing was
+// redacted from is returned exactly as given.
+func redactContactEmailPath(p string) string {
+	if out, ok := redactCleanContactPath(path.Clean(p)); ok {
+		return out
+	}
+	if strings.Contains(p, "..") {
+		if out, ok := redactCleanContactPath(foldDotsKeepingParents(p)); ok {
+			return out
+		}
+	}
+	return p
+}
+
+// foldDotsKeepingParents drops empty and "." segments (duplicate slashes, "/./")
+// from p but leaves ".." segments in place, so the address segment survives.
+func foldDotsKeepingParents(p string) string {
+	segs := strings.Split(p, "/")
+	kept := segs[:0]
+	for _, s := range segs {
+		if s == "" || s == "." {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return "/" + strings.Join(kept, "/")
+}
+
+func redactCleanContactPath(p string) (string, bool) {
+	m := contactEmailPathRe.FindStringSubmatch(p)
+	if m == nil {
+		return "", false
+	}
+	switch strings.ToLower(m[2]) {
+	case "validate", "remove", "update-roles", "resend-invitation":
+		if m[3] == "" {
+			return "", false
+		}
+	}
+	return m[1] + "{email}" + m[3], true
 }

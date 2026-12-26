@@ -233,10 +233,11 @@ export default function SettingsUserManagement({
   const [resending, setResending] = useState<ReadonlySet<string>>(() => new Set());
   const { mutateAsync: resendMutateAsync } = resendInvitation;
   const handleResendInvitation = useCallback(
-    async (email: string) => {
+    async (contact: ProjectContact) => {
+      const { email } = contact;
       setResending((prev) => new Set(prev).add(email));
       try {
-        await resendMutateAsync(email);
+        await resendMutateAsync({ membershipId: contact.membershipId, email });
         showSuccess(`${SETTINGS_USER_RESEND_SUCCESS} to ${email}`);
       } catch (err) {
         showError(err instanceof Error && err.message ? err.message : SETTINGS_USER_RESEND_ERROR);
@@ -254,7 +255,7 @@ export default function SettingsUserManagement({
   const handleRemoveUser = useCallback(() => {
     if (!removeTarget?.email) return;
 
-    deleteContact.mutate(removeTarget.email, {
+    deleteContact.mutate({ membershipId: removeTarget.membershipId, email: removeTarget.email }, {
       onSuccess: () => {
         showSuccess(SETTINGS_USER_REMOVE_SUCCESS);
         window.location.reload();
@@ -270,6 +271,7 @@ export default function SettingsUserManagement({
       if (!editTarget?.email) return;
       patchContact.mutate(
         {
+          membershipId: editTarget.membershipId,
           email: editTarget.email,
           isCsAdmin: next.isCsAdmin,
           isLead: next.isLead,
@@ -641,7 +643,7 @@ export default function SettingsUserManagement({
         onClose={() => setResendTarget(null)}
         onConfirm={() => {
           if (!resendTarget) return;
-          void handleResendInvitation(resendTarget.email).then(() => setResendTarget(null));
+          void handleResendInvitation(resendTarget).then(() => setResendTarget(null));
         }}
       />
 

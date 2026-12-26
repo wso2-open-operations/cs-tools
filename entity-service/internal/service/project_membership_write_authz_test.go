@@ -64,15 +64,19 @@ func allMembershipOps(h *writeHarness) map[string]error {
 	_, inviteErr := h.svc.Invite(ctx, writeProjectID, inviteReq("Portal user"))
 	_, validateErr := h.svc.ValidateInvitation(ctx, writeProjectID, domain.ValidateProjectMembershipRequest{Email: "new@acme.com"})
 	_, rolesErr := h.svc.UpdateRoles(ctx, writeProjectID, writeEmail, domain.UpdateProjectMembershipRolesRequest{Roles: []string{"Admin"}})
+	_, rolesByIDErr := h.svc.UpdateRolesByID(ctx, writeProjectID, writeProjectContactID, domain.UpdateProjectMembershipRolesRequest{Roles: []string{"Admin"}})
 	return map[string]error{
 		"Invite": inviteErr, "ValidateInvitation": validateErr, "UpdateRoles": rolesErr,
 		"Deactivate": h.svc.Deactivate(ctx, writeProjectID, writeEmail), "ResendInvitation": h.svc.ResendInvitation(ctx, writeProjectID, writeEmail),
+		"UpdateRolesByID":      rolesByIDErr,
+		"DeactivateByID":       h.svc.DeactivateByID(ctx, writeProjectID, writeProjectContactID),
+		"ResendInvitationByID": h.svc.ResendInvitationByID(ctx, writeProjectID, writeProjectContactID),
 	}
 }
 
 func assertUntouched(t *testing.T, h *writeHarness) {
 	t.Helper()
-	if h.repo.resolves != 0 || len(h.repo.upserts) != 0 || len(h.pub.published) != 0 {
+	if h.repo.resolves != 0 || h.repo.byIDCalls != 0 || len(h.repo.upserts) != 0 || len(h.pub.published) != 0 {
 		t.Error("nothing may be read, written or published for a refused caller")
 	}
 	if len(h.se.contactSearchs)+len(h.se.createdContact)+len(h.se.createdPC)+len(h.se.updates) != 0 {
