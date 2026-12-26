@@ -451,6 +451,9 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 // no row (an invitation) locks nothing, and nothing can deactivate a row that
 // does not exist yet.
 //
+// The contact key is the one the write resolves for a row (queryMembershipRow):
+// the account_contact's sf_id, else the linked user's.
+//
 // Lock order: the ingest upsert takes the Salesforce Contact lock first and then
 // updates membership rows, so this write takes the Contact lock of each row's
 // contact (sorted, so two writes agree) before the rows themselves; the
@@ -459,11 +462,13 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 func lockMembershipRows(ctx context.Context, tx pgx.Tx, projectID, email string) error {
 	email = strings.ToLower(strings.TrimSpace(email))
 	cs, err := tx.Query(ctx, `
-		SELECT DISTINCT ac.sf_id
+		SELECT DISTINCT COALESCE(NULLIF(TRIM(ac.sf_id), ''), NULLIF(TRIM(u.sf_id), '')) AS contact_sf_id
 		FROM project_contact pc
 		JOIN account_contact ac ON ac.id = pc.account_contact_id
-		WHERE pc.project_id = $1::uuid AND LOWER(pc.email) = LOWER($2) AND NULLIF(TRIM(ac.sf_id), '') IS NOT NULL
-		ORDER BY ac.sf_id`, projectID, email)
+		LEFT JOIN "user" u ON u.id = ac.user_id
+		WHERE pc.project_id = $1::uuid AND LOWER(pc.email) = LOWER($2)
+		  AND COALESCE(NULLIF(TRIM(ac.sf_id), ''), NULLIF(TRIM(u.sf_id), '')) IS NOT NULL
+		ORDER BY contact_sf_id`, projectID, email)
 	if err != nil {
 		return fmt.Errorf("membership write: find contacts to lock: %w", err)
 	}
