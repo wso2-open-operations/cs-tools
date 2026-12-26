@@ -372,6 +372,14 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 		return domain.SalesforceMembershipUpsertResult{}, err
 	}
 
+	// Hold the row locks of this (project, address) before the membership
+	// state is read, so a concurrent deactivation (DeactivateBySfID) waits for
+	// this write instead of committing between the read below and the update
+	// the plan's result is written back to, which would restore access.
+	if err := lockMembershipRows(ctx, tx, projectID, email); err != nil {
+		return domain.SalesforceMembershipUpsertResult{}, err
+	}
+
 	target, err := resolveWriteTarget(ctx, tx, projectID)
 	if err != nil {
 		return domain.SalesforceMembershipUpsertResult{}, err
@@ -397,6 +405,7 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 		return domain.SalesforceMembershipUpsertResult{}, err
 	}
 	in.ProjectID = target.ProjectID
+	in.TargetProjectContactID = projectContactID
 
 	res, err := upsertMembershipTx(ctx, tx, in)
 	if err != nil {
@@ -435,6 +444,26 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 		}
 	}
 	return res, nil
+}
+
+// lockMembershipRows takes the row locks of the project's memberships held
+// under email, in a fixed order, until the transaction ends. A write that finds
+// no row (an invitation) locks nothing, and nothing can deactivate a row that
+// does not exist yet.
+func lockMembershipRows(ctx context.Context, tx pgx.Tx, projectID, email string) error {
+	rows, err := tx.Query(ctx, `
+		SELECT id FROM project_contact
+		WHERE project_id = $1::uuid AND LOWER(email) = LOWER($2)
+		ORDER BY id
+		FOR UPDATE`, projectID, strings.ToLower(strings.TrimSpace(email)))
+	if err != nil {
+		return fmt.Errorf("membership write: lock membership rows: %w", err)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("membership write: lock membership rows: %w", err)
+	}
+	return nil
 }
 
 // errWrittenRowMismatch marks a write by row id whose upsert landed on a
@@ -804,7 +833,8 @@ func upsertMembershipTx(ctx context.Context, tx pgx.Tx, in domain.SalesforceMemb
 // touched: the state flips, nothing else is written, and the user, roles and
 // account_contact are left for a later event that can resolve them. ok is
 // false when no membership carries the id, and the caller then returns the
-// original error.
+// original error. A write keyed by row id (in.TargetProjectContactID) touches
+// only that row.
 func deactivateMembershipWithoutUser(ctx context.Context, tx querier, in domain.SalesforceMembershipUpsert, res domain.SalesforceMembershipUpsertResult, actor string) (domain.SalesforceMembershipUpsertResult, bool, error) {
 	membershipSfID := strings.TrimSpace(in.MembershipSfID)
 	if membershipSfID == "" {
@@ -815,9 +845,9 @@ func deactivateMembershipWithoutUser(ctx context.Context, tx querier, in domain.
 		       COALESCE(ac.user_id::text, '')
 		FROM project_contact pc
 		LEFT JOIN account_contact ac ON ac.id = pc.account_contact_id
-		WHERE pc.sf_id = $1
+		WHERE pc.sf_id = $1 AND ($2 = '' OR pc.id::text = $2)
 		ORDER BY pc.created_on, pc.id
-		FOR UPDATE OF pc`, membershipSfID)
+		FOR UPDATE OF pc`, membershipSfID, strings.TrimSpace(in.TargetProjectContactID))
 	if err != nil {
 		return res, false, fmt.Errorf("upsert membership: find membership to deactivate: %w", err)
 	}
@@ -1371,8 +1401,19 @@ func upsertProjectContact(ctx context.Context, tx pgx.Tx, in domain.SalesforceMe
 	var prior *string
 	var copies int64
 	membershipSfID := strings.TrimSpace(in.MembershipSfID)
-	// A blank id (deferred write) is not a key -- see upsertMembershipUser.
-	if membershipSfID != "" {
+	if target := strings.TrimSpace(in.TargetProjectContactID); target != "" {
+		// A write keyed by row id names its row; never match another one.
+		err = tx.QueryRow(ctx, `
+			SELECT id, state::text FROM project_contact WHERE id = $1::uuid AND project_id = $2::uuid`,
+			target, projectID).Scan(&id, &prior)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, "", &apierror.NotFoundError{Msg: msgContactNotOnProject}
+		}
+		if err != nil {
+			return "", false, "", fmt.Errorf("upsert membership: resolve project_contact by id: %w", err)
+		}
+	} else if membershipSfID != "" {
+		// A blank id (deferred write) is not a key -- see upsertMembershipUser.
 		err = tx.QueryRow(ctx, `
 		SELECT pc.id, pc.state::text, count(*) OVER () FROM project_contact pc WHERE pc.sf_id = $1
 		ORDER BY EXISTS (SELECT 1 FROM project_contact_group g WHERE g.project_contact_id = pc.id) DESC, pc.created_on, pc.id

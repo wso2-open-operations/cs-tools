@@ -309,7 +309,7 @@ export class SettingsPage {
    * Removes a user through the per-row control and its confirmation.
    *
    * @param email - The user to remove.
-   * @returns The DELETE /memberships/{membershipId} response.
+   * @returns The DELETE response (/memberships/{membershipId}, or the legacy /contacts/{email} route for a row without a membership id).
    */
   async removeUser(email: string): Promise<Response> {
     await expect(this.removeUserButton(email)).toBeVisible({
@@ -326,7 +326,7 @@ export class SettingsPage {
       this.page.waitForResponse(
         (r) =>
           r.request().method() === "DELETE" &&
-          /\/memberships\/[^/]+$/.test(new URL(r.url()).pathname),
+          /\/(memberships|contacts)\/[^/]+$/.test(new URL(r.url()).pathname),
         { timeout: LOAD_TIMEOUT_MS },
       ),
       confirm
@@ -431,7 +431,7 @@ export class SettingsPage {
       this.page.waitForResponse(
         (r) =>
           new RegExp(
-            `/projects/${idPattern(projectId)}/memberships/[^/]+$`,
+            `/projects/${idPattern(projectId)}/(?:memberships|contacts)/[^/]+$`,
           ).test(new URL(r.url()).pathname) &&
           r.request().method() === "PATCH",
         { timeout: LOAD_TIMEOUT_MS },

@@ -349,6 +349,27 @@ func TestMembershipWriteByID_MembershipOfAnotherRowRollsBack(t *testing.T) {
 	}
 }
 
+// Salesforce may answer the 15-character form of a stored 18-character Id (or
+// the reverse): the same record, so the write goes ahead.
+func TestMembershipWriteByID_AcceptsAnEquivalentSalesforceIDForm(t *testing.T) {
+	for _, op := range byIDOps[:2] {
+		t.Run(op.name, func(t *testing.T) {
+			h, _ := duplicateRowsHarness(t)
+			contact := existingSalesforceContact()
+			contact.ID = sampleStr(secondContactSfID[:15])
+			h.se.contactByID = contact
+			h.se.membership = &salesentity.ProjectContact{ID: secondMembershipSfID[:15], Roles: []string{"Portal user"}}
+
+			if err := op.byID(h, secondRowID); err != nil {
+				t.Fatalf("err = %v, want the write to go ahead", err)
+			}
+			if len(h.se.updates) != 1 {
+				t.Errorf("Salesforce updates = %+v, want one PATCH", h.se.updates)
+			}
+		})
+	}
+}
+
 // A membership Salesforce does not have is never created for an id-keyed
 // write: that would be a second record beside the real one.
 func TestMembershipWriteByID_MissingSalesforceMembershipIsNotCreated(t *testing.T) {

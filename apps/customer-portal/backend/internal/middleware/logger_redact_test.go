@@ -28,6 +28,11 @@ func TestRedactContactEmailPath(t *testing.T) {
 		{"remove is static", p + "/remove", p + "/remove"},
 		{"update-roles is static", p + "/update-roles", p + "/update-roles"},
 		{"body resend is static", p + "/resend-invitation", p + "/resend-invitation"},
+		{"encoded slash in the address", p + "/jane/doe@example.com", p + "/{email}"},
+		{"encoded slash with resend", p + "/jane/doe@example.com/resend-invitation", p + "/{email}/resend-invitation"},
+		{"duplicate slash before contacts", "/projects/00000000-0000-0000-0000-000000000000//contacts/jane.doe@example.com", p + "/{email}"},
+		{"dot segment before contacts", "/projects/00000000-0000-0000-0000-000000000000/./contacts/jane.doe@example.com", p + "/{email}"},
+		{"dot segments around the address", p + "/jane.doe@example.com/../remove", p + "/{email}"},
 		{"list", p, p},
 		{"unrelated", "/projects/00000000-0000-0000-0000-000000000000/cases/search", "/projects/00000000-0000-0000-0000-000000000000/cases/search"},
 	}

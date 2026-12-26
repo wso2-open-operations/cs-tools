@@ -1063,6 +1063,12 @@ type SalesforceMembershipUpsert struct {
 	// transaction: the row was FAILED or never published, so there is no
 	// Salesforce half to undo and nothing may pick the request up later.
 	CancelsSalesforceWriteRequestID string
+	// TargetProjectContactID, when set, is the project_contact row of the
+	// project a write keyed by row id names. The upsert then writes that row
+	// rather than matching one afresh from the Salesforce ids (which can name
+	// another row when two rows share a membership id), and the deactivation
+	// fallback touches only it. Empty for every other caller.
+	TargetProjectContactID string
 }
 
 // SalesforceMembershipUpsertResult reports what the upsert resolved or created.

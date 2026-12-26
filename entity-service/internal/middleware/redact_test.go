@@ -65,6 +65,8 @@ func TestRedactPath(t *testing.T) {
 		{http.MethodPost, p + "/contacts/jane.doe@example.com/resend-invitation/", p + "/contacts/{email}/resend-invitation"},
 		{http.MethodPost, p + "/contacts/jane.doe@example.com//resend-invitation", p + "/contacts/{email}/resend-invitation"},
 		{http.MethodPost, p + "/contacts/jane.doe@example.com/../search", p + "/contacts/{email}"},
+		{http.MethodPost, p + "/./contacts/jane.doe%40example.com/../search", p + "/contacts/{email}"},
+		{http.MethodPost, p + "//contacts//jane.doe@example.com/./../search", p + "/contacts/{email}"},
 		// Case-insensitive spelling of a route nothing is registered for.
 		{http.MethodDelete, "/PROJECTS/x/CONTACTS/jane.doe@example.com", "/PROJECTS/x/CONTACTS/{email}"},
 		{http.MethodPost, "/Projects/x/Contacts/jane.doe@example.com/Resend-Invitation", "/Projects/x/Contacts/{email}/Resend-Invitation"},

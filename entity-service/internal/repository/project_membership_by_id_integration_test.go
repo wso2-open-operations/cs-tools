@@ -37,7 +37,7 @@ func TestMembershipByRowID_ScopedToTheProjectAndExact(t *testing.T) {
 	if dsn == "" {
 		t.Skip("ENTITY_TEST_DATABASE_URL is not set; skipping the live-database tests")
 	}
-	ctx := context.Background()
+	ctx := WithSystemIdentity(context.Background())
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("connect: %v", err)

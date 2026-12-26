@@ -1311,7 +1311,7 @@ func (s *projectMembershipWriteService) writeSalesforce(ctx context.Context, wc 
 				"projectContactId", wc.Existing.ProjectContactID, "contactSfId", linkedID, "err", err)
 			return domain.SalesforceMembershipUpsert{}, rec, err
 		}
-		if got := strings.TrimSpace(derefString(contact.ID)); got != "" && got != linkedID {
+		if got := strings.TrimSpace(derefString(contact.ID)); got != "" && !salesentity.SalesforceIDEqual(got, linkedID) {
 			slog.ErrorContext(ctx, "membership write: Salesforce answered a different contact than the row's own; refusing",
 				"projectContactId", wc.Existing.ProjectContactID, "contactSfId", linkedID, "answeredContactSfId", got)
 			return domain.SalesforceMembershipUpsert{}, rec, &apierror.ConflictError{Msg: msgRowLinksNotExact}
@@ -1393,7 +1393,7 @@ func (s *projectMembershipWriteService) writeSalesforce(ctx context.Context, wc 
 	if intent.ExactRow {
 		// Only the row's own membership may be written. A missing one must not
 		// be created, and one carrying another id is another row's.
-		if !mFound || strings.TrimSpace(membership.ID) != strings.TrimSpace(wc.Existing.MembershipSfID) {
+		if !mFound || !salesentity.SalesforceIDEqual(strings.TrimSpace(membership.ID), strings.TrimSpace(wc.Existing.MembershipSfID)) {
 			slog.ErrorContext(ctx, "membership write: the Salesforce membership is not the row's own; refusing",
 				"projectContactId", wc.Existing.ProjectContactID, "membershipSfId", wc.Existing.MembershipSfID,
 				"found", mFound, "foundMembershipSfId", membership.ID)

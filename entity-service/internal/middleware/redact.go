@@ -49,7 +49,9 @@ var contactEmailPathRe = regexp.MustCompile(`(?is)^(.*?/projects/[^/]+/contacts/
 // The path is matched both as given and cleaned (path.Clean: duplicate and
 // trailing slashes and dot segments folded), so "//" or "/./" tricks cannot
 // dodge the match. A path nothing was redacted from is returned exactly as
-// given; one that was is returned in its redacted, cleaned form.
+// given; one that was is returned in its redacted, cleaned form. The retry on
+// the original has its duplicate slashes and "." segments folded first, but its
+// ".." segments kept.
 func RedactPath(method, p string) string {
 	if method == http.MethodGet {
 		return p
@@ -61,11 +63,26 @@ func RedactPath(method, p string) string {
 	// fold an address away together with a "/.." that is part of the raw
 	// segment. Without one, the cleaned match is the whole story.
 	if strings.Contains(p, "..") {
-		if out, ok := redactContactPath(method, p); ok {
+		if out, ok := redactContactPath(method, foldDotsKeepingParents(p)); ok {
 			return out
 		}
 	}
 	return p
+}
+
+// foldDotsKeepingParents drops empty and "." segments (duplicate slashes, "/./")
+// from p but leaves ".." segments in place, so a path such as
+// "/projects/1/./contacts/a@b.c/../search" still shows the address segment.
+func foldDotsKeepingParents(p string) string {
+	segs := strings.Split(p, "/")
+	kept := segs[:0]
+	for _, s := range segs {
+		if s == "" || s == "." {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return "/" + strings.Join(kept, "/")
 }
 
 // redactContactPath redacts p when it is an address-keyed membership route.
