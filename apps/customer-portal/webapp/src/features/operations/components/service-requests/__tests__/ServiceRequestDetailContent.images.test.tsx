@@ -17,9 +17,10 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import ServiceRequestDetailContent from "@features/operations/components/service-requests/ServiceRequestDetailContent";
+import { mapActivityToComment } from "@features/support/api/caseCommentsRefresh";
 
 const { RESOLVED_URL, COMMENT_HTML } = vi.hoisted(() => ({
-  RESOLVED_URL: "https://files.example.com/download/01234567-89ab-cdef-0123-456789abcdef",
+  RESOLVED_URL: "data:image/png;base64,AAAA",
   COMMENT_HTML:
     '<p>hi</p><img src="/0123456789abcdef0123456789abcdef.iix" alt="resolved">' +
     '<img src="/fedcba9876543210fedcba9876543210.iix" alt="unmatched">' +
@@ -27,9 +28,20 @@ const { RESOLVED_URL, COMMENT_HTML } = vi.hoisted(() => ({
     '<img src="https://files.example.com/a/fedcba9876543210fedcba9876543212.iix?x=1" alt="legacy">',
 }));
 
-// The SR comment list renders sanitised HTML directly, with no attachment
-// resolver after it: an image stays only when the comment's own inline
-// attachments resolve it, and every other image is dropped.
+// The activity feed carries no per-comment attachment metadata, so the SR
+// comment list resolves attachment image references through the authenticated
+// preview fetch (mocked here at the fetch boundary): a resolved image renders,
+// an unresolved one shows the unavailable message, and remote images are dropped.
+vi.mock("@api/useAttachmentPreview", () => ({
+  useAttachmentPreviews: (ids: string[]) => ({
+    dataUrls: new Map(
+      ids.filter((id) => id === "0123456789abcdef0123456789abcdef").map((id) => [id, RESOLVED_URL] as const),
+    ),
+    removedIds: new Set<string>(),
+    isLoading: false,
+  }),
+}));
+vi.unmock("@features/support/hooks/useResolvedInlineImageHtml");
 vi.mock("@api/useGetProjectFilters", () => ({
   default: () => ({ data: {}, isLoading: false }),
 }));
@@ -50,17 +62,16 @@ vi.mock("@features/support/api/useGetCaseCommentsInfinite", () => ({
     data: {
       pages: [
         {
+          // The real activity mapper, fed an image-bearing activity as the API sends it.
           comments: [
-            {
+            mapActivityToComment({
               id: "c1",
               content: COMMENT_HTML,
-              inlineAttachments: [{ id: "01234567-89ab-cdef-0123-456789abcdef", downloadUrl: RESOLVED_URL }],
               createdOn: "2026-10-12T10:16:00Z",
               createdBy: "csm@wso2.com",
               createdByFullName: "CSM",
               type: "comments",
-              isEscalated: false,
-            },
+            }),
           ],
         },
       ],
@@ -96,7 +107,7 @@ const caseDetails = {
 } as never;
 
 describe("ServiceRequestDetailContent comment images", () => {
-  it("keeps the image its inline attachments resolve and drops every other image", () => {
+  it("renders the resolved attachment image, marks unresolved ones unavailable and drops remote images", () => {
     const { container } = render(
       <ServiceRequestDetailContent
         data={caseDetails}
@@ -109,5 +120,7 @@ describe("ServiceRequestDetailContent comment images", () => {
     );
     const srcs = Array.from(container.querySelectorAll("img")).map((i) => i.getAttribute("src"));
     expect(srcs).toEqual([RESOLVED_URL]);
+    expect(container.textContent).toContain("This image is not available.");
+    expect(container.innerHTML).not.toContain("files.example.com");
   });
 });

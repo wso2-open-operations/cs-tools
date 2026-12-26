@@ -215,11 +215,27 @@ describe("sanitizeRichTextHtml strict comment profile", () => {
     );
     expect(out).toBe(
       "<ul><li>a</li>" +
-        '<li class="editor-list-item-nested" style="list-style-type: none"><ul><li>b</li></ul></li></ul>' +
+        '<li class="editor-list-item-nested" style="list-style-type: none; counter-increment: list-item 0"><ul><li>b</li></ul></li></ul>' +
         "<p>c</p><span>d</span>",
     );
     // Sanitiser output is stable under a second pass.
     expect(sanitizeRichTextHtml(out)).toBe(out);
+  });
+
+  it("keeps the nested wrapper from taking a number, so the next outer item keeps its own", () => {
+    // Editor ordered-list output: the wrapper carries value="2" and the next item value="2" too.
+    const out = sanitizeRichTextHtml(
+      '<ol><li value="1">a</li>' +
+        '<li value="2" class="editor-list-item-nested"><ol><li value="1">b</li></ol></li>' +
+        '<li value="2">c</li></ol>',
+    );
+    const doc = new DOMParser().parseFromString(out, "text/html");
+    const wrapper = doc.querySelector("li.editor-list-item-nested") as HTMLElement;
+    // value is dropped by the profile, so the counter must not advance on the wrapper.
+    expect(wrapper.hasAttribute("value")).toBe(false);
+    expect(wrapper.getAttribute("style")).toContain("counter-increment: list-item 0");
+    expect(wrapper.getAttribute("style")).toContain("list-style-type: none");
+    expect(doc.querySelectorAll("body > ol > li:not(.editor-list-item-nested)")).toHaveLength(2);
   });
 });
 

@@ -1513,7 +1513,7 @@ const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+(?:\/[^?#\s]*)?\/([a-f0-9]
  */
 const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp);base64,([a-z0-9+/]+={0,2})$/i;
 
-function isInlineDataImageSrc(src: string): boolean {
+export function isInlineDataImageSrc(src: string): boolean {
   const match = DATA_IMAGE_SRC.exec(src);
   return match !== null && match[1].length % 4 === 0;
 }

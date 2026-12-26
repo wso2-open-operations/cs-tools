@@ -17,6 +17,7 @@
 import { useQuery, useQueries } from "@tanstack/react-query";
 import { useAuthApiClient } from "@/hooks/useAuthApiClient";
 import { fetchInlineImageBlob } from "@api/storedAttachments";
+import { isInlineDataImageSrc } from "@features/support/utils/support";
 
 /**
  * Thrown by an image fetch when the image was removed on purpose (deleted, or
@@ -73,6 +74,22 @@ function blobToDataUrl(blob: Blob): Promise<string | null> {
 }
 
 /**
+ * The preview of an image shown inside comment HTML. Comment HTML only keeps
+ * png, jpeg, gif and webp data images, so any other type resolves to null and
+ * the caller shows its unavailable message instead of a silently empty gap.
+ */
+async function fetchInlineCommentImageDataUrl(
+  authFetch: (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => Promise<Response>,
+  attachmentId: string,
+): Promise<string | null> {
+  const dataUrl = await fetchAttachmentDataUrl(authFetch, attachmentId);
+  return dataUrl !== null && isInlineDataImageSrc(dataUrl) ? dataUrl : null;
+}
+
+/**
  * Fetches a single attachment and returns it as a data URL for display.
  *
  * @param attachmentId - Attachment id to fetch, or null/undefined to skip.
@@ -106,8 +123,8 @@ export function useAttachmentPreviews(attachmentIds: string[]) {
   const authFetch = useAuthApiClient();
   const queries = useQueries({
     queries: attachmentIds.map((id) => ({
-      queryKey: ["attachment-preview", id],
-      queryFn: () => fetchAttachmentDataUrl(authFetch, id),
+      queryKey: ["attachment-preview-inline", id],
+      queryFn: () => fetchInlineCommentImageDataUrl(authFetch, id),
       enabled: !!id,
       staleTime: 0,
       retry: false,
