@@ -34,7 +34,8 @@ import { toApiError } from "@utils/ApiError";
 import {
   PROJECT_USERS_ENDPOINT,
   PROJECT_USERS_VALIDATION_ENDPOINT,
-  USER_ACTIONS_ENDPOINT,
+  CONTACT_REMOVE_ENDPOINT,
+  CONTACT_UPDATE_ROLES_ENDPOINT,
   USERS_ME_ENDPOINT,
 } from "@config/endpoints";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
@@ -67,19 +68,15 @@ const validateContact = async (id: string, body: ValidateContactRequestDto): Pro
 
 const deleteContact = async (id: string, email: string): Promise<void> => {
   try {
-    await apiClient.delete(USER_ACTIONS_ENDPOINT(id, email));
+    await apiClient.post(CONTACT_REMOVE_ENDPOINT(id), { email });
   } catch (error) {
     throw toApiError(error, "Failed to delete user. Please try again.");
   }
 };
 
-const editContact = async (
-  id: string,
-  email: string,
-  body: EditContactRequestDto,
-): Promise<void> => {
+const editContact = async (id: string, email: string, body: EditContactRequestDto): Promise<void> => {
   try {
-    await apiClient.patch(USER_ACTIONS_ENDPOINT(id, email), body);
+    await apiClient.post(CONTACT_UPDATE_ROLES_ENDPOINT(id), { email, ...body });
   } catch (error) {
     throw toApiError(error, "Failed to edit user. Please try again.");
   }
