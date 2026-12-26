@@ -17,6 +17,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+  COMMENT_NOT_DELIVERED_MESSAGE,
   PartialSendError,
   sendCommentWithAttachments,
 } from "@features/csm-cases/utils/sendCommentWithAttachments";
@@ -79,6 +80,33 @@ describe("sendCommentWithAttachments", () => {
     expect(partial.commentPosted).toBe(false);
     expect(partial.uploaded).toEqual([a]);
     expect(partial.message).toContain("The comment was not posted (Case is closed.)");
+  });
+
+  it("says why and what to do when the comment never reached the server, not the browser's 'Failed to fetch'", async () => {
+    // A firewall block answers without CORS headers, so fetch() rejects like a dropped connection.
+    const error = await sendCommentWithAttachments({
+      hasComment: true,
+      postComment: vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+      attachments: [],
+      uploadAttachment: vi.fn(),
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PartialSendError);
+    const partial = error as PartialSendError;
+    expect(partial.commentPosted).toBe(false);
+    expect(partial.message).toBe(COMMENT_NOT_DELIVERED_MESSAGE);
+    expect(partial.message).not.toContain("Failed to fetch");
+    expect(partial.message).toContain("security filter");
+    expect(partial.message).toContain("still in the editor");
+  });
+
+  it("keeps the backend's own words when the server answered", async () => {
+    const error = await sendCommentWithAttachments({
+      hasComment: true,
+      postComment: vi.fn().mockRejectedValue(new Error("Failed to fetch the case.")),
+      attachments: [],
+      uploadAttachment: vi.fn(),
+    }).catch((e: unknown) => e);
+    expect((error as PartialSendError).message).toContain("The comment was not posted (Failed to fetch the case.)");
   });
 
   it("keeps the comment when a file fails, names the file, and goes on with the others", async () => {
