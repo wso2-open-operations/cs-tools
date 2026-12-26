@@ -18,35 +18,64 @@ package middleware
 
 import (
 	"net/http"
+	"path"
 	"regexp"
+	"strings"
 )
 
 // contactEmailPathRe matches the routes that key a membership by the
 // contact's address: /projects/{id}/contacts/{email} and
 // /projects/{id}/contacts/{email}/resend-invitation. The address is the
 // decoded path segment, so it contains an "@" (and, for an unusual address,
-// perhaps a "/"), which is why the segment is matched loosely.
-var contactEmailPathRe = regexp.MustCompile(`^(/projects/[^/]+/contacts/)(.+?)(/resend-invitation)?$`)
+// perhaps a "/" or even a CR/LF that an encoded %0A/%0D decodes to), which is
+// why the segment is matched loosely: (?s) lets "." match a newline, (?i)
+// keeps a differently-cased route spelling (a 404 is still logged) from
+// slipping past, and the prefix is not anchored so an unexpected mount prefix
+// cannot either.
+var contactEmailPathRe = regexp.MustCompile(`(?is)^(.*?/projects/[^/]+/contacts/)(.+?)(/resend-invitation)?$`)
 
 // RedactPath returns the request path as it may appear in a log line. The
 // deprecated email-keyed membership routes carry a contact's address in the
 // path; it is replaced with {email} so access logs never hold it. The routes
-// keyed by membership row id (/projects/{id}/memberships/{projectContactId})
+// keyed by membership row id (/projects/{id}/memberships/{projectContactID})
 // carry only a UUID and are logged as they are.
 //
 // GET /projects/{id}/contacts/{contactId} takes a user id, not an address,
 // and POST .../contacts/search and .../contacts/validate are static, so none
-// of those is redacted.
-func RedactPath(method, path string) string {
+// of those is redacted. Every other non-GET path of the form
+// /projects/{id}/contacts/{segment}[/resend-invitation] is, whatever the
+// segment holds.
+//
+// The path is matched both as given and cleaned (path.Clean: duplicate and
+// trailing slashes and dot segments folded), so "//" or "/./" tricks cannot
+// dodge the match. A path nothing was redacted from is returned exactly as
+// given; one that was is returned in its redacted, cleaned form.
+func RedactPath(method, p string) string {
 	if method == http.MethodGet {
-		return path
+		return p
 	}
-	m := contactEmailPathRe.FindStringSubmatch(path)
+	if out, ok := redactContactPath(method, path.Clean(p)); ok {
+		return out
+	}
+	// The original too, but only when it holds a dot segment: cleaning can then
+	// fold an address away together with a "/.." that is part of the raw
+	// segment. Without one, the cleaned match is the whole story.
+	if strings.Contains(p, "..") {
+		if out, ok := redactContactPath(method, p); ok {
+			return out
+		}
+	}
+	return p
+}
+
+// redactContactPath redacts p when it is an address-keyed membership route.
+func redactContactPath(method, p string) (string, bool) {
+	m := contactEmailPathRe.FindStringSubmatch(p)
 	if m == nil {
-		return path
+		return "", false
 	}
-	if m[3] == "" && method == http.MethodPost && (m[2] == "search" || m[2] == "validate") {
-		return path
+	if m[3] == "" && method == http.MethodPost && (strings.EqualFold(m[2], "search") || strings.EqualFold(m[2], "validate")) {
+		return "", false
 	}
-	return m[1] + "{email}" + m[3]
+	return m[1] + "{email}" + m[3], true
 }

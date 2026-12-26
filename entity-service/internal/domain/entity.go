@@ -1196,9 +1196,12 @@ type InternalMember struct {
 	ProjectID        string
 	ProjectContactID string
 	UserID           string
-	State            string
-	ProjectName      string
-	ProjectKey       string
+	// Email is the address stored on the contact row, filled by the change
+	// operations (SetInternalMemberGroups*, DeactivateInternalMember*).
+	Email       string
+	State       string
+	ProjectName string
+	ProjectKey  string
 	// FirstName and LastName are the user's stored name (empty if none), which
 	// may differ from the name typed on the invitation.
 	FirstName string

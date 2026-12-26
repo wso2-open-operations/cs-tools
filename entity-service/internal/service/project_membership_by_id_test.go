@@ -285,6 +285,155 @@ func TestMembershipWriteByID_HitsExactlyTheTargetedRowAmongDuplicates(t *testing
 	}
 }
 
+// duplicateRowsHarness holds the same person twice in one project, under two
+// accounts, each row with its own Salesforce ids. It targets the second row.
+func duplicateRowsHarness(t *testing.T) (h *writeHarness, second domain.ProjectMembershipRow) {
+	t.Helper()
+	first := byIDRow(domain.MembershipStateRegistered)
+	second = byIDRow(domain.MembershipStateRegistered)
+	second.ProjectContactID = secondRowID
+	second.MembershipSfID = secondMembershipSfID
+	second.ContactSfID = secondContactSfID
+
+	h = newInternalWriteHarness(t)
+	h.repo.rows = []fakeMembershipRow{{projectID: writeProjectID, row: first}, {projectID: writeProjectID, row: second}}
+	h.repo.existing = &first
+	contact := existingSalesforceContact()
+	contact.ID = sampleStr(secondContactSfID)
+	h.se.contactByID = contact
+	h.se.membership = &salesentity.ProjectContact{ID: secondMembershipSfID, Roles: []string{"Portal user"}}
+	return h, second
+}
+
+// Same, for a role change: the Salesforce reads and the PATCH are all keyed by
+// the targeted row's own ids, never by the shared address.
+func TestMembershipWriteByID_UpdateRolesHitsExactlyTheTargetedRow(t *testing.T) {
+	h, _ := duplicateRowsHarness(t)
+	if _, err := h.svc.UpdateRolesByID(context.Background(), writeProjectID, secondRowID,
+		domain.UpdateProjectMembershipRolesRequest{Roles: []string{"Portal user"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(h.se.contactGets, []string{secondContactSfID}) {
+		t.Errorf("GetContact = %v, want only %s", h.se.contactGets, secondContactSfID)
+	}
+	if len(h.se.contactSearchs) != 0 {
+		t.Errorf("an id-keyed write must not search contacts by address: %v", h.se.contactSearchs)
+	}
+	if !reflect.DeepEqual(h.se.pcSearches, [][2]string{{writeProjectSfID, secondContactSfID}}) {
+		t.Errorf("membership search = %v, want the targeted row's contact", h.se.pcSearches)
+	}
+	if len(h.se.updates) != 1 || h.se.updates[0].id != secondMembershipSfID {
+		t.Errorf("Salesforce updates = %+v, want one PATCH of %s", h.se.updates, secondMembershipSfID)
+	}
+	if len(h.repo.upserts) != 1 || h.repo.upserts[0].MembershipSfID != secondMembershipSfID || h.repo.upserts[0].ContactSfID != secondContactSfID {
+		t.Errorf("row write = %+v, want the targeted row's ids", h.repo.upserts)
+	}
+}
+
+// The membership Salesforce hands back is another row's (the address-keyed
+// lookups of the shared person landed on the first account's record): the
+// write is refused before anything is PATCHed or written.
+func TestMembershipWriteByID_MembershipOfAnotherRowRollsBack(t *testing.T) {
+	for _, op := range byIDOps[:2] {
+		t.Run(op.name, func(t *testing.T) {
+			h, _ := duplicateRowsHarness(t)
+			h.se.membership = &salesentity.ProjectContact{ID: writeMembershipID, Roles: []string{"Portal user"}}
+
+			err := op.byID(h, secondRowID)
+			var ce *apierror.ConflictError
+			if !errors.As(err, &ce) {
+				t.Fatalf("err = %v, want ConflictError", err)
+			}
+			assertNothingPatchedOrWritten(t, h)
+		})
+	}
+}
+
+// A membership Salesforce does not have is never created for an id-keyed
+// write: that would be a second record beside the real one.
+func TestMembershipWriteByID_MissingSalesforceMembershipIsNotCreated(t *testing.T) {
+	for _, op := range byIDOps[:2] {
+		t.Run(op.name, func(t *testing.T) {
+			h, _ := duplicateRowsHarness(t)
+			h.se.membership = nil
+
+			err := op.byID(h, secondRowID)
+			var ce *apierror.ConflictError
+			if !errors.As(err, &ce) {
+				t.Fatalf("err = %v, want ConflictError", err)
+			}
+			if len(h.se.createdPC) != 0 {
+				t.Errorf("a membership was created: %+v", h.se.createdPC)
+			}
+			assertNothingPatchedOrWritten(t, h)
+		})
+	}
+}
+
+// The row's linked Contact cannot be read: an address-keyed write falls back to
+// the address search (see the address-form test below), an id-keyed one fails closed
+// instead of resolving "the" contact of the address.
+func TestMembershipWriteByID_UnreadableLinkedContactFailsClosed(t *testing.T) {
+	for _, op := range byIDOps[:2] {
+		t.Run(op.name, func(t *testing.T) {
+			h, _ := duplicateRowsHarness(t)
+			h.se.getContactErr = &apierror.ServiceUnavailableError{Msg: "salesentity: contact not found"}
+			// What an address search would have found: another account's contact.
+			h.se.contact = existingSalesforceContact()
+
+			if err := op.byID(h, secondRowID); err == nil {
+				t.Fatal("err = nil, want the linked-contact failure")
+			}
+			if len(h.se.contactSearchs) != 0 || len(h.se.createdContact) != 0 {
+				t.Errorf("fell back to an address-based write: searches=%v created=%v", h.se.contactSearchs, h.se.createdContact)
+			}
+			assertNothingPatchedOrWritten(t, h)
+		})
+	}
+}
+
+// A row with no Salesforce ids of its own cannot be written by id at all.
+func TestMembershipWriteByID_RowWithoutOwnSalesforceIDsIsRefused(t *testing.T) {
+	for _, op := range byIDOps[:2] {
+		t.Run(op.name, func(t *testing.T) {
+			row := byIDRow(domain.MembershipStateRegistered)
+			row.ContactSfID = ""
+			h := byIDHarness(t, row)
+
+			if err := op.byID(h, writeProjectContactID); err == nil {
+				t.Fatal("err = nil, want a refusal")
+			}
+			if len(h.se.contactSearchs) != 0 || len(h.se.createdContact) != 0 {
+				t.Errorf("fell back to an address-based write: searches=%v created=%v", h.se.contactSearchs, h.se.createdContact)
+			}
+			assertNothingPatchedOrWritten(t, h)
+		})
+	}
+}
+
+// The address form keeps its self-healing fallback: this is what the id form
+// deliberately gives up.
+func TestMembershipWriteByAddress_UnreadableLinkedContactStillFallsBack(t *testing.T) {
+	h := byIDHarness(t, byIDRow(domain.MembershipStateRegistered))
+	h.se.getContactErr = &apierror.ServiceUnavailableError{Msg: "salesentity: contact not found"}
+	if err := h.svc.Deactivate(context.Background(), writeProjectID, writeEmail); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(h.se.contactSearchs) != 1 {
+		t.Errorf("address search = %v, want the fallback to run", h.se.contactSearchs)
+	}
+}
+
+func assertNothingPatchedOrWritten(t *testing.T, h *writeHarness) {
+	t.Helper()
+	if len(h.se.updates) != 0 || len(h.se.createdContact) != 0 || len(h.se.createdPC) != 0 {
+		t.Errorf("Salesforce was written: updates=%+v contacts=%+v memberships=%+v", h.se.updates, h.se.createdContact, h.se.createdPC)
+	}
+	if len(h.repo.upserts) != 0 || len(h.pub.published) != 0 {
+		t.Errorf("rows were written or events published: upserts=%d events=%d", len(h.repo.upserts), len(h.pub.published))
+	}
+}
+
 // The resend event describes the targeted row, not another row of the address.
 func TestMembershipWriteByID_ResendDescribesTheTargetedRow(t *testing.T) {
 	first := byIDRow(domain.MembershipStateRegistered)
@@ -322,10 +471,10 @@ func assertByIDNothingWritten(t *testing.T, h *writeHarness) {
 	}
 }
 
-// On an internal project the writes are keyed by address in their own
-// repository; the id form resolves the row (inside the path's project) to its
-// stored address first, so the two reach the same code and an id of another
-// project still 404s.
+// On an internal project the id form changes exactly the named row through the
+// repository's own id-keyed methods (never by converting the id to an address,
+// which is ambiguous when a project holds the address twice), and an id of
+// another project still 404s.
 func TestMembershipWriteByID_InternalProject(t *testing.T) {
 	newSvc := func(t *testing.T, members *fakeInternalMembers) (*writeHarness, ProjectMembershipWriteService) {
 		h := byIDHarness(t, byIDRow(domain.MembershipStateRegistered))
@@ -335,36 +484,38 @@ func TestMembershipWriteByID_InternalProject(t *testing.T) {
 		})
 	}
 	ctx := context.Background()
+	rows := func() map[string]fakeInternalRow {
+		return map[string]fakeInternalRow{writeProjectContactID: {projectID: writeProjectID, email: writeEmail}}
+	}
 
 	t.Run("update roles", func(t *testing.T) {
-		members := &fakeInternalMembers{internal: true}
+		members := &fakeInternalMembers{internal: true, rows: rows()}
 		h, svc := newSvc(t, members)
 		if _, err := svc.UpdateRolesByID(ctx, writeProjectID, writeProjectContactID, domain.UpdateProjectMembershipRolesRequest{Roles: []string{"portal user"}}); err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(members.regrouped, []string{writeEmail}) || len(h.se.updates) != 0 || len(h.repo.upserts) != 0 {
-			t.Errorf("regrouped %v; Salesforce or the shared upsert used", members.regrouped)
+		if !reflect.DeepEqual(members.regroupedByID, []string{writeProjectContactID}) || len(members.regrouped) != 0 || len(h.se.updates) != 0 || len(h.repo.upserts) != 0 {
+			t.Errorf("regrouped by id %v, by address %v; Salesforce or the shared upsert used", members.regroupedByID, members.regrouped)
 		}
 	})
 	t.Run("deactivate", func(t *testing.T) {
-		members := &fakeInternalMembers{internal: true}
+		members := &fakeInternalMembers{internal: true, rows: rows()}
 		_, svc := newSvc(t, members)
 		if err := svc.DeactivateByID(ctx, writeProjectID, writeProjectContactID); err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(members.deactivated, []string{writeEmail}) {
-			t.Errorf("deactivated %v", members.deactivated)
+		if !reflect.DeepEqual(members.deactivatedByID, []string{writeProjectContactID}) || len(members.deactivated) != 0 {
+			t.Errorf("deactivated by id %v, by address %v", members.deactivatedByID, members.deactivated)
 		}
 	})
 	t.Run("id of another project is a 404", func(t *testing.T) {
-		members := &fakeInternalMembers{internal: true}
-		h, svc := newSvc(t, members)
-		h.repo.rows = []fakeMembershipRow{{projectID: otherProjectID, row: byIDRow(domain.MembershipStateRegistered)}}
+		members := &fakeInternalMembers{internal: true, rows: map[string]fakeInternalRow{writeProjectContactID: {projectID: otherProjectID, email: writeEmail}}}
+		_, svc := newSvc(t, members)
 		var nf *apierror.NotFoundError
 		if err := svc.DeactivateByID(ctx, writeProjectID, writeProjectContactID); !errors.As(err, &nf) {
 			t.Fatalf("err = %v, want NotFoundError", err)
 		}
-		if len(members.deactivated) != 0 {
+		if len(members.deactivated)+len(members.deactivatedByID) != 0 {
 			t.Error("nothing may be deactivated")
 		}
 	})

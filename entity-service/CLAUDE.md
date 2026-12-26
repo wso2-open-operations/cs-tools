@@ -2991,15 +2991,30 @@ It takes the same `(project, address)` advisory lock as the address form, so
 the two never race on one person. The route lives under `/memberships/`, not
 `/contacts/`, because `GET /projects/{id}/contacts/{contactId}` (a user id)
 already owns that wildcard position and `ServeMux` refuses a second wildcard
-name there. On an internal project the id is resolved to the row's stored
-address (within the project) and the address-keyed internal repository runs, so
-two rows of one address in an internal project are not told apart there.
+name there. On an internal project the id form calls the internal repository's
+own id-keyed methods (`SetInternalMemberGroupsByID`,
+`DeactivateInternalMemberByID`), which lock under the row's `(project, address)`
+key and then read and update exactly that row (`membershipByID`), so two rows of
+one address in an internal project are told apart too.
+
+**An id-keyed Salesforce write fails closed.** The address form self-heals: a
+linked Contact that cannot be read by id falls back to an address search, and a
+membership that is missing is created. The id form does neither
+(`salesforceWriteIntent.ExactRow`): it reads the row's own `ContactSfID`, finds
+the membership for (project, that contact) and requires it to be the row's own
+`MembershipSfID`, else a 409 before anything is PATCHed; an unreadable linked
+Contact is returned as the error. After the plan, `UpsertWithinRow` also rolls
+back if the row the upsert touched is not the one named (`checkTouchedRow`).
 
 **Logs carry no address.** `middleware.RedactPath` replaces the address
 segment of the deprecated routes with `{email}` in the access log and in every
 `writeServiceError` line (`handler.logPath`), including requests nothing is
 registered for. `GET .../contacts/{contactId}` (a user id) and the static
-`search`/`validate` segments are left readable.
+`search`/`validate` segments are left readable. The path is matched both as
+given and cleaned (`path.Clean`), case-insensitively, with `.` matching a
+newline, so an encoded CR/LF, `//`, a trailing slash or a dot segment cannot
+dodge it; any non-GET `/projects/{id}/contacts/{segment}[/resend-invitation]`
+is redacted unless it is POST `search`/`validate`.
 
 - **Invite** resolves the project and its account, finds the Salesforce
   contact by address and creates it only if absent, finds the membership for

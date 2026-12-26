@@ -402,6 +402,9 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 	if err != nil {
 		return domain.SalesforceMembershipUpsertResult{}, err
 	}
+	if err := checkTouchedRow(projectContactID, res.ProjectContactID); err != nil {
+		return domain.SalesforceMembershipUpsertResult{}, err
+	}
 	// The onboarding ledger is keyed by the Salesforce membership id
 	// (UNIQUE (membership_sf_id, step)); a deferred write has none yet, so
 	// its DATABASE step is recorded by the consumer that stamps the id, not
@@ -432,6 +435,24 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID,
 		}
 	}
 	return res, nil
+}
+
+// errWrittenRowMismatch marks a write by row id whose upsert landed on a
+// different row than the one named.
+var errWrittenRowMismatch = errors.New("membership write touched a different row than the one requested")
+
+// checkTouchedRow is the last guard of a write keyed by row id: the upsert
+// resolves its row from the Salesforce ids and the user in `in`, not from the
+// id the caller named, so after it runs the row it actually touched must be
+// the requested one. Otherwise the transaction is rolled back (the caller
+// returns the error) rather than committed against another row of the same
+// address. requested is empty for a write keyed by address, which has no such
+// expectation.
+func checkTouchedRow(requested, touched string) error {
+	if requested == "" || strings.EqualFold(strings.TrimSpace(requested), strings.TrimSpace(touched)) {
+		return nil
+	}
+	return fmt.Errorf("%w: requested %s, touched %q", errWrittenRowMismatch, requested, touched)
 }
 
 // lockMembershipWriteKey takes a transaction-scoped advisory lock on the
