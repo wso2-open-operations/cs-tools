@@ -122,9 +122,10 @@ private `do()` shape as `internal/entity`:
   `internal/updates/mapper.go`) — so handlers write its return values directly via `writeJSONValue`
   with **no** further `internal/dto` mapping layer. This is the one deliberate exception to the
   "always map through dto" rule below, because the mapping already happened inside the client.
-- **`internal/scim`** — the SCIM operations service, used only for a user's phone number
-  (`SearchUser`, `UpdateUserPhone`). Its `UserInfo` return type is already a small portal-clean
-  struct, so it's merged directly into `dto.UserMeResponse`/`dto.UserUpdateResponse` in
+- **`internal/scim`** — the SCIM operations service, used only to read a user's data
+  (`SearchUser`, `SearchUserWithName`), such as the phone number `GET /users/me` returns. The portal
+  cannot change it: `PATCH /users/me` takes only `timeZone`. Its `UserInfo` return type is already a
+  small portal-clean struct, so it's merged directly into `dto.UserMeResponse` in
   `internal/handler/users.go` — again no separate mapping layer needed.
 
 All seven service clients (entity, updates, SCIM, the AI chat agent, the product-consumption

@@ -16,7 +16,7 @@
 
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Card, Divider, Skeleton, Stack, Switch, Typography, colors } from "@wso2/oxygen-ui";
-import { BookOpen, Bot, Clock4, Lock, Mail, Phone, User } from "@wso2/oxygen-ui-icons-react";
+import { BookOpen, Bot, Clock4, Lock, Mail, User } from "@wso2/oxygen-ui-icons-react";
 import { useLayout } from "@context/layout";
 import { SettingListItem } from "@components/features/settings";
 import { Avatar } from "@components/features/users";
@@ -87,11 +87,6 @@ export default function ProfilePage() {
           name="Email"
           value={data?.email ?? <Skeleton variant="text" width="100%" height={25} />}
           icon={Mail}
-        />
-        <SettingListItem
-          name="Phone"
-          value={data?.phoneNumber ?? (data ? "Not Configured" : <Skeleton variant="text" width="100%" height={25} />)}
-          icon={Phone}
         />
         <SettingListItem
           name="Timezone"
