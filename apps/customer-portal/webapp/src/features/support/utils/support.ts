@@ -44,6 +44,7 @@ import type { CaseComment } from "@features/support/types/cases";
 import type { InlineAttachment } from "@features/support/types/supportInlineAttachment";
 import type { MetadataItem } from "@/types/common";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
+import { tightenFormattingAttributes } from "@utils/sanitizeInlineStyle";
 import { alpha, colors, type Theme } from "@wso2/oxygen-ui";
 import DOMPurify from "dompurify";
 import { createElement, type ComponentType, type ReactNode } from "react";
@@ -1465,18 +1466,22 @@ export type { InlineAttachment };
 
 /** Tags a comment body may carry: a formatting set, nothing that takes input or restyles the page. */
 const STRICT_ALLOWED_TAGS = [
-  "p", "br", "b", "strong", "i", "em", "u", "s", "span", "div", "a", "ul", "ol", "li",
-  "blockquote", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "img",
-  "table", "thead", "tbody", "tr", "td", "th",
+  "p", "br", "b", "strong", "i", "em", "u", "s", "del", "span", "div", "a", "ul", "ol", "li",
+  "blockquote", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "img", "hr", "small", "time",
+  "sub", "sup", "mark", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col",
 ];
 
 /**
- * Attributes a comment body may carry. Event handlers are not listed and `style`
- * is forbidden. `class` is listed only so that {@link NESTED_LIST_ITEM_CLASS}
+ * Attributes a comment body may carry. Event handlers are not listed. `style`
+ * is kept but reduced to a property allowlist, and the table and list
+ * attributes are narrowed to their own elements and value shapes, both by
+ * {@link tightenFormattingAttributes} (see `utils/sanitizeInlineStyle.ts`).
+ * `class` is listed only so that {@link NESTED_LIST_ITEM_CLASS}
  * reaches {@link tightenCommentFragment}, which removes every other class.
  */
 const STRICT_ALLOWED_ATTR = [
   "href", "title", "target", "rel", "src", "alt", "width", "height", "colspan", "rowspan", "align", "class",
+  "style", "valign", "bgcolor", "border", "cellpadding", "cellspacing", "span", "value", "start",
 ];
 
 /**
@@ -1506,12 +1511,13 @@ const STRICT_HREF_PATTERN = /^(?:https?|mailto):/i;
 // fragment. Only the id is kept; the host and path are never loaded.
 const LEGACY_ABSOLUTE_IIX_SRC = /^https?:\/\/[^/?#\s]+(?:\/[^?#\s]*)?\/([a-f0-9]{32})\.iix(?:[?#]\S*)?$/i;
 /**
- * An inline raster image: `data:image/(png|jpeg|jpg|gif|webp);base64,` followed
+ * An inline image: `data:image/(png|jpeg|jpg|gif|webp|svg+xml);base64,` followed
  * only by base64 characters and at most two trailing `=`, with a payload length
- * that is a multiple of four. No whitespace, no other MIME type (not svg+xml,
- * not text/html) and no non-base64 form.
+ * that is a multiple of four. No whitespace, no other MIME type (not text/html)
+ * and no non-base64 (percent-encoded or plain) form. The svg form is honoured
+ * on `<img src>` only, where the browser draws it as a picture.
  */
-const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp);base64,([a-z0-9+/]+={0,2})$/i;
+const DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,([a-z0-9+/]+={0,2})$/i;
 
 export function isInlineDataImageSrc(src: string): boolean {
   const match = DATA_IMAGE_SRC.exec(src);
@@ -1520,7 +1526,7 @@ export function isInlineDataImageSrc(src: string): boolean {
 
 /** What DOMPurify itself lets through for `href`/`src` before {@link tightenCommentFragment} narrows it per element. */
 const STRICT_URI_SOURCE =
-  String.raw`(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp);base64,|\/?(?:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[a-f0-9]{32})(?:\.iix)?$`;
+  String.raw`(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,|\/?(?:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[a-f0-9]{32})(?:\.iix)?$`;
 const STRICT_URI_PATTERN = new RegExp(`^(?:${STRICT_URI_SOURCE})`, "i");
 
 /**
@@ -1534,9 +1540,11 @@ export const INLINE_COMMENT_HTML_PURIFY = {
   ALLOWED_TAGS: STRICT_ALLOWED_TAGS,
   ALLOWED_ATTR: STRICT_ALLOWED_ATTR,
   FORBID_TAGS: STRICT_FORBID_TAGS,
-  FORBID_ATTR: ["style"],
   ALLOW_DATA_ATTR: false,
-  ADD_URI_SAFE_ATTR: ["title", "target", "rel", "alt", "width", "height", "colspan", "rowspan", "align"],
+  ADD_URI_SAFE_ATTR: [
+    "title", "target", "rel", "alt", "width", "height", "colspan", "rowspan", "align",
+    "style", "valign", "bgcolor", "border", "cellpadding", "cellspacing", "span", "value", "start",
+  ],
   ALLOWED_URI_REGEXP: STRICT_URI_PATTERN,
 };
 
@@ -1586,10 +1594,13 @@ function tightenCommentFragment(
   { allowedImageSrcs, onlyResolvedImages }: CommentSanitizeOptions,
 ): void {
   for (const node of Array.from(fragment.querySelectorAll("*"))) {
+    tightenFormattingAttributes(node);
     if (node.hasAttribute("class")) {
       if (node.tagName === "LI" && node.classList.contains(NESTED_LIST_ITEM_CLASS)) {
         node.setAttribute("class", NESTED_LIST_ITEM_CLASS);
         node.setAttribute("style", NESTED_LIST_ITEM_STYLE);
+        // The wrapper holds a sub-list and takes no number of its own.
+        node.removeAttribute("value");
       } else {
         node.removeAttribute("class");
       }
@@ -1625,7 +1636,7 @@ function tightenCommentFragment(
 
 /**
  * Sanitizes comment/chat HTML with the strict comment profile
- * ({@link INLINE_COMMENT_HTML_PURIFY}). Applied on display. It must be the LAST
+ * ({@link INLINE_COMMENT_HTML_PURIFY}): inline styles reduced to a property allowlist. Applied on display. It must be the LAST
  * transformation before `dangerouslySetInnerHTML`.
  */
 export function sanitizeCommentHtml(html: string, options: CommentSanitizeOptions = {}): string {

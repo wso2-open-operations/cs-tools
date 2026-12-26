@@ -17,6 +17,7 @@
 import DOMPurify from "dompurify";
 import { describe, expect, it, vi } from "vitest";
 import { DESCRIPTION_PURIFY_CONFIG } from "@utils/common";
+import { sanitizeAnnouncementHtml } from "@features/announcements/utils/announcements";
 import {
   downloadSizeOf,
   getAvailableCaseActions,
@@ -429,7 +430,8 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
     "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
     "data:image/webp;base64,UklGRgAAAABXRUJQ",
     "DATA:IMAGE/PNG;BASE64,iVBORw0KGgoAAAAN",
-  ])("keeps a raster base64 image by default: %s", (src) => {
+    "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+  ])("keeps a base64 image by default: %s", (src) => {
     expect(sanitizeCommentHtml(`<p><img src="${src}" alt="x"></p>`)).toContain(`src="${src}"`);
     expect(sanitizeCommentHtml(`<p><img src="${src}" alt="x"></p>`, { allowDataImages: true })).toContain(
       `src="${src}"`,
@@ -437,7 +439,10 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
   });
 
   it.each([
-    ["svg+xml", "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="],
+    ["non-base64 svg+xml", "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%3E%3C%2Fsvg%3E"],
+    ["percent-encoded svg+xml", "data:image/svg+xml,%3Csvg%3E%3C/svg%3E"],
+    ["svg+xml with bad padding", "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4"],
+    ["svg+xml with invalid chars", "data:image/svg+xml;base64,PHN2<Zz48L3N2Zz4="],
     ["text/html", "data:text/html;base64,PGI+eDwvYj4="],
     ["non-base64", "data:image/png,iVBORw0KGgo"],
     ["bad padding", "data:image/png;base64,iVBORw0KGgo"],
@@ -491,9 +496,9 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
         '<p class="editor-list-item-nested" style="color:red">c</p><span class="other">d</span>',
     );
     expect(out).toBe(
-      '<ul><li>a</li>' +
+      '<ul><li style="color: red">a</li>' +
         '<li class="editor-list-item-nested" style="list-style-type: none; counter-increment: list-item 0"><ul><li>b</li></ul></li></ul>' +
-        "<p>c</p><span>d</span>",
+        '<p style="color: red">c</p><span>d</span>',
     );
     // Sanitiser output is stable under a second pass.
     expect(sanitizeCommentHtml(out)).toBe(out);
@@ -505,8 +510,175 @@ describe("sanitizeCommentHtml (strict comment profile)", () => {
     expect(description).toContain("color:red");
     expect(description).toContain('href="/kb/1"');
     const comment = sanitizeCommentHtml(html);
-    expect(comment).not.toContain("color:red");
+    expect(comment).toContain("color: red");
     expect(comment).not.toContain("href=");
+  });
+});
+
+const TINY_PNG_B64 = "data:image/png;base64,iVBORw0KGgo=";
+
+// Invented advisory-style body: every value below is fictional.
+const SVG_DATA = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
+const FORMATTED_ADVISORY_HTML =
+  '<h2 style="color: #b00020; text-align: center">Advisory EX-0001</h2>' +
+  '<p>Severity: <span style="background-color: #ffe0e0; color: #b00020; font-weight: bold; padding: 2px 6px; border-radius: 4px">High</span></p>' +
+  '<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse: collapse; border: 1px solid #999999">' +
+  "<caption>Affected builds</caption>" +
+  '<colgroup><col width="30%" span="1"><col style="width: 70%"></colgroup>' +
+  '<thead><tr><th bgcolor="#eeeeee" style="text-align: left">Build</th><th valign="top" align="left">Status</th></tr></thead>' +
+  '<tbody><tr><td colspan="1" rowspan="1" style="padding: 4px 8px">1.2.3</td><td>Fixed</td></tr></tbody></table>' +
+  '<ol start="3"><li value="7">Apply the update</li><li>Restart</li></ol>' +
+  "<hr><p><del>old note</del> <small>fine print</small> <sub>1</sub><sup>2</sup> <mark>key</mark> <time>2026-01-01</time></p>" +
+  '<pre style="white-space: pre-wrap; word-break: break-all"><code>run -v</code></pre>' +
+  '<p><a href="https://example.com/advisory" target="_blank">Details</a></p>' +
+  `<p><img src="${TINY_PNG_B64}" alt="raster" width="16" height="16"><img src="${SVG_DATA}" alt="vector" title="v" width="16"></p>`;
+
+describe("sanitizeCommentHtml keeps formatting", () => {
+  const doc = () => new DOMParser().parseFromString(sanitizeCommentHtml(FORMATTED_ADVISORY_HTML), "text/html");
+
+  it("keeps headings, coloured badges, tables with borders and column widths, lists, rules, code and links", () => {
+    const d = doc();
+    expect(d.querySelector("h2")?.getAttribute("style")).toBe("color: #b00020; text-align: center");
+    expect(d.querySelector("p span")?.getAttribute("style")).toContain("background-color: #ffe0e0");
+    expect(d.querySelector("p span")?.getAttribute("style")).toContain("border-radius: 4px");
+    const table = d.querySelector("table");
+    expect(table?.getAttribute("border")).toBe("1");
+    expect(table?.getAttribute("cellpadding")).toBe("4");
+    expect(table?.getAttribute("cellspacing")).toBe("0");
+    expect(table?.getAttribute("width")).toBe("100%");
+    expect(table?.getAttribute("style")).toContain("border-collapse: collapse");
+    expect(d.querySelector("caption")?.textContent).toBe("Affected builds");
+    expect(d.querySelectorAll("colgroup col")).toHaveLength(2);
+    expect(d.querySelector("col")?.getAttribute("width")).toBe("30%");
+    expect(d.querySelector("col + col")?.getAttribute("style")).toBe("width: 70%");
+    expect(d.querySelector("th")?.getAttribute("bgcolor")).toBe("#eeeeee");
+    expect(d.querySelector("th + th")?.getAttribute("valign")).toBe("top");
+    expect(d.querySelector("td")?.getAttribute("colspan")).toBe("1");
+    expect(d.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect(d.querySelector("li")?.getAttribute("value")).toBe("7");
+    expect(d.querySelector("hr")).not.toBeNull();
+    for (const tag of ["del", "small", "sub", "sup", "mark", "time"]) expect(d.querySelector(tag)).not.toBeNull();
+    expect(d.querySelector("pre")?.getAttribute("style")).toContain("white-space: pre-wrap");
+    expect(d.querySelector("pre code")?.textContent).toBe("run -v");
+    const link = d.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("https://example.com/advisory");
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("keeps a raster and an svg base64 image, with their size, alt and title", () => {
+    const imgs = Array.from(doc().querySelectorAll("img"));
+    expect(imgs).toHaveLength(2);
+    expect(imgs[0].getAttribute("src")).toBe(TINY_PNG_B64);
+    expect(imgs[0].getAttribute("width")).toBe("16");
+    expect(imgs[1].getAttribute("src")).toBe(SVG_DATA);
+    expect(imgs[1].getAttribute("title")).toBe("v");
+  });
+
+  it("does not turn the svg image source into an svg element", () => {
+    expect(doc().querySelector("svg")).toBeNull();
+  });
+});
+
+describe("sanitizeCommentHtml refuses what the formatting allowlist does not cover", () => {
+  const sanitize = (html: string) => sanitizeCommentHtml(html);
+
+  it("removes layering and layout properties but keeps the safe ones beside them", () => {
+    const out = sanitize('<p style="position:fixed;top:0;left:0;z-index:9;display:none;opacity:0;color:red">x</p>');
+    expect(out).toBe('<p style="color: red">x</p>');
+  });
+
+  it("drops a background url() and keeps the colour", () => {
+    const out = sanitize('<p style="color:red;background-image:url(https://example.com/x.png)">x</p>');
+    expect(out).toBe('<p style="color: red">x</p>');
+    expect(sanitize('<p style="background:url(https://example.com/x.png)">x</p>')).toBe("<p>x</p>");
+    expect(sanitize('<p style="background-color:url(https://example.com/x.png)">x</p>')).toBe("<p>x</p>");
+    expect(sanitize('<p style="background:red">x</p>')).toBe("<p>x</p>");
+  });
+
+  it.each([
+    ["negative margin", "margin:-20px"],
+    ["negative margin side", "margin-left:0 -5px"],
+    ["expression()", "width:expression(alert(1))"],
+    ["var()", "color:var(x)"],
+    ["backslash escape", "color:\\72 ed"],
+    ["comment", "color:red/**/"],
+    ["important", "color:red !important"],
+    ["javascript", "color:javascript:alert(1)"],
+    ["import", "color:@import"],
+    ["image-set", "width:image-set(x 1x)"],
+    ["too long", `font-family:${"a".repeat(201)}`],
+    ["unbalanced quote", 'font-family:"a'],
+    ["unknown function", "width:calc(100% - 1px)"],
+    ["content", 'content:"x"'],
+    ["cursor", "cursor:pointer"],
+    ["pointer-events", "pointer-events:none"],
+    ["transform", "transform:scale(9)"],
+    ["clip", "clip:rect(0,0,0,0)"],
+    ["float", "float:left"],
+    ["visibility", "visibility:hidden"],
+  ])("drops the declaration: %s", (_label, declaration) => {
+    expect(sanitize(`<p style="${declaration}">x</p>`)).toBe("<p>x</p>");
+  });
+
+  it("keeps positive margins and padding", () => {
+    expect(sanitize('<p style="margin: 0 auto 8px; padding-left: 4px">x</p>')).toBe(
+      '<p style="margin: 0 auto 8px; padding-left: 4px">x</p>',
+    );
+  });
+
+  it("removes a javascript: href but keeps the link text", () => {
+    const out = sanitize('<a href="javascript:alert(1)">go</a>');
+    expect(out).not.toContain("javascript");
+    expect(out).toContain("go");
+  });
+
+  it("removes event handlers", () => {
+    const out = sanitize('<img src="' + TINY_PNG_B64 + '" onerror="alert(1)"><p onclick="alert(1)">a</p>');
+    expect(out).not.toMatch(/\son[a-z]+=/i);
+  });
+
+  it("removes forms, inputs and buttons, a remote image and svg elements", () => {
+    const out = sanitize(
+      '<form action="https://example.com"><input name="a"><button>go</button></form>' +
+        '<img src="https://example.com/p.png"><svg><circle r="1"></circle></svg><p>ok</p>',
+    );
+    expect(out).not.toMatch(/<form|<input|<button|<img|<svg|<circle/i);
+    expect(out).toContain("ok");
+  });
+
+  it("drops id, class, data-* and the unlisted attributes", () => {
+    const out = sanitize('<p id="a" class="b" data-x="1" contenteditable="true" tabindex="0" hidden>x</p>');
+    expect(out).toBe("<p>x</p>");
+  });
+
+  it("limits the table and list attributes to their own element and a plain value", () => {
+    expect(sanitize('<p border="1" cellpadding="2" start="3" value="4" span="2" valign="top" bgcolor="red">x</p>')).toBe("<p>x</p>");
+    expect(sanitize('<table border="javascript:1"><tbody><tr><td bgcolor="red;x">a</td></tr></tbody></table>')).toBe(
+      "<table><tbody><tr><td>a</td></tr></tbody></table>",
+    );
+    expect(sanitize('<ol start="x"><li value="1e9">a</li></ol>')).toBe("<ol><li>a</li></ol>");
+  });
+
+  it("removes stylesheet, link, meta and base elements", () => {
+    const out = sanitize('<style>p{color:red}</style><link rel="stylesheet" href="https://example.com/a.css"><meta http-equiv="refresh" content="0"><base href="https://example.com/"><p>x</p>');
+    expect(out).toBe("<p>x</p>");
+  });
+});
+
+describe("announcement renderers keep the same advisory formatting", () => {
+  it.each([
+    ["sanitizeAnnouncementHtml", sanitizeAnnouncementHtml],
+    ["sanitizeCommentHtml", sanitizeCommentHtml],
+  ])("%s keeps heading colour, table borders, column widths, rules, code and base64 images", (_name, fn) => {
+    const d = new DOMParser().parseFromString(fn(FORMATTED_ADVISORY_HTML), "text/html");
+    expect(d.querySelector("h2")?.getAttribute("style")).toContain("#b00020");
+    expect(d.querySelector("table")?.getAttribute("border")).toBe("1");
+    expect(d.querySelectorAll("colgroup col")).toHaveLength(2);
+    expect(d.querySelector("hr")).not.toBeNull();
+    expect(d.querySelector("pre")?.getAttribute("style")).toContain("white-space");
+    expect(d.querySelector("ol")?.getAttribute("start")).toBe("3");
+    const srcs = Array.from(d.querySelectorAll("img")).map((i) => i.getAttribute("src"));
+    expect(srcs).toEqual([TINY_PNG_B64, SVG_DATA]);
   });
 });
 
