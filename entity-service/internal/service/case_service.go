@@ -546,6 +546,13 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	if err := validateCreateCaseRequest(&req); err != nil {
 		return domain.CreateCaseResponse{}, err
 	}
+	// Announcement cases are created by internal, non-read-only callers only;
+	// the other types keep their existing rules.
+	if req.Type == "announcement" {
+		if err := RequireInternalWriter(ctx, s.access, "announcement cases can only be created by internal users"); err != nil {
+			return domain.CreateCaseResponse{}, err
+		}
+	}
 	// CaseRepository.CreateCase has a dedicated query per type (case_repo.go's
 	// createCaseTx dispatch), so all five are supported.
 	switch req.Type {

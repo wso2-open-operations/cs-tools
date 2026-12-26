@@ -609,6 +609,20 @@ func TestAnnouncementRequestService_AutoPublish(t *testing.T) {
 		}
 	}
 
+	t.Run("rejects a project-scoped internal caller and a read-only owner", func(t *testing.T) {
+		for name, scope := range map[string]AccessScope{
+			"project-scoped": {Unrestricted: false, HasInternalAccess: true},
+			"read-only":      {Unrestricted: true, ReadOnly: true, HasInternalAccess: true},
+		} {
+			repo := &fakeAnnouncementRequestRepo{getResult: dueApproved()}
+			svc := NewAnnouncementRequestService(repo, &fakeCaseFanOutClient{}, stubAccess{scope: scope})
+			_, err := svc.AutoPublish(context.Background(), "req-1")
+			if _, ok := err.(*apierror.ForbiddenError); !ok {
+				t.Fatalf("%s: expected *apierror.ForbiddenError, got %T: %v", name, err, err)
+			}
+		}
+	})
+
 	t.Run("rejects a non-internal caller", func(t *testing.T) {
 		repo := &fakeAnnouncementRequestRepo{getResult: dueApproved()}
 		svc := NewAnnouncementRequestService(repo, &fakeCaseFanOutClient{}, stubAccess{scope: AccessScope{Unrestricted: false}})
