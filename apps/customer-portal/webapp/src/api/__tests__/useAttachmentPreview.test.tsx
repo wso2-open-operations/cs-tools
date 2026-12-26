@@ -215,4 +215,29 @@ describe("useAttachmentPreviews for comment images", () => {
     expect(result.current.dataUrls.has("att-bmp")).toBe(false);
     expect(result.current.removedIds.has("att-bmp")).toBe(false);
   });
+
+  it("retries a busy (429) preview and then shows the image", async () => {
+    authFetchMock
+      .mockResolvedValueOnce(new Response("", { status: 429, headers: { "Retry-After": "0" } }))
+      .mockResolvedValueOnce(new Response(new Blob(["img"], { type: "image/png" }), { status: 200 }));
+    mockReader("data:image/png;base64,AAAA");
+    const { result } = renderHook(() => useAttachmentPreviews(["att-busy"]), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.dataUrls.get("att-busy")).toBe("data:image/png;base64,AAAA"));
+    expect(authFetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops retrying a busy preview after a few attempts", async () => {
+    authFetchMock.mockImplementation(async () => new Response("", { status: 429, headers: { "Retry-After": "0" } }));
+    const { result } = renderHook(() => useAttachmentPreviews(["att-busy2"]), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.dataUrls.size).toBe(0);
+    expect(authFetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not retry other failures", async () => {
+    authFetchMock.mockImplementation(async () => new Response("", { status: 503 }));
+    const { result } = renderHook(() => useAttachmentPreviews(["att-fail"]), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(authFetchMock).toHaveBeenCalledTimes(1);
+  });
 });

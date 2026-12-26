@@ -97,8 +97,9 @@ import { stripStaffNameMarker } from "@utils/staffNameMarker";
  * Renders a service request comment's HTML. Attachment image references are
  * resolved through the authenticated attachment fetch (the activity feed does
  * not carry per-comment attachment metadata), and the result is sanitised last.
- * An image that cannot be resolved shows the unavailable message, never a
- * request to the portal's own origin.
+ * While previews are pending a loading placeholder shows; an image that cannot
+ * be resolved then shows the unavailable message, never a request to the
+ * portal's own origin.
  */
 function ServiceRequestCommentBody({
   content,
@@ -122,11 +123,19 @@ function ServiceRequestCommentBody({
     const withoutLabel = stripCustomerCommentAddedLabel(trimLeadingBr(afterCode));
     return sanitizeCommentHtml(replaceInlineImageSources(withoutLabel, inlineAttachments), { allowedImageSrcs });
   }, [content, inlineAttachments, allowedImageSrcs]);
-  const { resolvedHtml } = useResolvedInlineImageHtml(sanitizedHtml);
+  const { resolvedHtml, isLoading: isImagesLoading } = useResolvedInlineImageHtml(sanitizedHtml);
   const html = useMemo(
     () => sanitizeCommentHtml(resolvedHtml, { allowedImageSrcs }),
     [resolvedHtml, allowedImageSrcs],
   );
+  // Pending previews show a neutral placeholder; the unavailable message is for settled failures only.
+  if (isImagesLoading) {
+    return (
+      <Box sx={sx}>
+        <Skeleton variant="rectangular" width="100%" height={160} sx={{ borderRadius: 1 }} />
+      </Box>
+    );
+  }
   // biome-ignore security/noDangerouslySetInnerHtml: sanitized with DOMPurify
   return <Box component="div" sx={sx} dangerouslySetInnerHTML={{ __html: html }} />;
 }

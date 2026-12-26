@@ -31,6 +31,27 @@ export class ImageRemovedError extends Error {
   }
 }
 
+/** Thrown when the attachment service is busy (HTTP 429), so the fetch can be retried. */
+export class ImageBusyError extends Error {
+  constructor(readonly retryAfterMs?: number) {
+    super("The image service is busy.");
+    this.name = "ImageBusyError";
+  }
+}
+
+const MAX_BUSY_RETRIES = 3;
+const MAX_BUSY_DELAY_MS = 8000;
+
+function retryBusyImage(count: number, error: unknown): boolean {
+  return error instanceof ImageBusyError && count < MAX_BUSY_RETRIES;
+}
+
+function busyImageRetryDelay(attempt: number, error: unknown): number {
+  const backoff = 500 * 2 ** attempt;
+  const wanted = error instanceof ImageBusyError && error.retryAfterMs !== undefined ? error.retryAfterMs : backoff;
+  return Math.min(wanted, MAX_BUSY_DELAY_MS);
+}
+
 const SAFE_IMAGE_SUBTYPES = /^(png|jpeg|jpg|gif|webp|svg\+xml|bmp|avif)$/i;
 
 function toSafeMimeType(raw: string): string {
@@ -55,6 +76,7 @@ async function fetchAttachmentDataUrl(
   // that is not an image, or cannot be shown, resolves to null.
   const inline = await fetchInlineImageBlob(authFetch, attachmentId);
   if (inline.status === "removed") throw new ImageRemovedError();
+  if (inline.status === "busy") throw new ImageBusyError(inline.retryAfterMs);
   if (inline.status !== "ok") return null;
   const mimeType = toSafeMimeType(inline.blob.type);
   if (!mimeType.startsWith("image/")) return null;
@@ -127,7 +149,9 @@ export function useAttachmentPreviews(attachmentIds: string[]) {
       queryFn: () => fetchInlineCommentImageDataUrl(authFetch, id),
       enabled: !!id,
       staleTime: 0,
-      retry: false,
+      // Only a busy response (429) is retried, a few times with a short backoff.
+      retry: retryBusyImage,
+      retryDelay: busyImageRetryDelay,
     })),
   });
 
