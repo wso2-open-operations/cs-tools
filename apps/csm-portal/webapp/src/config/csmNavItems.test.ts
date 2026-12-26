@@ -19,6 +19,7 @@ import {
   CSM_NAV_ITEMS,
   flattenNavNodes,
   navNodeById,
+  navNodeForPath,
   navNodeMatchForPath,
   navNodePath,
   navNodeRoutes,
