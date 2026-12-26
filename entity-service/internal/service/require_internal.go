@@ -42,6 +42,20 @@ func RequireInternalCaller(ctx context.Context, access AccessService, forbiddenM
 	return nil
 }
 
+// RequireInternalWriter is RequireInternalCaller for an action that changes
+// data: it also refuses a caller whose resolved scope is ReadOnly (an account
+// owner with read-only access to every project), with the same forbiddenMsg.
+func RequireInternalWriter(ctx context.Context, access AccessService, forbiddenMsg string) error {
+	scope, err := access.ResolveScope(ctx)
+	if err != nil {
+		return err
+	}
+	if !scope.Unrestricted || scope.ReadOnly {
+		return &apierror.ForbiddenError{Msg: forbiddenMsg}
+	}
+	return nil
+}
+
 // RequireProjectAccess is the "this caller may act on this project" check as a
 // reusable primitive for route-level guards: internal callers pass for any
 // project, an external caller only for a project they are registered on (a

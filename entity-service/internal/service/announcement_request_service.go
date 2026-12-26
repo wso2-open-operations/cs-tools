@@ -113,13 +113,13 @@ func NewAnnouncementRequestService(repo repository.AnnouncementRequestRepository
 	return &announcementRequestService{repo: repo, cases: cases, access: access}
 }
 
-// requireInternalCaller rejects anyone whose AccessScope is not Unrestricted
-// — mirrors onboarding_step_service.go's/sla_status_service.go's own helper
+// requireInternalCaller rejects anyone whose AccessScope is not Unrestricted,
+// and any read-only caller too, since auto-publish changes data. Mirrors onboarding_step_service.go's/sla_status_service.go's own helper
 // of the same name and same reasoning: AutoPublish has no per-caller scope
 // short of "internal service" that would be safe to hand this out under, the
 // same rationale sla_status_service.go's own copy documents.
 func (s *announcementRequestService) requireInternalCaller(ctx context.Context) error {
-	return RequireInternalCaller(ctx, s.access, "auto-publish is only available to internal services")
+	return RequireInternalWriter(ctx, s.access, "auto-publish is only available to internal services")
 }
 
 // CreateDraft implements AnnouncementRequestService.
