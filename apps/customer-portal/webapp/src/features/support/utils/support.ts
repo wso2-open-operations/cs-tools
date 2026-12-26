@@ -1472,9 +1472,7 @@ const STRICT_ALLOWED_TAGS = [
 
 /**
  * Attributes a comment body may carry. Event handlers are not listed and `style`
- * is forbidden here; {@link sanitizeCommentHtml} lets it reach
- * {@link tightenCommentFragment}, which replaces it with a rebuilt text
- * alignment or removes it. `class` is listed only so that {@link NESTED_LIST_ITEM_CLASS}
+ * is forbidden. `class` is listed only so that {@link NESTED_LIST_ITEM_CLASS}
  * reaches {@link tightenCommentFragment}, which removes every other class.
  */
 const STRICT_ALLOWED_ATTR = [
@@ -1489,25 +1487,6 @@ const STRICT_ALLOWED_ATTR = [
  */
 const NESTED_LIST_ITEM_CLASS = "editor-list-item-nested";
 const NESTED_LIST_ITEM_STYLE = "list-style-type: none; counter-increment: list-item 0";
-
-/**
- * Text alignment is the one piece of inline styling that is kept, because the
- * rich text editor writes it as `style="text-align: center;"` on the block it
- * aligns. Only these block elements may carry it, and only these values.
- */
-const ALIGNABLE_BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "DIV"]);
-const TEXT_ALIGN_VALUES = new Set(["left", "center", "right", "justify", "start", "end"]);
-
-/**
- * The `text-align` declaration rebuilt from an element's inline style, or null
- * when the element may not be aligned or asks for no allowed value. Every other
- * declaration is ignored, and the input string is never passed through.
- */
-function textAlignDeclaration(node: Element): string | null {
-  if (!ALIGNABLE_BLOCK_TAGS.has(node.tagName)) return null;
-  const value = (node as HTMLElement).style.textAlign.toLowerCase();
-  return TEXT_ALIGN_VALUES.has(value) ? `text-align: ${value};` : null;
-}
 
 const STRICT_FORBID_TAGS = [
   "style", "form", "input", "button", "select", "textarea", "svg", "math", "iframe", "object", "embed", "script",
@@ -1607,18 +1586,10 @@ function tightenCommentFragment(
   { allowedImageSrcs, onlyResolvedImages }: CommentSanitizeOptions,
 ): void {
   for (const node of Array.from(fragment.querySelectorAll("*"))) {
-    // The input's style string never survives: it is removed from every element,
-    // and only the rebuilt alignment is written back.
-    let textAlign: string | null = null;
-    if (node.hasAttribute("style")) {
-      textAlign = textAlignDeclaration(node);
-      node.removeAttribute("style");
-      if (textAlign) node.setAttribute("style", textAlign);
-    }
     if (node.hasAttribute("class")) {
       if (node.tagName === "LI" && node.classList.contains(NESTED_LIST_ITEM_CLASS)) {
         node.setAttribute("class", NESTED_LIST_ITEM_CLASS);
-        node.setAttribute("style", textAlign ? `${NESTED_LIST_ITEM_STYLE}; ${textAlign}` : NESTED_LIST_ITEM_STYLE);
+        node.setAttribute("style", NESTED_LIST_ITEM_STYLE);
       } else {
         node.removeAttribute("class");
       }
@@ -1654,17 +1625,13 @@ function tightenCommentFragment(
 
 /**
  * Sanitizes comment/chat HTML with the strict comment profile
- * ({@link INLINE_COMMENT_HTML_PURIFY}): no inline styles other than text
- * alignment on block elements. Applied on display. It must be the LAST
+ * ({@link INLINE_COMMENT_HTML_PURIFY}). Applied on display. It must be the LAST
  * transformation before `dangerouslySetInnerHTML`.
  */
 export function sanitizeCommentHtml(html: string, options: CommentSanitizeOptions = {}): string {
   const extra = [...(options.allowedImageSrcs ?? [])].map(escapeRegExp);
   const fragment = DOMPurify.sanitize(html, {
     ...INLINE_COMMENT_HTML_PURIFY,
-    // `style` passes DOMPurify only so that the pass below can read the alignment.
-    ALLOWED_ATTR: [...STRICT_ALLOWED_ATTR, "style"],
-    FORBID_ATTR: [],
     ALLOWED_URI_REGEXP: extra.length
       ? new RegExp(`^(?:${STRICT_URI_SOURCE}|${extra.join("|")}$)`, "i")
       : STRICT_URI_PATTERN,
