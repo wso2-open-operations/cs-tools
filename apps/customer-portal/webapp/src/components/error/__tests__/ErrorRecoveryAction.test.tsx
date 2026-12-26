@@ -35,7 +35,10 @@ const PROJECT_A = "00000000-0000-0000-0000-00000000000a";
 const PROJECT_B = "00000000-0000-0000-0000-00000000000b";
 const FOREIGN = "00000000-0000-0000-0000-0000000000ff";
 
-function projectsResult(projects: { id: string; name: string }[], total = projects.length) {
+function projectsResult(
+  projects: { id: string; name: string }[],
+  total = projects.length,
+) {
   return {
     data: { pages: [{ projects, totalRecords: total }], pageParams: [0] },
     isLoading: false,
@@ -45,8 +48,13 @@ function projectsResult(projects: { id: string; name: string }[], total = projec
 }
 
 function LocationProbe() {
-  const { pathname } = useLocation();
-  return <div data-testid="location">{pathname}</div>;
+  const { pathname, state } = useLocation();
+  return (
+    <>
+      <div data-testid="location">{pathname}</div>
+      <div data-testid="from-header">{String(Boolean(state?.fromHeader))}</div>
+    </>
+  );
 }
 
 function renderAt(path: string) {
@@ -107,7 +115,9 @@ describe("ErrorRecoveryAction", () => {
     );
     renderAt(`/projects/${PROJECT_A}/dashboard`);
 
-    expect(screen.queryByRole("button", { name: "Back to project" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Back to project" }),
+    ).toBeNull();
     expect(
       screen.getByRole("button", { name: "Go to your projects" }),
     ).toBeInTheDocument();
@@ -135,9 +145,21 @@ describe("ErrorRecoveryAction", () => {
     );
     renderAt(`/projects/${FOREIGN}/dashboard`);
 
-    fireEvent.click(screen.getByRole("button", { name: "Go to your projects" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Go to your projects" }),
+    );
+    expect(screen.getByTestId("location").textContent).toBe("/");
+    expect(screen.getByTestId("from-header").textContent).toBe("true");
     expect(mockSetLastSelectedProject).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing on the failing dashboard of the user's only project", () => {
+    mockUseInfiniteProjects.mockReturnValue(
+      projectsResult([{ id: PROJECT_A, name: "Project A" }]),
+    );
+    renderAt(`/projects/${PROJECT_A}/dashboard`);
+
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("treats a route without a project id like an inaccessible project", () => {
