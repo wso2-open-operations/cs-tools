@@ -72,7 +72,7 @@ import {
   type BulkChangeRequestEdit,
 } from "@features/csm-operations/utils/bulkChangeRequestEdit";
 import { formatDateTimeLocal, parseDateTimeLocal, zonedInputToBackendUtc } from "@utils/dateTime";
-import { isBlankHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { isBlankHtml, sanitizeEditorHtml } from "@utils/sanitizeHtml";
 import type {
   BeCaseSearchView,
   BeChangeRequestCategory,
@@ -326,9 +326,10 @@ export default function BulkEditChangeRequestsDialog({
     if (effectiveApproval) next.customerApprovalRequired = effectiveApproval === "yes";
     if (effectiveReview) next.customerReviewRequired = effectiveReview === "yes";
     if (planVisible) next.isPlanningVisibleToCustomers = planVisible === "yes";
-    // Sanitized on the way out, the same policy the detail page renders it back through.
+    // The stored output keeps the default sanitiser policy, so that saving does
+    // not narrow what the editor emitted.
     for (const f of PLAN_FIELDS) {
-      if (!isBlankHtml(plans[f.key])) next[f.key] = sanitizeRichTextHtml(plans[f.key]);
+      if (!isBlankHtml(plans[f.key])) next[f.key] = sanitizeEditorHtml(plans[f.key]);
     }
     if (serviceOutage.trim()) next.serviceOutage = serviceOutage.trim();
     if (communicationPlan.trim()) next.communicationPlan = communicationPlan.trim();

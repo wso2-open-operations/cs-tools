@@ -18,6 +18,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { clearUserPreferredTimeZone, setUserPreferredTimeZone } from "@utils/dateTime";
+import { sanitizeEditorHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
 import type { BeChangeRequestDetail, BePatchChangeRequestPayload } from "@api/backend/types";
 
 
@@ -387,6 +388,22 @@ describe("EditChangeRequestDialog — rollback and test plans", () => {
     });
     fireEvent.click(saveButton());
     expect(onSave).toHaveBeenCalledWith({ rollbackPlan: "<p>Roll back.</p>" });
+  });
+
+  // Saving keeps the default sanitiser policy, so that it does not narrow what
+  // the editor emitted. Displays apply the comment allowlist.
+  it("stores the editor's output exactly as the default sanitiser policy returns it", () => {
+    const authored =
+      '<ol start="3"><li>Drain the node.</li></ol>' +
+      '<p style="text-align:center">Then <sub>verify</sub> and <mark>sign off</mark>.</p>';
+    // Guard: the display allowlist would change this fixture, the default policy would not.
+    expect(sanitizeRichTextHtml(authored)).not.toBe(authored);
+    expect(sanitizeEditorHtml(authored)).toBe(authored);
+
+    const { onSave } = renderDialog();
+    fireEvent.change(rollbackPlanField(), { target: { value: authored } });
+    fireEvent.click(saveButton());
+    expect(onSave).toHaveBeenCalledWith({ rollbackPlan: authored });
   });
 });
 

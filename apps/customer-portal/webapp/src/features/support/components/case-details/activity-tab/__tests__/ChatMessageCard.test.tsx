@@ -52,4 +52,50 @@ describe("ChatMessageCard", () => {
       screen.queryByRole("button", { name: /show less/i }),
     ).not.toBeInTheDocument();
   });
+  describe("nested list wrapper", () => {
+    // The CSM portal editor exports a nested list as a wrapper <li> that only
+    // holds the sub-list; old comments carry just the class, so the card hides
+    // its marker (otherwise an empty bullet shows before the sub-list).
+    const NESTED =
+      '<ul><li value="1">Parent</li><li value="2" class="editor-list-item-nested"><ul><li value="1">Child</li></ul></li></ul>';
+
+    it("hides the marker of the nested-list wrapper li", () => {
+      const { container } = renderCard({ htmlContent: NESTED });
+      const wrapper = container.querySelector("li.editor-list-item-nested");
+      expect(wrapper).not.toBeNull();
+      expect(getComputedStyle(wrapper as Element).listStyleType).toBe("none");
+    });
+
+    it("keeps the bullet on a normal li", () => {
+      const { container } = renderCard({ htmlContent: NESTED });
+      const normal = container.querySelector("li:not(.editor-list-item-nested)");
+      expect(normal).not.toBeNull();
+      expect(getComputedStyle(normal as Element).listStyleType).not.toBe("none");
+    });
+  });
+
+  it("keeps the message shown in place of an image that could not be loaded", () => {
+    renderCard({
+      htmlContent:
+        '<p>See <span data-unresolved="true" data-attachment-id="abc-123" style="display:inline-block">This image was removed.</span></p>',
+    });
+    expect(screen.getByText("This image was removed.")).toBeInTheDocument();
+  });
+
+  it("sanitises after linkifying: only allowed elements and attributes remain beside a bare URL", () => {
+    const { container } = renderCard({
+      htmlContent:
+        'see https://example.com/a<img src=x onerror=alert(1)><style>p{display:none}</style>' +
+        '<img alt="x>https://example.com/b" src=x onerror=alert(1)>',
+    });
+    expect(container.querySelector("style")).toBeNull();
+    for (const el of Array.from(container.querySelectorAll("*"))) {
+      for (const attr of Array.from(el.attributes)) {
+        expect(attr.name.startsWith("on")).toBe(false);
+      }
+    }
+    const link = container.querySelector('a[href="https://example.com/a"]');
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
 });

@@ -83,6 +83,7 @@ import {
   requestApprovalNeedsProjectReason,
 } from "@features/csm-operations/utils/changeRequests";
 import type { BeChangeRequestApproval, BeChangeRequestDetail } from "@api/backend/types";
+import { sanitizeEditorHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
 
 const FULL_CR: BeChangeRequestDetail = {
   id: "chg-1",
@@ -278,6 +279,33 @@ describe("buildCloneChangeRequestNavState", () => {
     });
     expect(state.description).not.toContain("<script>");
     expect(state.description).toContain("Safe");
+  });
+
+  // Cloning keeps the default sanitiser policy, so that it does not narrow what
+  // the editor emitted when the fields were saved. Displays apply the allowlist.
+  it("carries every rich-text field exactly as the default sanitiser policy returns it", () => {
+    const saved =
+      '<ol start="3"><li>Drain the node.</li></ol>' +
+      '<p style="text-align:center">Then <sub>verify</sub> and <mark>sign off</mark>.</p>';
+    // Guard: the display allowlist would change this fixture, the default policy would not.
+    expect(sanitizeRichTextHtml(saved)).not.toBe(saved);
+    expect(sanitizeEditorHtml(saved)).toBe(saved);
+
+    const state = buildCloneChangeRequestNavState({
+      ...FULL_CR,
+      description: saved,
+      justification: saved,
+      implementationPlan: saved,
+      impactDescription: saved,
+      rollbackPlan: saved,
+      testPlan: saved,
+    });
+    expect(state.description).toBe(saved);
+    expect(state.justification).toBe(saved);
+    expect(state.implementationPlan).toBe(saved);
+    expect(state.riskImpactAnalysis).toBe(saved);
+    expect(state.backoutPlan).toBe(saved);
+    expect(state.testPlan).toBe(saved);
   });
 });
 
