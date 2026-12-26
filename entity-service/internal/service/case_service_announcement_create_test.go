@@ -30,7 +30,7 @@ func TestCaseService_CreateCase_AnnouncementRequiresAnInternalCaller(t *testing.
 		{"external caller is refused", AccessScope{ProjectIDs: []string{testDeploymentUUID}, ViewerEmail: "jane.doe@example.com"}, false},
 		{"internal caller scoped to its project memberships is refused", AccessScope{ProjectIDs: []string{testDeploymentUUID}, ViewerEmail: "jane.doe@example.com", HasInternalAccess: true}, false},
 		{"internal caller is allowed", AccessScope{Unrestricted: true, HasInternalAccess: true}, true},
-		{"read-only account owner is resolved as unrestricted", AccessScope{Unrestricted: true, ReadOnly: true, HasInternalAccess: true}, true},
+		{"read-only account owner is refused", AccessScope{Unrestricted: true, ReadOnly: true, HasInternalAccess: true}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
