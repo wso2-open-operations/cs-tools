@@ -574,6 +574,13 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	if err := validateCreateCaseRequest(&req); err != nil {
 		return domain.CreateCaseResponse{}, err
 	}
+	// Announcement cases are created by internal callers only; the other types
+	// keep their existing rules.
+	if req.Type == "announcement" {
+		if err := RequireInternalCaller(ctx, s.access, "announcement cases can only be created by internal users"); err != nil {
+			return domain.CreateCaseResponse{}, err
+		}
+	}
 	if err := s.applyServiceRequestSeverityOnCreate(ctx, &req); err != nil {
 		return domain.CreateCaseResponse{}, err
 	}
