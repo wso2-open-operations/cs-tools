@@ -33,6 +33,8 @@ type stubCommentRepo struct {
 	createComment         func(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeEnum, content, createdBy string) (repository.CommentRow, error)
 	getCommentByID        func(ctx context.Context, id string) (repository.CommentRow, error)
 	getCommentEditHistory func(ctx context.Context, id string) ([]repository.CommentEditHistoryRow, error)
+	updateComment         func(ctx context.Context, id, content, editedBy string) (repository.CommentRow, error)
+	softDeleteComment     func(ctx context.Context, id, deletedBy string) error
 	searchComments        func(ctx context.Context, referenceID string, referenceType domain.ReferenceType, typeFilter *string, excludeDeleted bool, p domain.Pagination) ([]repository.CommentRow, int, error)
 }
 
@@ -48,10 +50,16 @@ func (s *stubCommentRepo) SearchComments(ctx context.Context, referenceID string
 	}
 	panic("not implemented")
 }
-func (s *stubCommentRepo) UpdateComment(context.Context, string, string, string) (repository.CommentRow, error) {
+func (s *stubCommentRepo) UpdateComment(ctx context.Context, id, content, editedBy string) (repository.CommentRow, error) {
+	if s.updateComment != nil {
+		return s.updateComment(ctx, id, content, editedBy)
+	}
 	panic("not implemented")
 }
-func (s *stubCommentRepo) SoftDeleteComment(context.Context, string, string) error {
+func (s *stubCommentRepo) SoftDeleteComment(ctx context.Context, id, deletedBy string) error {
+	if s.softDeleteComment != nil {
+		return s.softDeleteComment(ctx, id, deletedBy)
+	}
 	panic("not implemented")
 }
 func (s *stubCommentRepo) GetCommentEditHistory(ctx context.Context, id string) ([]repository.CommentEditHistoryRow, error) {
@@ -403,7 +411,7 @@ func TestCommentService_CreateComment_RefusesTooManyImagesBeforeSaving(t *testin
 }
 
 func TestCommentService_UpdateComment_ChecksTheImageLimitsBeforeSaving(t *testing.T) {
-	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	ctx := repository.WithCallerIdentity(contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com")), repository.SearchScope{Unrestricted: true})
 	html := `<img src="/attachments/inline/11111111-1111-4111-8111-111111111111/content">`
 	repo := &stubCommentRepo{
 		getCommentByID: func(context.Context, string) (repository.CommentRow, error) {

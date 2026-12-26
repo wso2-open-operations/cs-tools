@@ -415,6 +415,12 @@ func (s *commentService) UpdateComment(ctx context.Context, req domain.UpdateCom
 	if req.Content == "" {
 		return domain.UpdateCommentResponse{}, &apierror.ValidationError{Msg: "content is required"}
 	}
+	// The customer portal never edits a comment, and the route is internal only;
+	// this keeps the service correct on its own, so a customer-side caller can
+	// edit neither a work note nor another user's comment.
+	if !commentCallerIsInternal(ctx) {
+		return domain.UpdateCommentResponse{}, &apierror.ForbiddenError{Msg: "only internal users may edit a comment"}
+	}
 
 	actorEmail, err := s.resolveCommentActor(ctx)
 	if err != nil {
@@ -451,6 +457,11 @@ func (s *commentService) UpdateComment(ctx context.Context, req domain.UpdateCom
 func (s *commentService) DeleteComment(ctx context.Context, id string) error {
 	if err := validateUUIDs("id", []string{id}); err != nil {
 		return err
+	}
+
+	// Same rule as UpdateComment: the customer portal never deletes a comment.
+	if !commentCallerIsInternal(ctx) {
+		return &apierror.ForbiddenError{Msg: "only internal users may delete a comment"}
 	}
 
 	actorEmail, err := s.resolveCommentActor(ctx)

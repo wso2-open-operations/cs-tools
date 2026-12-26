@@ -1129,9 +1129,9 @@ func (s *caseService) commentAuthor(ctx context.Context) (email, name string, er
 
 // requireInternalForNonPublicComment refuses a customer-side caller writing
 // anything but a public comment: work notes and activity entries are
-// support-team records. Only the two entry points that act for the signed-in
-// caller call it; CreateCaseCommentAs is for allow-listed clients and for the
-// service's own bookkeeping writes, which are not a customer's to make.
+// support-team records. Only CreateCaseComment, the entry point that acts for the
+// signed-in caller, calls it; CreateCaseCommentAs and CreateInternalCaseComment
+// are for allow-listed clients and for the service's own bookkeeping writes.
 // An invalid type is left for createCaseCommentAs to report.
 func (s *caseService) requireInternalForNonPublicComment(ctx context.Context, req domain.CreateCaseCommentRequest) error {
 	if req.Type == domain.CommentTypeComment || !validCommentType[req.Type] {
@@ -1155,9 +1155,10 @@ func (s *caseService) CreateCaseComment(ctx context.Context, req domain.CreateCa
 // CreateInternalCaseComment implements CaseService: CreateCaseComment with the
 // row itself written as the system identity (see the interface comment).
 func (s *caseService) CreateInternalCaseComment(ctx context.Context, req domain.CreateCaseCommentRequest) (domain.CreateCaseCommentResponse, error) {
-	if err := s.requireInternalForNonPublicComment(ctx, req); err != nil {
-		return domain.CreateCaseCommentResponse{}, err
-	}
+	// Not gated by the caller's scope: this is the service's own bookkeeping
+	// write (for example the work note recorded when a customer escalates their
+	// case), made after the caller's action was already authorised, and no
+	// handler exposes it.
 	email, name, err := s.commentAuthor(ctx)
 	if err != nil {
 		return domain.CreateCaseCommentResponse{}, err

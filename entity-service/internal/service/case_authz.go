@@ -68,6 +68,7 @@ import (
 //	comment type "comment"                 allowed         the only type the customer portal writes.
 //	comment type "work_note", "activity"   internal only
 //	add or remove a case tag               internal only   the customer portal has no tag route.
+//	edit or delete a comment               internal only   the customer portal has no such call; the routes are internal only too.
 //	read of work notes (comment or         internal only   work notes are removed from the comment and
 //	  activity listings)                                   activity listings of a customer-side caller;
 //	                                                       "activity" typed rows stay visible.

@@ -560,3 +560,85 @@ func TestProjectUpdateFieldRules(t *testing.T) {
 		})
 	}
 }
+
+// A customer-side caller who escalates their own case still gets the system
+// work note recorded: it is the service's own bookkeeping write, not the
+// caller's, so the caller-facing comment rule does not apply to it.
+func TestCaseEscalation_CustomerSideCallerStillGetsSystemWorkNote(t *testing.T) {
+	var systemNotes []domain.CreateCaseCommentRequest
+	caseSvc := &caseService{
+		repo: &stubCaseRepo{
+			createCaseCommentAsSystem: func(_ context.Context, req domain.CreateCaseCommentRequest, _ *time.Time) (domain.CaseComment, error) {
+				systemNotes = append(systemNotes, req)
+				return domain.CaseComment{ID: "c-1", Type: req.Type}, nil
+			},
+		},
+		userRepo: actorUserRepo(t),
+		access:   stubAccess{scope: customerSideScope},
+	}
+	svc := NewCaseEscalationService(&recordingEscalations{}, caseSvc)
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+
+	if _, err := svc.CreateCaseEscalation(ctx, workNoteTestCaseID, nil, nil); err != nil {
+		t.Fatalf("CreateCaseEscalation: %v", err)
+	}
+	if len(systemNotes) != 1 || systemNotes[0].Type != domain.CommentTypeWorkNote || systemNotes[0].CaseID != workNoteTestCaseID {
+		t.Fatalf("system work note not written for a customer-side caller: %+v", systemNotes)
+	}
+}
+
+// Editing and deleting a comment is not something a customer-side caller does
+// (the customer portal has no such call and the routes are internal only), so
+// the service refuses it for work notes and for another user's comment alike.
+func TestCommentService_EditAndDeleteNeedAnInternalCaller(t *testing.T) {
+	const id = "55555555-5555-5555-5555-555555555555"
+	workNote := commentTypeToEnum[domain.CommentTypeWorkNote]
+	public := commentTypeToEnum[domain.CommentTypeComment]
+	jane := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	users := stubUserRepo{getUserByEmail: func(context.Context, string) (domain.User, error) {
+		return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
+	}}
+	writes := 0
+	repo := &stubCommentRepo{
+		getCommentByID: func(context.Context, string) (repository.CommentRow, error) {
+			return repository.CommentRow{ID: id, Type: &workNote, CreatedBy: "someone.else@example.com"}, nil
+		},
+		updateComment: func(context.Context, string, string, string) (repository.CommentRow, error) {
+			writes++
+			return repository.CommentRow{ID: id, Type: &public}, nil
+		},
+		softDeleteComment: func(context.Context, string, string) error {
+			writes++
+			return nil
+		},
+	}
+	svc := NewCommentService(repo, users)
+
+	for name, ctx := range map[string]context.Context{
+		"customer side":  repository.WithCallerIdentity(jane, customerSideScope),
+		"no caller seen": jane,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := svc.UpdateComment(ctx, domain.UpdateCommentRequest{ID: id, Content: "edited"}); !isForbidden(err) {
+				t.Errorf("UpdateComment: want ForbiddenError, got %v", err)
+			}
+			if err := svc.DeleteComment(ctx, id); !isForbidden(err) {
+				t.Errorf("DeleteComment: want ForbiddenError, got %v", err)
+			}
+		})
+	}
+	if writes != 0 {
+		t.Fatalf("repository written %d time(s) for refused requests", writes)
+	}
+
+	internalCtx := repository.WithCallerIdentity(jane, internalScope)
+	if _, err := svc.UpdateComment(internalCtx, domain.UpdateCommentRequest{ID: id, Content: "edited"}); err != nil {
+		t.Errorf("internal UpdateComment: %v", err)
+	}
+	if err := svc.DeleteComment(internalCtx, id); err != nil {
+		t.Errorf("internal DeleteComment: %v", err)
+	}
+	if writes != 2 {
+		t.Errorf("internal writes = %d, want 2", writes)
+	}
+}
