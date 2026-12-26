@@ -2164,20 +2164,22 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("PUT /team-schedule/rotas/{code}/special-rotation", rotaGenerateHandler.SetRotaSpecialRotation)
 	}
 	if announcementRequestHandler != nil {
-		mux.HandleFunc("POST /announcement-requests", announcementRequestHandler.CreateAnnouncementRequest)
-		mux.HandleFunc("GET /announcement-requests/{id}", announcementRequestHandler.GetAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/search", announcementRequestHandler.SearchAnnouncementRequests)
-		mux.HandleFunc("PATCH /announcement-requests/{id}", announcementRequestHandler.UpdateAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/dry-run", announcementRequestHandler.RecordAnnouncementRequestDryRun)
-		mux.HandleFunc("POST /announcement-requests/{id}/submit", announcementRequestHandler.SubmitAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/approve", announcementRequestHandler.ApproveAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/schedule", announcementRequestHandler.ScheduleAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/auto-publish", announcementRequestHandler.AutoPublishAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/publish", announcementRequestHandler.PublishAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/updates", announcementRequestHandler.CreateAnnouncementRequestUpdate)
-		mux.HandleFunc("GET /announcement-requests/{id}/updates", announcementRequestHandler.ListAnnouncementRequestUpdates)
-		mux.HandleFunc("POST /announcement-requests/{id}/deliveries", announcementRequestHandler.RecordAnnouncementRequestDeliveries)
-		mux.HandleFunc("GET /announcement-requests/{id}/deliveries", announcementRequestHandler.ListAnnouncementRequestDeliveries)
+		// Internal callers only: announcement requests are staff workflow data with
+		// no customer-portal caller.
+		mux.HandleFunc("POST /announcement-requests", internalOnly(accessSvc, announcementRequestHandler.CreateAnnouncementRequest))
+		mux.HandleFunc("GET /announcement-requests/{id}", internalOnly(accessSvc, announcementRequestHandler.GetAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/search", internalOnly(accessSvc, announcementRequestHandler.SearchAnnouncementRequests))
+		mux.HandleFunc("PATCH /announcement-requests/{id}", internalOnly(accessSvc, announcementRequestHandler.UpdateAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/dry-run", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestDryRun))
+		mux.HandleFunc("POST /announcement-requests/{id}/submit", internalOnly(accessSvc, announcementRequestHandler.SubmitAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/approve", internalOnly(accessSvc, announcementRequestHandler.ApproveAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/schedule", internalOnly(accessSvc, announcementRequestHandler.ScheduleAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/auto-publish", internalOnly(accessSvc, announcementRequestHandler.AutoPublishAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/publish", internalOnly(accessSvc, announcementRequestHandler.PublishAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.CreateAnnouncementRequestUpdate))
+		mux.HandleFunc("GET /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestUpdates))
+		mux.HandleFunc("POST /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestDeliveries))
+		mux.HandleFunc("GET /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestDeliveries))
 	}
 	if customerHealthHandler != nil {
 		// internalOnly: this is internal CSM risk-tracking data with no
