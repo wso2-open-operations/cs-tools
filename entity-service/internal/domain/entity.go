@@ -5467,6 +5467,12 @@ type SearchContactsFilters struct {
 // ProjectContact is a contact associated with a project. For the Postgres
 // data source, backed by the project_contact table (migration 0027).
 type ProjectContact struct {
+	// ProjectContactID is this membership row's own id (project_contact.id): the
+	// key the membership writes (PATCH/DELETE /projects/{id}/memberships/{projectContactId}
+	// and the resend) take. Unlike ID it exists for every row, including one
+	// with no linked user, and it is unique where an address is not. Omitted
+	// when the data source cannot supply it.
+	ProjectContactID string `json:"projectContactId,omitempty"`
 	// ID is the contact's user id, for linking a row to that user's profile. Nil when
 	// the row has no contact record linked, or when the backing instance predates the
 	// field -- both are normal, so callers must render the row without a link rather

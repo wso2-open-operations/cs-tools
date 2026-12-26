@@ -6573,7 +6573,13 @@ paths:
         same key the invite and role-change operations use. Postgres data source only,
         registered only when CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true".
         Same authorization as POST /projects/{id}/contacts.
+
+        Deprecated: this route carries the contact's address in the URL, which ends up in
+        access logs. Use POST /projects/{id}/memberships/{projectContactId}/resend-invitation instead, keyed by the membership row id
+        (projectContactId, returned by the contacts search and by the invite and role-change
+        responses). It behaves the same and is kept while clients move over.
       operationId: resendProjectContactInvitation
+      deprecated: true
       tags: [Projects]
       parameters:
         - name: id
@@ -6712,7 +6718,13 @@ paths:
         takes the contact's platform user id. Postgres data source only, registered
         only when CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true". Same
         authorization as POST /projects/{id}/contacts.
+
+        Deprecated: this route carries the contact's address in the URL, which ends up in
+        access logs. Use PATCH /projects/{id}/memberships/{projectContactId} instead, keyed by the membership row id
+        (projectContactId, returned by the contacts search and by the invite and role-change
+        responses). It behaves the same and is kept while clients move over.
       operationId: updateProjectContactRoles
+      deprecated: true
       tags: [Projects]
       parameters:
         - name: id
@@ -6799,7 +6811,13 @@ paths:
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id.
         Postgres data source only, registered only when
         CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true". Same authorization as POST /projects/{id}/contacts.
+
+        Deprecated: this route carries the contact's address in the URL, which ends up in
+        access logs. Use DELETE /projects/{id}/memberships/{projectContactId} instead, keyed by the membership row id
+        (projectContactId, returned by the contacts search and by the invite and role-change
+        responses). It behaves the same and is kept while clients move over.
       operationId: deactivateProjectContact
+      deprecated: true
       tags: [Projects]
       parameters:
         - name: id
@@ -6862,6 +6880,243 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /projects/{id}/memberships/{projectContactId}:
+    patch:
+      summary: "Replace a membership's roles, keyed by its row id."
+      description: >
+        Same behaviour, body and responses as PATCH /projects/{id}/contacts/{contactId}
+        (the deprecated address-keyed form), but the membership is named by its own row
+        id, project_contact.id, so no e-mail address appears in the URL or in access
+        logs. The id is unique, exists for every membership (including one with no linked
+        user), and removes the ambiguity of an address that two rows of one project can
+        share. Read it from projectContactId in the contacts search response, or from the
+        invite or role-change response.
+
+
+        The row must belong to the project in the path: the id of a membership of another
+        project is answered exactly like an unknown id, with 404. A projectContactId that
+        is not a UUID is refused with 400. Postgres data source only, registered only when
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true". Same authorization as
+        POST /projects/{id}/contacts.
+      operationId: updateProjectMembershipRoles
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "The CSM project id."
+          schema:
+            type: string
+            format: uuid
+        - name: projectContactId
+          in: path
+          required: true
+          description: "The membership row id (project_contact.id)."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectMembershipRolesRequest'
+      responses:
+        '200':
+          description: "The membership, with its new roles."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMembership'
+        '400':
+          description: "Bad request: a projectContactId that is not a UUID, or a role Salesforce does not accept."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "The caller is a customer without customer_admin or partner_admin."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "Project not found, or the membership is unknown or belongs to another project."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: "As for PATCH /projects/{id}/contacts/{contactId}: a missing Salesforce id, or a deferred Salesforce write that is pending or failed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: "Salesforce is unavailable, or the change could not be saved."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: "Deactivate a membership, keyed by its row id."
+      description: >
+        Same behaviour and responses as DELETE /projects/{id}/contacts/{contactId} (the
+        deprecated address-keyed form): the membership moves to state DEACTIVATED in both
+        systems and is never deleted. The membership is named by its own row id,
+        project_contact.id, so no e-mail address appears in the URL or in access logs.
+        Deactivating a membership that is already DEACTIVATED succeeds, as it does by
+        address.
+
+
+        The row must belong to the project in the path: the id of a membership of another
+        project is answered exactly like an unknown id, with 404. A projectContactId that
+        is not a UUID is refused with 400. Postgres data source only, registered only when
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true". Same authorization as
+        POST /projects/{id}/contacts.
+      operationId: deactivateProjectMembership
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "The CSM project id."
+          schema:
+            type: string
+            format: uuid
+        - name: projectContactId
+          in: path
+          required: true
+          description: "The membership row id (project_contact.id)."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: "The membership is deactivated in both systems."
+        '400':
+          description: "Bad request: a projectContactId that is not a UUID."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "The caller is a customer without customer_admin or partner_admin."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "Project not found, or the membership is unknown or belongs to another project."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: "As for DELETE /projects/{id}/contacts/{contactId}: a missing Salesforce id, or a deferred Salesforce write that is still pending."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: "Salesforce is unavailable, or the change could not be saved."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /projects/{id}/memberships/{projectContactId}/resend-invitation:
+    post:
+      summary: "Re-send a membership's invitation e-mail, keyed by its row id."
+      description: >
+        Same behaviour and responses as POST /projects/{id}/contacts/{contactId}/resend-invitation
+        (the deprecated address-keyed form): re-publishes project_contact.invited with a
+        resend marker, writes nothing, is valid only while the membership is INVITED or
+        RE-INVITED, and is rate-limited to one send per membership every five minutes. The
+        membership is named by its own row id, project_contact.id, so no e-mail address
+        appears in the URL or in access logs.
+
+
+        The row must belong to the project in the path: the id of a membership of another
+        project is answered exactly like an unknown id, with 404. A projectContactId that
+        is not a UUID is refused with 400. Postgres data source only, registered only when
+        CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true". Same authorization as
+        POST /projects/{id}/contacts.
+      operationId: resendProjectMembershipInvitation
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "The CSM project id."
+          schema:
+            type: string
+            format: uuid
+        - name: projectContactId
+          in: path
+          required: true
+          description: "The membership row id (project_contact.id)."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: "The invitation was queued for re-sending."
+        '400':
+          description: "Bad request: a projectContactId that is not a UUID."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "The caller is a customer without customer_admin or partner_admin."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "Project not found, or the membership is unknown or belongs to another project."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: "The membership is neither INVITED nor RE-INVITED, or it has no Salesforce id yet, or its deferred Salesforce write is pending or failed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "An invitation was sent for this membership within the last five minutes."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: "Invitation e-mails are not configured, or the event could not be queued."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /projects/{id}/contacts/search:
     post:
       summary: Search contacts for a project.
@@ -33144,6 +33399,10 @@ components:
     ProjectContact:
       type: object
       properties:
+        projectContactId:
+          type: string
+          format: uuid
+          description: "The membership row's own id (project_contact.id). It is the key the membership writes take: PATCH and DELETE /projects/{id}/memberships/{projectContactId} and POST /projects/{id}/memberships/{projectContactId}/resend-invitation. Unlike id, it is present for every row, including one with no linked user. Absent when the data source cannot supply it."
         id:
           type: string
           format: uuid

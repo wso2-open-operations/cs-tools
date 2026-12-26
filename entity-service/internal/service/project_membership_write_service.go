@@ -817,6 +817,66 @@ func validatedInvitee(c salesentity.Contact) *domain.ValidatedInvitee {
 	return out
 }
 
+// membershipRef names the membership a write is about: by the address it was
+// invited under, or by its own row id (project_contact.id). Exactly one is
+// set. The row id is the unambiguous form: the same address can be held by
+// more than one row of a project, and a row id keeps the address out of the
+// URL, and so out of access logs.
+type membershipRef struct {
+	email            string
+	projectContactID string
+}
+
+// membershipRefByID validates a project_contact id taken from a path. A
+// malformed value is a ValidationError; whether the row exists, and on this
+// project, is the repository's question (NotFoundError).
+func membershipRefByID(projectContactID string) (membershipRef, error) {
+	id := strings.TrimSpace(projectContactID)
+	if !uuidPattern.MatchString(id) {
+		return membershipRef{}, &apierror.ValidationError{Msg: "projectContactId must be a UUID"}
+	}
+	return membershipRef{projectContactID: strings.ToLower(id)}, nil
+}
+
+// addressOf is the normalized address the write runs under: the ref's own when
+// named by address, else the one stored on the targeted row.
+func (m membershipRef) addressOf(row *domain.ProjectMembershipRow) string {
+	if m.projectContactID == "" {
+		return m.email
+	}
+	return strings.ToLower(strings.TrimSpace(row.Email))
+}
+
+// upsertWithinRef runs the write plan against the membership ref names.
+func (s *projectMembershipWriteService) upsertWithinRef(ctx context.Context, projectID string, ref membershipRef, plan repository.MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
+	if ref.projectContactID != "" {
+		return s.deps.Memberships.UpsertWithinRow(ctx, projectID, ref.projectContactID, plan)
+	}
+	return s.deps.Memberships.UpsertWithin(ctx, projectID, ref.email, plan)
+}
+
+// membershipRow reads the membership ref names; NotFoundError when none.
+func (s *projectMembershipWriteService) membershipRow(ctx context.Context, projectID string, ref membershipRef) (domain.ProjectMembershipRow, error) {
+	if ref.projectContactID != "" {
+		return s.deps.Memberships.GetMembershipByID(ctx, projectID, ref.projectContactID)
+	}
+	return s.deps.Memberships.GetMembershipByEmail(ctx, projectID, ref.email)
+}
+
+// refEmail is the address behind ref. The internal-project writes are keyed by
+// address in their own repository, so a row id is resolved to the address
+// stored on that row (within the project in the path) first.
+func (s *projectMembershipWriteService) refEmail(ctx context.Context, projectID string, ref membershipRef) (string, error) {
+	if ref.projectContactID == "" {
+		return ref.email, nil
+	}
+	row, err := s.deps.Memberships.GetMembershipByID(ctx, projectID, ref.projectContactID)
+	if err != nil {
+		return "", err
+	}
+	return ref.addressOf(&row), nil
+}
+
 // UpdateRoles implements ProjectMembershipWriteService.
 func (s *projectMembershipWriteService) UpdateRoles(ctx context.Context, projectID, email string, req domain.UpdateProjectMembershipRolesRequest) (domain.ProjectMembership, error) {
 	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
@@ -826,6 +886,24 @@ func (s *projectMembershipWriteService) UpdateRoles(ctx context.Context, project
 	if err != nil {
 		return domain.ProjectMembership{}, err
 	}
+	return s.updateRoles(ctx, projectID, membershipRef{email: normalized}, req)
+}
+
+// UpdateRolesByID implements ProjectMembershipWriteService.
+func (s *projectMembershipWriteService) UpdateRolesByID(ctx context.Context, projectID, projectContactID string, req domain.UpdateProjectMembershipRolesRequest) (domain.ProjectMembership, error) {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	ref, err := membershipRefByID(projectContactID)
+	if err != nil {
+		return domain.ProjectMembership{}, err
+	}
+	return s.updateRoles(ctx, projectID, ref, req)
+}
+
+// updateRoles is the one body behind both UpdateRoles and UpdateRolesByID;
+// the caller has authorized the write and validated ref.
+func (s *projectMembershipWriteService) updateRoles(ctx context.Context, projectID string, ref membershipRef, req domain.UpdateProjectMembershipRolesRequest) (domain.ProjectMembership, error) {
 	roles, err := canonicalSalesforceRoles(req.Roles)
 	if err != nil {
 		return domain.ProjectMembership{}, err
@@ -836,11 +914,19 @@ func (s *projectMembershipWriteService) UpdateRoles(ctx context.Context, project
 		if err := checkInternalProjectRoles(roles); err != nil {
 			return domain.ProjectMembership{}, err
 		}
-		return s.updateInternalRoles(ctx, projectID, normalized, roles)
+		email, err := s.refEmail(ctx, projectID, ref)
+		if err != nil {
+			return domain.ProjectMembership{}, err
+		}
+		return s.updateInternalRoles(ctx, projectID, email, roles)
 	}
 
 	var written salesforceWriteRecord
-	res, err := s.deps.Memberships.UpsertWithin(ctx, projectID, normalized, func(ctx context.Context, wc repository.MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
+	// normalized is the address the write is about. By address it is known up
+	// front; by row id it is the address stored on the targeted row, set once
+	// the plan has read it.
+	normalized := ref.email
+	res, err := s.upsertWithinRef(ctx, projectID, ref, func(ctx context.Context, wc repository.MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
 		if wc.Existing == nil {
 			return domain.SalesforceMembershipUpsert{}, domain.UpsertOnboardingStepRequest{},
 				&apierror.NotFoundError{Msg: "contact not found on this project"}
@@ -851,6 +937,7 @@ func (s *projectMembershipWriteService) UpdateRoles(ctx context.Context, project
 		if err := requireSalesforceLinks(ctx, membershipOpUpdateRoles, wc); err != nil {
 			return domain.SalesforceMembershipUpsert{}, domain.UpsertOnboardingStepRequest{}, err
 		}
+		normalized = ref.addressOf(wc.Existing)
 		state := wc.Existing.State
 		if strings.TrimSpace(state) == "" {
 			state = domain.MembershipStateInvited
@@ -892,21 +979,46 @@ func (s *projectMembershipWriteService) Deactivate(ctx context.Context, projectI
 	if err != nil {
 		return err
 	}
+	return s.deactivate(ctx, projectID, membershipRef{email: normalized})
+}
+
+// DeactivateByID implements ProjectMembershipWriteService.
+func (s *projectMembershipWriteService) DeactivateByID(ctx context.Context, projectID, projectContactID string) error {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return err
+	}
+	ref, err := membershipRefByID(projectContactID)
+	if err != nil {
+		return err
+	}
+	return s.deactivate(ctx, projectID, ref)
+}
+
+// deactivate is the one body behind both Deactivate and DeactivateByID; the
+// caller has authorized the write and validated ref.
+func (s *projectMembershipWriteService) deactivate(ctx context.Context, projectID string, ref membershipRef) error {
 	if internal, err := s.isInternalProject(ctx, projectID); err != nil {
 		return err
 	} else if internal {
-		return s.deactivateInternalMember(ctx, projectID, normalized)
+		email, err := s.refEmail(ctx, projectID, ref)
+		if err != nil {
+			return err
+		}
+		return s.deactivateInternalMember(ctx, projectID, email)
 	}
 
 	var written salesforceWriteRecord
 	// localOnly: the deactivation ran without a Salesforce half (see below);
 	// a commit failure then has no orphan to record.
 	var localOnly bool
-	res, err := s.deps.Memberships.UpsertWithin(ctx, projectID, normalized, func(ctx context.Context, wc repository.MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
+	// See updateRoles: the address of the targeted row, once the plan has read it.
+	normalized := ref.email
+	res, err := s.upsertWithinRef(ctx, projectID, ref, func(ctx context.Context, wc repository.MembershipWriteContext) (domain.SalesforceMembershipUpsert, domain.UpsertOnboardingStepRequest, error) {
 		if wc.Existing == nil {
 			return domain.SalesforceMembershipUpsert{}, domain.UpsertOnboardingStepRequest{},
 				&apierror.NotFoundError{Msg: "contact not found on this project"}
 		}
+		normalized = ref.addressOf(wc.Existing)
 		// A row whose deferred write is still PENDING keeps its ids coming:
 		// refuse. One whose write FAILED or was never published has no
 		// Salesforce half to undo: deactivate it locally and close the
@@ -965,7 +1077,25 @@ func (s *projectMembershipWriteService) ResendInvitation(ctx context.Context, pr
 	if err != nil {
 		return err
 	}
-	row, err := s.deps.Memberships.GetMembershipByEmail(ctx, projectID, normalized)
+	return s.resend(ctx, projectID, membershipRef{email: normalized})
+}
+
+// ResendInvitationByID implements ProjectMembershipWriteService.
+func (s *projectMembershipWriteService) ResendInvitationByID(ctx context.Context, projectID, projectContactID string) error {
+	if _, err := s.authorizeMembershipWrite(ctx, projectID); err != nil {
+		return err
+	}
+	ref, err := membershipRefByID(projectContactID)
+	if err != nil {
+		return err
+	}
+	return s.resend(ctx, projectID, ref)
+}
+
+// resend is the one body behind both ResendInvitation and
+// ResendInvitationByID; the caller has authorized the write and validated ref.
+func (s *projectMembershipWriteService) resend(ctx context.Context, projectID string, ref membershipRef) error {
+	row, err := s.membershipRow(ctx, projectID, ref)
 	if err != nil {
 		return err
 	}

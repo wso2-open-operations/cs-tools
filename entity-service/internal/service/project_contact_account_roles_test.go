@@ -17,9 +17,12 @@
 package service
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
@@ -110,5 +113,33 @@ func TestProjectContactRowToDomain_EmailAndCaseAccess(t *testing.T) {
 				t.Fatalf("email/grantsCaseAccess = %q/%v, want %q/%v", got.Email, got.GrantsCaseAccess, tc.wantEmail, tc.wantAccess)
 			}
 		})
+	}
+}
+
+// The list/search response carries the membership row's own id, for every row
+// including one with no linked user, and the existing user-id field stays the
+// user's.
+func TestProjectContactRowToDomain_CarriesTheMembershipRowID(t *testing.T) {
+	const rowID = "5b3e8d6a-3b4c-4d5e-8f90-123456789abc"
+	const userID = "9a2e8d6a-3b4c-4d5e-8f90-123456789abc"
+	linked := projectContactRowToDomain(repository.ProjectContactRow{
+		ProjectContactID: rowID, Email: "jane.doe@example.com", RegistrationState: "REGISTERED", ResolvedUserID: sampleStr(userID),
+	})
+	if linked.ProjectContactID != rowID || linked.ID == nil || *linked.ID != userID {
+		t.Errorf("linked row: projectContactId=%q id=%v, want %q and the user id", linked.ProjectContactID, linked.ID, rowID)
+	}
+	unlinked := projectContactRowToDomain(repository.ProjectContactRow{ProjectContactID: rowID, Email: "jane.doe@example.com", RegistrationState: "INVITED"})
+	if unlinked.ProjectContactID != rowID || unlinked.ID != nil {
+		t.Errorf("unlinked row: projectContactId=%q id=%v, want the row id and no user id", unlinked.ProjectContactID, unlinked.ID)
+	}
+	b, err := json.Marshal(unlinked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"projectContactId":"`+rowID+`"`) || strings.Contains(string(b), `"id":`) {
+		t.Errorf("json = %s", b)
+	}
+	if b, _ := json.Marshal(domain.ProjectContact{}); strings.Contains(string(b), "projectContactId") {
+		t.Errorf("a source with no row id must omit the field: %s", b)
 	}
 }

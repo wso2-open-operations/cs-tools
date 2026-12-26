@@ -2965,12 +2965,41 @@ by the ingest's duplicate guard.
 |---|---|---|---|
 | `POST /projects/{id}/contacts` | `{email, firstName?, lastName?, roles: []}` | **201** + `ProjectMembership` | 400 bad address / unknown role / no roles, 403, 404 unknown project, 409 already an active contact or a missing Salesforce id, 503 |
 | `POST /projects/{id}/contacts/validate` | `{email, inviterEmail?}` | **200** + `ProjectMembershipValidation` (`valid:false` + `reason` CONFLICT/FORBIDDEN/INVALID + `message` for a refusal; INVALID with the generic support message when a Salesforce id is missing) | 400 bad address, 403 not internal, 404, 503 |
-| `PATCH /projects/{id}/contacts/{email}` | `{roles: []}` | **200** + `ProjectMembership` | 400, 403, 404, 409 missing Salesforce id, 503 |
-| `DELETE /projects/{id}/contacts/{email}` | — | **204** | 400, 403, 404, 409 missing Salesforce id, 503 |
+| `PATCH /projects/{id}/memberships/{projectContactId}` | `{roles: []}` | **200** + `ProjectMembership` | 400 not a UUID / bad role, 403, 404 unknown id or an id of another project, 409 missing Salesforce id, 503. Keyed by `project_contact.id`: no address in the URL |
+| `DELETE /projects/{id}/memberships/{projectContactId}` | — | **204** | 400 not a UUID, 403, 404 unknown id or an id of another project, 409 missing Salesforce id, 503 |
+| `PATCH /projects/{id}/contacts/{email}` (**deprecated**) | `{roles: []}` | **200** + `ProjectMembership` | 400, 403, 404, 409 missing Salesforce id, 503. Same code as the id route; the address in the URL reaches access logs |
+| `DELETE /projects/{id}/contacts/{email}` (**deprecated**) | — | **204** | 400, 403, 404, 409 missing Salesforce id, 503 |
 | `POST /projects/{id}/internal-contacts` | same body as the invite | **201** + `ProjectMembership` | 400 not an internal project / domain not allowed / deactivated user, 403, 404, 409. Internal projects only; **not** behind `CSM_MIGRATION_PORTAL_WRITES_ENABLED` or the Sales Entity settings |
 | `POST /projects/{id}/internal-contacts/remove` | `{email}` | **204** | 400 not an internal project, 403, 404. Email in the body, not the URL; same ungated registration |
 | `POST /projects/{id}/internal-contacts/roles` | `{email, roles}` (at least one role) | **200** + `ProjectMembership` | 400 not an internal project / unknown, no or not-allowed roles (only Portal user and Admin), 403, 404. Email in the body; same ungated registration (the `PATCH .../contacts/{email}` route is behind the Salesforce-write flag) |
-| `POST /projects/{id}/contacts/{email}/resend-invitation` | — | **204** | 400, 403, 404, 409 not INVITED or missing Salesforce id, **429** inside the cooldown, 503 |
+| `POST /projects/{id}/memberships/{projectContactId}/resend-invitation` | — | **204** | 400 not a UUID, 403, 404 unknown id or an id of another project, 409 not INVITED or missing Salesforce id, **429** inside the cooldown, 503 |
+| `POST /projects/{id}/contacts/{email}/resend-invitation` (**deprecated**) | — | **204** | 400, 403, 404, 409 not INVITED or missing Salesforce id, **429** inside the cooldown, 503 |
+
+**Membership writes by row id.** The three change routes exist twice: keyed by
+`project_contact.id` under `/projects/{id}/memberships/{projectContactId}`
+(preferred) and keyed by `{email}` under `/contacts` (deprecated, kept while
+clients move over). Both resolve to one membership row and then run the same
+service code (`updateRoles`, `deactivate`, `resend`). The row id is unique,
+exists for a contact with no linked user, and removes the "which of the rows of
+this address" ambiguity (`membershipByEmail` picks the oldest; the id form
+hands the plan exactly the named row, `UpsertWithinRow`). It is read from
+`projectContactId` on each row of `POST /projects/{id}/contacts/search` and on
+the invite and role-change responses; `id` on a contact row is still the user
+id. The id is looked up inside the project in the path: a row of another
+project is a 404, like an unknown id, and a value that is not a UUID is a 400.
+It takes the same `(project, address)` advisory lock as the address form, so
+the two never race on one person. The route lives under `/memberships/`, not
+`/contacts/`, because `GET /projects/{id}/contacts/{contactId}` (a user id)
+already owns that wildcard position and `ServeMux` refuses a second wildcard
+name there. On an internal project the id is resolved to the row's stored
+address (within the project) and the address-keyed internal repository runs, so
+two rows of one address in an internal project are not told apart there.
+
+**Logs carry no address.** `middleware.RedactPath` replaces the address
+segment of the deprecated routes with `{email}` in the access log and in every
+`writeServiceError` line (`handler.logPath`), including requests nothing is
+registered for. `GET .../contacts/{contactId}` (a user id) and the static
+`search`/`validate` segments are left readable.
 
 - **Invite** resolves the project and its account, finds the Salesforce
   contact by address and creates it only if absent, finds the membership for

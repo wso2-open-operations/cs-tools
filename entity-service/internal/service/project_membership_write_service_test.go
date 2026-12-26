@@ -196,6 +196,11 @@ type fakeWriteMembershipRepo struct {
 	steps     []domain.UpsertOnboardingStepRequest
 	getErr    error
 	resolves  int
+	// rows are the membership rows known by id, each with the project it
+	// belongs to, for the by-id writes. byIDCalls counts UpsertWithinRow and
+	// GetMembershipByID calls, so a test can tell which form ran.
+	rows      []fakeMembershipRow
+	byIDCalls int
 	// completedRequests are the salesforce_write_request ids the upserts
 	// marked SUCCEEDED (CompletesSalesforceWriteRequestID).
 	completedRequests []string
@@ -209,11 +214,52 @@ func (f *fakeWriteMembershipRepo) DeactivateBySfID(context.Context, string, repo
 	return false, nil, errors.New("not used by the portal writes")
 }
 
+// fakeMembershipRow is a membership row of one project, found by its id.
+type fakeMembershipRow struct {
+	projectID string
+	row       domain.ProjectMembershipRow
+}
+
+// byID mirrors the repository: a row of another project is no row at all.
+func (f *fakeWriteMembershipRepo) byID(projectID, id string) (*domain.ProjectMembershipRow, error) {
+	f.byIDCalls++
+	for _, r := range f.rows {
+		if r.row.ProjectContactID == id && r.projectID == projectID {
+			row := r.row
+			return &row, nil
+		}
+	}
+	return nil, &apierror.NotFoundError{Msg: "contact not found on this project"}
+}
+
+func (f *fakeWriteMembershipRepo) GetMembershipByID(_ context.Context, projectID, id string) (domain.ProjectMembershipRow, error) {
+	row, err := f.byID(projectID, id)
+	if err != nil {
+		return domain.ProjectMembershipRow{}, err
+	}
+	return *row, nil
+}
+
+func (f *fakeWriteMembershipRepo) UpsertWithinRow(ctx context.Context, projectID, id string, plan repository.MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
+	if f.targetErr != nil {
+		return domain.SalesforceMembershipUpsertResult{}, f.targetErr
+	}
+	row, err := f.byID(projectID, id)
+	if err != nil {
+		return domain.SalesforceMembershipUpsertResult{}, err
+	}
+	return f.run(ctx, row, plan)
+}
+
 func (f *fakeWriteMembershipRepo) UpsertWithin(ctx context.Context, _, _ string, plan repository.MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
 	if f.targetErr != nil {
 		return domain.SalesforceMembershipUpsertResult{}, f.targetErr
 	}
-	in, step, err := plan(ctx, repository.MembershipWriteContext{Target: f.target, Existing: f.existing})
+	return f.run(ctx, f.existing, plan)
+}
+
+func (f *fakeWriteMembershipRepo) run(ctx context.Context, existing *domain.ProjectMembershipRow, plan repository.MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
+	in, step, err := plan(ctx, repository.MembershipWriteContext{Target: f.target, Existing: existing})
 	if err != nil {
 		// The transaction rolls back: no rows are written.
 		return domain.SalesforceMembershipUpsertResult{}, err
@@ -230,7 +276,7 @@ func (f *fakeWriteMembershipRepo) UpsertWithin(ctx context.Context, _, _ string,
 		AccountID:             writeAccountID,
 		UserID:                "9a2e8d6a-3b4c-4d5e-8f90-123456789abc",
 		ProjectContactID:      writeProjectContactID,
-		CreatedProjectContact: f.existing == nil,
+		CreatedProjectContact: existing == nil,
 	}
 	if in.DeferredSalesforceWrite != nil {
 		res.SalesforceWriteRequestID = writeRequestID

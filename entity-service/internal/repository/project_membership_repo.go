@@ -51,9 +51,21 @@ type ProjectMembershipRepository interface {
 	// caller-supplied step — the portal writes' Salesforce half. See
 	// MembershipWritePlan for the ordering and why it is safe.
 	UpsertWithin(ctx context.Context, projectID, email string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error)
+	// UpsertWithinRow is UpsertWithin for a caller that names the membership
+	// row itself (project_contact.id) instead of an address. The plan is
+	// handed exactly that row as Existing -- never another row of the same
+	// person -- and the row must belong to projectID: a NotFoundError for an
+	// unknown id or one that belongs to another project, so a caller cannot
+	// reach across projects. It takes the same write lock as the address
+	// form, so the two never run at once on one person.
+	UpsertWithinRow(ctx context.Context, projectID, projectContactID string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error)
 	// GetMembershipByEmail returns the membership of projectID held by
 	// email, outside any transaction. A NotFoundError when there is none.
 	GetMembershipByEmail(ctx context.Context, projectID, email string) (domain.ProjectMembershipRow, error)
+	// GetMembershipByID returns the membership row projectContactID of
+	// projectID, outside any transaction. A NotFoundError when there is no
+	// such row in that project (an id of another project counts as none).
+	GetMembershipByID(ctx context.Context, projectID, projectContactID string) (domain.ProjectMembershipRow, error)
 	// ResolveWriteContext reads what UpsertWithin would hand its plan -- the
 	// project, its account and any membership already there -- outside any
 	// transaction and without the write lock, and writes nothing. It is for
@@ -302,6 +314,17 @@ func upsertTx(ctx context.Context, tx pgx.Tx, in domain.SalesforceMembershipUpse
 
 // UpsertWithin implements ProjectMembershipRepository.
 func (r *projectMembershipRepo) UpsertWithin(ctx context.Context, projectID, email string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
+	return r.upsertWithin(ctx, projectID, "", email, plan)
+}
+
+// UpsertWithinRow implements ProjectMembershipRepository.
+func (r *projectMembershipRepo) UpsertWithinRow(ctx context.Context, projectID, projectContactID string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
+	return r.upsertWithin(ctx, projectID, projectContactID, "", plan)
+}
+
+// upsertWithin is the body of UpsertWithin and UpsertWithinRow. Exactly one of
+// projectContactID and email names the membership.
+func (r *projectMembershipRepo) upsertWithin(ctx context.Context, projectID, projectContactID, email string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
 	var res domain.SalesforceMembershipUpsertResult
 	// planned records that the write ran to the end -- the plan, and with it the
 	// Salesforce half, completed -- so any error InTx still returns can only be
@@ -311,7 +334,7 @@ func (r *projectMembershipRepo) UpsertWithin(ctx context.Context, projectID, ema
 	// The identity is stamped on the transaction only; plan keeps the caller's ctx.
 	err := r.db.InTx(WithSystemIdentity(ctx), func(tx pgx.Tx) error {
 		var err error
-		res, err = upsertWithinTx(ctx, tx, projectID, email, plan)
+		res, err = upsertWithinTx(ctx, tx, projectID, projectContactID, email, plan)
 		planned = err == nil
 		return err
 	})
@@ -325,8 +348,26 @@ func (r *projectMembershipRepo) UpsertWithin(ctx context.Context, projectID, ema
 	}
 }
 
-// upsertWithinTx is UpsertWithin's body, run inside tx.
-func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, email string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
+// upsertWithinTx is UpsertWithin's body, run inside tx. A non-empty
+// projectContactID selects the membership by row id (and ignores email);
+// otherwise it is selected by email.
+func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, projectContactID, email string, plan MembershipWritePlan) (domain.SalesforceMembershipUpsertResult, error) {
+	if projectContactID != "" {
+		// The write lock is keyed by (project, address), so a write by row id
+		// serialises with a write by address for the same person. The address
+		// is read first, only to learn the key, and the row is read again
+		// below once the lock is held.
+		var rowEmail string
+		err := tx.QueryRow(ctx, `SELECT LOWER(email) FROM project_contact WHERE id = $1::uuid AND project_id = $2::uuid`,
+			projectContactID, projectID).Scan(&rowEmail)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.SalesforceMembershipUpsertResult{}, &apierror.NotFoundError{Msg: msgContactNotOnProject}
+		}
+		if err != nil {
+			return domain.SalesforceMembershipUpsertResult{}, fmt.Errorf("membership write: resolve membership row: %w", err)
+		}
+		email = rowEmail
+	}
 	if err := lockMembershipWriteKey(ctx, tx, projectID, email); err != nil {
 		return domain.SalesforceMembershipUpsertResult{}, err
 	}
@@ -335,7 +376,15 @@ func upsertWithinTx(ctx context.Context, tx pgx.Tx, projectID, email string, pla
 	if err != nil {
 		return domain.SalesforceMembershipUpsertResult{}, err
 	}
-	existing, err := membershipByEmail(ctx, tx, projectID, email)
+	var existing *domain.ProjectMembershipRow
+	if projectContactID != "" {
+		existing, err = membershipByID(ctx, tx, projectID, projectContactID)
+		if err == nil && existing == nil {
+			err = &apierror.NotFoundError{Msg: msgContactNotOnProject}
+		}
+	} else {
+		existing, err = membershipByEmail(ctx, tx, projectID, email)
+	}
 	if err != nil {
 		return domain.SalesforceMembershipUpsertResult{}, err
 	}
@@ -417,7 +466,19 @@ func (r *projectMembershipRepo) GetMembershipByEmail(ctx context.Context, projec
 		return domain.ProjectMembershipRow{}, err
 	}
 	if row == nil {
-		return domain.ProjectMembershipRow{}, &apierror.NotFoundError{Msg: "contact not found on this project"}
+		return domain.ProjectMembershipRow{}, &apierror.NotFoundError{Msg: msgContactNotOnProject}
+	}
+	return *row, nil
+}
+
+// GetMembershipByID implements ProjectMembershipRepository.
+func (r *projectMembershipRepo) GetMembershipByID(ctx context.Context, projectID, projectContactID string) (domain.ProjectMembershipRow, error) {
+	row, err := membershipByID(ctx, r.db, projectID, projectContactID)
+	if err != nil {
+		return domain.ProjectMembershipRow{}, err
+	}
+	if row == nil {
+		return domain.ProjectMembershipRow{}, &apierror.NotFoundError{Msg: msgContactNotOnProject}
 	}
 	return *row, nil
 }
@@ -484,6 +545,19 @@ func membershipByEmail(ctx context.Context, q querier, projectID, email string) 
 		`WHERE pc.project_id = $3 AND LOWER(pc.email) = LOWER($4)
 		ORDER BY pc.created_on`,
 		projectID, strings.ToLower(strings.TrimSpace(email)))
+}
+
+// msgContactNotOnProject is the 404 for a membership that is not on the
+// project, whichever way it was named.
+const msgContactNotOnProject = "contact not found on this project"
+
+// membershipByID reads one membership by its row id, scoped to projectID: a
+// row of another project is "none", exactly like an unknown id. nil (with no
+// error) when there is none. The caller has validated both ids as UUIDs.
+func membershipByID(ctx context.Context, q querier, projectID, projectContactID string) (*domain.ProjectMembershipRow, error) {
+	return queryMembershipRow(ctx, q,
+		`WHERE pc.id = $3::uuid AND pc.project_id = $4::uuid`,
+		projectContactID, projectID)
 }
 
 // latestLiveMembershipOfUser reads the live membership (not DEACTIVATED, with a
