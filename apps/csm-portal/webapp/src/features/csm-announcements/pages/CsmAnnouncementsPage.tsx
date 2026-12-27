@@ -23,6 +23,7 @@ import {
   LinearProgress,
   MenuItem,
   Skeleton,
+  Tab,
   Table,
   TableBody,
   TableCell,
@@ -30,6 +31,7 @@ import {
   TableHead,
   TablePagination,
   TableRow,
+  Tabs,
   TextField,
   Typography,
 } from "@wso2/oxygen-ui";
@@ -125,26 +127,27 @@ const OPEN_CASE_STATES: CaseState[] = [
 ];
 
 /**
- * Two filters, for two different things. State is the customer-facing state of an
- * announcement that has been sent to projects (Open or Closed). Stage is where an
- * announcement is in being created: drafted, waiting for approval, approved or
- * published. Stage is the creators' workspace, none of it customer-facing yet, so
- * only someone who can create announcements sees it.
+ * Two sections. "Announcements" lists what has been sent to customer projects,
+ * filtered by its State (Open or Closed). "Requests" is where announcements are
+ * created: its State filter is the stage of the request (drafted, pending
+ * approval, approved, published). Requests are the creators' workspace, none of
+ * it customer-facing yet, so only someone who can create announcements sees them.
  */
 type StateChoice = "" | "open" | "closed";
-type StageChoice = "" | AnnouncementRequestState;
+type RequestStateChoice = "" | AnnouncementRequestState;
+type SectionId = "announcements" | "requests";
 
 const STATE_CHOICE_LABEL: Record<Exclude<StateChoice, "">, string> = { open: "Open", closed: "Closed" };
 
-const STAGE_LABEL: Record<AnnouncementRequestState, string> = {
+const REQUEST_STATE_LABEL: Record<AnnouncementRequestState, string> = {
   draft: "Drafted",
   pending_approval: "Pending Approval",
   approved: "Approved",
   published: "Published",
 };
 
-/** The order the Stage filter lists its choices in. */
-const STAGES: AnnouncementRequestState[] = ["draft", "pending_approval", "approved", "published"];
+/** The order the Requests State filter lists its choices in; also what "All" asks for. */
+const REQUEST_STATES: AnnouncementRequestState[] = ["draft", "pending_approval", "approved", "published"];
 
 /** The case states a State choice filters the published announcements by. */
 function caseStatesFor(choice: StateChoice): CaseState[] {
@@ -168,7 +171,6 @@ function caseStatesFor(choice: StateChoice): CaseState[] {
  * matching requests as one merged, paginated list. Like the Announcements
  * tab's own state filter, an empty selection means every state.
  */
-const REQUEST_STATE_LABEL = STAGE_LABEL;
 
 /** Chip colour per request lifecycle state: draft grey, awaiting review amber, approved blue, published green. */
 const REQUEST_STATE_ROLE: Record<AnnouncementRequestState, SemanticRole> = {
@@ -288,12 +290,14 @@ export default function CsmAnnouncementsPage(): JSX.Element {
   // Seeded once from `?tab=pending` (the create form's post-save redirect, which
   // lands on the request just saved), not kept in sync afterward.
   const [stateChoice, setStateChoice] = useState<StateChoice>("");
-  const [stage, setStage] = useState<StageChoice>(searchParams.get("tab") === "pending" ? "pending_approval" : "");
-  // Derived rather than stored so a `?tab=pending` link still lands on its stage
+  const [section, setSection] = useState<SectionId>(searchParams.get("tab") === "pending" ? "requests" : "announcements");
+  // Opens on what is waiting for a decision, the creators' usual starting point.
+  const [requestState, setRequestState] = useState<RequestStateChoice>("pending_approval");
+  // Derived rather than stored so a `?tab=pending` link still lands on Requests
   // once the caller's roles have loaded, and a caller without the capability is
-  // never left on a stage that is not offered.
-  const activeStage: StageChoice = canCreateAnnouncement ? stage : "";
-  const showRequests = activeStage !== "";
+  // never left on a section that is not shown.
+  const activeSection: SectionId = canCreateAnnouncement ? section : "announcements";
+  const showRequests = activeSection === "requests";
   const [filters, setFilters] = useState<AnnouncementFilters>(DEFAULT_ANNOUNCEMENT_FILTERS);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_ROWS_PER_PAGE);
@@ -305,7 +309,7 @@ export default function CsmAnnouncementsPage(): JSX.Element {
   const registryRows = data?.rows ?? [];
   const total = data?.total ?? 0;
 
-  const pendingStates: AnnouncementRequestState[] = activeStage !== "" ? [activeStage] : [];
+  const pendingStates: AnnouncementRequestState[] = requestState !== "" ? [requestState] : REQUEST_STATES;
   const [pendingPage, setPendingPage] = useState(0);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   // Only ever populated by clicking a batch row below — the registry search
@@ -316,7 +320,7 @@ export default function CsmAnnouncementsPage(): JSX.Element {
   // no publishedCaseIds at all.
   const [selectedCaseMembers, setSelectedCaseMembers] = useState<AnnouncementRegistryCaseMember[]>([]);
   const pendingSearch = useSearchAnnouncementRequests(
-    pendingStates.length > 0 ? pendingStates : ["pending_approval"],
+    pendingStates,
     pendingPage,
     PENDING_ROWS_PER_PAGE,
     { enabled: canCreateAnnouncement && showRequests },
@@ -354,14 +358,14 @@ export default function CsmAnnouncementsPage(): JSX.Element {
     setPage(0);
   };
 
-  const activeFilterCount = (stateChoice === "" ? 0 : 1) + (activeStage === "" ? 0 : 1) + filters.projectIds.length;
+  const activeFilterCount = (stateChoice === "" ? 0 : 1) + filters.projectIds.length;
 
   const chooseState = (choice: StateChoice): void => {
     setStateChoice(choice);
     setPage(0);
   };
-  const chooseStage = (choice: StageChoice): void => {
-    setStage(choice);
+  const chooseRequestState = (choice: RequestStateChoice): void => {
+    setRequestState(choice);
     setPendingPage(0);
   };
 
@@ -409,6 +413,17 @@ export default function CsmAnnouncementsPage(): JSX.Element {
         </Box>
       </Box>
 
+      {canCreateAnnouncement && (
+        <Tabs
+          value={activeSection}
+          onChange={(_, v) => setSection(v as SectionId)}
+          sx={{ borderBottom: 1, borderColor: "divider" }}
+        >
+          <Tab value="announcements" label="Announcements" />
+          <Tab value="requests" label="Requests" />
+        </Tabs>
+      )}
+
       {/* Filters — search + state + project, all "show all" by default */}
       <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "center" }}>
         {!showRequests && (
@@ -445,46 +460,43 @@ export default function CsmAnnouncementsPage(): JSX.Element {
         </Box>
         )}
         <Box sx={{ flex: "1 1 160px", minWidth: 150 }}>
-          <TextField
-            select
-            fullWidth
-            size="small"
-            id="announcements-filter-state"
-            label="State"
-            value={stateChoice}
-            // State is about announcements already sent; a stage in the making has none.
-            disabled={showRequests}
-            onChange={(e) => chooseState(e.target.value as StateChoice)}
-            slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? STATE_CHOICE_LABEL[v as Exclude<StateChoice, "">] : "All") } }}
-            InputLabelProps={{ shrink: true }}
-          >
-            <MenuItem value="">All</MenuItem>
-            <MenuItem value="open">{STATE_CHOICE_LABEL.open}</MenuItem>
-            <MenuItem value="closed">{STATE_CHOICE_LABEL.closed}</MenuItem>
-          </TextField>
-        </Box>
-        {canCreateAnnouncement && (
-          <Box sx={{ flex: "1 1 180px", minWidth: 160 }}>
+          {showRequests ? (
             <TextField
               select
               fullWidth
               size="small"
-              id="announcements-filter-stage"
-              label="Stage"
-              value={activeStage}
-              onChange={(e) => chooseStage(e.target.value as StageChoice)}
-              slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? STAGE_LABEL[v as AnnouncementRequestState] : "All") } }}
+              id="announcement-requests-filter-state"
+              label="State"
+              value={requestState}
+              onChange={(e) => chooseRequestState(e.target.value as RequestStateChoice)}
+              slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? REQUEST_STATE_LABEL[v as AnnouncementRequestState] : "All") } }}
               InputLabelProps={{ shrink: true }}
             >
               <MenuItem value="">All</MenuItem>
-              {STAGES.map((st) => (
+              {REQUEST_STATES.map((st) => (
                 <MenuItem key={st} value={st}>
-                  {STAGE_LABEL[st]}
+                  {REQUEST_STATE_LABEL[st]}
                 </MenuItem>
               ))}
             </TextField>
-          </Box>
-        )}
+          ) : (
+            <TextField
+              select
+              fullWidth
+              size="small"
+              id="announcements-filter-state"
+              label="State"
+              value={stateChoice}
+              onChange={(e) => chooseState(e.target.value as StateChoice)}
+              slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? STATE_CHOICE_LABEL[v as Exclude<StateChoice, "">] : "All") } }}
+              InputLabelProps={{ shrink: true }}
+            >
+              <MenuItem value="">All</MenuItem>
+              <MenuItem value="open">{STATE_CHOICE_LABEL.open}</MenuItem>
+              <MenuItem value="closed">{STATE_CHOICE_LABEL.closed}</MenuItem>
+            </TextField>
+          )}
+        </Box>
         {!showRequests && (
         <Box sx={{ flex: "1 1 220px", minWidth: 200 }}>
           <AsyncProjectMultiSelect
@@ -495,7 +507,7 @@ export default function CsmAnnouncementsPage(): JSX.Element {
           />
         </Box>
         )}
-        {activeFilterCount > 0 && (
+        {!showRequests && activeFilterCount > 0 && (
           <Button
             variant="text"
             size="small"
@@ -503,7 +515,6 @@ export default function CsmAnnouncementsPage(): JSX.Element {
             startIcon={<X size={16} />}
             onClick={() => {
               chooseState("");
-              chooseStage("");
               patchFilters({ states: [], projectIds: [] });
             }}
           >

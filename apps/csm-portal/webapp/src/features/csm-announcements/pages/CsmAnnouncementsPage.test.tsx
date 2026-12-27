@@ -102,16 +102,15 @@ function render(ui: ReactElement, initialPath = "/"): ReturnType<typeof rtlRende
   return rtlRender(<MemoryRouter initialEntries={[initialPath]}>{ui}</MemoryRouter>);
 }
 
-/** Picks a choice in the State filter (Open or Closed, the sent announcements). */
+/** Picks a choice in the State filter of whichever section is showing. */
 function chooseState(name: string): void {
   fireEvent.mouseDown(screen.getByRole("combobox", { name: /state/i }));
   fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name }));
 }
 
-/** Picks a choice in the Stage filter (where an announcement is in being created). */
-function chooseStage(name: string): void {
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: /stage/i }));
-  fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name }));
+/** Opens the Requests section (the creators' workspace). */
+function openRequests(): void {
+  fireEvent.click(screen.getByRole("tab", { name: "Requests" }));
 }
 
 // kind="case" — an announcement-type case with no owning request, rendered
@@ -222,32 +221,35 @@ describe("CsmAnnouncementsPage — New announcement button", () => {
   });
 });
 
-// The Stage filter (drafted, pending approval, approved, published) is the
-// creators' workspace: everyone else sees only the State filter, and the page
+// The Requests section (drafts and requests awaiting approval) is the creators'
+// workspace: everyone else sees only the published announcements, and the page
 // does not even ask the backend for the request list, which it refuses to them.
-describe("CsmAnnouncementsPage — State and Stage filters", () => {
+describe("CsmAnnouncementsPage — Announcements and Requests sections", () => {
   beforeEach(() => {
     mockResult({ data: { rows: [ROW], total: 1, limit: 20, offset: 0, hasMore: false } });
   });
 
-  const optionNames = (name: RegExp): string[] => {
-    fireEvent.mouseDown(screen.getByRole("combobox", { name }));
+  const optionNames = (): string[] => {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /state/i }));
     return within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent ?? "");
   };
 
-  it("offers a creator State (Open, Closed) and Stage (the four stages), and no tabs", () => {
+  it("shows a creator both sections, each with its own State filter", () => {
     mockRoles = ["cs_engineer", "announcement_creator"];
     render(<CsmAnnouncementsPage />);
-    expect(screen.queryByRole("tab", { name: "Requests" })).not.toBeInTheDocument();
-    expect(optionNames(/state/i)).toEqual(["All", "Open", "Closed"]);
+    expect(screen.getByRole("tab", { name: "Announcements" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Requests" })).toBeInTheDocument();
+    expect(optionNames()).toEqual(["All", "Open", "Closed"]);
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
-    expect(optionNames(/stage/i)).toEqual(["All", "Drafted", "Pending Approval", "Approved", "Published"]);
+    openRequests();
+    expect(optionNames()).toEqual(["All", "Drafted", "Pending Approval", "Approved", "Published"]);
+    expect(screen.queryByRole("combobox", { name: /stage/i })).not.toBeInTheDocument();
   });
 
-  it("offers an admin the Stage filter without the role", () => {
+  it("shows an admin both sections without the role", () => {
     mockRoles = ["admin"];
     render(<CsmAnnouncementsPage />);
-    expect(screen.getByRole("combobox", { name: /stage/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Requests" })).toBeInTheDocument();
   });
 
   for (const [label, roles] of [
@@ -255,11 +257,13 @@ describe("CsmAnnouncementsPage — State and Stage filters", () => {
     ["a view-only role", ["viewer"]],
     ["a holder of the role who cannot write", ["viewer", "announcement_creator"]],
   ] as const) {
-    it(`gives ${label} the State filter only, and the published announcements`, () => {
+    it(`hides the sections from ${label}, who still sees the published announcements`, () => {
       mockRoles = [...roles];
       render(<CsmAnnouncementsPage />);
-      expect(screen.queryByRole("combobox", { name: /stage/i })).not.toBeInTheDocument();
-      expect(optionNames(/state/i)).toEqual(["All", "Open", "Closed"]);
+      expect(screen.queryByRole("tab", { name: "Requests" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+      expect(screen.getByText("Scheduled maintenance on Choreo")).toBeInTheDocument();
+      expect(optionNames()).toEqual(["All", "Open", "Closed"]);
     });
   }
 
@@ -272,22 +276,23 @@ describe("CsmAnnouncementsPage — State and Stage filters", () => {
     }
   });
 
-  it("keeps a ?tab=pending link on the published announcements for a caller without access", () => {
+  it("keeps a ?tab=pending link on the Announcements section for a caller without access", () => {
     mockRoles = ["cs_engineer"];
     render(<CsmAnnouncementsPage />, "/announcements?tab=pending");
     expect(screen.getByText("Scheduled maintenance on Choreo")).toBeInTheDocument();
     expect(screen.queryByText("Upcoming maintenance")).not.toBeInTheDocument();
   });
 
-  it("asks for the stage that was chosen, only once it is chosen, and leaves State for the sent ones", () => {
+  it("asks for the request list only once Requests is open, starting on Pending Approval", () => {
     mockRoles = ["cs_engineer", "announcement_creator"];
     render(<CsmAnnouncementsPage />);
     expect(mockedUseSearchRequests.mock.calls.at(-1)?.[3]).toEqual({ enabled: false });
-    chooseStage("Drafted");
+    openRequests();
     const last = mockedUseSearchRequests.mock.calls.at(-1)!;
-    expect(last[0]).toEqual(["draft"]);
+    expect(last[0]).toEqual(["pending_approval"]);
     expect(last[3]).toEqual({ enabled: true });
-    expect(screen.getByRole("combobox", { name: /state/i })).toHaveAttribute("aria-disabled", "true");
+    chooseState("All");
+    expect(mockedUseSearchRequests.mock.calls.at(-1)![0]).toEqual(["draft", "pending_approval", "approved", "published"]);
   });
 });
 
@@ -502,7 +507,7 @@ describe("CsmAnnouncementsPage — request stages", () => {
     } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
     render(<CsmAnnouncementsPage />);
 
-    chooseStage("Pending Approval");
+    openRequests();
 
     expect(screen.getByText("Upcoming maintenance")).toBeInTheDocument();
     // states is the 1st arg of useSearchAnnouncementRequests(states, page, pageSize).
@@ -529,7 +534,7 @@ describe("CsmAnnouncementsPage — request stages", () => {
     } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
     render(<CsmAnnouncementsPage />);
 
-    chooseStage("Pending Approval");
+    openRequests();
 
     expect(screen.getAllByText("Security")).toHaveLength(1);
   });
@@ -570,7 +575,7 @@ describe("CsmAnnouncementsPage — request stages", () => {
     } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
     render(<CsmAnnouncementsPage />);
 
-    chooseStage("Pending Approval");
+    openRequests();
 
     expect(screen.getByRole("columnheader", { name: "Drafted by" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Approved by" })).toBeInTheDocument();
@@ -619,7 +624,7 @@ describe("CsmAnnouncementsPage — request stages", () => {
     fireEvent.click(screen.getByText("Upcoming maintenance window"));
     fireEvent.click(screen.getByText("close dialog"));
 
-    chooseStage("Pending Approval");
+    openRequests();
     fireEvent.click(screen.getByText("Upcoming maintenance"));
 
     expect(screen.getByText(`request dialog: ${PENDING_REQUEST.id}`)).toBeInTheDocument();
@@ -633,7 +638,7 @@ describe("CsmAnnouncementsPage — request stages", () => {
   it("shows the empty state text for the selected pending state", () => {
     mockResult({ data: { rows: [], total: 0, limit: 20, offset: 0, hasMore: false } });
     render(<CsmAnnouncementsPage />);
-    chooseStage("Pending Approval");
+    openRequests();
     expect(screen.getByText(/no pending approval requests/i)).toBeInTheDocument();
   });
 
@@ -659,7 +664,8 @@ describe("CsmAnnouncementsPage — request stages", () => {
     } as unknown as ReturnType<typeof useSearchAnnouncementRequests>);
     render(<CsmAnnouncementsPage />);
 
-    chooseStage("Published");
+    openRequests();
+    chooseState("Published");
 
     const lastCall = mockedUseSearchRequests.mock.calls.at(-1)!;
     expect(lastCall[0]).toEqual(["published"]);
