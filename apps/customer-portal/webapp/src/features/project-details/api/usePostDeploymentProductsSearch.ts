@@ -47,7 +47,6 @@ function mergeAuthHeadersIntoFetchInit(
 ): Headers {
   const merged = new Headers(initHeaders ?? undefined);
   merged.set("Authorization", `Bearer ${idToken}`);
-  merged.set("x-user-id-token", idToken);
   if (!merged.has("Accept")) {
     merged.set("Accept", "application/json");
   }
@@ -55,7 +54,7 @@ function mergeAuthHeadersIntoFetchInit(
 }
 
 /**
- * Returns a fetch-compatible function that applies Bearer + x-user-id-token while
+ * Returns a fetch-compatible function that applies the Bearer token while
  * preserving caller headers (e.g. Content-Type for JSON POST body binding).
  * Use when `useAuthApiClient` cannot be used (e.g. token from `getIdToken()` inside useQueries).
  *

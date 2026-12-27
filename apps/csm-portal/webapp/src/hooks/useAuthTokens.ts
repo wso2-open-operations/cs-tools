@@ -67,11 +67,10 @@ function isSdkNotInitializedError(error: unknown): boolean {
 
 export interface AuthTokens {
   token: string;
-  idToken: string;
 }
 
 /**
- * Resolves a fresh access/ID token pair, recovering from a dead refresh
+ * Resolves a fresh access token, recovering from a dead refresh
  * token the same way for every caller: retry once (a concurrent caller, or
  * the SDK's own periodic background refresh, may have already re-minted the
  * token), then a silent hidden-iframe re-auth if the IdP session is still
@@ -90,10 +89,10 @@ export interface AuthTokens {
  */
 export function useAuthTokens() {
   const { signIn, signInSilently } = useAsgardeo();
-  const { getAccessToken, getIdToken } = useTokenSource();
+  const { getAccessToken } = useTokenSource();
   const logger = useLogger();
 
-  // getAccessToken/getIdToken are stable across AsgardeoProvider re-renders,
+  // getAccessToken is stable across AsgardeoProvider re-renders,
   // but signIn/signInSilently are not — the provider recreates them every
   // render. Reading them through a ref (updated on every render, but never
   // itself a dependency) keeps redirectToSignIn/trySilentSignIn — and
@@ -144,9 +143,8 @@ export function useAuthTokens() {
 
   const attemptGetTokens = useCallback(async (): Promise<AuthTokens> => {
     let token: string | undefined;
-    let idToken: string | undefined;
     try {
-      [token, idToken] = await Promise.all([getAccessToken(), getIdToken()]);
+      token = await getAccessToken();
     } catch (error) {
       // Normalise the SDK-not-initialized race into the shared "auth not
       // ready" signal so callers warn-and-retry instead of surfacing a raw
@@ -159,11 +157,8 @@ export function useAuthTokens() {
     if (!token) {
       throw new Error("Unable to retrieve access token");
     }
-    if (!idToken) {
-      throw new Error("Unable to retrieve ID token");
-    }
-    return { token, idToken };
-  }, [getAccessToken, getIdToken]);
+    return { token };
+  }, [getAccessToken]);
 
   return useCallback(async (): Promise<AuthTokens> => {
     try {

@@ -118,7 +118,6 @@ describe("useCaseActivityStream", () => {
     expect(source.url).toBe("https://stream.example.com/cases/case%201/activities/stream");
     expect(source.init.headers).toEqual({
       Authorization: "Bearer id-token",
-      "x-user-id-token": "id-token",
     });
   });
 

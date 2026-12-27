@@ -20,20 +20,19 @@ import { AUTH_SCOPES, tokenExchangeClientId } from "@config/tokenExchangeConfig"
 import { useHost } from "@context/host/HostContext";
 
 /**
- * Where the tokens sent to the backend come from.
+ * Where the access token sent to the backend comes from.
  *
- * On its own, the portal signs the user in and uses that session's tokens.
- * Loaded inside a host, the session belongs to the host and its tokens are
- * meant for the host's client, so the portal asks the host for a pair
- * exchanged for its own client id instead. If the exchange yields no ID
- * token, the session's is used.
+ * On its own, the portal signs the user in and uses that session's token.
+ * Loaded inside a host, the session belongs to the host and its token is
+ * meant for the host's client, so the portal asks the host for one
+ * exchanged for its own client id instead.
  *
  * `rejectedToken` is an access token the backend has just answered 401 to. A
  * host drops it and exchanges again; the SDK renews by its own means, so on
  * its own the argument is unused.
  */
 export function useTokenSource() {
-  const { getAccessToken: getSessionAccessToken, getIdToken: getSessionIdToken } = useAsgardeo();
+  const { getAccessToken: getSessionAccessToken } = useAsgardeo();
   const host = useHost();
 
   const getAccessToken = useCallback(
@@ -45,13 +44,5 @@ export function useTokenSource() {
     [host, getSessionAccessToken],
   );
 
-  // Asked for alongside the access token, so in a host this is answered from
-  // the same exchange rather than a second one.
-  const getIdToken = useCallback(async (): Promise<string> => {
-    if (!host) return getSessionIdToken();
-    const tokens = await host.getTokens({ clientId: tokenExchangeClientId(), scopes: AUTH_SCOPES });
-    return tokens.idToken ?? getSessionIdToken();
-  }, [host, getSessionIdToken]);
-
-  return { getAccessToken, getIdToken };
+  return { getAccessToken };
 }

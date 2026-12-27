@@ -23,7 +23,6 @@ const N = 6;
 const URL_BASE = "https://backend.example.test/api";
 
 const getAccessTokenMock = vi.fn();
-const getIdTokenMock = vi.fn();
 const signInMock = vi.fn();
 const signInSilentlyMock = vi.fn();
 const getTokensMock = vi.fn();
@@ -33,7 +32,6 @@ vi.mock("@asgardeo/react", () => ({
   useAsgardeo: () => ({
     isSignedIn: true,
     getAccessToken: getAccessTokenMock,
-    getIdToken: getIdTokenMock,
     signIn: signInMock,
     signInSilently: signInSilentlyMock,
   }),
@@ -111,7 +109,6 @@ describe("useAuthApiClient single-flight token recovery", () => {
         : jsonResponse(401);
     });
     getAccessTokenMock.mockReset().mockImplementation(async () => currentToken);
-    getIdTokenMock.mockReset().mockResolvedValue("id-token");
     getTokensMock.mockReset();
     signInMock.mockReset().mockResolvedValue(undefined);
     signInSilentlyMock.mockReset().mockImplementation(async () => {
@@ -151,7 +148,7 @@ describe("useAuthApiClient single-flight token recovery", () => {
           hostToken = "fresh-token";
           exchanges += 1;
         }
-        return { accessToken: hostToken, idToken: "id-token" };
+        return { accessToken: hostToken };
       },
     );
     hostValue = { getTokens: getTokensMock };
@@ -308,7 +305,7 @@ describe("useAuthApiClient single-flight token recovery", () => {
           releaseLightRead = resolve;
         });
       }
-      return { accessToken: nearExpiry, idToken: "id-token" };
+      return { accessToken: nearExpiry };
     });
     hostValue = { getTokens: getTokensMock };
 
