@@ -326,20 +326,30 @@ export default function SettingsUserManagement({
     (c) => c.canResendInvitation && !c.isCsIntegrationUser,
   );
 
-  const toggleSelected = useCallback((membershipId: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(membershipId)) next.delete(membershipId);
-      else if (next.size < BULK_CONTACTS_MAX) next.add(membershipId);
-      return next;
-    });
-  }, []);
+  // A selected contact that has left the list (removed, or the list was
+  // refreshed) no longer counts against the limit: both toggles start from the
+  // ids the current list still has.
+  const toggleSelected = useCallback(
+    (membershipId: string) => {
+      setSelectedIds((prev) => {
+        const live = new Set(contacts.map((c) => c.membershipId).filter(Boolean) as string[]);
+        const next = new Set([...prev].filter((id) => live.has(id)));
+        if (next.has(membershipId)) next.delete(membershipId);
+        else if (next.size < BULK_CONTACTS_MAX) next.add(membershipId);
+        return next;
+      });
+    },
+    [contacts],
+  );
 
   const togglePageSelected = useCallback(() => {
     setSelectedIds((prev) => {
-      const next = new Set(prev);
+      const live = new Set(contacts.map((c) => c.membershipId).filter(Boolean) as string[]);
+      const next = new Set([...prev].filter((id) => live.has(id)));
       const ids = selectableOnPage.map((c) => c.membershipId as string);
-      if (ids.every((id) => next.has(id))) {
+      // Any selected row on the page clears the page's selection, so the
+      // control still works at the limit when the page is only partly selected.
+      if (ids.some((id) => next.has(id))) {
         ids.forEach((id) => next.delete(id));
       } else {
         for (const id of ids) {
@@ -349,7 +359,7 @@ export default function SettingsUserManagement({
       }
       return next;
     });
-  }, [selectableOnPage]);
+  }, [contacts, selectableOnPage]);
 
   // Runs one action over the selected contacts and reports each outcome: the
   // ones that worked leave the selection, the ones that did not stay in it so

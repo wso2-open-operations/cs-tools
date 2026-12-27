@@ -7084,7 +7084,7 @@ paths:
                 projectContactIds:
                   type: array
                   minItems: 1
-                  maxItems: 10
+                  description: "At most 10 distinct memberships (ids are compared ignoring case and a repeated id is acted on once); more is a 400 and nothing is written."
                   items:
                     type: string
                     format: uuid

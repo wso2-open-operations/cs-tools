@@ -424,6 +424,27 @@ describe("SettingsUserManagement", () => {
       expect(screen.getByRole("checkbox", { name: "Select user10@acme.com" })).toBeDisabled();
     });
 
+    it("does not count a selected user who left the list against the limit", () => {
+      const make = (from: number, n: number) =>
+        Array.from({ length: n }, (_, i) => ({
+          id: `${from + i}`,
+          membershipId: `m-${from + i}`,
+          email: `user${from + i}@acme.com`,
+          membershipStatus: "REGISTERED",
+          isPortalUser: true,
+        }));
+      contactsState.data = make(0, 10);
+      const { rerender } = render(<SettingsUserManagement projectId="p-1" />);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select all users on this page" }));
+      expect(within(screen.getByRole("region", { name: "Bulk actions" })).getByText("10 selected")).toBeInTheDocument();
+
+      // The list refreshes and none of the ten is there any more.
+      contactsState.data = make(100, 3);
+      rerender(<SettingsUserManagement projectId="p-1" />);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select user100@acme.com" }));
+      expect(within(screen.getByRole("region", { name: "Bulk actions" })).getByText("1 selected")).toBeInTheDocument();
+    });
+
     it("offers no checkbox for a row the backend gave no membership id", () => {
       contactsState.data = rows;
       render(<SettingsUserManagement projectId="p-1" />);

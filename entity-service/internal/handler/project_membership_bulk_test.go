@@ -68,11 +68,11 @@ func postBulk(t *testing.T, svc *perIDMembershipService, body string, ctx contex
 // single write would have answered, and the order is the request's.
 func TestBulkProjectMemberships_ReportsEachMembershipOnItsOwn(t *testing.T) {
 	svc := &perIDMembershipService{errs: map[string]error{
-		"b": &apierror.NotFoundError{Msg: "contact not found on this project"},
-		"c": &apierror.ConflictError{Msg: "this is the last admin"},
-		"d": errors.New("pq: connection refused to 10.0.0.1"),
+		"00000000-0000-0000-0000-00000000000b": &apierror.NotFoundError{Msg: "contact not found on this project"},
+		"00000000-0000-0000-0000-00000000000c": &apierror.ConflictError{Msg: "this is the last admin"},
+		"00000000-0000-0000-0000-00000000000d": errors.New("pq: connection refused to 10.0.0.1"),
 	}}
-	rec := postBulk(t, svc, `{"action":"deactivate","projectContactIds":["a","b","c","d","e"]}`, context.Background())
+	rec := postBulk(t, svc, `{"action":"deactivate","projectContactIds":["00000000-0000-0000-0000-00000000000a","00000000-0000-0000-0000-00000000000b","00000000-0000-0000-0000-00000000000c","00000000-0000-0000-0000-00000000000d","00000000-0000-0000-0000-00000000000e"]}`, context.Background())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body)
 	}
@@ -84,11 +84,11 @@ func TestBulkProjectMemberships_ReportsEachMembershipOnItsOwn(t *testing.T) {
 		t.Fatalf("counts = %d/%d/%d over %d items", resp.Succeeded, resp.Failed, resp.Skipped, len(resp.Results))
 	}
 	want := []domain.BulkMembershipItem{
-		{ProjectContactID: "a", Status: "ok"},
-		{ProjectContactID: "b", Status: "failed", Code: 404, Message: "contact not found on this project"},
-		{ProjectContactID: "c", Status: "failed", Code: 409, Message: "this is the last admin"},
-		{ProjectContactID: "d", Status: "failed", Code: 500, Message: "internal server error"},
-		{ProjectContactID: "e", Status: "ok"},
+		{ProjectContactID: "00000000-0000-0000-0000-00000000000a", Status: "ok"},
+		{ProjectContactID: "00000000-0000-0000-0000-00000000000b", Status: "failed", Code: 404, Message: "contact not found on this project"},
+		{ProjectContactID: "00000000-0000-0000-0000-00000000000c", Status: "failed", Code: 409, Message: "this is the last admin"},
+		{ProjectContactID: "00000000-0000-0000-0000-00000000000d", Status: "failed", Code: 500, Message: "internal server error"},
+		{ProjectContactID: "00000000-0000-0000-0000-00000000000e", Status: "ok"},
 	}
 	for i, w := range want {
 		if resp.Results[i] != w {
@@ -104,16 +104,16 @@ func TestBulkProjectMemberships_ReportsEachMembershipOnItsOwn(t *testing.T) {
 // every membership, an id repeated in another case is acted on once.
 func TestBulkProjectMemberships_ActionsAndDedupe(t *testing.T) {
 	svc := &perIDMembershipService{}
-	rec := postBulk(t, svc, `{"action":"update_roles","roles":["Portal user","Admin"],"projectContactIds":["AA"," aa ","bb"]}`, context.Background())
+	rec := postBulk(t, svc, `{"action":"update_roles","roles":["Portal user","Admin"],"projectContactIds":["00000000-0000-0000-0000-0000000000AA"," 00000000-0000-0000-0000-0000000000aa ","00000000-0000-0000-0000-0000000000bb"]}`, context.Background())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
 	}
-	if got := strings.Join(svc.calls, "|"); got != "roles AA Portal user,Admin|roles bb Portal user,Admin" {
+	if got := strings.Join(svc.calls, "|"); got != "roles 00000000-0000-0000-0000-0000000000AA Portal user,Admin|roles 00000000-0000-0000-0000-0000000000bb Portal user,Admin" {
 		t.Errorf("calls = %s", got)
 	}
 	svc = &perIDMembershipService{}
-	postBulk(t, svc, `{"action":"resend_invitation","projectContactIds":["x"]}`, context.Background())
-	if got := strings.Join(svc.calls, "|"); got != "resend x" {
+	postBulk(t, svc, `{"action":"resend_invitation","projectContactIds":["00000000-0000-0000-0000-00000000000f"]}`, context.Background())
+	if got := strings.Join(svc.calls, "|"); got != "resend 00000000-0000-0000-0000-00000000000f" {
 		t.Errorf("calls = %s", got)
 	}
 }
@@ -122,19 +122,21 @@ func TestBulkProjectMemberships_ActionsAndDedupe(t *testing.T) {
 func TestBulkProjectMemberships_RefusesABadRequestBeforeWritingAnything(t *testing.T) {
 	var ids []string
 	for i := 0; i <= maxBulkMemberships; i++ {
-		ids = append(ids, fmt.Sprintf("%q", fmt.Sprintf("id-%d", i)))
+		ids = append(ids, fmt.Sprintf("%q", fmt.Sprintf("00000000-0000-0000-0000-%012d", i)))
 	}
 	many := strings.Join(ids, ",")
 	for name, body := range map[string]string{
-		"unknown action":      `{"action":"delete","projectContactIds":["a"]}`,
-		"no action":           `{"projectContactIds":["a"]}`,
+		"unknown action":      `{"action":"delete","projectContactIds":["00000000-0000-0000-0000-00000000000a"]}`,
+		"no action":           `{"projectContactIds":["00000000-0000-0000-0000-00000000000a"]}`,
 		"no ids":              `{"action":"deactivate","projectContactIds":[]}`,
-		"blank id":            `{"action":"deactivate","projectContactIds":["a"," "]}`,
+		"blank id":            `{"action":"deactivate","projectContactIds":["00000000-0000-0000-0000-00000000000a"," "]}`,
 		"too many":            `{"action":"deactivate","projectContactIds":[` + many + `]}`,
-		"roles missing":       `{"action":"update_roles","projectContactIds":["a"]}`,
-		"roles empty":         `{"action":"update_roles","roles":[],"projectContactIds":["a"]}`,
-		"roles on deactivate": `{"action":"deactivate","roles":["Admin"],"projectContactIds":["a"]}`,
-		"unknown field":       `{"action":"deactivate","projectContactIds":["a"],"force":true}`,
+		"roles missing":       `{"action":"update_roles","projectContactIds":["00000000-0000-0000-0000-00000000000a"]}`,
+		"roles blank":         `{"action":"update_roles","roles":[" "],"projectContactIds":["00000000-0000-0000-0000-00000000000a"]}`,
+		"id not a uuid":       `{"action":"deactivate","projectContactIds":["00000000-0000-0000-0000-00000000000a","not-a-uuid"]}`,
+		"roles empty":         `{"action":"update_roles","roles":[],"projectContactIds":["00000000-0000-0000-0000-00000000000a"]}`,
+		"roles on deactivate": `{"action":"deactivate","roles":["Admin"],"projectContactIds":["00000000-0000-0000-0000-00000000000a"]}`,
+		"unknown field":       `{"action":"deactivate","projectContactIds":["00000000-0000-0000-0000-00000000000a"],"force":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc := &perIDMembershipService{}
@@ -153,10 +155,10 @@ func TestBulkProjectMemberships_RefusesABadRequestBeforeWritingAnything(t *testi
 // out of time no membership is started, and each is reported skipped so the
 // caller can send them again.
 func TestBulkProjectMemberships_SkipsWhatItHasNoTimeFor(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), bulkItemBudget/2)
+	ctx, cancel := context.WithTimeout(context.Background(), (bulkItemTimeout+bulkResponseMargin)/2)
 	defer cancel()
 	svc := &perIDMembershipService{}
-	rec := postBulk(t, svc, `{"action":"deactivate","projectContactIds":["a","b"]}`, ctx)
+	rec := postBulk(t, svc, `{"action":"deactivate","projectContactIds":["00000000-0000-0000-0000-00000000000a","00000000-0000-0000-0000-00000000000b"]}`, ctx)
 	var resp domain.BulkMembershipResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
@@ -171,7 +173,7 @@ func TestBulkProjectMemberships_SkipsWhatItHasNoTimeFor(t *testing.T) {
 func TestBulkProjectMemberships_AcceptsExactlyTheLimit(t *testing.T) {
 	var ids []string
 	for i := 0; i < maxBulkMemberships; i++ {
-		ids = append(ids, fmt.Sprintf("%q", fmt.Sprintf("id-%d", i)))
+		ids = append(ids, fmt.Sprintf("%q", fmt.Sprintf("00000000-0000-0000-0000-%012d", i)))
 	}
 	svc := &perIDMembershipService{}
 	rec := postBulk(t, svc, `{"action":"deactivate","projectContactIds":[`+strings.Join(ids, ",")+`]}`, context.Background())

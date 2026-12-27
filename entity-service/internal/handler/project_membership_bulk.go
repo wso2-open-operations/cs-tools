@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -33,11 +34,19 @@ const (
 	// transaction with Salesforce calls inside it, run one after another, and
 	// the whole request lives under the per-request timeout.
 	maxBulkMemberships = 10
-	// bulkItemBudget is the time left in the request below which no further
-	// membership is started: a single write can take several seconds, and an
-	// item cut off half way is worse than one never started.
-	bulkItemBudget = 10 * time.Second
+	// bulkItemTimeout is the most one membership write may take. It is
+	// enforced on the write's own context, so a slow Salesforce call cannot
+	// run on to the request's deadline and take the earlier results with it.
+	bulkItemTimeout = 20 * time.Second
+	// bulkResponseMargin is kept back for writing the results. A membership is
+	// started only while more than bulkItemTimeout + bulkResponseMargin remains,
+	// so a started item always finishes, and the answer is always sent, inside
+	// the request's deadline; the rest are reported skipped.
+	bulkResponseMargin = 5 * time.Second
 )
+
+// bulkUUIDPattern is the canonical 8-4-4-4-12 form membership row ids have.
+var bulkUUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // BulkProjectMemberships handles POST /projects/{id}/memberships/bulk: one
 // action (change roles, deactivate, resend the invitation) applied to several
@@ -68,7 +77,10 @@ func (h *ProjectMembershipHandler) BulkProjectMemberships(w http.ResponseWriter,
 			resp.Results = append(resp.Results, item)
 			continue
 		}
-		if err := h.applyBulkAction(r.Context(), projectID, id, &req); err != nil {
+		itemCtx, cancel := context.WithTimeout(r.Context(), bulkItemTimeout)
+		err := h.applyBulkAction(itemCtx, projectID, id, &req)
+		cancel()
+		if err != nil {
 			item.Status = "failed"
 			item.Code, item.Message = bulkFailure(err)
 			resp.Failed++
@@ -99,9 +111,16 @@ func (h *ProjectMembershipHandler) applyBulkAction(ctx context.Context, projectI
 func validateBulkMembershipRequest(req *domain.BulkMembershipRequest) ([]string, error) {
 	switch req.Action {
 	case domain.BulkMembershipUpdateRoles:
-		if len(req.Roles) == 0 {
+		roles := make([]string, 0, len(req.Roles))
+		for _, role := range req.Roles {
+			if role = strings.TrimSpace(role); role != "" {
+				roles = append(roles, role)
+			}
+		}
+		if len(roles) == 0 {
 			return nil, &apierror.ValidationError{Msg: "roles: at least one role is required for update_roles"}
 		}
+		req.Roles = roles
 	case domain.BulkMembershipDeactivate, domain.BulkMembershipResendInvitation:
 		if req.Roles != nil {
 			return nil, &apierror.ValidationError{Msg: "roles: only valid for update_roles"}
@@ -117,6 +136,9 @@ func validateBulkMembershipRequest(req *domain.BulkMembershipRequest) ([]string,
 		if id == "" {
 			return nil, &apierror.ValidationError{Msg: "projectContactIds: an id is empty"}
 		}
+		if !bulkUUIDPattern.MatchString(id) {
+			return nil, &apierror.ValidationError{Msg: "projectContactIds: every id must be a UUID"}
+		}
 		if key := strings.ToLower(id); !seen[key] {
 			seen[key] = true
 			ids = append(ids, id)
@@ -131,13 +153,14 @@ func validateBulkMembershipRequest(req *domain.BulkMembershipRequest) ([]string,
 	return ids, nil
 }
 
-// bulkHasTime reports whether another membership may be started.
+// bulkHasTime reports whether another membership may be started and still
+// finish, with room left to send the results.
 func bulkHasTime(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 	deadline, ok := ctx.Deadline()
-	return !ok || time.Until(deadline) > bulkItemBudget
+	return !ok || time.Until(deadline) > bulkItemTimeout+bulkResponseMargin
 }
 
 // bulkFailure turns one membership's error into the status and reason its

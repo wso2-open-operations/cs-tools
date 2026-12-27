@@ -41,7 +41,7 @@ var sysidBodyKeys = map[string]struct{}{
 	"parentid": {}, "parentids": {}, "parentincidentid": {}, "problemid": {}, "productid": {},
 	"projectid": {}, "projectids": {}, "referenceid": {}, "relatedcaseid": {},
 	"requestedbyid": {}, "resolvedbyid": {}, "serviceid": {}, "serviceids": {},
-	"serviceofferingid": {}, "tagid": {}, "taskids": {}, "userid": {}, "userids": {},
+	"membershipids": {}, "serviceofferingid": {}, "tagid": {}, "taskids": {}, "userid": {}, "userids": {},
 	"versionid": {}, "watchlist": {},
 }
 
