@@ -33,7 +33,8 @@ func TestNormalizeBodyIDs_RewritesIDKeys(t *testing.T) {
 		"projectId": "` + bodyTestSysID + `",
 		"filters": {"deploymentIds": ["` + bodyTestSysID + `", "` + bodyTestDashed + `"]},
 		"items": [{"caseId": "` + bodyTestSysID + `"}],
-		"ProjectID": "` + bodyTestSysID + `"
+		"ProjectID": "` + bodyTestSysID + `",
+		"membershipIds": ["` + bodyTestSysID + `"]
 	}`
 	var got, want any
 	if err := json.Unmarshal(normalizeBodyIDs([]byte(in)), &got); err != nil {
@@ -43,7 +44,8 @@ func TestNormalizeBodyIDs_RewritesIDKeys(t *testing.T) {
 		"projectId": "` + bodyTestDashed + `",
 		"filters": {"deploymentIds": ["` + bodyTestDashed + `", "` + bodyTestDashed + `"]},
 		"items": [{"caseId": "` + bodyTestDashed + `"}],
-		"ProjectID": "` + bodyTestDashed + `"
+		"ProjectID": "` + bodyTestDashed + `",
+		"membershipIds": ["` + bodyTestDashed + `"]
 	}`
 	if err := json.Unmarshal([]byte(wantJSON), &want); err != nil {
 		t.Fatal(err)

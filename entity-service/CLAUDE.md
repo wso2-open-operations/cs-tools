@@ -2973,6 +2973,7 @@ by the ingest's duplicate guard.
 | `POST /projects/{id}/internal-contacts/remove` | `{email}` | **204** | 400 not an internal project, 403, 404. Email in the body, not the URL; same ungated registration |
 | `POST /projects/{id}/internal-contacts/roles` | `{email, roles}` (at least one role) | **200** + `ProjectMembership` | 400 not an internal project / unknown, no or not-allowed roles (only Portal user and Admin), 403, 404. Email in the body; same ungated registration (the `PATCH .../contacts/{email}` route is behind the Salesforce-write flag) |
 | `POST /projects/{id}/memberships/{projectContactId}/resend-invitation` | — | **204** | 400 not a UUID, 403, 404 unknown id or an id of another project, 409 not INVITED or missing Salesforce id, **429** inside the cooldown, 503 |
+| `POST /projects/{id}/memberships/bulk` | `{action: update_roles\|deactivate\|resend_invitation, projectContactIds: [] (1-10), roles?: []}` | **200** + `{results:[{projectContactId, status ok\|failed\|skipped, code?, message?}], succeeded, failed, skipped}` | 400 for a bad body only (nothing written); every per-membership refusal is in its item, with the status the single write gives. One action over several memberships, same registration flag |
 | `POST /projects/{id}/contacts/{email}/resend-invitation` (**deprecated**) | — | **204** | 400, 403, 404, 409 not INVITED or missing Salesforce id, **429** inside the cooldown, 503 |
 
 **Membership writes by row id.** The three change routes exist twice: keyed by
@@ -2999,6 +3000,8 @@ own id-keyed methods (`SetInternalMemberGroupsByID`,
 `DeactivateInternalMemberByID`), which lock under the row's `(project, address)`
 key and then read and update exactly that row (`membershipByID`), so two rows of
 one address in an internal project are told apart too.
+
+**Bulk (`BulkProjectMemberships`, `handler/project_membership_bulk.go`).** The id-keyed single writes in a loop, one membership at a time in request order, so each keeps its own lock, Salesforce steps and all-or-nothing commit and the batch is deliberately not atomic. Every id must be a UUID (checked before any write, so a bad one never leaves earlier ones committed), deduplicated (case-insensitively), at most 10 distinct (`maxBulkMemberships`; the OpenAPI array has no `maxItems` for that reason), `update_roles` needs at least one non-blank role after trimming (an empty list would strip everyone's roles at once), and `roles` on another action is a 400. The request lives under `REQUEST_TIMEOUT`: each write runs under its own `bulkItemTimeout` (20s) context, and a membership is started only while more than that plus `bulkResponseMargin` (5s, kept for sending the results) is left, so the answer always goes out inside the request's deadline; the rest are `skipped` (safe to send again), never half done. An item's failure carries the single write's status and message for the refusals whose text is safe (400, 403, 404, 409, 429, 503, 408); anything else is a generic 500 so no driver or Salesforce detail leaks. Authorization is the single write's, checked per membership.
 
 **An id-keyed Salesforce write fails closed.** The address form self-heals: a
 linked Contact that cannot be read by id falls back to an address search, and a

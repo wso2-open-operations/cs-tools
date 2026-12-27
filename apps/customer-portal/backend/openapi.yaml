@@ -6551,6 +6551,111 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /projects/{id}/memberships/bulk:
+    post:
+      summary: "Change several project contacts at once."
+      description: "Applies one action to up to 10 contacts, each named by its membership id: update_roles (the four role booleans, at least one true), deactivate, or resend_invitation. Each contact is its own write, so one failing never undoes the others; the answer is 200 with one item per contact (ok, failed with the code and message the single route would give, or skipped when time ran out and it can be sent again). A bad body is a 400 and nothing is changed. The caller is checked once, as for the single routes: an admin with an active membership on the project. Only when CSM_MIGRATION_PORTAL_CONTACTS_ENABLED is on (404 otherwise). Added alongside the single-contact routes, which are unchanged."
+      operationId: postProjectsIdMembershipsBulk
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, membershipIds]
+              properties:
+                action:
+                  type: string
+                  enum: [update_roles, deactivate, resend_invitation]
+                membershipIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items:
+                    type: string
+                    format: uuid
+                isCsAdmin:
+                  type: boolean
+                isLead:
+                  type: boolean
+                isPortalUser:
+                  type: boolean
+                isSecurityContact:
+                  type: boolean
+      responses:
+        "200":
+          description: "Every contact's outcome"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, succeeded, failed, skipped]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [membershipId, status]
+                      properties:
+                        membershipId:
+                          type: string
+                        status:
+                          type: string
+                          enum: [ok, failed, skipped]
+                        code:
+                          type: integer
+                        message:
+                          type: string
+                  succeeded:
+                    type: integer
+                  failed:
+                    type: integer
+                  skipped:
+                    type: integer
+        "400":
+          description: "BadRequest (unknown action, no or too many ids, an id that is not a UUID, no role for update_roles, roles on another action)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: "Unauthorized"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: "Forbidden (the caller is not an admin with an active membership on the project)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: "NotFound (the database-backed contacts path is off)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "413":
+          description: "Request body too large"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: "InternalServerError"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
   /projects/{id}/contacts/validate:
     post:
       summary: Validate whether an email can be added as a project contact.

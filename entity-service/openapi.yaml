@@ -7043,6 +7043,94 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /projects/{id}/memberships/bulk:
+    post:
+      summary: "Apply one membership change to several project contacts."
+      description: >
+        Runs one action over up to 10 memberships of the project, each named by its row id
+        (project_contact.id): `update_roles` (needs `roles`, at least one), `deactivate` or
+        `resend_invitation`. It is the single-membership writes in a loop, one after another in
+        request order, so every check, lock and Salesforce step of each is unchanged and each
+        membership is all-or-nothing on its own. The batch as a whole is not atomic: the answer
+        is 200 whatever the mix, and every requested membership (each id once, repeats dropped)
+        gets an item with status `ok`, `failed` (`code` and `message` are what the single write
+        would have answered) or `skipped` (not started because the request was short of time;
+        send it again). A body that is itself invalid (unknown action, no ids, more than 10,
+        `roles` missing or on the wrong action) is a 400 and nothing is written. Same
+        authorization as the single writes, checked per membership. Postgres data source only,
+        registered only when CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true".
+      operationId: bulkProjectMemberships
+      tags: [Projects]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "The CSM project id."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, projectContactIds]
+              properties:
+                action:
+                  type: string
+                  enum: [update_roles, deactivate, resend_invitation]
+                projectContactIds:
+                  type: array
+                  minItems: 1
+                  description: "At most 10 distinct memberships (ids are compared ignoring case and a repeated id is acted on once); more is a 400 and nothing is written."
+                  items:
+                    type: string
+                    format: uuid
+                roles:
+                  type: array
+                  description: "Replaces each membership's roles; required (non-empty) for update_roles, absent otherwise."
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Every membership's outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, succeeded, failed, skipped]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [projectContactId, status]
+                      properties:
+                        projectContactId:
+                          type: string
+                        status:
+                          type: string
+                          enum: [ok, failed, skipped]
+                        code:
+                          type: integer
+                          description: "For a failed item, the HTTP status the single write would have answered."
+                        message:
+                          type: string
+                  succeeded:
+                    type: integer
+                  failed:
+                    type: integer
+                  skipped:
+                    type: integer
+        '400':
+          description: Invalid body; nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /projects/{id}/memberships/{projectContactId}/resend-invitation:
     post:
       summary: "Re-send a membership's invitation e-mail, keyed by its row id."

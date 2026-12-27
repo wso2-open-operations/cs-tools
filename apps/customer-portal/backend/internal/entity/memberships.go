@@ -282,3 +282,41 @@ func (c *Client) ListProjectContacts(ctx context.Context, projectID string) ([]P
 	}
 	return nil, fmt.Errorf("entity: project %s contact list exceeds %d pages", projectID, maxProjectContactPages)
 }
+
+// The actions of entity-service's POST /projects/{id}/memberships/bulk.
+const (
+	BulkMembershipUpdateRoles      = "update_roles"
+	BulkMembershipDeactivate       = "deactivate"
+	BulkMembershipResendInvitation = "resend_invitation"
+)
+
+// BulkProjectMembershipsRequest is the body of
+// POST /projects/{id}/memberships/bulk: one action over memberships named by
+// their row ids. Roles is the raw Salesforce label set, for update_roles only.
+type BulkProjectMembershipsRequest struct {
+	Action            string   `json:"action"`
+	ProjectContactIDs []string `json:"projectContactIds"`
+	Roles             []string `json:"roles,omitempty"`
+}
+
+// BulkProjectMembershipItem is one membership's outcome: Status is "ok",
+// "failed" (Code and Message say why) or "skipped" (never started).
+type BulkProjectMembershipItem struct {
+	ProjectContactID string `json:"projectContactId"`
+	Status           string `json:"status"`
+	Code             int    `json:"code,omitempty"`
+	Message          string `json:"message,omitempty"`
+}
+
+// BulkProjectMembershipsResponse lists every requested membership once.
+type BulkProjectMembershipsResponse struct {
+	Results []BulkProjectMembershipItem `json:"results"`
+}
+
+// BulkProjectMemberships calls POST /projects/{id}/memberships/bulk. Each
+// membership is its own all-or-nothing write upstream; the batch is not.
+func (c *Client) BulkProjectMemberships(ctx context.Context, projectID string, req BulkProjectMembershipsRequest) (BulkProjectMembershipsResponse, error) {
+	var out BulkProjectMembershipsResponse
+	err := c.postJSON(ctx, fmt.Sprintf("/projects/%s/memberships/bulk", url.PathEscape(projectID)), req, &out)
+	return out, err
+}
