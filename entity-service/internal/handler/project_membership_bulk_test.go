@@ -165,3 +165,17 @@ func TestBulkProjectMemberships_SkipsWhatItHasNoTimeFor(t *testing.T) {
 		t.Errorf("resp = %+v, calls = %v", resp, svc.calls)
 	}
 }
+
+// TestBulkProjectMemberships_AcceptsExactlyTheLimit: the limit itself is allowed,
+// one more is refused (see the refusal test above).
+func TestBulkProjectMemberships_AcceptsExactlyTheLimit(t *testing.T) {
+	var ids []string
+	for i := 0; i < maxBulkMemberships; i++ {
+		ids = append(ids, fmt.Sprintf("%q", fmt.Sprintf("id-%d", i)))
+	}
+	svc := &perIDMembershipService{}
+	rec := postBulk(t, svc, `{"action":"deactivate","projectContactIds":[`+strings.Join(ids, ",")+`]}`, context.Background())
+	if rec.Code != http.StatusOK || len(svc.calls) != maxBulkMemberships {
+		t.Errorf("status = %d, calls = %d", rec.Code, len(svc.calls))
+	}
+}

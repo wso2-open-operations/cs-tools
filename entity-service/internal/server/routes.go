@@ -2325,7 +2325,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("PATCH /projects/{id}/memberships/{projectContactId}", projectMembershipHandler.UpdateProjectMembershipRoles)
 		mux.HandleFunc("DELETE /projects/{id}/memberships/{projectContactId}", projectMembershipHandler.DeactivateProjectMembership)
 		mux.HandleFunc("POST /projects/{id}/memberships/{projectContactId}/resend-invitation", projectMembershipHandler.ResendProjectMembershipInvitation)
-		// One action over several memberships (at most 20), each its own write.
+		// One action over several memberships (at most 10), each its own write.
 		mux.HandleFunc("POST /projects/{id}/memberships/bulk", projectMembershipHandler.BulkProjectMemberships)
 	}
 	mux.HandleFunc("PATCH /projects/{id}", projectUpdateHandler.UpdateProject)

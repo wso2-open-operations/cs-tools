@@ -242,7 +242,7 @@ export const SETTINGS_USER_REMOVE_TOOLTIP = "Remove user";
 export const SETTINGS_USER_RESEND_TOOLTIP = "Resend invitation";
 
 export const SETTINGS_USER_BULK_MAX_TOOLTIP =
-  "You can select up to 20 users at once";
+  "You can select up to 10 users at once";
 
 export const SETTINGS_USER_BULK_ROLES_UNAVAILABLE =
   "System users have no roles to change";

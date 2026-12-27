@@ -33,7 +33,7 @@ import (
 
 const (
 	// maxBulkMemberships is entity-service's own per-request limit.
-	maxBulkMemberships = 20
+	maxBulkMemberships = 10
 	// bulkBatchSize is how many memberships go to entity-service in one call.
 	// Entity-service writes them one after another, each with Salesforce calls
 	// inside it, so a small batch keeps every call well inside the entity

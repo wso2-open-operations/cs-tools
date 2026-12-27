@@ -33,7 +33,7 @@ export type BulkContactAction =
 /** Request body of POST /projects/:projectId/memberships/bulk. */
 export interface BulkContactsRequest {
   action: BulkContactAction;
-  /** Membership row ids from GET /projects/:projectId/contacts (at most 20). */
+  /** Membership row ids from GET /projects/:projectId/contacts (at most 10). */
   membershipIds: string[];
   /** The four role flags; only for update_roles (at least one true). */
   isCsAdmin?: boolean;
@@ -58,7 +58,7 @@ export interface BulkContactsResponse {
 }
 
 /** The most contacts one bulk request may name; the backend refuses more. */
-export const BULK_CONTACTS_MAX = 20;
+export const BULK_CONTACTS_MAX = 10;
 
 /**
  * Hook to change several project contacts at once

@@ -32,7 +32,7 @@ const (
 	// maxBulkMemberships bounds one bulk request. Each membership is its own
 	// transaction with Salesforce calls inside it, run one after another, and
 	// the whole request lives under the per-request timeout.
-	maxBulkMemberships = 20
+	maxBulkMemberships = 10
 	// bulkItemBudget is the time left in the request below which no further
 	// membership is started: a single write can take several seconds, and an
 	// item cut off half way is worse than one never started.
@@ -126,7 +126,7 @@ func validateBulkMembershipRequest(req *domain.BulkMembershipRequest) ([]string,
 		return nil, &apierror.ValidationError{Msg: "projectContactIds: at least one id is required"}
 	}
 	if len(ids) > maxBulkMemberships {
-		return nil, &apierror.ValidationError{Msg: "projectContactIds: at most 20 memberships per request"}
+		return nil, &apierror.ValidationError{Msg: "projectContactIds: at most 10 memberships per request"}
 	}
 	return ids, nil
 }

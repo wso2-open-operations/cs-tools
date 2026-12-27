@@ -56,7 +56,7 @@ vi.mock("@features/settings/api/useResendProjectContactInvitation", () => ({
 }));
 const bulkMutate = vi.hoisted(() => vi.fn());
 vi.mock("@features/settings/api/usePostBulkProjectContacts", () => ({
-  BULK_CONTACTS_MAX: 20,
+  BULK_CONTACTS_MAX: 10,
   usePostBulkProjectContacts: () => ({ mutate: bulkMutate, isPending: false }),
 }));
 vi.mock("@features/settings/api/usePatchProjectContact", () => ({
@@ -405,6 +405,24 @@ describe("SettingsUserManagement", () => {
       { id: "3", email: "legacy@acme.com", membershipStatus: "REGISTERED", isPortalUser: true },
       { id: "4", membershipId: "m-4", email: "bot@acme.com", membershipStatus: "REGISTERED", isCsIntegrationUser: true },
     ];
+
+    it("stops the selection at ten users and says why", () => {
+      contactsState.data = Array.from({ length: 12 }, (_, i) => ({
+        id: `${i}`,
+        membershipId: `m-${i}`,
+        email: `user${i}@acme.com`,
+        membershipStatus: "REGISTERED",
+        isPortalUser: true,
+      }));
+      render(<SettingsUserManagement projectId="p-1" />);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select all users on this page" }));
+      const bar = screen.getByRole("region", { name: "Bulk actions" });
+      expect(within(bar).getByText("10 selected")).toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "Select user0@acme.com" })).toBeEnabled();
+      // The eleventh, on the next page, cannot be added.
+      fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+      expect(screen.getByRole("checkbox", { name: "Select user10@acme.com" })).toBeDisabled();
+    });
 
     it("offers no checkbox for a row the backend gave no membership id", () => {
       contactsState.data = rows;

@@ -106,7 +106,7 @@ func ValidateBulkMembershipRequest(req *BulkMembershipRequest, max int, isUUID f
 		return nil, nil, "Select at least one contact."
 	}
 	if len(ids) > max {
-		return nil, nil, "At most 20 contacts can be changed at once."
+		return nil, nil, "At most 10 contacts can be changed at once."
 	}
 	return ids, roles, ""
 }
