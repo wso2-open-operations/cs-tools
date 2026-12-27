@@ -54,6 +54,11 @@ vi.mock("@features/settings/api/useDeleteProjectContact", () => ({
 vi.mock("@features/settings/api/useResendProjectContactInvitation", () => ({
   useResendProjectContactInvitation: () => ({ mutateAsync: resendMutate, isPending: false }),
 }));
+const bulkMutate = vi.hoisted(() => vi.fn());
+vi.mock("@features/settings/api/usePostBulkProjectContacts", () => ({
+  BULK_CONTACTS_MAX: 20,
+  usePostBulkProjectContacts: () => ({ mutate: bulkMutate, isPending: false }),
+}));
 vi.mock("@features/settings/api/usePatchProjectContact", () => ({
   usePatchProjectContact: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -115,6 +120,7 @@ vi.mock("@features/settings/components/RemoveUserModal", () => ({
 describe("SettingsUserManagement", () => {
   beforeEach(() => {
     resendMutate.mockReset();
+    bulkMutate.mockReset();
     showSuccess.mockClear();
     showError.mockClear();
     resetPendingInvitesForTests();
@@ -389,6 +395,96 @@ describe("SettingsUserManagement", () => {
       fireEvent.click(screen.getByRole("button", { name: /next page/i }));
       expect(screen.getByTestId("pending-invite-new@acme.com")).toBeInTheDocument();
       expect(screen.getByText("person13@acme.com")).toBeInTheDocument();
+    });
+  });
+
+  describe("bulk actions", () => {
+    const rows = [
+      { id: "1", membershipId: "m-1", email: "one@acme.com", membershipStatus: "REGISTERED", isPortalUser: true },
+      { id: "2", membershipId: "m-2", email: "two@acme.com", membershipStatus: "INVITED", canResendInvitation: true, isPortalUser: true },
+      { id: "3", email: "legacy@acme.com", membershipStatus: "REGISTERED", isPortalUser: true },
+      { id: "4", membershipId: "m-4", email: "bot@acme.com", membershipStatus: "REGISTERED", isCsIntegrationUser: true },
+    ];
+
+    it("offers no checkbox for a row the backend gave no membership id", () => {
+      contactsState.data = rows;
+      render(<SettingsUserManagement projectId="p-1" />);
+      expect(screen.getByRole("checkbox", { name: "Select one@acme.com" })).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox", { name: "Select legacy@acme.com" })).not.toBeInTheDocument();
+    });
+
+    it("shows the bar only with a selection and sends the chosen ids for a removal", () => {
+      contactsState.data = rows;
+      render(<SettingsUserManagement projectId="p-1" />);
+      expect(screen.queryByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select one@acme.com" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select two@acme.com" }));
+      const bar = screen.getByRole("region", { name: "Bulk actions" });
+      expect(within(bar).getByText("2 selected")).toBeInTheDocument();
+
+      fireEvent.click(within(bar).getByRole("button", { name: "Remove" }));
+      fireEvent.click(screen.getByRole("button", { name: "Yes, Remove" }));
+      expect(bulkMutate).toHaveBeenCalledTimes(1);
+      expect(bulkMutate.mock.calls[0][0]).toEqual({ action: "deactivate", membershipIds: ["m-1", "m-2"] });
+    });
+
+    it("sends the ticked roles for a role change", () => {
+      contactsState.data = rows;
+      render(<SettingsUserManagement projectId="p-1" />);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select one@acme.com" }));
+      fireEvent.click(screen.getByRole("button", { name: "Change roles" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Security Contact/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+      expect(bulkMutate.mock.calls[0][0]).toEqual({
+        action: "update_roles",
+        membershipIds: ["m-1"],
+        isCsAdmin: false,
+        isLead: false,
+        isPortalUser: false,
+        isSecurityContact: true,
+      });
+    });
+
+    it("turns off role change for a system user and resend for anyone not waiting on an invitation", () => {
+      contactsState.data = rows;
+      render(<SettingsUserManagement projectId="p-1" />);
+      const bar = () => within(screen.getByRole("region", { name: "Bulk actions" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select bot@acme.com" }));
+      expect(bar().getByRole("button", { name: "Change roles" })).toBeDisabled();
+      expect(bar().getByRole("button", { name: "Resend invitation" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select bot@acme.com" }));
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select two@acme.com" }));
+      expect(bar().getByRole("button", { name: "Resend invitation" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select one@acme.com" }));
+      expect(bar().getByRole("button", { name: "Resend invitation" })).toBeDisabled();
+    });
+
+    it("reports each outcome, keeping the failed contact selected", async () => {
+      contactsState.data = rows;
+      render(<SettingsUserManagement projectId="p-1" />);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select one@acme.com" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select two@acme.com" }));
+      fireEvent.click(within(screen.getByRole("region", { name: "Bulk actions" })).getByRole("button", { name: "Remove" }));
+      fireEvent.click(screen.getByRole("button", { name: "Yes, Remove" }));
+
+      const options = bulkMutate.mock.calls[0][1] as { onSuccess: (r: unknown) => void };
+      act(() =>
+        options.onSuccess({
+          results: [
+            { membershipId: "m-1", status: "ok" },
+            { membershipId: "m-2", status: "failed", code: 409, message: "this is the last admin" },
+          ],
+          succeeded: 1,
+          failed: 1,
+          skipped: 0,
+        }),
+      );
+      expect(showSuccess).toHaveBeenCalledWith("Users removed: 1 user");
+      expect(showError).toHaveBeenCalledWith("two@acme.com: this is the last admin");
+      await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select one@acme.com" })).not.toBeChecked());
+      expect(screen.getByRole("checkbox", { name: "Select two@acme.com" })).toBeChecked();
     });
   });
 });

@@ -241,6 +241,18 @@ export const SETTINGS_USER_REMOVE_TOOLTIP = "Remove user";
 
 export const SETTINGS_USER_RESEND_TOOLTIP = "Resend invitation";
 
+export const SETTINGS_USER_BULK_MAX_TOOLTIP =
+  "You can select up to 20 users at once";
+
+export const SETTINGS_USER_BULK_ROLES_UNAVAILABLE =
+  "System users have no roles to change";
+
+export const SETTINGS_USER_BULK_RESEND_UNAVAILABLE =
+  "Only users still waiting on an invitation can be sent one again";
+
+export const SETTINGS_USER_BULK_ERROR =
+  "Failed to update the selected users. Refresh the list to see what changed.";
+
 export const SETTINGS_USER_RESEND_SUCCESS = "Invitation resent";
 
 export const SETTINGS_USER_RESEND_ERROR =

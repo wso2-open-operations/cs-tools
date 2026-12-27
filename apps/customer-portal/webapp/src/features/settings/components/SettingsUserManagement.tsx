@@ -20,6 +20,7 @@ import { ApiQueryKeys } from "@constants/apiConstants";
 import {
   Box,
   Button,
+  Checkbox,
   Chip,
   CircularProgress,
   Grid,
@@ -56,9 +57,19 @@ import { useDeleteProjectContact } from "@features/settings/api/useDeleteProject
 import { usePatchProjectContact } from "@features/settings/api/usePatchProjectContact";
 import { useResendProjectContactInvitation } from "@features/settings/api/useResendProjectContactInvitation";
 import {
+  BULK_CONTACTS_MAX,
+  usePostBulkProjectContacts,
+  type BulkContactsRequest,
+  type BulkContactsResponse,
+} from "@features/settings/api/usePostBulkProjectContacts";
+import {
   NULL_PLACEHOLDER,
   ROLE_CONFIG,
   SETTINGS_USER_ADD_BUTTON_LABEL,
+  SETTINGS_USER_BULK_ERROR,
+  SETTINGS_USER_BULK_MAX_TOOLTIP,
+  SETTINGS_USER_BULK_RESEND_UNAVAILABLE,
+  SETTINGS_USER_BULK_ROLES_UNAVAILABLE,
   SETTINGS_USER_DISMISS_TOOLTIP,
   SETTINGS_USER_EDIT_TOOLTIP,
   SETTINGS_USER_EMPTY_MESSAGE,
@@ -92,6 +103,11 @@ import ListPagination from "@components/list-view/ListPagination";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useSuccessBanner } from "@context/success-banner/SuccessBannerContext";
 import AddUserModal from "./AddUserModal";
+import {
+  BulkRemoveModal,
+  BulkRolesModal,
+  type BulkRoleFlags,
+} from "./BulkContactModals";
 import EditUserModal from "./EditUserModal";
 import RemoveUserModal from "./RemoveUserModal";
 import ResendInvitationModal from "./ResendInvitationModal";
@@ -133,6 +149,9 @@ export default function SettingsUserManagement({
   const [removeTarget, setRemoveTarget] = useState<ProjectContact | null>(null);
   const [resendTarget, setResendTarget] = useState<ProjectContact | null>(null);
   const [editTarget, setEditTarget] = useState<ProjectContact | null>(null);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [isBulkRolesOpen, setIsBulkRolesOpen] = useState(false);
+  const [isBulkRemoveOpen, setIsBulkRemoveOpen] = useState(false);
 
   const {
     data: contacts = [],
@@ -143,6 +162,7 @@ export default function SettingsUserManagement({
   const deleteContact = useDeleteProjectContact(projectId);
   const patchContact = usePatchProjectContact(projectId);
   const resendInvitation = useResendProjectContactInvitation(projectId);
+  const bulkContacts = usePostBulkProjectContacts(projectId);
   const { showError } = useErrorBanner();
   const { showSuccess } = useSuccessBanner();
 
@@ -292,6 +312,92 @@ export default function SettingsUserManagement({
     [editTarget, patchContact, showSuccess, showError],
   );
 
+  // The selection is read through the current list, so a contact that was
+  // removed or whose row changed drops out of it on its own.
+  const selectedContacts = useMemo(
+    () => contacts.filter((c) => c.membershipId && selectedIds.has(c.membershipId)),
+    [contacts, selectedIds],
+  );
+  const selectableOnPage = pagedContacts.filter((c) => !!c.membershipId);
+  const selectedOnPage = selectableOnPage.filter((c) => selectedIds.has(c.membershipId as string));
+  const atSelectionLimit = selectedContacts.length >= BULK_CONTACTS_MAX;
+  const canBulkChangeRoles = selectedContacts.every((c) => !c.isCsIntegrationUser);
+  const canBulkResend = selectedContacts.every(
+    (c) => c.canResendInvitation && !c.isCsIntegrationUser,
+  );
+
+  const toggleSelected = useCallback((membershipId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(membershipId)) next.delete(membershipId);
+      else if (next.size < BULK_CONTACTS_MAX) next.add(membershipId);
+      return next;
+    });
+  }, []);
+
+  const togglePageSelected = useCallback(() => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const ids = selectableOnPage.map((c) => c.membershipId as string);
+      if (ids.every((id) => next.has(id))) {
+        ids.forEach((id) => next.delete(id));
+      } else {
+        for (const id of ids) {
+          if (next.size >= BULK_CONTACTS_MAX) break;
+          next.add(id);
+        }
+      }
+      return next;
+    });
+  }, [selectableOnPage]);
+
+  // Runs one action over the selected contacts and reports each outcome: the
+  // ones that worked leave the selection, the ones that did not stay in it so
+  // the admin can look at why and try again.
+  const runBulk = useCallback(
+    (request: Omit<BulkContactsRequest, "membershipIds">, doneMessage: string) => {
+      const emailById = new Map(
+        selectedContacts.map((c) => [c.membershipId as string, c.email]),
+      );
+      bulkContacts.mutate(
+        { ...request, membershipIds: selectedContacts.map((c) => c.membershipId as string) },
+        {
+          onSuccess: (res: BulkContactsResponse) => {
+            setIsBulkRolesOpen(false);
+            setIsBulkRemoveOpen(false);
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              res.results.filter((r) => r.status === "ok").forEach((r) => next.delete(r.membershipId));
+              return next;
+            });
+            if (res.succeeded > 0) {
+              showSuccess(`${doneMessage}: ${res.succeeded} ${res.succeeded === 1 ? "user" : "users"}`);
+            }
+            const problems = res.results.filter((r) => r.status !== "ok");
+            if (problems.length > 0) {
+              const shown = problems.slice(0, 3).map((r) =>
+                r.status === "skipped"
+                  ? `${emailById.get(r.membershipId) ?? "A user"}: not attempted, try again`
+                  : `${emailById.get(r.membershipId) ?? "A user"}: ${r.message ?? SETTINGS_USER_BULK_ERROR}`,
+              );
+              const more = problems.length > shown.length ? ` (and ${problems.length - shown.length} more)` : "";
+              showError(`${shown.join("; ")}${more}`);
+            }
+          },
+          onError: (err) => {
+            showError(err?.message || SETTINGS_USER_BULK_ERROR);
+          },
+        },
+      );
+    },
+    [selectedContacts, bulkContacts, showSuccess, showError],
+  );
+
+  const handleBulkRoles = useCallback(
+    (flags: BulkRoleFlags) => runBulk({ action: "update_roles", ...flags }, "Roles updated"),
+    [runBulk],
+  );
+
   const isEffectiveLoading = isLoading;
 
   return (
@@ -348,11 +454,79 @@ export default function SettingsUserManagement({
         )}
       </Box>
 
+      {canAddOrRemoveUsers && selectedContacts.length > 0 && (
+        <Paper
+          variant="outlined"
+          role="region"
+          aria-label="Bulk actions"
+          sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, px: 2, py: 1 }}
+        >
+          <Typography variant="body2" sx={{ mr: "auto" }}>
+            {selectedContacts.length} selected
+          </Typography>
+          <Tooltip title={canBulkChangeRoles ? "" : SETTINGS_USER_BULK_ROLES_UNAVAILABLE}>
+            <span>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<PencilLine size={16} />}
+                disabled={!canBulkChangeRoles || bulkContacts.isPending}
+                onClick={() => setIsBulkRolesOpen(true)}
+              >
+                Change roles
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip title={canBulkResend ? "" : SETTINGS_USER_BULK_RESEND_UNAVAILABLE}>
+            <span>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<Mail size={16} />}
+                disabled={!canBulkResend || bulkContacts.isPending}
+                onClick={() => runBulk({ action: "resend_invitation" }, "Invitation resent")}
+              >
+                Resend invitation
+              </Button>
+            </span>
+          </Tooltip>
+          <Button
+            size="small"
+            variant="outlined"
+            color="error"
+            startIcon={<Trash2 size={16} />}
+            disabled={bulkContacts.isPending}
+            onClick={() => setIsBulkRemoveOpen(true)}
+          >
+            Remove
+          </Button>
+          <Button
+            size="small"
+            disabled={bulkContacts.isPending}
+            onClick={() => setSelectedIds(new Set())}
+          >
+            Clear
+          </Button>
+        </Paper>
+      )}
+
       {/* Users table */}
       <TableContainer component={Paper} variant="outlined">
         <Table>
           <TableHead>
             <TableRow>
+              {canAddOrRemoveUsers && (
+                <TableCell padding="checkbox">
+                  <Checkbox
+                    size="small"
+                    inputProps={{ "aria-label": "Select all users on this page" }}
+                    checked={selectableOnPage.length > 0 && selectedOnPage.length === selectableOnPage.length}
+                    indeterminate={selectedOnPage.length > 0 && selectedOnPage.length < selectableOnPage.length}
+                    disabled={selectableOnPage.length === 0 || bulkContacts.isPending}
+                    onChange={togglePageSelected}
+                  />
+                </TableCell>
+              )}
               <TableCell>{SETTINGS_USER_TABLE_HEADERS.user}</TableCell>
               <TableCell>{SETTINGS_USER_TABLE_HEADERS.role}</TableCell>
               <TableCell>{SETTINGS_USER_TABLE_HEADERS.status}</TableCell>
@@ -367,6 +541,7 @@ export default function SettingsUserManagement({
             {isEffectiveLoading ? (
               Array.from({ length: 3 }).map((_, i) => (
                 <TableRow key={i}>
+                  {canAddOrRemoveUsers && <TableCell padding="checkbox" />}
                   <TableCell>
                     <Box
                       sx={{ display: "flex", alignItems: "center", gap: 1.5 }}
@@ -402,7 +577,7 @@ export default function SettingsUserManagement({
             ) : error ? (
               <TableRow>
                 <TableCell
-                  colSpan={canAddOrRemoveUsers ? 4 : 3}
+                  colSpan={canAddOrRemoveUsers ? 5 : 3}
                   align="center"
                   sx={{ py: 3 }}
                 >
@@ -412,7 +587,7 @@ export default function SettingsUserManagement({
             ) : filteredContacts.length === 0 && visiblePending.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={canAddOrRemoveUsers ? 4 : 3}
+                  colSpan={canAddOrRemoveUsers ? 5 : 3}
                   align="center"
                   sx={{ py: 3 }}
                 >
@@ -433,7 +608,37 @@ export default function SettingsUserManagement({
                   />
                 )),
                 ...pagedContacts.map((contact, index) => (
-                <TableRow key={`${contact.id}-${index}`} hover>
+                <TableRow
+                  key={`${contact.id}-${index}`}
+                  hover
+                  selected={!!contact.membershipId && selectedIds.has(contact.membershipId)}
+                >
+                  {canAddOrRemoveUsers && (
+                    <TableCell padding="checkbox">
+                      {contact.membershipId ? (
+                        <Tooltip
+                          title={
+                            atSelectionLimit && !selectedIds.has(contact.membershipId)
+                              ? SETTINGS_USER_BULK_MAX_TOOLTIP
+                              : ""
+                          }
+                        >
+                          <span>
+                            <Checkbox
+                              size="small"
+                              inputProps={{ "aria-label": `Select ${contact.email ?? "user"}` }}
+                              checked={selectedIds.has(contact.membershipId)}
+                              disabled={
+                                bulkContacts.isPending ||
+                                (atSelectionLimit && !selectedIds.has(contact.membershipId))
+                              }
+                              onChange={() => toggleSelected(contact.membershipId as string)}
+                            />
+                          </span>
+                        </Tooltip>
+                      ) : null}
+                    </TableCell>
+                  )}
                   <TableCell>
                     <Box
                       sx={{ display: "flex", alignItems: "center", gap: 1.5 }}
@@ -647,6 +852,23 @@ export default function SettingsUserManagement({
         }}
       />
 
+      <BulkRolesModal
+        open={isBulkRolesOpen}
+        count={selectedContacts.length}
+        isInternalApp={isInternalApp}
+        isSubmitting={bulkContacts.isPending}
+        onClose={() => setIsBulkRolesOpen(false)}
+        onSubmit={handleBulkRoles}
+      />
+
+      <BulkRemoveModal
+        open={isBulkRemoveOpen}
+        count={selectedContacts.length}
+        isRemoving={bulkContacts.isPending}
+        onClose={() => setIsBulkRemoveOpen(false)}
+        onConfirm={() => runBulk({ action: "deactivate" }, "Users removed")}
+      />
+
       <RemoveUserModal
         open={removeTarget !== null}
         contact={removeTarget}
@@ -767,6 +989,7 @@ function PendingInviteRow({
 
   return (
     <TableRow data-testid={`pending-invite-${email}`} aria-busy={status === "inviting"}>
+      {showActions && <TableCell padding="checkbox" />}
       <TableCell>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
           <Box

@@ -416,6 +416,7 @@ backend/
 - `DELETE /projects/{id}/contacts/{email}` — remove a contact from a project (deprecated, use `DELETE .../memberships/{membershipId}`)
 - `PATCH /projects/{id}/contacts/{email}` — update a contact's membership roles (deprecated, use `PATCH .../memberships/{membershipId}`)
 - `PATCH /projects/{id}/memberships/{membershipId}`, `DELETE /projects/{id}/memberships/{membershipId}`, `POST /projects/{id}/memberships/{membershipId}/resend-invitation` — the same operations addressed by the membership row id (`membershipId` on each `GET /projects/{id}/contacts` row) so no email address reaches a URL; only with `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` on (`404` otherwise)
+- `POST /projects/{id}/memberships/bulk` — one action (`update_roles`, `deactivate`, `resend_invitation`) over up to 20 contacts by `membershipIds`; a per-contact outcome comes back (`ok`, `failed`, `skipped`). Added beside the single-contact routes, which are unchanged; same flag and admin check
 - `POST /projects/{id}/contacts/validate` — validate whether a contact can be onboarded before adding them (may return a conflict, a reactivatable existing contact, or a green light)
 
 Full request/response schemas are documented in [openapi.yaml](./openapi.yaml). All entity-service

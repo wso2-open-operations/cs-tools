@@ -803,4 +803,6 @@ func registerContactRoutes(mux *http.ServeMux, roleResolver middleware.RoleResol
 	mux.Handle("PATCH /projects/{id}/memberships/{membershipId}", write(h.UpdateProjectMembership))
 	mux.Handle("DELETE /projects/{id}/memberships/{membershipId}", write(h.RemoveProjectMembership))
 	mux.Handle("POST /projects/{id}/memberships/{membershipId}/resend-invitation", write(h.ResendProjectMembershipInvitation))
+	// One action over several contacts (at most 20), each its own write.
+	mux.Handle("POST /projects/{id}/memberships/bulk", write(h.BulkProjectMemberships))
 }
