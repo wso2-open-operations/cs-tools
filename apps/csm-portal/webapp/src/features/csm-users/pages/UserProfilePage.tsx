@@ -149,7 +149,9 @@ interface ProjectAccessStatus {
  * doesn't grant case access is the fundamental failure ("No access", with the
  * reason called out inline); one that grants access but hasn't completed
  * registration yet reads "Invited" rather than "Has access", since the
- * person hasn't actually logged in to see it.
+ * person hasn't actually logged in to see it. A membership that was removed
+ * (DEACTIVATED) reads "Deactivated": it also grants no case access, but it is
+ * not waiting on anything, so it must not read "Invited" or count as blocked.
  *
  * "No access" has two causes and the reason line distinguishes them, because
  * the fix differs: no contact record linked at all (the invite never
@@ -158,6 +160,13 @@ interface ProjectAccessStatus {
  * invisible to both people).
  */
 function deriveProjectAccessStatus(pa: UserProjectAccess): ProjectAccessStatus {
+  if ((pa.registrationState ?? "").toLowerCase() === "deactivated") {
+    return {
+      label: "Deactivated",
+      color: "default",
+      reason: "This membership was removed, so this person has no access to this project.",
+    };
+  }
   if (!pa.grantsCaseAccess) {
     // A linked row whose addresses agree is only waiting on registration.
     if (

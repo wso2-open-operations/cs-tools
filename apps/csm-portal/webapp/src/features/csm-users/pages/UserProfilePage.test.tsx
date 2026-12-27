@@ -567,6 +567,32 @@ describe("UserProfilePage", () => {
     expect(screen.queryByText("Has access", { selector: ".MuiChip-label" })).not.toBeInTheDocument();
   });
 
+  it("shows a removed (deactivated) membership as Deactivated, not Invited, and does not count it as blocked", () => {
+    mockQueryResult({
+      data: {
+        ...BLOCKED_EXTERNAL_USER,
+        projectAccess: [
+          {
+            projectId: "proj-4",
+            projectName: "Retired Platform",
+            projectKey: "RETIRED",
+            contactEmail: "john.smith@example.com",
+            contactRecordPresent: true,
+            contactRecordEmail: "john.smith@example.com",
+            registrationState: "DEACTIVATED",
+            grantsCaseAccess: false,
+          },
+        ],
+      },
+    });
+    renderPage();
+    expect(screen.getByText("Deactivated", { selector: ".MuiChip-label" })).toBeInTheDocument();
+    expect(screen.getByText(/This membership was removed/i)).toBeInTheDocument();
+    expect(screen.queryByText("Invited", { selector: ".MuiChip-label" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No access", { selector: ".MuiChip-label" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Blocked on/i)).not.toBeInTheDocument();
+  });
+
   it("shows a linked row whose addresses agree but is not yet registered as Invited, not as a mismatch", () => {
     mockQueryResult({
       data: {
