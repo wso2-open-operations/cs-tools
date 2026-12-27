@@ -159,8 +159,12 @@ interface ProjectAccessStatus {
  * own address is another (the row names the wrong address, and the project is
  * invisible to both people).
  */
+function isDeactivatedMembership(pa: UserProjectAccess): boolean {
+  return (pa.registrationState ?? "").toLowerCase() === "deactivated";
+}
+
 function deriveProjectAccessStatus(pa: UserProjectAccess): ProjectAccessStatus {
-  if ((pa.registrationState ?? "").toLowerCase() === "deactivated") {
+  if (isDeactivatedMembership(pa)) {
     return {
       label: "Deactivated",
       color: "default",
@@ -513,6 +517,9 @@ function ActiveToggle({ user }: { user: NormalizedUserDetail }): JSX.Element | n
  */
 function AccessibleProjectsCard({ user }: { user: NormalizedUserDetail }): JSX.Element {
   const access = user.projectAccess ?? [];
+  // A removed membership is neither blocked nor a live project, so it is left
+  // out of both sides of "Blocked on N of M".
+  const liveAccessCount = access.filter((pa) => !isDeactivatedMembership(pa)).length;
   const blockedCount = access.filter((pa) => deriveProjectAccessStatus(pa).label === "No access").length;
 
   return (
@@ -540,8 +547,8 @@ function AccessibleProjectsCard({ user }: { user: NormalizedUserDetail }): JSX.E
         <>
           {blockedCount > 0 && (
             <Alert severity="warning" variant="outlined">
-              Blocked on {blockedCount} of {access.length} project
-              {access.length === 1 ? "" : "s"} — see the reason under each row below.
+              Blocked on {blockedCount} of {liveAccessCount} project
+              {liveAccessCount === 1 ? "" : "s"} — see the reason under each row below.
             </Alert>
           )}
           <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>

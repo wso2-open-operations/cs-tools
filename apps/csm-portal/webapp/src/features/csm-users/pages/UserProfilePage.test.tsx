@@ -593,6 +593,47 @@ describe("UserProfilePage", () => {
     expect(screen.queryByText(/Blocked on/i)).not.toBeInTheDocument();
   });
 
+  it("leaves a deactivated membership out of both sides of the blocked banner", () => {
+    mockQueryResult({
+      data: {
+        ...BLOCKED_EXTERNAL_USER,
+        projectAccess: [
+          {
+            projectId: "proj-5",
+            projectName: "Blocked Platform",
+            projectKey: "BLOCKED",
+            contactEmail: "john.smith@example.com",
+            contactRecordPresent: false,
+            grantsCaseAccess: false,
+          },
+          {
+            projectId: "proj-6",
+            projectName: "Working Platform",
+            projectKey: "WORKING",
+            contactEmail: "john.smith@example.com",
+            contactRecordPresent: true,
+            contactRecordEmail: "john.smith@example.com",
+            registrationState: "registered",
+            grantsCaseAccess: true,
+          },
+          {
+            projectId: "proj-7",
+            projectName: "Removed Platform",
+            projectKey: "REMOVED",
+            contactEmail: "john.smith@example.com",
+            contactRecordPresent: true,
+            contactRecordEmail: "john.smith@example.com",
+            registrationState: "DEACTIVATED",
+            grantsCaseAccess: false,
+          },
+        ],
+      },
+    });
+    renderPage();
+    expect(screen.getByText(/Blocked on 1 of 2 projects/i)).toBeInTheDocument();
+    expect(screen.queryByText(/of 3 projects/i)).not.toBeInTheDocument();
+  });
+
   it("shows a linked row whose addresses agree but is not yet registered as Invited, not as a mismatch", () => {
     mockQueryResult({
       data: {
