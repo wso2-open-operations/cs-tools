@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -399,6 +400,171 @@ func watchListUserEmails(watchList []domain.WatchListUser) []string {
 		if w.Email != "" {
 			recipients = append(recipients, w.Email)
 		}
+	}
+	return recipients
+}
+
+// resolveAnnouncementContacts is the project contacts an announcement is
+// addressed to, shared by case.created and every later event so they never
+// disagree. A general announcement goes to the project's PORTAL_USER contacts.
+// A security announcement goes to its SECURITY_CONTACT holders, or, when the
+// project has no security contact, to its PORTAL_USER contacts instead.
+//
+// "No security contact" is decided by the database's own predicate
+// (project_has_security_contact, the one the visibility policy uses), not by
+// whether any security contact has an emailable state: a security contact whose
+// state is unset counts as one there, so portal users are still denied the
+// announcement and must not be emailed it. emails is ProjectContactEmailsByRole;
+// hasSecurityContact is CaseRepository.ProjectHasSecurityContact. If that read
+// fails the project is assumed to have one (no fallback), so an error never
+// widens the audience.
+func resolveAnnouncementContacts(
+	ctx context.Context,
+	emails func(context.Context, string, string) ([]string, error),
+	hasSecurityContact func(context.Context, string) (bool, error),
+	projectID string,
+	security bool,
+) ([]string, error) {
+	if security {
+		securityContacts, err := emails(ctx, projectID, "SECURITY_CONTACT")
+		if err != nil || len(securityContacts) > 0 {
+			return securityContacts, err
+		}
+		has, err := hasSecurityContact(ctx, projectID)
+		if err != nil {
+			slog.ErrorContext(ctx, "announcement recipients: checking for a security contact failed, not falling back to portal users", "projectId", projectID, "error", err)
+			return nil, nil
+		}
+		if has {
+			return nil, nil
+		}
+	}
+	return emails(ctx, projectID, "PORTAL_USER")
+}
+
+// isAnnouncementCase reports whether cv is an announcement.
+func isAnnouncementCase(cv domain.CaseView) bool {
+	return cv.Type != nil && *cv.Type == "announcement"
+}
+
+// announcementAudience is the watch list an announcement's events are
+// addressed through: the project contacts holding its role (roleContacts,
+// from ProjectContactEmailsByRole), each a project contact, plus the locked
+// stakeholder rows of current. An announcement has no watch list of its own:
+// every other row on current (its author, anyone added by a watch-list edit)
+// is ignored, so the audience of every case.* event about it, case.created
+// included, is the role contacts and the account's default watchers.
+func announcementAudience(current []domain.WatchListUser, roleContacts []string) []domain.WatchListUser {
+	out := make([]domain.WatchListUser, 0, len(roleContacts)+len(current))
+	for _, w := range current {
+		if w.Locked {
+			out = append(out, w)
+		}
+	}
+	for _, e := range roleContacts {
+		out = append(out, domain.WatchListUser{Email: e, IsProjectContact: true})
+	}
+	return out
+}
+
+// caseRecipients is who a case.* event about cv emails: its watch list and its
+// account's default watchers, narrowed by onlyStaffIfInternal. For an
+// announcement cv.WatchList must already be its announcementAudience (the
+// pre-send step that sets it for the event publishers does that), so the same
+// function serves every case type.
+func caseRecipients(cv domain.CaseView, defaultWatchers []string) []string {
+	return onlyStaffIfInternal(cv, mergeUnique(watchListUserEmails(cv.WatchList), defaultWatchers))
+}
+
+// caseCustomerRecipients is the part of recipients who are sent the
+// customer-portal link: the case's watchers who are REGISTERED, INVITED or RE-INVITED contacts of its
+// project (WatchListUser.IsProjectContact), whatever their user type, so an
+// internal user added as a contact is treated as a customer. A default watcher
+// is never one, even when also a contact, and a locked stakeholder row is a
+// default watcher by definition. Nor is the case's assigned engineer, even when
+// also a contact (see withAssignedEngineer). Everyone else in recipients is sent the
+// CSM-portal link. Never nil, so an empty answer reads "nobody is a contact"
+// on the wire, not "not classified".
+func caseCustomerRecipients(cv domain.CaseView, defaultWatchers, recipients []string) []string {
+	if cv.IsInternal {
+		// The customer portal hides an internal case, staff sessions included,
+		// so a customer link could not open it: everyone gets the CSM link.
+		return []string{}
+	}
+	return customerRecipientsAmong(contactEmails(cv.WatchList), withAssignedEngineer(cv, defaultWatchers), recipients)
+}
+
+// withAssignedEngineer is emails plus the case's assigned engineer's address, for
+// customerRecipientsAmong's list of people who are never sent the customer link.
+// A staff member who is both the engineer on a case and a contact of its project
+// (an internal user acting as a customer) is sent the CSM link: the case's work
+// notes exist only there. Nothing changes for a case whose engineer is not a
+// contact, which is every case of a customer project. emails is not modified.
+func withAssignedEngineer(cv domain.CaseView, emails []string) []string {
+	if cv.AssignedEngineer == nil || strings.TrimSpace(cv.AssignedEngineer.Email) == "" {
+		return emails
+	}
+	return append(slices.Clone(emails), cv.AssignedEngineer.Email)
+}
+
+// contactEmails is the emails of the watchers who are REGISTERED, INVITED or RE-INVITED project
+// contacts and not locked stakeholders.
+func contactEmails(watchList []domain.WatchListUser) []string {
+	out := make([]string, 0, len(watchList))
+	for _, w := range watchList {
+		if w.IsProjectContact && !w.Locked && w.Email != "" {
+			out = append(out, w.Email)
+		}
+	}
+	return out
+}
+
+// customerRecipientsAmong keeps the recipients (in their own spelling) that
+// are in contacts and not in defaultWatchers, comparing emails without regard
+// to case.
+func customerRecipientsAmong(contacts, defaultWatchers, recipients []string) []string {
+	isContact := make(map[string]struct{}, len(contacts))
+	for _, e := range contacts {
+		isContact[strings.ToLower(e)] = struct{}{}
+	}
+	for _, e := range defaultWatchers {
+		delete(isContact, strings.ToLower(e))
+	}
+	out := make([]string, 0, len(recipients))
+	for _, r := range recipients {
+		if _, ok := isContact[strings.ToLower(r)]; ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// recipientUserIDs maps each recipient's email (lowercased) to the user id of
+// the watch-list entry with that email (stakeholders are on it, locked), for
+// the consumer's send log. A recipient with no watch-list entry, such as the
+// onboarding owner or an announcement's project-contact recipient, is left
+// out.
+func recipientUserIDs(cv domain.CaseView, recipients []string) map[string]string {
+	wanted := make(map[string]struct{}, len(recipients))
+	for _, r := range recipients {
+		wanted[strings.ToLower(r)] = struct{}{}
+	}
+	ids := make(map[string]string, len(recipients))
+	for _, w := range cv.WatchList {
+		email := strings.ToLower(w.Email)
+		if _, ok := wanted[email]; ok && w.ID != "" {
+			ids[email] = w.ID
+		}
+	}
+	return ids
+}
+
+// onlyStaffIfInternal keeps only the wso2.com addresses in recipients when cv
+// is internal, which customers never see, as for a work note (filterWso2Emails).
+// Applied to the complete list: a default watcher is not necessarily staff.
+func onlyStaffIfInternal(cv domain.CaseView, recipients []string) []string {
+	if cv.IsInternal {
+		return filterWso2Emails(recipients)
 	}
 	return recipients
 }
@@ -883,7 +1049,7 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 	}
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, before, "update case")
-	recipients := mergeUnique(watchListUserEmails(before.WatchList), defaultWatchers)
+	recipients := caseRecipients(before, defaultWatchers)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "update case: case.status_changed not published, case has no watchers to email", "caseId", caseID)
 		return
@@ -895,14 +1061,16 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 	}
 
 	payload, err := json.Marshal(events.StatusChangedPayload{
-		ProjectID:      before.ProjectDetails.ID,
-		CaseID:         caseID,
-		CaseNumber:     before.Number,
-		WSO2CaseID:     before.InternalID,
-		CaseTitle:      before.Subject,
-		NewStatus:      newStatus,
-		PreviousStatus: previousStatus,
-		Recipients:     recipients,
+		ProjectID:          before.ProjectDetails.ID,
+		CaseID:             caseID,
+		CaseNumber:         before.Number,
+		WSO2CaseID:         before.InternalID,
+		CaseTitle:          before.Subject,
+		NewStatus:          newStatus,
+		PreviousStatus:     previousStatus,
+		Recipients:         recipients,
+		CustomerRecipients: caseCustomerRecipients(before, defaultWatchers, recipients),
+		RecipientUserIDs:   recipientUserIDs(before, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.status_changed payload failed", "caseId", caseID, "error", err)
@@ -940,7 +1108,7 @@ func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherSe
 	defer cancel()
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, before, "update case")
-	recipients := mergeUnique(watchListUserEmails(before.WatchList), defaultWatchers)
+	recipients := caseRecipients(before, defaultWatchers)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "update case: case.severity_changed not published, case has no watchers to email", "caseId", caseID)
 		return
@@ -956,18 +1124,20 @@ func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherSe
 
 	sreTeamID, sreTeamName := caseSRETeam(ctx, resolveAccountSRETeam, before, "update case")
 	payload, err := json.Marshal(events.SeverityChangedPayload{
-		ProjectID:   projectID,
-		CaseID:      caseID,
-		CaseNumber:  before.Number,
-		WSO2CaseID:  before.InternalID,
-		CaseTitle:   before.Subject,
-		OldSeverity: strings.ToUpper(oldSeverity),
-		NewSeverity: strings.ToUpper(newSeverity),
-		Product:     caseProductName(before),
-		Team:        caseTeamName(before),
-		SRETeamID:   sreTeamID,
-		SRETeamName: sreTeamName,
-		Recipients:  recipients,
+		ProjectID:          projectID,
+		CaseID:             caseID,
+		CaseNumber:         before.Number,
+		WSO2CaseID:         before.InternalID,
+		CaseTitle:          before.Subject,
+		OldSeverity:        strings.ToUpper(oldSeverity),
+		NewSeverity:        strings.ToUpper(newSeverity),
+		Product:            caseProductName(before),
+		Team:               caseTeamName(before),
+		SRETeamID:          sreTeamID,
+		SRETeamName:        sreTeamName,
+		Recipients:         recipients,
+		CustomerRecipients: caseCustomerRecipients(before, defaultWatchers, recipients),
+		RecipientUserIDs:   recipientUserIDs(before, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.severity_changed payload failed", "caseId", caseID, "error", err)
@@ -1109,7 +1279,7 @@ func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherServi
 	}
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, cv, "create comment")
-	recipients := mergeUnique(watchListUserEmails(cv.WatchList), defaultWatchers)
+	recipients := caseRecipients(cv, defaultWatchers)
 	if req.Type == domain.CommentTypeWorkNote {
 		recipients = filterWso2Emails(recipients)
 	}
@@ -1147,6 +1317,8 @@ func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherServi
 		CommentID:                 commentID,
 		IsInternalNote:            req.Type == domain.CommentTypeWorkNote,
 		Recipients:                recipients,
+		CustomerRecipients:        caseCustomerRecipients(cv, defaultWatchers, recipients),
+		RecipientUserIDs:          recipientUserIDs(cv, recipients),
 		AuthorEmail:               authorEmail,
 		Product:                   caseProductName(cv),
 		Team:                      caseTeamName(cv),
@@ -1285,9 +1457,9 @@ const applyCaseStateSLATimeout = 5 * time.Second
 // what events.CaseCreatedPayload needs and req/the create response don't
 // have.
 //
-// resolveProjectContactEmailsByRole is the caller's own
-// ProjectContactEmailsByRole method value, used only for req.Type ==
-// "announcement" (see below).
+// announcementContacts is the caller's own announcementContactEmails method
+// value (resolveAnnouncementContacts bound to the repository), used only for
+// req.Type == "announcement" (see below).
 //
 // Only type=="case" requires a severity to publish at all: a case with no
 // severity has no priority to report (CaseCreatedPayload.Priority has no
@@ -1308,16 +1480,15 @@ const applyCaseStateSLATimeout = 5 * time.Second
 //     AccountDefaultWatcherEmails' own doc comment for why these are never
 //     persisted into WatchList/work_item_watcher at all (so a later
 //     stakeholder reassignment is reflected on the very next notification).
-//   - "announcement": every project_contact holding the SECURITY_CONTACT
-//     project role (req.IsSecurityAnnouncement true) or PORTAL_USER (false),
-//     via resolveProjectContactEmailsByRole — bypassing the watch-list
-//     mechanism entirely, since a project contact often has no matching
-//     "user" row to add as a work_item_watcher (work_item_watcher.user_id is
-//     NOT NULL). Falls back to the case's own WatchList emails (still unioned
-//     with the account's default watchers) when no contact holds the
-//     requested role for that project — a project with no security contacts
-//     must still notify someone for a security announcement, not silently
-//     notify no one.
+//   - "announcement": the project contacts resolveAnnouncementContacts
+//     returns (PORTAL_USER, or for a security announcement the
+//     SECURITY_CONTACT holders, or PORTAL_USER when the project has no
+//     security contact by the database's own rule), unioned with the account's
+//     default watchers. An announcement has no watch list: CreateCase does not
+//     subscribe its author, and any watcher rows it has are ignored here and by
+//     every later case.* event (see announcementAudience), so a project with no
+//     contact in the role notifies only the default watchers, and with none of
+//     those nothing is published.
 //
 // A case created with no recipients either way is a real, expected state
 // (watchers/contacts are often added or invited after creation), not an
@@ -1338,7 +1509,7 @@ func publishCaseCreatedEvent(
 	ctx context.Context,
 	publisher EventPublisherService,
 	getCaseByID func(context.Context, string) (domain.CaseView, error),
-	resolveProjectContactEmailsByRole func(context.Context, string, string) ([]string, error),
+	announcementContacts func(ctx context.Context, projectID string, security bool) ([]string, error),
 	resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error),
 	resolveAccountSRETeam accountSRETeamResolver,
 	req domain.CreateCaseRequest,
@@ -1376,27 +1547,21 @@ func publishCaseCreatedEvent(
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, cv, "create case")
 
-	var recipients []string
 	if req.Type == "announcement" {
-		role := "PORTAL_USER"
-		if req.IsSecurityAnnouncement {
-			role = "SECURITY_CONTACT"
-		}
-		recipients, err = resolveProjectContactEmailsByRole(ctx, req.ProjectID, role)
+		// An announcement has no watch list: its audience is the project
+		// contacts holding the role, the same set every later event about it
+		// is addressed to (see announcementAudience).
+		roleContacts, err := announcementContacts(ctx, req.ProjectID, req.IsSecurityAnnouncement)
 		if err != nil {
 			slog.ErrorContext(ctx, "create case: resolving announcement recipients failed", "caseId", caseID, "error", err)
 			return
 		}
-		if len(recipients) == 0 {
-			// No project contact holds the requested role -- fall back to
-			// the case's own WatchList (plus the account's default watchers,
-			// unioned below) rather than notifying no one.
-			recipients = watchListUserEmails(cv.WatchList)
-		}
-	} else {
-		recipients = watchListUserEmails(cv.WatchList)
+		cv.WatchList = announcementAudience(cv.WatchList, roleContacts)
 	}
-	recipients = mergeUnique(recipients, defaultWatchers)
+	recipients := caseRecipients(cv, defaultWatchers)
+	// An internal case is hidden from the customer portal (see
+	// caseCustomerRecipients), so nobody on it gets a customer link.
+	createdCustomerRecipients := caseCustomerRecipients(cv, defaultWatchers, recipients)
 	if len(recipients) == 0 {
 		slog.InfoContext(ctx, "create case: case.created not published, case has no watchers to email", "caseId", caseID)
 		return
@@ -1430,6 +1595,8 @@ func publishCaseCreatedEvent(
 		Description:          description,
 		DescriptionTruncated: descriptionTruncated,
 		Recipients:           recipients,
+		CustomerRecipients:   createdCustomerRecipients,
+		RecipientUserIDs:     recipientUserIDs(cv, recipients),
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "create case: encode case.created payload failed", "caseId", caseID, "error", err)
@@ -1514,7 +1681,7 @@ func projectDateRanges(req domain.SearchProjectsRequest) []projectDateRange {
 }
 
 // projectSortFieldNames lists validProjectSortFields for error messages.
-var projectSortFieldNames = []string{"endDate", "goLivePlanDate", "goLiveDate", "onboardingExpiryDate", "productionReadinessCompletionDate"}
+var projectSortFieldNames = []string{"endDate", "goLivePlanDate", "goLiveDate", "onboardingExpiryDate", "productionReadinessCompletionDate", "licenseDownloadedOn"}
 
 // publishCaseCreatedTimeout bounds publishCaseCreated's enrichment
 // (GetCaseByID) + publish, so a slow ServiceNow or Event Hub round trip
@@ -1730,6 +1897,7 @@ var validProjectSortFields = map[string]struct{}{
 	"goLiveDate":                        {},
 	"onboardingExpiryDate":              {},
 	"productionReadinessCompletionDate": {},
+	"licenseDownloadedOn":               {},
 }
 
 // validSortOrders is the set of accepted SortOrder values.
@@ -1747,6 +1915,7 @@ var validSubscriptionTypes = map[domain.SubscriptionType]struct{}{
 	domain.SubscriptionTypeSubscription:             {},
 	domain.SubscriptionTypeCloudEvaluationSupport:   {},
 	domain.SubscriptionTypeInternal:                 {},
+	domain.SubscriptionTypeInternalAppSupport:       {},
 	domain.SubscriptionTypePlatformerSubscription:   {},
 	domain.SubscriptionTypeCloudSupport:             {},
 	domain.SubscriptionTypeProfessionalServices:     {},
@@ -2156,8 +2325,7 @@ type snDateTimeLayout struct {
 
 // snSlashCreatedOnLayout is a third datetime format ServiceNow has started
 // sending for these same fields: slash-separated, day-first (DD/MM/YYYY),
-// e.g. "15/10/2026 13:48:20" — observed repeatedly in sn_writeback_failures
-// under entity_type=case_comment, operation=create. Same root cause as
+// e.g. "15/10/2026 13:48:20", seen on case comment creates. Same root cause as
 // snAltCreatedOnLayout (GlideRecord.getDisplayValue() rendering per session
 // locale instead of the canonical getValue()), just a different locale's
 // date ordering/separator.

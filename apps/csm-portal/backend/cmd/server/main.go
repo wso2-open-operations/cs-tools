@@ -164,6 +164,16 @@ func main() {
 		caseHandler.WithEngineeringClient(engineeringEntityClient)
 		slog.Info("GitHub issues are created through the engineering entity service")
 	}
+	// Optional: a Component Log Request starts the log collection pipeline.
+	logCollectionCfg, logCollectionEnabled, err := loadLogCollectionConfig(os.Getenv)
+	if err != nil {
+		slog.Error("invalid log collection configuration", "err", err)
+		os.Exit(1)
+	}
+	if logCollectionEnabled {
+		caseHandler.WithLogCollection(customerEntityClient, logCollectionCfg)
+		slog.Info("Component Log Requests start the log collection pipeline")
+	}
 	// Optional: base URL of the Salesforce org the webapp links account and
 	// project ids to. Unset keeps salesforceUrl out of the responses; a
 	// malformed value refuses to start.
@@ -174,12 +184,11 @@ func main() {
 	}
 	accountHandler := handler.NewAccountHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
 	projectHandler := handler.NewProjectHandler(customerEntityClient).WithSalesforceBaseURL(salesforceBaseURL)
+	internalAccountHandler := handler.NewInternalAccountHandler(customerEntityClient)
 	teamHandler := handler.NewTeamHandler(customerEntityClient)
 	caseEscalationAccessHandler := handler.NewCaseEscalationAccessHandler(customerEntityClient)
 	auditLogAdminHandler := handler.NewAuditLogAdminHandler(customerEntityClient)
 	announcementExcludedProjectKeys := loadAnnouncementExcludedProjectKeys()
-	customerEntityDataSource := loadCustomerEntityDataSource()
-	validateAnnouncementDataSourceCompatibility(customerEntityDataSource, announcementExcludedProjectKeys)
 	announcementHandler := handler.NewAnnouncementHandler(customerEntityClient, announcementExcludedProjectKeys)
 	announcementRequestHandler := handler.NewAnnouncementRequestHandler(customerEntityClient, announcementExcludedProjectKeys)
 	announcementRegistryHandler := handler.NewAnnouncementRegistryHandler(customerEntityClient)
@@ -192,12 +201,7 @@ func main() {
 	serviceOfferingHandler := handler.NewServiceOfferingHandler(customerEntityClient)
 	groupHandler := handler.NewGroupHandler(customerEntityClient)
 	mttrReportHandler := handler.NewMTTRReportHandler(customerEntityClient)
-	referenceHandler := handler.NewReferenceHandler(dir)
-	// entity-service registers POST /teams/search only on the PostgreSQL data
-	// source, so a ServiceNow deployment keeps serving the registry alone.
-	if customerEntityDataSource == customerEntityDataSourcePostgres {
-		referenceHandler = referenceHandler.WithEntityClient(customerEntityClient)
-	}
+	referenceHandler := handler.NewReferenceHandler(dir).WithEntityClient(customerEntityClient)
 	configurationItemHandler := handler.NewConfigurationItemHandler(customerEntityClient)
 	catalogHandler := handler.NewCatalogHandler(customerEntityClient)
 	timeCardHandler := handler.NewTimeCardHandler(customerEntityClient)
@@ -324,6 +328,7 @@ func main() {
 		Scopes:       splitComma(os.Getenv("SCIM_SCOPES")),
 	}
 	scimClient := scim.NewClient(scimCfg)
+	internalAccountHandler.WithIdentityLookup(scimClient)
 
 	// csm-notification-service and csm-integration-service are only used
 	// today to back GET /health/dependencies below — this backend has no
@@ -380,7 +385,8 @@ func main() {
 		aiPinger = aiClient
 	}
 	healthHandler := handler.NewHealthHandler(scimClient, updatesClient, notificationPinger, integrationPinger, engineeringPinger).
-		WithAIIntegration(aiPinger)
+		WithAIIntegration(aiPinger).
+		WithEntityService(customerEntityClient)
 
 	// timecardApproverRoleIDs is optional: empty means none of
 	// AUTH_TIMECARD_APPROVER_ROLES' real role names has a configured ID, in
@@ -404,7 +410,8 @@ func main() {
 	announcementRequestHandler.WithApproverEmails(approverEmails)
 	usersHandler := handler.NewUsersHandler(scimClient, customerEntityClient, dir, timecardApproverRoleIDs).
 		WithAccessGuard(accessGuard).
-		WithGrantableRoles(grantableRoles)
+		WithGrantableRoles(grantableRoles).
+		WithSalesforceBaseURL(salesforceBaseURL)
 	grantableRolesHandler := handler.NewGrantableRolesHandler(grantableRoles)
 	dashboardHandler := handler.NewDashboardHandler(accessGuard)
 	// The AI integration service makes the model calls when configured
@@ -672,6 +679,12 @@ func main() {
 	// AI tool setting (isAiUseEnabled), also admin-only here; entity-service
 	// admits that field only from this backend.
 	route("PATCH /accounts/{id}", handler.PermAdmin, accountHandler.UpdateAccountTeams)
+	// Accounts and projects with no Salesforce record, and who may join them.
+	route("POST /accounts", handler.PermAdmin, internalAccountHandler.CreateAccount)
+	route("POST /accounts/{id}/projects", handler.PermAdmin, internalAccountHandler.CreateAccountProject)
+	route("POST /projects/{id}/contacts", handler.PermAdmin, internalAccountHandler.InviteProjectContact)
+	route("POST /projects/{id}/contacts/remove", handler.PermAdmin, internalAccountHandler.RemoveProjectContact)
+	route("POST /projects/{id}/contacts/roles", handler.PermAdmin, internalAccountHandler.UpdateProjectContactRoles)
 	route("POST /accounts/search", handler.PermViewSharedEntity, accountHandler.SearchAccounts)
 	route("POST /accounts/{id}/contacts/search", handler.PermView, accountHandler.SearchAccountContacts)
 	route("GET /projects/{id}", handler.PermViewSharedEntity, projectHandler.GetProject)
@@ -795,10 +808,11 @@ func main() {
 	route("GET /engagement-allocations/{id}/updates", handler.PermView, engagementAllocationHandler.ListEngagementAllocationUpdates)
 	route("POST /engagement-allocations/{id}/updates", handler.PermWrite, engagementAllocationHandler.CreateEngagementAllocationUpdate)
 
-	// Team Schedule. Reads only for now, so everything sits under view: any
-	// role that can see the portal can see who is on the rota. Editing the
-	// rota is a lead's job and will need a permission of its own when the
-	// write routes land -- see the plan's Phase 2b.
+	// Team Schedule. Most routes sit under view: any role that can see the
+	// portal can see who is on the rota. The six rota reads use
+	// PermViewSmeSchedule instead, which also admits product_team, narrowed
+	// to its own SME teams by ScheduleHandler.WithSmeScope. Editing the rota
+	// is a lead's job and has its own permissions.
 	// One SCIM phone cache for the Case Paging reads: the paging chain and the
 	// readiness strip ask about the same people.
 	// Case Paging reads a person's profile number from entity-service
@@ -807,13 +821,13 @@ func main() {
 	// PAGING_PHONE_SCIM_FALLBACK=false turns that off.
 	pagingPhones := handler.NewPagingPhoneChecker(scimClient).
 		WithSCIMFallback(strings.TrimSpace(os.Getenv("PAGING_PHONE_SCIM_FALLBACK")) != "false")
-	scheduleHandler := handler.NewScheduleHandler(customerEntityClient).WithPagingPhones(pagingPhones)
+	scheduleHandler := handler.NewScheduleHandler(customerEntityClient).WithPagingPhones(pagingPhones).WithSmeScope(accessGuard, customerEntityClient)
 	rotaGenerateHandler := handler.NewRotaGenerateHandler(customerEntityClient)
-	route("GET /team-schedule/catalogue", handler.PermView, scheduleHandler.GetScheduleCatalogue)
-	route("POST /team-schedule/assignments/search", handler.PermView, scheduleHandler.SearchScheduleAssignments)
-	route("POST /team-schedule/absences/search", handler.PermView, scheduleHandler.SearchScheduleAbsences)
-	route("POST /team-schedule/engagement-allocations/search", handler.PermView, scheduleHandler.SearchScheduleEngagementAllocations)
-	route("POST /team-schedule/public-holidays/search", handler.PermView, scheduleHandler.SearchSchedulePublicHolidays)
+	route("GET /team-schedule/catalogue", handler.PermViewSmeSchedule, scheduleHandler.GetScheduleCatalogue)
+	route("POST /team-schedule/assignments/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleAssignments)
+	route("POST /team-schedule/absences/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleAbsences)
+	route("POST /team-schedule/engagement-allocations/search", handler.PermViewSmeSchedule, scheduleHandler.SearchScheduleEngagementAllocations)
+	route("POST /team-schedule/public-holidays/search", handler.PermViewSmeSchedule, scheduleHandler.SearchSchedulePublicHolidays)
 	// The holiday editor: anyone may read it; adding and removing a day is for a
 	// portal or rota admin, which entity-service decides (403 with its reason).
 	route("GET /team-schedule/public-holidays", handler.PermView, scheduleHandler.ListPublicHolidays)
@@ -833,7 +847,7 @@ func main() {
 	route("PATCH /team-schedule/assignments/{id}", handler.PermWrite, scheduleHandler.UpdateScheduleAssignment)
 	route("DELETE /team-schedule/assignments/{id}", handler.PermWrite, scheduleHandler.DeleteScheduleAssignment)
 	route("GET /team-schedule/activity", handler.PermView, scheduleHandler.GetScheduleActivity)
-	route("GET /team-schedule/edit-markers", handler.PermView, scheduleHandler.GetScheduleEditMarkers)
+	route("GET /team-schedule/edit-markers", handler.PermViewSmeSchedule, scheduleHandler.GetScheduleEditMarkers)
 	route("GET /team-schedule/my-lead-teams", handler.PermView, scheduleHandler.GetMyLeadTeams)
 	// Case Paging tab: who is on each tier of the paging chain, one change to
 	// it, and whether every chain has someone to page over the coming days.
@@ -856,12 +870,14 @@ func main() {
 	route("DELETE /team-schedule/paging-contacts/{userId}", handler.PermWrite, scheduleHandler.DeletePagingContact)
 	route("POST /team-schedule/paging-contacts/{userId}/test", handler.PermWrite, scheduleHandler.TestPagingContact)
 	// "Stop call alerts": stop a running call chain by hand. entity-service
-	// decides who may (rota admins, the portal admin, the CRE and CS heads).
+	// decides who may (rota admins, the portal admin, the CRE and CS heads,
+	// and the Americas Team Lead for a case).
 	// PermView, not PermWrite: a rota admin may be a Viewer, and the stop is
 	// entity-service's check alone, as the permission read is.
 	callAlertStopHandler := handler.NewCallAlertStopHandler(customerEntityClient)
 	route("GET /call-alert-stops/permission", handler.PermView, callAlertStopHandler.GetPermission)
 	route("POST /call-alert-stops", handler.PermView, callAlertStopHandler.Stop)
+	route("GET /call-alert-chains", handler.PermView, callAlertStopHandler.ListChains)
 	route("POST /team-schedule/assignments/apply", handler.PermWrite, scheduleHandler.ApplyScheduleRange)
 	route("POST /team-schedule/absences/apply", handler.PermWrite, scheduleHandler.ApplyScheduleAbsence)
 	route("POST /team-schedule/engagement-allocations/dismiss", handler.PermWrite, scheduleHandler.DismissScheduleEngagementAllocation)
@@ -872,6 +888,7 @@ func main() {
 	// the availability marked on it. Who may is entity-service's decision.
 	route("POST /team-schedule/rotas/{code}/generate", handler.PermWrite, rotaGenerateHandler.GenerateRotaMonth)
 	route("GET /team-schedule/rotas/{code}/night-crew", handler.PermView, rotaGenerateHandler.GetRotaNightCrew)
+	route("PUT /team-schedule/rotas/{code}/special-rotation", handler.PermWrite, rotaGenerateHandler.SetRotaSpecialRotation)
 	route("POST /team-schedule/rotas/{code}/import", handler.PermWrite, rotaGenerateHandler.ImportRota)
 	// Rota access tab: rota admins (one family each) and each team's rota
 	// marker. Granting rota admin is for the portal's admins -- a CSM admin by
@@ -1071,6 +1088,7 @@ func main() {
 	route("POST /usage-metrics/instances/usages/stats", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.GetInstanceUsagesStats)
 	route("POST /usage-metrics/deployments/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchDeployments)
 	route("POST /usage-metrics/projects/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchProjects)
+	route("POST /usage-metrics/license-downloads/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchLicenseDownloads)
 	route("POST /usage-metrics/deployed-products/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchDeployedProducts)
 	route("POST /usage-metrics/instances/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.SearchInstances)
 	route("POST /usage-metrics/deployed-products/{id}/metrics/search", handler.PermUsageMetricsViewer, viewerHandlers.usageMetrics.GetDeployedProductMetrics)
@@ -1176,6 +1194,8 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		srvErr = err
 	}
+	// Let log collection starts still retrying finish within the shutdown window.
+	caseHandler.WaitForLogCollection(shutdownCtx)
 	if srvErr != nil {
 		slog.Error("graceful shutdown failed", "err", srvErr)
 		os.Exit(1)
@@ -1460,89 +1480,6 @@ func loadProductTeamRestrictedProjectTypes() []string {
 	types := splitComma(os.Getenv("PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES"))
 	slog.Info("resolved product_team restricted-project-type list", "count", len(types))
 	return types
-}
-
-// customerEntityDataSourcePostgres and customerEntityDataSourceServiceNow
-// mirror entity-service's own DATA_SOURCE values exactly (see
-// entity-service/internal/config/config.go's DataSource type) — this is not
-// an independent enum, it describes a property of the entity service this
-// backend is paired with.
-const (
-	customerEntityDataSourcePostgres   = "postgres"
-	customerEntityDataSourceServiceNow = "servicenow"
-)
-
-// validateCustomerEntityDataSource is the pure check behind
-// loadCustomerEntityDataSource: v (already lowercased/trimmed) must be
-// "postgres" or "servicenow".
-func validateCustomerEntityDataSource(v string) error {
-	if v != customerEntityDataSourcePostgres && v != customerEntityDataSourceServiceNow {
-		return fmt.Errorf("CUSTOMER_ENTITY_DATA_SOURCE must be %q or %q, got %q",
-			customerEntityDataSourcePostgres, customerEntityDataSourceServiceNow, v)
-	}
-	return nil
-}
-
-// loadCustomerEntityDataSource resolves which data source the paired
-// entity-service instance is configured with, from CUSTOMER_ENTITY_DATA_SOURCE
-// ("postgres" or "servicenow"). Defaults to "servicenow" when unset — the
-// data source every existing deployment has always effectively used, since
-// nothing here read this before now.
-//
-// This exists purely so checkAnnouncementDataSourceCompatibility (see below)
-// can catch a specific, otherwise-silent misconfiguration at startup:
-// entity-service's Postgres-backed project search rejects
-// excludeClosureStates/excludeSubscriptionTypes/excludeProjectKeys outright
-// (see entity-service/internal/service/project_service.go), so a deployment
-// with both DATA_SOURCE=postgres on entity-service and a non-empty
-// CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS here would have every "All customer
-// projects" audience search fail with a 400 — every time, with no caller
-// action able to avoid it, since the mandatory denylist is injected
-// unconditionally. Exits the process on an unrecognized value, same as any
-// other malformed required config in this file.
-func loadCustomerEntityDataSource() string {
-	v := strings.ToLower(strings.TrimSpace(envOrDefault("CUSTOMER_ENTITY_DATA_SOURCE", customerEntityDataSourceServiceNow)))
-	if err := validateCustomerEntityDataSource(v); err != nil {
-		slog.Error(err.Error())
-		os.Exit(1)
-	}
-	slog.Info("resolved paired entity-service data source", "dataSource", v)
-	return v
-}
-
-// checkAnnouncementDataSourceCompatibility is the pure check behind
-// validateAnnouncementDataSourceCompatibility: non-nil exactly when the
-// announcement audience-search feature is configured in a way it can never
-// actually serve — a mandatory excluded-project-key denylist with no way to
-// enforce it. See loadCustomerEntityDataSource's doc comment for why this
-// specific combination is unserviceable rather than merely degraded.
-func checkAnnouncementDataSourceCompatibility(dataSource string, excludedProjectKeys []string) error {
-	if dataSource == customerEntityDataSourcePostgres && len(excludedProjectKeys) > 0 {
-		return fmt.Errorf(
-			"CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS is set (%d keys) but the paired entity-service runs "+
-				"DATA_SOURCE=postgres, which does not support excludeProjectKeys — every announcement audience "+
-				"search would fail. Either unset CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS, or point "+
-				"CUSTOMER_ENTITY_DATA_SOURCE at a servicenow-backed entity-service instance",
-			len(excludedProjectKeys),
-		)
-	}
-	return nil
-}
-
-// validateAnnouncementDataSourceCompatibility exits the process if
-// checkAnnouncementDataSourceCompatibility finds a problem.
-//
-// This is deliberately a hard startup failure, not a runtime fallback that
-// silently stops enforcing the denylist when it can't be sent — the whole
-// point of CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS is that an "All customer
-// projects" send must never reach those projects; quietly omitting the
-// filter so the request merely succeeds would defeat that guarantee instead
-// of failing loudly the one time it's actually needed.
-func validateAnnouncementDataSourceCompatibility(dataSource string, excludedProjectKeys []string) {
-	if err := checkAnnouncementDataSourceCompatibility(dataSource, excludedProjectKeys); err != nil {
-		slog.Error(err.Error())
-		os.Exit(1)
-	}
 }
 
 // onboardingStatusFlag is the env var gating GET /projects/{id}/onboarding-steps.

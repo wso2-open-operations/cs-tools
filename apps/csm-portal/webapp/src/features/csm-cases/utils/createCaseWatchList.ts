@@ -69,14 +69,15 @@ export function watcherLabel(candidate: Pick<WatcherCandidate, "name" | "email">
   return candidate.name.trim() ? `${candidate.name.trim()} (${candidate.email})` : candidate.email;
 }
 
-/** Eligible, de-duplicated watcher candidates for a project's contacts, sorted by name. */
-export function eligibleContactWatchers(
+/** De-duplicated, name-sorted candidates for the contacts that pass `keep`. */
+function contactWatchers(
   contacts: readonly BeProjectContact[] | undefined,
+  keep: (contact: BeProjectContact) => boolean,
 ): WatcherCandidate[] {
   const seen = new Set<string>();
   const out: WatcherCandidate[] = [];
   for (const c of contacts ?? []) {
-    if (!isEligibleWatcher(c)) continue;
+    if (!keep(c)) continue;
     const email = (c.email ?? "").trim();
     const key = watcherKey(email);
     if (seen.has(key)) continue;
@@ -84,6 +85,30 @@ export function eligibleContactWatchers(
     out.push({ email, name: (c.name ?? "").trim(), kind: "contact" });
   }
   return out.sort((a, b) => watcherLabel(a).localeCompare(watcherLabel(b)));
+}
+
+/** Eligible, de-duplicated watcher candidates for a project's contacts, sorted by name. */
+export function eligibleContactWatchers(
+  contacts: readonly BeProjectContact[] | undefined,
+): WatcherCandidate[] {
+  return contactWatchers(contacts, isEligibleWatcher);
+}
+
+/**
+ * Every registered security contact of a project (with an address). The
+ * security report form suggests all of them, which the role rule of
+ * {@link isEligibleWatcher} does not: it leaves a security-only contact out.
+ */
+export function securityContactWatchers(
+  contacts: readonly BeProjectContact[] | undefined,
+): WatcherCandidate[] {
+  return contactWatchers(
+    contacts,
+    (c) =>
+      isRegisteredContact(c) &&
+      watcherKey(c.email ?? "") !== "" &&
+      (c.roles ?? []).some((r) => r.trim().toUpperCase() === "SECURITY_CONTACT"),
+  );
 }
 
 /** An internal user as a candidate, or null when they have no address to key on. */

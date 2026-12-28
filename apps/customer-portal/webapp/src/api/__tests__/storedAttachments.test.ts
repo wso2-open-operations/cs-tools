@@ -24,10 +24,12 @@ import {
   isAbortError,
   toHyphenatedUuid,
   uploadStoredAttachment,
+  startStoredUpload,
   UploadConfirmPendingError,
 } from "@api/storedAttachments";
 import {
   downloadParallelism,
+  EMPTY_FILE_MESSAGE,
   entityAttachmentMaxBytes,
   inlineImageMaxBytes,
 } from "@config/attachmentLimitsConfig";
@@ -130,6 +132,31 @@ describe("storedAttachments", () => {
       });
       expect(retried.status).toBe("COMPLETE");
       expect(chunkCalls()).toHaveLength(1);
+    });
+
+    it("refuses an empty file before anything is sent", async () => {
+      const empty = new File([], "empty.txt", { type: "text/plain" });
+      await expect(
+        uploadStoredAttachment(authFetch, {
+          type: "work_item",
+          parentId: "case-1",
+          file: empty,
+          name: "empty.txt",
+        }),
+      ).rejects.toThrow(EMPTY_FILE_MESSAGE);
+      expect(authFetch).not.toHaveBeenCalled();
+    });
+
+    it("never starts an upload that declares a size of 0", async () => {
+      await expect(
+        startStoredUpload(authFetch, {
+          type: "work_item",
+          parentId: "case-1",
+          name: "empty.txt",
+          sizeBytes: 0,
+        }),
+      ).rejects.toThrow(EMPTY_FILE_MESSAGE);
+      expect(authFetch).not.toHaveBeenCalled();
     });
 
     it("refuses a file over the limit before anything is sent", async () => {
@@ -385,7 +412,10 @@ describe("storedAttachments", () => {
         peak = Math.max(peak, inFlight);
         await new Promise((r) => setTimeout(r, delay(start)));
         inFlight -= 1;
-        const body = new Uint8Array(end - start + 1).map((_, i) => byteAt(start + i));
+        // Every range starts on a RANGE boundary, so one letter covers all of it. Filling
+        // is a native loop; mapping a JS callback over 8 MiB per range made this slow
+        // enough to run into the test timeout on a busy runner.
+        const body = new Uint8Array(end - start + 1).fill(byteAt(start));
         return new Response(body, {
           status: 206,
           headers: {

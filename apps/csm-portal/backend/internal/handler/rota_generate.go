@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,7 @@ type entityRotaGenerateClient interface {
 	GenerateRotaMonth(ctx context.Context, code string, body []byte) ([]byte, error)
 	GetRotaNightCrew(ctx context.Context, code, from, to string) ([]byte, error)
 	ImportRota(ctx context.Context, code string, dryRun bool, body []byte) ([]byte, error)
+	SetRotaSpecialRotation(ctx context.Context, code string, body []byte) ([]byte, error)
 }
 
 // RotaGenerateHandler proxies the Team Schedule's "Generate month" action.
@@ -88,6 +90,36 @@ func (h *RotaGenerateHandler) GenerateRotaMonth(w http.ResponseWriter, r *http.R
 		status = http.StatusOK
 	}
 	writeJSON(w, status, result)
+}
+
+// SetRotaSpecialRotation handles PUT /team-schedule/rotas/{code}/special-rotation;
+// entity-service decides who may.
+func (h *RotaGenerateHandler) SetRotaSpecialRotation(w http.ResponseWriter, r *http.Request) {
+	body, userID, ok := readScheduleBody(w, r)
+	if !ok {
+		return
+	}
+	// A literal null would reach entity-service as "no dates" and switch the
+	// span off; only an object ({} or {"startsOn": null} included) may.
+	if b := bytes.TrimSpace(body); len(b) == 0 || b[0] != '{' {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	result, err := h.entity.SetRotaSpecialRotation(r.Context(), r.PathValue("code"), body)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity SetRotaSpecialRotation failed", "userID", userID, "err", err)
+		var apiErr *apierror.Error
+		if errors.As(err, &apiErr) {
+			switch apiErr.StatusCode {
+			case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict:
+				writeError(w, apiErr.StatusCode, upstreamErrorMessageStrict(apiErr.Body, "Failed to switch the special rotation."))
+				return
+			}
+		}
+		mapUpstreamErrorGeneric(w, err, "Failed to switch the special rotation.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // ImportRota handles POST /team-schedule/rotas/{code}/import; entity-service decides who may, and its refusals name the entry at fault.

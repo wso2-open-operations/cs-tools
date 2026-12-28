@@ -42,14 +42,19 @@ import {
 } from "@features/csm-products/utils/catalogProducts";
 
 interface AddProductDialogProps {
+  /** The class the form starts on, e.g. the open Services or Apps tab's own. */
+  initialClass?: ProductFormValues["class"];
   onClose: () => void;
   /** Called after the product was created, with a message for the success banner. */
   onSaved: (message: string) => void;
 }
 
 /** Create a product; saving applies at once. Versions are added separately. */
-export default function AddProductDialog({ onClose, onSaved }: AddProductDialogProps): JSX.Element {
-  const [form, setForm] = useState<ProductFormValues>(emptyProductForm);
+export default function AddProductDialog({ initialClass, onClose, onSaved }: AddProductDialogProps): JSX.Element {
+  const [form, setForm] = useState<ProductFormValues>(() => ({
+    ...emptyProductForm(),
+    class: initialClass ?? "software",
+  }));
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = useCatalogWrite();
@@ -93,9 +98,10 @@ export default function AddProductDialog({ onClose, onSaved }: AddProductDialogP
         <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, pt: 1 }}>
           <TextField required {...text("name", "Name", "e.g. WSO2 API Manager")} sx={{ gridColumn: { sm: "1 / -1" } }} />
           <TextField {...text("code", "Code", "e.g. wso2am (internal reference)")} />
-          <TextField select required {...text("class", "Class", "e.g. Software (Service for a SaaS product)")}>
+          <TextField select required {...text("class", "Class", "e.g. Software (Service for a SaaS product, Internal App for an internal application)")}>
             <MenuItem value="software">Software</MenuItem>
             <MenuItem value="service">Service</MenuItem>
+            <MenuItem value="internal_app">Internal App</MenuItem>
           </TextField>
           <TextField select {...text("unit", "Unit", "e.g. API Management")}>
             {options(PRODUCT_UNIT_OPTIONS, "Not set")}

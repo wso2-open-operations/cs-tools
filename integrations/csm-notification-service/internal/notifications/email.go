@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/oauthhttp"
@@ -186,6 +187,7 @@ func (c *EmailClient) SendEmailFrom(ctx context.Context, from string, to, cc, bc
 	if len(to) == 0 {
 		return fmt.Errorf("notifications: at least one recipient (to) is required")
 	}
+	subject = sanitizeSubject(subject)
 	if subject == "" {
 		return fmt.Errorf("notifications: subject is required")
 	}
@@ -206,6 +208,21 @@ func (c *EmailClient) SendEmailFrom(ctx context.Context, from string, to, cc, bc
 
 	_, err = c.do(ctx, http.MethodPost, "/send-email", reqBody)
 	return err
+}
+
+// sanitizeSubject replaces every control character (C0 including CR, LF and
+// tab, DEL, and C1 including U+0085) and the Unicode line/paragraph separators
+// (U+2028, U+2029) with a space, then collapses each run of whitespace to one
+// space and trims the ends. Subjects are built from user-entered text such as a
+// case title, and a subject must stay on one line. strings.Map turns invalid
+// UTF-8 bytes into U+FFFD, so a subject built from non-UTF-8 input changes.
+func sanitizeSubject(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == 0x2028 || r == 0x2029 {
+			return ' '
+		}
+		return r
+	}, s)), " ")
 }
 
 // nonEmpty trims each address and drops blanks; nil when nothing is left.

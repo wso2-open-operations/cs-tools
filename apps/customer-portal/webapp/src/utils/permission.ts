@@ -244,6 +244,19 @@ export function isCloudSupportProject(
 }
 
 /**
+ * Whether the project is an Internal App Support project (an internal
+ * application with no Salesforce record).
+ *
+ * @param projectTypeLabel - Value from project.type.label.
+ * @returns True when the project is an Internal App Support project.
+ */
+export function isInternalAppSupportProject(
+  projectTypeLabel: string | null | undefined,
+): boolean {
+  return projectTypeLabel === ProjectType.INTERNAL_APP_SUPPORT;
+}
+
+/**
  * Whether onboarding-specific UI should be hidden for the project.
  *
  * @param onboardingStatus - Project onboarding status value from API.

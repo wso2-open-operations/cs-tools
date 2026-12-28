@@ -124,7 +124,14 @@ func (h *GithubDeliveryHandler) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.InfoContext(r.Context(), "github: delivery handled",
+	// An SME team's repository sends every delivery here only for the state
+	// recorder, so its skip is routine and logs at DEBUG; everything else
+	// stays at INFO.
+	level := slog.LevelInfo
+	if outcome.Skipped == service.SkipReasonSMETeamRepository {
+		level = slog.LevelDebug
+	}
+	slog.Log(r.Context(), level, "github: delivery handled",
 		"delivery", req.ID, "event", req.Event,
 		"action", outcome.Action, "skipped", outcome.Skipped,
 		"changeRequestId", outcome.ChangeRequestID)

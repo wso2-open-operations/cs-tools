@@ -4,7 +4,7 @@
 [![GitHub last commit](https://img.shields.io/github/last-commit/wso2-open-operations/cs-tools/main)](https://github.com/wso2-open-operations/cs-tools/commits/main)
 [![GitHub issues](https://img.shields.io/github/issues/wso2-open-operations/cs-tools.svg)](https://github.com/wso2-open-operations/cs-tools/issues)
 
-Customer Portal is an open-source solution for customer success operations, built with a modular architecture that combines a Ballerina backend and multiple React frontends. It enables teams to manage customer-facing workflows, project visibility, and support experiences through a unified platform.
+Customer Portal is an open-source solution for customer success operations, built with a modular architecture that combines a Go backend and multiple React frontends. It enables teams to manage customer-facing workflows, project visibility, and support experiences through a unified platform.
 
 Customer Portal is delivered through two frontend experiences:
 
@@ -28,7 +28,7 @@ This setup helps teams deliver consistent, scalable customer experiences without
 - **Modular Application Structure**
   Backend, webapp, and microapp are developed as independent units while remaining part of one cohesive product.
 - **Centralized API Layer**
-  The Ballerina backend provides customer portal APIs and integration points for external systems.
+  The Go backend provides customer portal APIs and integration points for external systems.
 - **Dual Frontend Delivery**
   The webapp targets public browser access, while the microapp targets in-app usage within the WSO2 super app.
 - **Identity Integration**
@@ -38,7 +38,7 @@ This setup helps teams deliver consistent, scalable customer experiences without
 
 ```bash
 .
-├── backend                  # RESTful Ballerina backend service
+├── backend                  # Go backend-for-frontend service
 ├── webapp                   # Public React + TypeScript web application
 │   └── README.md            # Detailed webapp documentation
 ├── microapp                 # React microapp available within WSO2 super app
@@ -50,8 +50,8 @@ This setup helps teams deliver consistent, scalable customer experiences without
 
 ### Backend
 
-- **Language**: [Ballerina](https://ballerina.io/)
-- **Runtime**: Ballerina Swan Lake `2201.12.10`
+- **Language**: [Go](https://go.dev/)
+- **Runtime**: Go (see `backend/go.mod` for the version)
 - **Authentication**: JWT and OIDC-based integration with Asgardeo-compatible flows
 
 ### Frontend
@@ -65,7 +65,7 @@ This setup helps teams deliver consistent, scalable customer experiences without
 
 ### Prerequisites
 
-- Ballerina `2201.12.10`
+- Go (see `backend/go.mod` for the version)
 - Node.js 20+ (LTS recommended)
 - `pnpm` 9+
 

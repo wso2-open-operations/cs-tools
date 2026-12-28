@@ -300,6 +300,8 @@ func TestSyncDerivedAdminRoleQueriesEveryMembership(t *testing.T) {
 	sql := q.queries[0]
 	for _, want := range []string{
 		"EXISTS", "project_contact", "project_contact_group", "project_role", "ADMIN", "DEACTIVATED",
+		// Admin on an internal project is that project's Admin group alone.
+		"acct.is_internal",
 	} {
 		if !strings.Contains(sql, want) {
 			t.Errorf("query must mention %q:\n%s", want, sql)

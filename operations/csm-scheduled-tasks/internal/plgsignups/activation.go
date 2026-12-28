@@ -34,11 +34,12 @@ import (
 const PlatformField = "metadata.platform"
 
 // Defaults for the activation step. An event here is one that shows an
-// organisation opened a product's console; add the API Platform's once it
-// publishes one (PLG_MOESIF_SYNC_ACTIVATION_EVENTS).
+// organisation opened a product's console (the API Platform's is its admin console's
+// landing page). PLG_MOESIF_SYNC_ACTIVATION_EVENTS replaces the list.
 var (
 	DefaultActivationEvents = []string{
 		"amp.console.session.start",
+		"apip.admin.landing-page-open",
 		"integration-platform.console.session.start",
 		"iam-platform.organization.overview-view",
 		"identity-platform.organization.overview-view",
@@ -98,6 +99,12 @@ type ActivationOptions struct {
 	// this far, and entity-service ignores a console event later than the organisation's
 	// registration plus this.
 	TrialDays int
+	// BackfillFrom, when set, reads from that date instead of TrialDays back, once, to
+	// record activations from before the task ran. The read still gives each
+	// organisation's earliest event, and entity-service still ignores one later than
+	// that organisation's own trial, so it is safe to leave on or to repeat; it is only
+	// a larger read. The zero time is off.
+	BackfillFrom time.Time
 	// MaxOrganisations bounds the organisations read per product (<= 0: 5000).
 	MaxOrganisations int
 	// BatchSize is the activations sent per ingest call (<= 0: 100).
@@ -133,6 +140,10 @@ func syncActivations(ctx context.Context, src FirstSeenSearcher, ent Entity, opt
 	// An activation can only happen during the trial, so that is how far back to look:
 	// an organisation registered 20 days ago may open a console today for the first time.
 	from := to.AddDate(0, 0, -trialDays)
+	if !opts.BackfillFrom.IsZero() && opts.BackfillFrom.Before(from) {
+		from = opts.BackfillFrom.UTC()
+		slog.InfoContext(ctx, "plg activations: reading back to record earlier activations", "from", from.Format("2006-01-02"))
+	}
 	platforms := make(map[string]string, len(opts.PlatformProducts))
 	for name, key := range opts.PlatformProducts {
 		platforms[strings.ToLower(strings.TrimSpace(name))] = key
@@ -196,7 +207,9 @@ func syncActivations(ctx context.Context, src FirstSeenSearcher, ent Entity, opt
 	if batch <= 0 {
 		batch = 100
 	}
-	added, marked, skipped, expired := 0, 0, 0, 0
+	// "updated" is a product the event added or one whose first console opening was recorded;
+	// "unchanged" one already recorded at that time or earlier.
+	activated, marked, skipped, expired := 0, 0, 0, 0
 	var failures []Failure
 	for start := 0; start < len(acts); start += batch {
 		end := min(start+batch, len(acts))
@@ -220,7 +233,7 @@ func syncActivations(ctx context.Context, src FirstSeenSearcher, ent Entity, opt
 			case s == "unchanged":
 				marked++
 			case successStatuses[s]:
-				added++
+				activated++
 			default:
 				failures = append(failures, failureFor(acts[start+i].event,
 					fmt.Sprintf("entity-service rejected the activation (%s): %s", r.Status, r.Message)))
@@ -235,7 +248,7 @@ func syncActivations(ctx context.Context, src FirstSeenSearcher, ent Entity, opt
 		}
 	}
 	slog.InfoContext(ctx, "plg activations: synced", "organisationsAndProducts", len(acts),
-		"added", added, "alreadyMarked", marked, "skippedNotRegistered", skipped, "afterTheTrial", expired,
+		"activated", activated, "alreadyMarked", marked, "skippedNotRegistered", skipped, "afterTheTrial", expired,
 		"unmappedPlatforms", len(unmapped), "failed", len(failures), "unrecorded", len(recordErrs))
 	if len(unmapped) > 0 {
 		// Platform display names only: nothing about a person or an organisation.
@@ -247,7 +260,7 @@ func syncActivations(ctx context.Context, src FirstSeenSearcher, ent Entity, opt
 	}
 	if truncated {
 		return errors.New("plg activations: the trial holds more organisations (or more platforms) than one run reads; " +
-			"raise PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS or shorten PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS")
+			"raise PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS or shorten PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS (or the backfill)")
 	}
 	return nil
 }

@@ -228,14 +228,11 @@ func TestCachedUserService_PatchMe_InvalidatesTheCaller(t *testing.T) {
 	}
 }
 
-func TestCachedUserService_FailedWritesDoNotInvalidate(t *testing.T) {
+func TestCachedUserService_FailedPatchMeAndCreateDoNotInvalidate(t *testing.T) {
 	failure := &apierror.ValidationError{Msg: "bad"}
 	inner := &countingUserService{
 		patchMe:    func() (domain.PatchUserMeResponse, error) { return domain.PatchUserMeResponse{}, failure },
 		createUser: func(domain.CreateUserRequest) (domain.User, error) { return domain.User{}, failure },
-		updateUser: func(string, domain.UpdateUserRequest) (domain.PatchUserMeResponse, error) {
-			return domain.PatchUserMeResponse{}, failure
-		},
 	}
 	cache := newFakeUserCache()
 	svc := NewCachedUserService(inner, cache)
@@ -243,9 +240,29 @@ func TestCachedUserService_FailedWritesDoNotInvalidate(t *testing.T) {
 
 	_, _ = svc.PatchMe(ctx, domain.PatchUserMeRequest{TimeZone: "x"})
 	_, _ = svc.CreateUser(ctx, domain.CreateUserRequest{Email: "new@example.com"})
-	_, _ = svc.UpdateUser(ctx, cachedTestUserID, domain.UpdateUserRequest{})
 	if len(cache.invalidated) != 0 {
-		t.Errorf("invalidated = %+v after three failed writes, want none", cache.invalidated)
+		t.Errorf("invalidated = %+v after two failed writes, want none", cache.invalidated)
+	}
+}
+
+// UpdateUser makes up to three separate writes, so a failure after the first
+// has committed must still clear the target's cached profile.
+func TestCachedUserService_FailedUpdateUserStillInvalidates(t *testing.T) {
+	failure := errors.New("active write failed after the phone write committed")
+	inner := &countingUserService{updateUser: func(string, domain.UpdateUserRequest) (domain.PatchUserMeResponse, error) {
+		return domain.PatchUserMeResponse{}, failure
+	}}
+	cache := newFakeUserCache()
+	svc := NewCachedUserService(inner, cache)
+
+	phone := "+15555550123"
+	_, err := svc.UpdateUser(context.Background(), cachedTestUserID, domain.UpdateUserRequest{Phone: &phone, Active: &activeFalse})
+	if !errors.Is(err, failure) {
+		t.Fatalf("err = %v, want the inner failure returned unchanged", err)
+	}
+	want := domain.AffectedUser{ID: cachedTestUserID, Email: ""}
+	if len(cache.invalidated) != 1 || cache.invalidated[0] != want {
+		t.Errorf("invalidated = %+v, want [%+v]", cache.invalidated, want)
 	}
 }
 

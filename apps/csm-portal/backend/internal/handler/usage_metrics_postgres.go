@@ -152,6 +152,14 @@ type snProjectSearchRequest struct {
 	Pagination entityPagination `json:"pagination"`
 }
 
+// entityUsageProjectsRequest is entity-service's POST /projects/search body for the
+// usage-metrics project picker: the plain search plus the usagePublished filter.
+type entityUsageProjectsRequest struct {
+	Pagination     entityPagination `json:"pagination"`
+	SearchQuery    string           `json:"searchQuery,omitempty"`
+	UsagePublished bool             `json:"usagePublished"`
+}
+
 // entityProjectsFullSearchResponse decodes entity-service's
 // POST /projects/search response, including Offset/Limit -- unlike
 // entitySearchProjectsResponse in projects_postgres.go, which only
@@ -187,7 +195,10 @@ func (c *postgresUsageMetricsClient) SearchUsageMetricsProjects(ctx context.Cont
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, fmt.Errorf("decode usage-metrics projects/search request: %w", err)
 	}
-	req := entitySearchProjectsRequest{Pagination: in.Pagination, SearchQuery: in.Filters.SearchQuery}
+	// Only projects that have published usage: the picker would otherwise list projects
+	// whose metrics page is empty. entity-service matches a project's key against the
+	// nodes' reported project key in deployment_node, with a daily usage row behind it.
+	req := entityUsageProjectsRequest{Pagination: in.Pagination, SearchQuery: in.Filters.SearchQuery, UsagePublished: true}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("marshal entity-service projects request: %w", err)
@@ -209,6 +220,96 @@ func (c *postgresUsageMetricsClient) SearchUsageMetricsProjects(ctx context.Cont
 	}
 	for _, p := range resp.Projects {
 		out.Projects = append(out.Projects, snProjectListItem{ID: p.ID, Name: p.Name, Key: p.Key})
+	}
+	return json.Marshal(out)
+}
+
+// --- SearchLicenseDownloads (POST /usage-metrics/license-downloads/search) ---
+
+// licenseDownloadsRequest is the incoming request: the searchQuery, whether the
+// subscription file was downloaded (omit for both) and an inclusive yyyy-MM-dd
+// UTC day window on the download day.
+type licenseDownloadsRequest struct {
+	Filters struct {
+		SearchQuery string `json:"searchQuery"`
+		Downloaded  *bool  `json:"downloaded"`
+		From        string `json:"from"`
+		To          string `json:"to"`
+	} `json:"filters"`
+	Pagination entityPagination `json:"pagination"`
+}
+
+// entityLicenseDownloadsRequest is entity-service's flat POST /projects/search
+// body with the licence-download filters (internal callers only).
+type entityLicenseDownloadsRequest struct {
+	Pagination            entityPagination `json:"pagination"`
+	SearchQuery           string           `json:"searchQuery,omitempty"`
+	LicenseDownloaded     *bool            `json:"licenseDownloaded,omitempty"`
+	LicenseDownloadedFrom string           `json:"licenseDownloadedFrom,omitempty"`
+	LicenseDownloadedTo   string           `json:"licenseDownloadedTo,omitempty"`
+	SortBy                string           `json:"sortBy"`
+	SortOrder             string           `json:"sortOrder"`
+}
+
+type licenseDownloadItem struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Key          string  `json:"key"`
+	DownloadedOn *string `json:"downloadedOn"`
+}
+
+type licenseDownloadsResponse struct {
+	Projects     []licenseDownloadItem `json:"projects"`
+	TotalRecords int                   `json:"totalRecords"`
+	Offset       int                   `json:"offset"`
+	Limit        int                   `json:"limit"`
+}
+
+// SearchLicenseDownloads implements usageMetricsClient. entity-service keeps one
+// timestamp per project (when its licence secrets were last generated), not who
+// downloaded or each download, so that is all this returns.
+func (c *postgresUsageMetricsClient) SearchLicenseDownloads(ctx context.Context, payload []byte) ([]byte, error) {
+	var in licenseDownloadsRequest
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return nil, fmt.Errorf("decode usage-metrics license-downloads/search request: %w", err)
+	}
+	body, err := json.Marshal(entityLicenseDownloadsRequest{
+		Pagination:            in.Pagination,
+		SearchQuery:           in.Filters.SearchQuery,
+		LicenseDownloaded:     in.Filters.Downloaded,
+		LicenseDownloadedFrom: in.Filters.From,
+		LicenseDownloadedTo:   in.Filters.To,
+		// Latest download first; projects never downloaded come last.
+		SortBy:    "licenseDownloadedOn",
+		SortOrder: "desc",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal entity-service license-downloads request: %w", err)
+	}
+	raw, err := c.entity.SearchProjects(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Projects []struct {
+			entityProjectView
+			LicenseDownloadedOn *string `json:"licenseDownloadedOn"`
+		} `json:"projects"`
+		Total  int `json:"total"`
+		Limit  int `json:"limit"`
+		Offset int `json:"offset"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("unmarshal entity-service license-downloads response: %w", err)
+	}
+	out := licenseDownloadsResponse{
+		Projects:     make([]licenseDownloadItem, 0, len(resp.Projects)),
+		TotalRecords: resp.Total,
+		Offset:       resp.Offset,
+		Limit:        resp.Limit,
+	}
+	for _, p := range resp.Projects {
+		out.Projects = append(out.Projects, licenseDownloadItem{ID: p.ID, Name: p.Name, Key: p.Key, DownloadedOn: p.LicenseDownloadedOn})
 	}
 	return json.Marshal(out)
 }

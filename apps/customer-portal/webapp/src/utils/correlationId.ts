@@ -16,13 +16,13 @@
 
 /**
  * HTTP header used to carry a request's correlation ID end-to-end. The FE
- * originates the value on every backend call; customer-portal-backend-v2
+ * originates the value on every backend call; customer-portal-backend
  * honours the inbound header (only generating its own when absent) and
  * stamps it onto every log line, so a single ID ties the FE action to its
  * backend + entity-service log trail.
  *
  * Must match `correlationIDHeader` in
- * `apps/customer-portal/backend-v2/internal/middleware/correlation.go`.
+ * `apps/customer-portal/backend/internal/middleware/correlation.go`.
  */
 export const CORRELATION_ID_HEADER = "X-CSM-Correlation-ID";
 
@@ -95,4 +95,43 @@ export function getErrorReferenceId(error: unknown): string | undefined {
     if (typeof id === "string" && id.length > 0) return id;
   }
   return undefined;
+}
+
+/**
+ * Response header Cloudflare stamps on every response that passes through it.
+ * The backend lists it in `Access-Control-Expose-Headers` so cross-origin
+ * JavaScript can read it (see `corsExposedHeaders` in the backend's CORS
+ * middleware).
+ */
+export const CF_RAY_HEADER = "CF-Ray";
+
+/**
+ * Returns the support reference ID for a failed response, most specific first:
+ *
+ * 1. The correlation ID the backend echoed: the request reached the backend
+ *    and its logs carry this ID.
+ * 2. The Cloudflare ray ID: the backend echoes a correlation ID on every
+ *    response it produces, so a response without one came from Cloudflare or
+ *    the gateway (a block, challenge, or edge error). The ray ID is what
+ *    Cloudflare support and its logs search by.
+ * 3. The ID this client generated and sent, when neither header is readable.
+ *
+ * A request Cloudflare blocks before it reaches this backend, cross-origin and
+ * without CORS headers on the block response, never produces a readable
+ * `Response` at all (`fetch` rejects), so no ray ID can be shown for it from
+ * here.
+ *
+ * @param response - The failed response.
+ * @param sentCorrelationId - The correlation ID this client sent, if any.
+ * @returns The ID to show as the tracking ID, or `undefined` when there is none.
+ */
+export function getResponseReferenceId(
+  response: Response,
+  sentCorrelationId?: string,
+): string | undefined {
+  return (
+    response.headers.get(CORRELATION_ID_HEADER)?.trim() ||
+    response.headers.get(CF_RAY_HEADER)?.trim() ||
+    sentCorrelationId
+  );
 }

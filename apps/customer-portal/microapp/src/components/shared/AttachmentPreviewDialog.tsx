@@ -380,13 +380,9 @@ interface AttachmentPreviewDialogProps {
 }
 
 export function AttachmentPreviewDialog({ open, attachment, onClose }: AttachmentPreviewDialogProps) {
-  const { data, isLoading, isError } = useQuery(cases.attachment(attachment?.id));
+  const { data, isLoading, isError } = useQuery(cases.attachment(attachment));
 
-  const src = useMemo(() => {
-    if (!data) return null;
-    const [prefix, base64] = data.content.split(",");
-    return `${prefix},${base64}`;
-  }, [data]);
+  const src = useMemo(() => data?.content ?? null, [data]);
 
   const isTypeImage = attachment?.type === "image";
   const isTypePdf = attachment?.type === "pdf";

@@ -14,6 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import ProjectViewTabs from "@features/project-hub/components/ProjectViewTabs";
+import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import {
   alpha,
   Box,
@@ -85,6 +87,7 @@ type ExportFormat = "csv" | "pdf";
 export default function UserCasesPage(): JSX.Element {
   const navigate = useNavigate();
   const authFetch = useAuthApiClient();
+  const { scope } = useProjectsView();
   const { showError } = useErrorBanner();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") ?? "");
@@ -139,7 +142,7 @@ export default function UserCasesPage(): JSX.Element {
       isExportingRef.current = true;
       setExportingFormat(format);
       try {
-        const allCases = await fetchAllCasesForExport(authFetch, debouncedSearchQuery);
+        const allCases = await fetchAllCasesForExport(authFetch, debouncedSearchQuery, scope);
         if (allCases.length === 0) {
           showError("No cases to export.");
           return;
@@ -156,7 +159,7 @@ export default function UserCasesPage(): JSX.Element {
         setExportingFormat(null);
       }
     },
-    [authFetch, debouncedSearchQuery, showError],
+    [authFetch, debouncedSearchQuery, scope, showError],
   );
 
   const isExporting = exportingFormat !== null;
@@ -178,6 +181,7 @@ export default function UserCasesPage(): JSX.Element {
         width: "100%",
       }}
     >
+      <ProjectViewTabs />
       {/* Header */}
       <Box
         sx={{

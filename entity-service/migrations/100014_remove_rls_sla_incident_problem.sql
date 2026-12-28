@@ -18,7 +18,7 @@
 -- (added by migrations 100003 and 100009).
 --
 -- Why: none of the four is reachable by the customer portal. The customer
--- BFF (apps/customer-portal/backend-v2) never calls /slas, /incidents,
+-- BFF (apps/customer-portal/backend) never calls /slas, /incidents,
 -- /problems or /incident-tasks; incident/incident_task/problem rows have no
 -- project at all (work_item.project_id is NULL for all of them), and sla is
 -- only read for customers through case queries whose work_item join is still

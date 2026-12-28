@@ -22,9 +22,9 @@ import (
 	"strings"
 )
 
-// salesforceLinks builds the deep links the webapp renders on an account's and
-// a project's Salesforce id. The zero value (empty base) is "feature off":
-// every method leaves a response untouched.
+// salesforceLinks builds the deep links the webapp renders on an account's, a
+// project's and a user's (a contact's) Salesforce id. The zero value (empty
+// base) is "feature off": every method leaves a response untouched.
 type salesforceLinks struct {
 	base string // absolute https URL, no trailing slash; "" = off
 }
@@ -32,6 +32,7 @@ type salesforceLinks struct {
 const (
 	salesforceAccountObject = "Account"
 	salesforceProjectObject = "Project__c"
+	salesforceContactObject = "Contact"
 	salesforceURLField      = "salesforceUrl"
 )
 

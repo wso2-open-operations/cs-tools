@@ -516,6 +516,87 @@ leave a lead marks does, and regenerating without that lieu joins the move up
 again. The portal's Generate month dialog no longer picks TZ3 people: it lists
 who is on the Night cover that month.
 
+## Special rotation (0322)
+
+A lead (or the SRE rota admin) can switch `SRE_SAAS` to a special rotation for a
+span of days: every day then runs like a weekend, on whichever weekend shape
+the catalogue serves: **Day** (`SRE_WE_DAY`, 06:00–18:00) and **Night**
+(`SRE_WE_NIGHT`, 18:00–06:00) once the Day/Night weekend is switched on, else
+TZ1+2 (`SRE_WE_TZ1`, 06:00–21:00) and TZ3 (`SRE_TZ3`) -- instead of TZ1, TZ2 and
+TZ3. The portal's Special rotation dialog names them and their hours from the
+catalogue.
+
+- **Stored on the rota**, no new table: `team_schedule_rota.special_starts_on` /
+  `special_ends_on` (a NULL end runs until switched off). Served on the
+  catalogue as `specialStartsOn` / `specialEndsOn`; set with
+  `PUT /team-schedule/rotas/{code}/special-rotation {startsOn, endsOn}` (null
+  `startsOn` switches it off).
+- **Days already over are not re-read.** A new `startsOn` before today is
+  refused (a running span keeps its stored start), as is an `endsOn` moved
+  before yesterday; ending a running span yesterday is allowed. A span that
+  ended before yesterday cannot be extended under its own start, which would
+  make the ordinary days since its end special after the fact. Dates must be
+  between 2000 and 2100. Switching the span off is always allowed: it is how a
+  span is stopped, and the turns already set on its past days stay as stored.
+- **A special day is a weekend for the rota's zoned windows**: `ApplyRange`
+  skips a WEEKDAY window on it and accepts a WEEKEND one, the move
+  materialisation uses `team_schedule_shift_works_on(shift, day)`, and paging
+  readiness reads it the same way.
+- **Generate month** gives a special weekday each team's Day L1/L2 on the
+  weekend's day window (`SRE_WE_DAY`, or `SRE_WE_TZ1`), the shared night crew on
+  its night window (`SRE_WE_NIGHT`, or `SRE_TZ3`) and the L3s; no TZ1/TZ2 turns, no regular
+  hours and no lieu leave. A TZ1 or TZ2 turn set by hand on a special weekday
+  is kept, like every hand-set turn, and fills its team's Day slot for its tier
+  (`saasClashesWithHand`), so nobody is generated on top of it. Not on a
+  weekend, special or not: the weekend crew and the lieu its on-call earns are
+  generated as usual.
+- **Paging is unchanged**: it reads who holds a tier at the instant, so turns on
+  the Day and Night windows are paged as they are at a weekend.
+- Switching does not change turns already set: regenerate every coming month
+  the old span or the new one touches (moving a December-January span to
+  February needs all three; switching it off needs the months it covered).
+- **Generate month plans against the span it read.** The write carries that
+  span and is refused (409, "generate it again") if the stored span differs
+  once it holds the rota's lock, as an import is.
+- **Everything that asks "is this window worked today" agrees**: the rota
+  import's overlap check (`worksOn`) and its leave cutting
+  (`cutLeaveUnderAssignment`) read a special day as a weekend too, so an import
+  never cuts leave for a turn `ApplyRange` then skips. A move's rows are
+  removed from a day its window stops being worked.
+- **The span cannot move under an import.** Switching it takes the rota's
+  generator lock (`RotaGeneratorOwner`), which an import and Generate month
+  hold for their whole write; an import also carries the span its file was
+  checked against and is refused (409) if the stored one differs once it holds
+  the lock. A switch does the same: it carries the span its checks read and is
+  refused (409) if another switch replaced it first.
+- **The portal names a special day's zones as at a weekend**, by the weekend
+  crew the catalogue serves: "Day" / "Night" once the Day/Night weekend is on
+  (`SRE_WE_DAY` / `SRE_WE_NIGHT`), "TZ1+2" / "TZ3" before it (`zoneLabelOn`,
+  `saasWeekendCrews`). Only the special rota's own zones change: IaaS's zones
+  (`IAAS_D`, `IAAS_N`), shown on the same SRE roster, keep their weekday, as
+  on the server, where a day is special only for a zone of the rota that has
+  the span.
+  This Week edits a special day the same way: the weekend crew's tiers get
+  rows (kept in an empty week while editing) and nobody is added to a weekday
+  zone there, though a weekday turn set before the span can still be taken
+  off. Taking someone off sends `emptyOtherDays`, as the roster's Clear does,
+  so a special day is emptied instead of skipped.
+- **Clear in the roster is decided per day**: over a span, a day its standing
+  window is worked on goes back to it and a special day for a zoned window is
+  emptied. It is one `ApplyRange` with the standing window and
+  `emptyOtherDays`, which empties the special days the window is not worked
+  instead of skipping them, so the server writes the whole span in one
+  transaction, all or nothing. A plain weekend is still skipped, so a Clear
+  over Mon-Sun leaves the weekend turns as `main` did, and a span that starts
+  on a weekend is still emptied with `""`.
+- **The daily worklog report is not changed**: it narrows to the weekend crew
+  on Saturday and Sunday only, not on a special weekday. The special rotation
+  is one rota's shape (`SRE_SAAS`), while the daily covers every team, and on a
+  weekday it lists the whole roster anyway, so the SaaS crew is in it.
+- **Deploy**: migration 0322 must run before this entity-service is deployed.
+  The catalogue query reads `special_starts_on` / `special_ends_on`, and without
+  them the Team Schedule page, Generate month, import and paging fail.
+
 ## Who may read and change each family
 
 There are three rota admins, one per family: `cre_rota_admin`, `sre_rota_admin`
@@ -539,6 +620,9 @@ and `sme_rota_admin`. No schema change: the family of a team is read from
   appoint the head above them. Neither runs an SRE or SME rota by being a head.
 - **Reads are not limited by family**, for anyone: the catalogue, turns, leave,
   on-duty, edit markers and every Case Paging chain.
+  The one exception is in the CSM portal backend, not here: a caller holding only
+  `product_team` reads the catalogue, turns, leave, allocations, public holidays
+  and edit markers of the SME teams they belong to, and nothing else.
 - **Writes** go through `requireRotaWriter`: a lead edits their own team, a rota
   admin the teams of their family, a rota manager their own team.
 - **A rota manager is not a lead.** The tags, Generate month, Case Paging and
@@ -573,11 +657,13 @@ admins and rota managers are granted and taken back.
   marker.
 - **Team members** (`PUT`/`DELETE /team-schedule/teams/{teamKey}/members/{userId}`):
   added and removed by a CSM admin for any team, by a family's rota admin for
-  that family's teams, and by the **lead of an SME team** for their own team. A
-  CRE or SRE lead may not (`memberLeadFamilies`). Only an engineer is added; a
+  that family's teams, and by the **lead or a Rota Manager (marker) of an SME
+  team** for their own team. A CRE or SRE lead or Rota Manager may not
+  (`memberLeadFamilies`); a Rota Manager who leads nothing gets the tab with
+  Team members only. Only an engineer is added; a
   lead or a Case Alerts responder is not removed by a lead (nor by a rota
   admin). `GET /team-schedule/rota-access` says which in `memberFamilies` and,
-  for a lead, `memberTeams` (the SME teams they lead).
+  for a lead or Rota Manager, `memberTeams` (the SME teams they lead or mark).
 - **A CSM admin is the CSM Portal admin**: a caller whose token's `roles` claim
   holds one of `AUTH_ADMIN_ROLES`, matched exactly. It is the same variable,
   with the same value, that csm-portal-backend reads; entity-service reads it
@@ -591,6 +677,41 @@ admins and rota managers are granted and taken back.
 - `GET /team-schedule/my-lead-teams` also returns `markerOnlyTeamKeys`, the
   teams held only as marker, so the page offers Generate month, the tags and
   Case Paging only where the reader leads the team or runs its family.
+
+## Responders on a rotation (0391)
+
+A Brazil rotation (`ALLO_BR`, or any kind whose `moves_to_team_key` names a CRE
+team on the chain) moves someone onto Americas for a span without making them a
+member. Case Paging still offers them as an Americas L0 responder:
+
+- **Listed** under Americas on their own membership (`homeTeamKey`/`homeTeamName`
+  on the row; `rotationMembers`): an engineer or sub lead of a CRE team with a
+  current or coming span onto it (not a member of it), or holding its slot
+  already (so a slot stays visible and clearable after the span ends or after
+  they are made a member). Never one of its leads. Picking checks the home team
+  is a CRE ABT or CRE team too.
+- **Picked** with `PATCH .../members/{id}` `{responderRank, teamKey}`: the slot
+  is held on the home row, `team_member.alert_tier` with `alert_tier_team_id` =
+  that team. The unique index is on `COALESCE(alert_tier_team_id, team_id)`, so
+  the home team's own slot of the same rank is a different one. Who may pick is
+  that team's rule (`canSetResponders`).
+- **Paged** as that team's: the team-members read reports the slot under that
+  team when tiers are asked for (as csm-notification-service asks), and the
+  readiness check counts it there. A plain member list (Rota Settings) is
+  unchanged.
+- **One slot per person**: their own team's or the rotation team's, never both
+  (409 naming the other), across all their memberships: a lent slot needs every
+  other membership free, an own slot (Case Paging or Rota Settings) needs none
+  holding a lent one. Both writes lock all the person's memberships first, in
+  id order (`oneSlotWithALentOne`), so two at once cannot both pass. Two
+  people's slots swapped at once can still deadlock; the write is retried
+  (3 tries, then a 409). Being made a lead or head of the team (Case Paging's
+  role change or the team's assign lead) clears the lent slot for it; assign
+  lead also clears the promoted row's own slots (a lead holds none) and is
+  retried on a deadlock like the paging writes. A lend checks again, under the
+  person's lock, that they are not a member of the team. Own slots on two
+  teams are left as before. A promotion clears it; Rota Settings keeps it on a
+  role change. Memberships, rotas and the worklog are untouched.
 
 ## Case Alerts settings (0233)
 
@@ -993,6 +1114,12 @@ download the template from the environment you import into):
 
 ## Change log
 
+- **0391 Responders on a rotation.** `team_member.alert_tier_team_id` (nullable,
+  references `team`), a check that it is never the row's own team and needs a
+  tier, and `team_member_alert_tier_unique` rebuilt on
+  `(COALESCE(alert_tier_team_id, team_id), alert_tier)`. Re-runnable; no row
+  changes. See "Responders on a rotation".
+
 - **Catalogue says who is active (no migration).** Each catalogue `members` and
   `heads` entry carries `isActive` (`"user".is_active`; no recorded state counts
   as active). Nobody is dropped, so the roster still shows somebody who left;
@@ -1060,7 +1187,7 @@ download the template from the environment you import into):
 - **Rota reminder invitation Cc (0284).** `team_schedule_reminder_setting.invite_copy_to` (TEXT[], default empty; `inviteCopyTo` on the wire) is copied (Cc) on the emails that carry a calendar invitation or its cancellation, and on no other, never as a guest. `copy_to` ("Cc on reminder emails") now covers the weekday reminders and the weekend summary only, without the invitation: a weekday reminder that carries one goes to its people with the invitation, and its `copy_to` addresses get a separate copy without it. `weekend_copy_to` is unchanged. A card that does not send `inviteCopyTo` keeps what is stored. Additive: one column, added only if missing; safe to re-run.
 - **Rota-mark warning Cc (0310).** `team_schedule_reminder_setting.mark_check_copy_to` (TEXT[], default empty; `markCheckCopyTo` on the wire, "Cc on rota-mark warnings only" on the Rota Settings tab) is copied (Cc) on the "weekday rota is not complete" email to the rota admins (csm-scheduled-tasks' `rota_weekday_mark_check`), and on no other email. `copy_to` is still copied on that email too. A card that does not send `markCheckCopyTo` keeps what is stored. Additive: one column, added only if missing; safe to re-run.
 - **One migration for the rota reminders, renamed before release.** All three reminder tables are in `0242_team_schedule_rota_reminders.sql`. They were written as separate files (0240, then 0241 and 0242/0243) and combined when `dev-app-csm-portal` took 0240 (`0240_team_chat_webhook_url`) and 0241 (`0241_runbook`); `first_sent_at` / `last_sent_at` became `first_sent_on` / `last_sent_on` (and `firstSentOn` / `lastSentOn` on the wire) to follow the `_on` convention. None had been released. A local database that applied an earlier name runs the combined file again harmlessly (every statement creates only what is missing); one that applied the `_at` text needs `DROP TABLE team_schedule_reminder_sent` first.
-- **Rota reminder "Send now" (0242).** `team_schedule_reminder_request` queues rota reminders asked for by hand on the Rota Settings tab, for csm-scheduled-tasks (which has no address to call): `POST /team-schedule/reminder-requests/{family}` `{kind: morning|evening|weekend|weekday}` (`morning` / `evening` since 0270; `weekday`, both together, is what the card sent before) (a CSM admin or the family's rota admin; 409 while one that sends any of the same emails is waiting, 429 within 10 minutes of the last that did not fail -- `weekday` overlaps `morning` and `evening` since 0270; checked and written under one advisory lock), `GET` the latest 5 for the card, and, for the task's service credential only, `POST .../claim` (the oldest QUEUED, or a SENDING one not reported within 2 hours) and `PUT .../{id}/result` (`SENT` / `FAILED` with a short result). `test: true` ("Send a test to me") is a request sent only to the person asking: its own queue per person, 2 minutes apart, never held up by a real request. Audited through `team_schedule_audit` (hence the `id`). Additive: one new table and index, created only if missing; safe to re-run. 
+- **Rota reminder "Send now" (0242).** `team_schedule_reminder_request` queues rota reminders asked for by hand on the Rota Settings tab, for csm-scheduled-tasks (which has no address to call): `POST /team-schedule/reminder-requests/{family}` `{kind: morning|evening|weekend|weekday}` (`morning` / `evening` since 0270; `weekday`, both together, is what the card sent before) (a CSM admin or the family's rota admin; 409 while one that sends any of the same emails is waiting, 429 within 10 minutes of the last that did not fail -- `weekday` overlaps `morning` and `evening` since 0270; checked and written under one advisory lock), `GET` the latest 5 for the card, and, for the task's service credential only, `POST .../claim` (the oldest QUEUED, or a SENDING one not reported within 2 hours) and `PUT .../{id}/result` (`SENT` / `FAILED` with a short result). `test: true` ("Send a test to me") is a request sent only to the person asking: its own queue per person, 2 minutes apart, never held up by a real request. The card's "Who gets it" preview reads the rota with `excludeAbsent`, and for the weekend also the SRE family's weekend turns (`SRE_WE_TZ1` / `SRE_WE_DAY` as "SRE Weekend", `SRE_TZ3` / `SRE_WE_NIGHT` as "SRE Night"), since the weekend summary goes to them too. Audited through `team_schedule_audit` (hence the `id`). Additive: one new table and index, created only if missing; safe to re-run. 
 - **`excludeAbsent` on the rota search.** `POST /team-schedule/assignments/search` takes `excludeAbsent: true` to leave out anyone away on the assignment's rota day: leave, excluded from the rota, or an allocation that moves them to another team (a span that moves somebody to another team does not count against that team's shifts). An allocation that moves nobody (Allo-INT, Allo-EXT, ENG, ...) does not count, since it does not hide a turn on the same day (`reminderAbsenceOn` in `schedule_repo.go`). `/team-schedule/on-duty` (both its modes) still counts every allocation (`absenceOn`), so for a person with such an allocation on a turn day the reminder and the pager differ until the on-duty rule is changed too. Off by default: the rota views draw leave over the rota. No schema change. Its caller is csm-scheduled-tasks' rota reminders (`rota_weekday_reminder`, `rota_weekend_notice`); an entity-service without the field refuses it (unknown field, 400), so deploy entity-service first.
 
 - **0199–0200 rotas.** The SME family; `team_schedule_rota`; `zone.rota_id` (TZ1–TZ3 on `SRE_SAAS`); the zone-family check widened from SRE to SRE or SME; IaaS and seven SME rotas, each with a Day and a Night zone and window; the `sme_rota_admin` role. Nothing is removed, renamed or re-typed, but existing objects do change: 0199 adds a value to `team_schedule_shift_family_enum`; 0200 adds the nullable column `team_schedule_zone.rota_id` and sets it on the existing TZ1–TZ3 rows, and replaces the zone-family CHECK with a wider one (every existing row satisfies it). IaaS's two windows are seeded inactive until the new webapp is deployed.

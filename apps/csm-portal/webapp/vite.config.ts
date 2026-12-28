@@ -77,6 +77,8 @@ const viteConfig = defineConfig({
             filename: "remoteEntry.js",
             exposes: {
               "./App": "./src/remote/RemoteEntry.tsx",
+              // The menu alone, so a host can list it before the portal is opened.
+              "./Nav": "./src/remote/NavEntry.ts",
             },
             // The ranges say which host versions are acceptable. Without
             // them the exact versions pinned in package.json would be

@@ -28,6 +28,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
 import { Clock, RefreshCw } from "@wso2/oxygen-ui-icons-react";
@@ -38,6 +39,8 @@ import { formatRelativeTime } from "@features/csm-dashboard/utils/abtDashboard";
 import { useRelativeTimeTick } from "@components/RelativeTime";
 import { useGetWorkItemSlas } from "@features/csm-sla/api/useGetWorkItemSlas";
 import type { WorkItemSla } from "@features/csm-sla/types/workItemSla";
+import { useScheduleBoundaryClock } from "@features/csm-sla/hooks/useScheduleBoundaryClock";
+import { buildScheduleStateNote } from "@features/csm-sla/utils/scheduleStateNote";
 
 /** The known, closed set of SLA stages that map to a curated chip color. */
 type KnownSlaStage = "in_progress" | "paused" | "completed" | "cancelled" | "breached";
@@ -106,7 +109,11 @@ export function WorkItemSlaTable({
   // into `formatRelativeTime` below (rather than relying on its internal
   // `Date.now()` default) so the React Compiler's auto-memoization sees it
   // as a dependency and recomputes the label.
-  const now = useRelativeTimeTick(dataUpdatedAt);
+  const tickNow = useRelativeTimeTick(dataUpdatedAt);
+  const slas = data?.slas ?? [];
+  const boundaryNow = useScheduleBoundaryClock(slas);
+  // Never let the displayed clock go backwards: the later of the two wins.
+  const now = Math.max(tickNow, boundaryNow);
 
   // The "Last refreshed" hint only appears after the user has manually
   // clicked refresh at least once — not from the tab's initial data load,
@@ -118,7 +125,6 @@ export function WorkItemSlaTable({
     void refetch();
   };
 
-  const slas = data?.slas ?? [];
   const count = data?.count ?? slas.length;
   const isTruncated = !isLoading && !isError && slas.length < count;
 
@@ -225,6 +231,7 @@ export function WorkItemSlaTable({
               ) : (
                 slas.map((sla) => {
                   const elapsedPct = Math.min(Math.max(sla.businessElapsedPercent, 0), 100);
+                  const scheduleNote = buildScheduleStateNote(sla.scheduleState, new Date(now));
                   return (
                     <TableRow
                       key={sla.id}
@@ -245,6 +252,18 @@ export function WorkItemSlaTable({
                           color={stageColor(sla)}
                           label={sla.stageLabel}
                         />
+                        {scheduleNote && (
+                          <Tooltip title={scheduleNote.tooltip}>
+                            <Typography
+                              component="span"
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ ml: 1 }}
+                            >
+                              {scheduleNote.text}
+                            </Typography>
+                          </Tooltip>
+                        )}
                       </TableCell>
                       <TableCell>{sla.businessTimeLeftLabel}</TableCell>
                       <TableCell>{sla.businessElapsedLabel}</TableCell>

@@ -29,7 +29,7 @@ import (
 func testJWTAssertion(t *testing.T, clientID string) string {
 	t.Helper()
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`))
-	payload, err := json.Marshal(jwtAssertionClaims{ClientID: clientID})
+	payload, err := json.Marshal(map[string]string{"client_id": clientID})
 	if err != nil {
 		t.Fatalf("marshal claims: %v", err)
 	}

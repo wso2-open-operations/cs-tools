@@ -27,9 +27,10 @@ import {
   type JSX,
 } from "react";
 import type { CellAbsence, ScheduleAbsenceKind, ScheduleShift, ScheduleTier } from "../types";
-import { escalationGrid } from "../utils/rota";
+import { clearRuns, escalationGrid, windowWorkedOn } from "../utils/rota";
 import { INDIA_HOURS_CODE, REGULAR_HOURS_CODE } from "../utils/standingDay";
 import { useTeamName } from "../utils/teamColourContext";
+import { useSpecialDay } from "../utils/specialDayContext";
 import { OFF_TIMESHEET_NOTE, tagHoverText, tagSideText } from "../utils/tagHover";
 
 
@@ -188,15 +189,6 @@ const SPAN_PRESETS: ReadonlyArray<{ label: string; days: number; months: number 
 /** "12 Mar" -- short enough to sit beside a chip in the picker's header. */
 function shortDate(iso: string): string {
   return new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-}
-
-/** Is this window worked on this day at all? `day_scope` already knows. */
-function allowedOn(shift: ScheduleShift, iso: string): boolean {
-  const d = new Date(`${iso}T00:00:00`);
-  const weekend = d.getDay() === 0 || d.getDay() === 6;
-  if (shift.dayScope === "WEEKEND") return weekend;
-  if (shift.dayScope === "WEEKDAY") return !weekend;
-  return true;
 }
 
 /** Why a window is greyed out, in the words the grid already uses. */
@@ -426,6 +418,10 @@ export default function CellPicker({
   const heldMove = heldKind?.movesToTeamKey ? heldKind : undefined;
   const offRota = Boolean(heldMove && !heldMove.worksRotaThere);
   const offRotaWhy = heldMove ? `on ${heldMove.label}, not rota work` : "";
+  /** Read again for every day of the span Clear covers. */
+  const specialDayOf = useSpecialDay();
+  /** The span's first day, per zone: special only for the special rota's own zones. */
+  const specialFirstDay = useCallback((zoneCode: string) => specialDayOf(firstDay, zoneCode), [specialDayOf, firstDay]);
 
   /** Rotations first under their own heading, then the standing windows,
    *  each marked with whether it is worked on the day the picker opened on. */
@@ -433,7 +429,7 @@ export default function CellPicker({
     const decorate = (list: ScheduleShift[]) =>
       [...list]
         .sort((a, b) => a.sortOrder - b.sortOrder)
-        .map((s) => ({ shift: s, ok: allowedOn(s, firstDay) && !(offRota && s.isRotation) }));
+        .map((s) => ({ shift: s, ok: windowWorkedOn(s, firstDay, specialFirstDay) && !(offRota && s.isRotation) }));
     // Escalation windows are picked from the grid below, by zone and tier,
     // rather than listed here a second time.
     return [
@@ -450,10 +446,10 @@ export default function CellPicker({
         ),
       },
     ].filter((g) => g.items.length > 0);
-  }, [shifts, firstDay, offRota, windowMoves, onIndiaTeam]);
+  }, [shifts, firstDay, specialFirstDay, offRota, windowMoves, onIndiaTeam]);
 
   /** L1, L2 and L3 for every zone worked on the span's first day. */
-  const grid = useMemo(() => escalationGrid(shifts, firstDay), [shifts, firstDay]);
+  const grid = useMemo(() => escalationGrid(shifts, firstDay, specialFirstDay), [shifts, firstDay, specialFirstDay]);
 
   /** No window of their rota is served, so there is no rotation or L1-L3 to
    *  put them on. Said even when a move to another team is still offered:
@@ -491,9 +487,20 @@ export default function CellPicker({
     setOrigin(`${Math.round(x)}px ${Math.round(y)}px`);
   }, [target.anchor]);
 
-  /** What clearing means here. A weekend has no standing window to fall back
-   *  to, so clearing it genuinely empties the day. */
-  const backTo = onWeekend ? "" : (target.baseShiftCode ?? "");
+  /** What clearing means here, day by day: a day the standing window is
+   *  worked on goes back to it, a special rotation day for a zoned window
+   *  such as SRE regular hours is emptied, and a plain weekend is left alone
+   *  (`clearRuns`; a span starting on a weekend is emptied, as before). `backTo` is the
+   *  standing window when at least one day of the span goes back to it. */
+  const clearPlan = useMemo(() => {
+    const baseShift = target.baseShiftCode ? shifts.find((s) => s.code === target.baseShiftCode) : undefined;
+    return baseShift
+      ? clearRuns(baseShift.code, baseShift, firstDay, lastDay, specialDayOf)
+      : [{ code: onWeekend ? "" : (target.baseShiftCode ?? ""), from: firstDay, to: lastDay }];
+  }, [target.baseShiftCode, shifts, firstDay, lastDay, specialDayOf, onWeekend]);
+  const backTo = clearPlan.some((r) => r.code) ? (target.baseShiftCode ?? "") : "";
+  /** Some days of the span go back to the standing window and some are emptied. */
+  const clearMixed = backTo !== "" && clearPlan.some((r) => !r.code);
 
   const when = new Date(`${target.rotaDate}T00:00:00`).toLocaleDateString("en-GB", {
     weekday: "short",
@@ -943,7 +950,7 @@ export default function CellPicker({
                         For the dates above: {span === 1 ? spanLabel : `${shortDate(firstDay)} – ${shortDate(lastDay)} · ${span} days`}
                       </p>
                       {windowMoves.map(({ kind, shift }) => {
-                        const ok = allowedOn(shift, firstDay);
+                        const ok = windowWorkedOn(shift, firstDay, specialFirstDay);
                         const to = windowMoveTeam(kind, shift);
                         return (
                           <button
@@ -1195,7 +1202,7 @@ export default function CellPicker({
               : target.absenceKindCode && !target.shiftCode
               ? "Clear — back on the rota"
               : backTo
-                ? `Clear — back to ${shifts.find((s) => s.code === backTo)?.label ?? "regular hours"}`
+                ? `Clear — back to ${shifts.find((s) => s.code === backTo)?.label ?? "regular hours"}${clearMixed ? " on the days it is worked" : ""}`
                 : "Clear — nothing rostered"}
           </button>
         </div>

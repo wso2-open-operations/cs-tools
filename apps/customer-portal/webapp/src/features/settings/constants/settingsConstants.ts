@@ -186,6 +186,8 @@ export const SETTINGS_USER_ROLE_PERMISSIONS_TITLE = "Role Permissions";
 
 export const SETTINGS_USER_INVITE_SUCCESS = "Invitation sent successfully";
 
+export const SETTINGS_USER_ADD_SUCCESS = "User added successfully";
+
 export const SETTINGS_USER_ADD_ERROR = "Failed to add user. Please try again.";
 
 export const SETTINGS_USER_INVITING_NOTICE = "This takes a few seconds.";
@@ -204,6 +206,9 @@ export const SETTINGS_USER_PENDING_STATUS = {
 
 export const SETTINGS_USER_PENDING_PROCESSING_TOOLTIP =
   "Still being processed. If it does not appear in a minute, retry the invitation.";
+
+/** Shown in the Role column when a contact holds no project role. */
+export const SETTINGS_USER_NO_ROLE_LABEL = "No project role";
 
 export const SETTINGS_USER_RETRY_TOOLTIP = "Retry invitation";
 
@@ -265,8 +270,22 @@ export const ADD_USER_MODAL_VALIDATING = "Validating...";
 
 export const ADD_USER_MODAL_NEXT = "Next";
 
+/** Membership roles an Internal App Support project accepts; the rest are shown disabled. */
+export const INTERNAL_APP_ALLOWED_ROLE_IDS: readonly string[] = ["admin", "portal"];
+
+export const INTERNAL_APP_ROLES_HINT =
+  "On an Internal App Support project only the Admin and Portal User roles can be given.";
+
 export const ADD_USER_DETAILS_INTRO =
   "Send an invitation to a new user to access the portal";
+
+/** Internal App Support: the name comes from the identity provider, and the user is added at once. */
+export const ADD_USER_DETAILS_INTRO_INTERNAL_APP =
+  "The name comes from the identity provider and cannot be changed. The user is added to the project right away.";
+
+export const ADD_USER_MODAL_ADD_USER = "Add User";
+
+export const ADD_USER_MODAL_ADDING = "Adding...";
 
 export const ADD_USER_FIRST_NAME_LABEL = "First Name";
 

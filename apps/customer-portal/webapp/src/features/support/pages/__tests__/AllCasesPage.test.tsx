@@ -71,6 +71,11 @@ vi.mock("@api/useGetProjectCases", () => ({
   default: () => mockUseGetProjectCases(),
 }));
 
+// The Created By filter's contacts; these tests do not exercise it.
+vi.mock("@features/settings/api/useGetProjectContacts", () => ({
+  default: () => ({ data: undefined, isLoading: false }),
+}));
+
 vi.mock("@api/usePostProjectDeploymentsSearch", () => ({
   usePostProjectDeploymentsSearchInfinite: () =>
     mockUsePostProjectDeploymentsSearchInfinite(),

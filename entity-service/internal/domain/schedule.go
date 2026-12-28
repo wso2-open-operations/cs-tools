@@ -50,6 +50,26 @@ type ScheduleRota struct {
 	EscalationMinutes *int16  `json:"escalationMinutes,omitempty"`
 	SourceSheet       *string `json:"sourceSheet,omitempty"`
 	SortOrder         int     `json:"sortOrder"`
+	// The special rotation's days (YYYY-MM-DD), when it is on: every day runs
+	// like a weekend. A nil end keeps it on until it is switched off.
+	SpecialStartsOn *string `json:"specialStartsOn,omitempty"`
+	SpecialEndsOn   *string `json:"specialEndsOn,omitempty"`
+}
+
+// SpecialOn reports whether the special rotation covers day (YYYY-MM-DD).
+func (r ScheduleRota) SpecialOn(day string) bool {
+	if r.SpecialStartsOn == nil || day < *r.SpecialStartsOn {
+		return false
+	}
+	return r.SpecialEndsOn == nil || day <= *r.SpecialEndsOn
+}
+
+// SetRotaSpecialRotationRequest switches a rota's special rotation on (a
+// start, and an optional end) or off (no start).
+type SetRotaSpecialRotationRequest struct {
+	RotaCode string  `json:"-"`
+	StartsOn *string `json:"startsOn"`
+	EndsOn   *string `json:"endsOn"`
 }
 
 // ScheduleShift is a named window of the working day. StartMinute and
@@ -254,6 +274,12 @@ type ApplyScheduleRangeRequest struct {
 	// ZoneCode narrows a clear (ShiftCode empty) to that zone's turn, leaving
 	// the rest of the person's day. Only meaningful when clearing.
 	ZoneCode *string `json:"zoneCode,omitempty"`
+	// EmptyOtherDays, with a ShiftCode, empties each special rotation day of
+	// the span the window is not worked on instead of skipping it, in the
+	// same transaction. A plain weekend is still skipped. It is the roster's
+	// Clear: the days the person's standing window is worked go back to it,
+	// the special days are emptied, all or nothing.
+	EmptyOtherDays bool `json:"emptyOtherDays,omitempty"`
 	// MayReplaceOn says whether the caller may take somebody's regular hours
 	// off another team's rota, so that the regular hours being set replace
 	// them for the day (IST set on Vega replaces PDT held on Americas). Set

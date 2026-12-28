@@ -24,9 +24,11 @@ import { joinStaffName, stripStaffNameMarker } from "@utils/staffNameMarker";
  * `customer` or just `external` — see `isInternalUser` in `UserProfilePage`.
  */
 export type UserType = "internal" | "external" | "customer" | "system";
+/** The user types `POST /users/search` can filter by ("external" is never stored). */
+export type SearchableUserType = Exclude<UserType, "external">;
 
 /**
- * Roles as modelled by the ServiceNow data source. `internal`/`agent`/`admin`
+ * Role names a user can carry. `internal`/`agent`/`admin`
  * are WSO2-internal staff; the rest are external (customer/partner) contacts.
  */
 export type SnUserRole =
@@ -67,9 +69,9 @@ export interface User {
 }
 
 /**
- * User shape returned by the ServiceNow data source. No `firstName`/`lastName`
- * (use `name`), no `hasMore` on the envelope. `userType` and `mobilePhone` are
- * present on the full-profile response (`GET /users/{id}`); `userType` may be
+ * User shape with a single `name` and an `active` flag, no `firstName`/`lastName`
+ * and no `hasMore` on the envelope. The full-profile response
+ * (`GET /users/{id}`) uses it. `userType` is present there; it may be
  * absent from the search-list response on an older backend, so callers must
  * still fall back to `roles` (see `isInternalUser`).
  */
@@ -79,7 +81,7 @@ export interface SnUser {
   name: string;
   email: string;
   timeZone?: string | null;
-  mobilePhone?: string | null;
+  phone?: string | null;
   userType?: UserType;
   active: boolean;
   /**
@@ -153,12 +155,18 @@ export interface ExternalAccountStatus {
  * upstream lookup fails.
  */
 export interface SnUserDetail extends SnUser {
+  /** Id of the user's contact record in Salesforce; absent when it has none. */
+  sfId?: string | null;
+  /** Link to that record; absent when links are not configured or there is no sfId. */
+  salesforceUrl?: string | null;
   groups?: UserGroupRef[];
   teams?: UserTeamRef[];
   /** Present for external contacts only. */
   projectAccess?: UserProjectAccess[];
   /** Present for external contacts only; absent when the SCIM lookup itself failed. */
   externalAccount?: ExternalAccountStatus;
+  /** The user's own Asgardeo UUID; absent when they have no account there or the lookup failed. */
+  asgardeoUserId?: string;
   /**
    * The CSM portal's own Asgardeo-backed role assignment (`viewer`,
    * `escalator`, `cs_engineer`, `admin`, ...) — the same vocabulary
@@ -193,12 +201,14 @@ export interface UserSearchFilters {
   teamIds?: string[];
   userNames?: string[];
   emails?: string[];
+  /** Restrict to users of these types. Postgres data source only. */
+  userTypes?: SearchableUserType[];
   /** Backing data source only. */
   active?: boolean | null;
 }
 
 export interface UserSortBy {
-  /** ServiceNow data source only. */
+  /** Backing data source only. */
   field: UserSortField;
   order?: UserSortOrder;
 }
@@ -221,7 +231,7 @@ export interface UserSearchResponse {
   hasMore: boolean;
 }
 
-/** ServiceNow-data-source response envelope (no `hasMore`). */
+/** Search response envelope of the `name`/`active` user shape (no `hasMore`). */
 export interface SnUserSearchResponse {
   users: SnUser[];
   total: number;
@@ -243,9 +253,9 @@ export interface NormalizedUser {
   email: string;
   timezone: string | null;
   userType?: UserType;
-  /** Present only from the ServiceNow source. */
+  /** Present only for the `name`/`active` user shape. */
   active?: boolean;
-  /** Present only from the ServiceNow source; see {@link SnUser.lockedOut}. */
+  /** Present only for the `name`/`active` user shape; see {@link SnUser.lockedOut}. */
   lockedOut?: boolean;
   /** Role names assigned to the user (both sources). */
   roles?: string[];
@@ -266,7 +276,7 @@ export interface NormalizedUserSearchResult {
 /**
  * `roles` is deliberately NOT part of this test: the postgres source returns it
  * too now, so it no longer tells the two shapes apart. A postgres user has
- * `firstName`/`lastName`; only a ServiceNow user has `name` and `active`.
+ * `firstName`/`lastName`; the other shape has `name` and `active`.
  */
 function isSnUser(u: User | SnUser): u is SnUser {
   return "name" in u || "active" in u;
@@ -285,7 +295,7 @@ export function normalizeUser(u: User | SnUser): NormalizedUser {
       active: u.active,
       lockedOut: u.lockedOut,
       roles: u.roles,
-      phone: u.mobilePhone ?? null,
+      phone: u.phone ?? null,
       createdOn: u.createdOn,
       updatedOn: u.updatedOn,
     };
@@ -310,11 +320,17 @@ export function normalizeUser(u: User | SnUser): NormalizedUser {
  * `GET /users/{id}` returns.
  */
 export interface NormalizedUserDetail extends NormalizedUser {
+  /** See {@link SnUserDetail.sfId}. */
+  sfId?: string | null;
+  /** See {@link SnUserDetail.salesforceUrl}. */
+  salesforceUrl?: string | null;
   groups?: UserGroupRef[];
   teams?: UserTeamRef[];
   projectAccess?: UserProjectAccess[];
   /** Present for external contacts only; absent when the SCIM lookup itself failed. */
   externalAccount?: ExternalAccountStatus;
+  /** See {@link SnUserDetail.asgardeoUserId}. */
+  asgardeoUserId?: string;
   /** See {@link SnUserDetail.csmPlatformRoles}. */
   csmPlatformRoles?: string[];
 }
@@ -323,10 +339,13 @@ export interface NormalizedUserDetail extends NormalizedUser {
 export function normalizeUserDetail(u: SnUserDetail): NormalizedUserDetail {
   return {
     ...normalizeUser(u),
+    sfId: u.sfId,
+    salesforceUrl: u.salesforceUrl,
     groups: u.groups,
     teams: u.teams,
     projectAccess: u.projectAccess,
     externalAccount: u.externalAccount,
+    asgardeoUserId: u.asgardeoUserId,
     csmPlatformRoles: u.csmPlatformRoles,
   };
 }

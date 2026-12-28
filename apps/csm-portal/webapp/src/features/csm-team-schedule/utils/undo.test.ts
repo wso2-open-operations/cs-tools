@@ -110,4 +110,13 @@ describe("applyRevertRuns: how far an undo got", () => {
     const boom = new Error("nope");
     await expect(applyRevertRuns(runs, vi.fn().mockRejectedValue(boom))).rejects.toBe(boom);
   });
+
+  it("keeps a run's own UndoIncomplete: it knows which of its days went back", async () => {
+    const partial = new UndoIncomplete("2026-09-22", new Error("skipped"));
+    const first = await applyRevertRuns(runs, vi.fn().mockRejectedValue(partial)).catch((e: unknown) => e);
+    expect(first).toBe(partial);
+    const later = new UndoIncomplete("2026-09-24", new Error("skipped"));
+    const apply = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(later);
+    expect(await applyRevertRuns(runs, apply).catch((e: unknown) => e)).toBe(later);
+  });
 });

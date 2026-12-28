@@ -32,7 +32,7 @@ import {
   type LineBreakEdit,
   type TextMap,
 } from "@components/rich-text-editor/htmlTextEditing";
-import { sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { sanitizeStyledPreviewHtml } from "@utils/sanitizeHtml";
 
 /**
  * Shows how HTML typed in the source box will look, and optionally lets the
@@ -63,7 +63,7 @@ export default function HtmlSourcePreview({
   /** Receives the new source after each text edit. Omit it for a read-only preview. */
   onChange?: (html: string) => void;
 }): JSX.Element | null {
-  const safeHtml = useMemo(() => sanitizeRichTextHtml(html), [html]);
+  const safeHtml = useMemo(() => sanitizeStyledPreviewHtml(html), [html]);
   const hasContent = html.trim() !== "";
   const canEdit = onChange !== undefined;
   // Whether the source and the preview line up well enough to write edits back.

@@ -28,7 +28,9 @@ package repository_test
 
 import (
 	"context"
+	"crypto/md5"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -66,6 +68,7 @@ func seedCaseLikeExtensionFixture(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, cleProjectID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account_contact WHERE id = $1`, cleContactID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, cleAccountID)
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, cleContactID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -86,8 +89,7 @@ func seedCaseLikeExtensionFixture(t *testing.T, pool *pgxpool.Pool) {
 
 	mustExec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'CLE Test Account', 'CLE-ACC-1', 'sf-cle-acc-1')`, cleAccountID, now)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'CLE Test Contact', $3)`, cleContactID, now, cleAccountID)
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, cleContactID, cleAccountID, cleMember, now)
 	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'CLETEST', 'sf-cletest', $3)`, cleProjectID, now, cleAccountID)
 	mustExec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
@@ -286,4 +288,40 @@ func TestCaseLikeExtension_UpdateCase_OneOngoingAcrossTypes(t *testing.T) {
 	if !errors.As(err, &conflict) {
 		t.Fatalf("second Ongoing: err = %v, want *apierror.ConflictError", err)
 	}
+}
+
+// seedLinkedContact inserts an account_contact for contactID whose user_id points at
+// its own active EXTERNAL user holding email, which is what a REGISTERED
+// project_contact needs before it grants its holder any access. The user is derived
+// from contactID, so each contact gets a distinct, deterministic one.
+func seedLinkedContact(t *testing.T, exec func(sql string, args ...any) error, contactID, accountID, email string, now time.Time) {
+	t.Helper()
+	for _, s := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO "user" (id, created_on, updated_on, user_name, email, is_active)
+			VALUES (md5('lnk-user-' || $1::uuid::text)::uuid, $2, $2, 'lnk-' || $1::uuid::text, $3, true)`, []any{contactID, now, email}},
+		// An AFTER INSERT trigger recomputes user_type from roles, so set it afterwards.
+		{`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE user_name = 'lnk-' || $1::uuid::text`, []any{contactID}},
+		{`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+			VALUES ($1::uuid, $2, $2, 'test', 'test', 'lnk-ac-' || $1::uuid::text, $3, md5('lnk-user-' || $1::uuid::text)::uuid)`, []any{contactID, now, accountID}},
+	} {
+		if err := exec(s.sql, s.args...); err != nil {
+			t.Fatalf("seed linked contact (%.60s): %v", s.sql, err)
+		}
+	}
+}
+
+// dropLinkedContactUser removes the user seedLinkedContact made for contactID. Run it
+// after the account_contact is gone: the foreign key is ON DELETE RESTRICT.
+func dropLinkedContactUser(exec func(sql string, args ...any) error, contactID string) {
+	_ = exec(`DELETE FROM "user" WHERE user_name = 'lnk-' || $1::uuid::text`, contactID)
+}
+
+// linkedContactIDFor is a deterministic account_contact id for a fixture key (an
+// email), for fixtures that need one contact per project_contact.
+func linkedContactIDFor(key string) string {
+	h := md5.Sum([]byte("lnk-contact-" + key))
+	return fmt.Sprintf("%x-%x-%x-%x-%x", h[0:4], h[4:6], h[6:8], h[8:10], h[10:16])
 }

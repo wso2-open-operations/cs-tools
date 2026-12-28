@@ -87,7 +87,7 @@ const msgSalesforceSyncPending = "This contact is still being synced to Salesfor
 // that would produce the ids. Removing the contact is allowed (it runs
 // locally), which is what the message steers to.
 // apierror.CodeSalesforceSyncFailed is its code.
-const msgSalesforceSyncFailed = "This contact could not be synced to Salesforce. Remove them from the project and invite them again, or contact WSO2 support."
+const msgSalesforceSyncFailed = "This contact could not be synced to Salesforce. Remove them from the project and invite them again, or contact Choreo Labs support."
 
 // deferredWriteState is what a write on a row with no Salesforce id finds in
 // the request ledger.
@@ -452,7 +452,7 @@ func (s *projectMembershipWriteService) CompleteDeferredSalesforceWrite(ctx cont
 	// concerned: nothing published project_contact.invited when the rows were
 	// committed (no membership id to key the ledger on), and the Salesforce
 	// echo stays silent for a row already in this state.
-	s.publishInvited(ctx, membership, rec, false)
+	s.publishInvited(ctx, membership, rec, false, false)
 	return nil
 }
 

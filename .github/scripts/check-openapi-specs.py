@@ -28,7 +28,16 @@ without an error but change what the spec says.
    the description.
 2. A key written twice in one mapping. YAML keeps the last one and drops the
    first without a word.
-3. A file that does not parse at all.
+3. A schema keyword written one level too shallow. In
+
+       scope:
+         type: string
+       description: The scope.
+
+   "description" is a sibling of "scope", so it parses as a property whose
+   schema is a string, and the spec fails validation where it is deployed.
+   Every entry under "properties:" must be a schema (a mapping).
+4. A file that does not parse at all.
 
 Usage: check-openapi-specs.py [file ...]  (default: every tracked
 *openapi*.yaml / *.yml). Exits 1 when anything is found.
@@ -51,7 +60,9 @@ def is_implicit_null(node):
     return isinstance(node, yaml.ScalarNode) and node.tag == "tag:yaml.org,2002:null" and node.value in ("", "~")
 
 
-def check_node(node, path, problems):
+def check_node(node, path, problems, props_map=False):
+    """props_map: node is the mapping under a "properties:" key, whose values
+    are all schemas."""
     if isinstance(node, yaml.MappingNode):
         seen = {}
         for key, value in node.value:
@@ -59,6 +70,10 @@ def check_node(node, path, problems):
                 check_node(value, path, problems)
                 continue
             line = key.start_mark.line + 1
+            if props_map and not isinstance(value, yaml.MappingNode):
+                problems.append((line, f"property '{key.value}' is not a schema (its value is not a mapping): "
+                                       "a keyword such as description or example is probably indented "
+                                       "one level too shallow"))
             if key.value in seen and key.value != "<<":
                 problems.append((line, f"'{key.value}' is written twice in this mapping "
                                        f"(first on line {seen[key.value]}); YAML keeps only the last"))
@@ -66,7 +81,9 @@ def check_node(node, path, problems):
             if " " in key.value.strip() and is_implicit_null(value):
                 problems.append((line, f"'{key.value}' became a key with no value: an unquoted comma "
                                        "probably split a description; quote the whole value"))
-            check_node(value, path + [key.value], problems)
+            check_node(value, path + [key.value], problems,
+                       props_map=(key.value == "properties" and not props_map
+                                  and isinstance(value, yaml.MappingNode)))
     elif isinstance(node, yaml.SequenceNode):
         for item in node.value:
             check_node(item, path, problems)

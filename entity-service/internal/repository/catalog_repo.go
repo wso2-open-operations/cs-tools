@@ -41,11 +41,20 @@ type CatalogRepository interface {
 	// one catalog item available for the given deployed product, each with its
 	// available items, plus the total catalog count before pagination. Returns
 	// a NotFoundError if the deployed product does not exist.
-	SearchCatalogs(ctx context.Context, deployedProductID string, pagination domain.Pagination) ([]domain.Catalog, int, error)
+	//
+	// includeCSMOnly is whether the caller is WSO2 staff in the CSM portal:
+	// when false, catalog items marked csm_only (migration 0311) are left out,
+	// and so is a catalog left with no items.
+	SearchCatalogs(ctx context.Context, deployedProductID string, includeCSMOnly bool, pagination domain.Pagination) ([]domain.Catalog, int, error)
 	// GetCatalogItemVariables returns the variables (form fields) of the
 	// catalog item, ordered by their "order" column. Returns a NotFoundError
-	// if the item does not belong to the catalog.
-	GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string) ([]domain.CatalogItemVariable, error)
+	// if the item does not belong to the catalog, or is csm_only and
+	// includeCSMOnly is false (the same answer, so a customer can't tell a
+	// staff-only item exists).
+	GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string, includeCSMOnly bool) ([]domain.CatalogItemVariable, error)
+	// IsCatalogItemCSMOnly reports whether the catalog item is marked
+	// csm_only. An unknown id answers false: it can't be raised anyway.
+	IsCatalogItemCSMOnly(ctx context.Context, catalogItemID string) (bool, error)
 }
 
 type catalogRepo struct {
@@ -78,20 +87,58 @@ func NewCatalogRepository(db *Scoped) CatalogRepository {
 // only matches rules that don't require a specific classification, rather
 // than being shown every classification's items. TODO: once product.unit is
 // populated, make unit strict again.
+//
+// $2 is includeCSMOnly: an item marked catalog_item.csm_only (migration 0311)
+// is available only when it is true, i.e. to WSO2 staff in the CSM portal.
+//
+// Staff may raise a csm_only item on a product the project's own type doesn't
+// allow service requests on (CreateCase skips that check for it, and the CSM
+// portal backend opens such projects and products), so for staff every other
+// item is offered only where the project's own type allows a service request
+// on the product: srAccessForProject's rule plus project_type.sr_product_categories.
+// A project with no type is not restricted, as at create
+// (validateDeployedProductCategoryForType). Customers ($2 false) get the
+// routing rules alone, as before.
+//
+// A csm_only item matches a rule's product_unit only when the product's unit is
+// known and equal, not when it is unknown: it is raised on a customer's behalf
+// for given product lines (a Component Log Request is for CDP Choreo, Bijira
+// and Devant), and the cloud products, which have no unit, would otherwise all
+// match. Their unit is taken from their product line: "WSO2 Developer Platform"
+// (CDP Choreo) is CHOREO, Bijira and Devant are BIJIRA and DEVANT, like their
+// installable counterparts; Asgardeo stays unknown. A recorded unit always wins.
 const availableCatalogItemsCTE = `
 	WITH dp AS (
-		SELECT p.unit::TEXT AS unit, d.product_category::TEXT AS classification
+		SELECT p.unit::TEXT AS unit,
+		       COALESCE(p.unit::TEXT, CASE WHEN p.category = 'SERVICE' THEN
+		                                   CASE p.name WHEN 'WSO2 Developer Platform' THEN 'CHOREO'
+		                                               WHEN 'Bijira' THEN 'BIJIRA'
+		                                               WHEN 'Devant' THEN 'DEVANT' END END) AS staff_only_unit,
+		       d.product_category::TEXT AS classification,
+		       (pt.id IS NULL OR COALESCE(
+		         CASE WHEN pt.name = '` + cloudSupportProjectTypeName + `' THEN pr.is_pdp_subscription
+		              ELSE pt.has_service_request_write_access END
+		         AND (COALESCE(cardinality(pt.sr_product_categories), 0) = 0
+		              OR d.product_category = ANY(pt.sr_product_categories)),
+		         FALSE)) AS type_allows_sr
 		FROM deployed_product d
 		LEFT JOIN product p ON p.id = d.product_id
+		LEFT JOIN deployment dep ON dep.id = d.deployment_id
+		LEFT JOIN project pr ON pr.id = COALESCE(d.project_id, dep.project_id)
+		LEFT JOIN project_type pt ON pt.id = pr.project_type_id
 		WHERE d.id = $1
 	),
 	available AS (
 		SELECT DISTINCT r.catalog_item_id
 		FROM sr_category_routing_rule r
+		JOIN catalog_item ci ON ci.id = r.catalog_item_id
 		CROSS JOIN dp
-		WHERE r.catalog_item_id IS NOT NULL
-		  AND (r.product_unit IS NULL OR dp.unit IS NULL OR r.product_unit::TEXT = dp.unit)
+		WHERE (r.product_unit IS NULL
+		       OR (ci.csm_only AND r.product_unit::TEXT = dp.staff_only_unit)
+		       OR (NOT ci.csm_only AND (dp.unit IS NULL OR r.product_unit::TEXT = dp.unit)))
 		  AND (r.classification IS NULL OR r.classification::TEXT = dp.classification)
+		  AND (NOT ci.csm_only OR $2::BOOLEAN)
+		  AND (ci.csm_only OR NOT $2::BOOLEAN OR dp.type_allows_sr)
 	)`
 
 // catalogsWithAvailableItems is the shared FROM/WHERE for the count and page
@@ -106,7 +153,7 @@ const catalogsWithAvailableItems = `
 	  )`
 
 // SearchCatalogs implements CatalogRepository.
-func (r *catalogRepo) SearchCatalogs(ctx context.Context, deployedProductID string, pagination domain.Pagination) ([]domain.Catalog, int, error) {
+func (r *catalogRepo) SearchCatalogs(ctx context.Context, deployedProductID string, includeCSMOnly bool, pagination domain.Pagination) ([]domain.Catalog, int, error) {
 	var exists bool
 	if err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deployed_product WHERE id = $1)`, deployedProductID).Scan(&exists); err != nil {
 		return nil, 0, fmt.Errorf("check deployed product: %w", err)
@@ -121,7 +168,7 @@ func (r *catalogRepo) SearchCatalogs(ctx context.Context, deployedProductID stri
 	eg, egCtx := errgroup.WithContext(ctx)
 
 	eg.Go(func() error {
-		if err := r.db.QueryRow(egCtx, availableCatalogItemsCTE+` SELECT COUNT(*) `+catalogsWithAvailableItems, deployedProductID).Scan(&total); err != nil {
+		if err := r.db.QueryRow(egCtx, availableCatalogItemsCTE+` SELECT COUNT(*) `+catalogsWithAvailableItems, deployedProductID, includeCSMOnly).Scan(&total); err != nil {
 			return fmt.Errorf("count catalogs: %w", err)
 		}
 		return nil
@@ -130,8 +177,8 @@ func (r *catalogRepo) SearchCatalogs(ctx context.Context, deployedProductID stri
 	eg.Go(func() error {
 		rows, err := r.db.Query(egCtx,
 			availableCatalogItemsCTE+` SELECT c.id, c.name `+catalogsWithAvailableItems+`
-			 ORDER BY c.name, c.id LIMIT $2 OFFSET $3`,
-			deployedProductID, pagination.Limit, pagination.Offset)
+			 ORDER BY c.name, c.id LIMIT $3 OFFSET $4`,
+			deployedProductID, includeCSMOnly, pagination.Limit, pagination.Offset)
 		if err != nil {
 			return fmt.Errorf("query catalogs: %w", err)
 		}
@@ -166,9 +213,9 @@ func (r *catalogRepo) SearchCatalogs(ctx context.Context, deployedProductID stri
 		 FROM catalog_item_category cic
 		 JOIN catalog_item ci ON ci.id = cic.catalog_item_id
 		 JOIN available a ON a.catalog_item_id = ci.id
-		 WHERE cic.sr_category_id = ANY($2::text[]::uuid[])
+		 WHERE cic.sr_category_id = ANY($3::text[]::uuid[])
 		 ORDER BY ci.name, ci.id`,
-		deployedProductID, ids)
+		deployedProductID, includeCSMOnly, ids)
 	if err != nil {
 		return nil, 0, fmt.Errorf("query catalog items: %w", err)
 	}
@@ -199,11 +246,15 @@ func (r *catalogRepo) SearchCatalogs(ctx context.Context, deployedProductID stri
 // avoid N+1 (same ANY($...::uuid[]) pattern SearchCatalogs already uses above
 // for catalog items). This data is kept in sync from the backing data source
 // by a separate service, not written here.
-func (r *catalogRepo) GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string) ([]domain.CatalogItemVariable, error) {
+func (r *catalogRepo) GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string, includeCSMOnly bool) ([]domain.CatalogItemVariable, error) {
 	var belongs bool
 	if err := r.db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM catalog_item_category WHERE sr_category_id = $1 AND catalog_item_id = $2)`,
-		catalogID, catalogItemID).Scan(&belongs); err != nil {
+		`SELECT EXISTS (
+			SELECT 1 FROM catalog_item_category cic
+			JOIN catalog_item ci ON ci.id = cic.catalog_item_id
+			WHERE cic.sr_category_id = $1 AND cic.catalog_item_id = $2
+			  AND (NOT ci.csm_only OR $3::BOOLEAN))`,
+		catalogID, catalogItemID, includeCSMOnly).Scan(&belongs); err != nil {
 		return nil, fmt.Errorf("check catalog item: %w", err)
 	}
 	if !belongs {
@@ -305,4 +356,15 @@ func (r *catalogRepo) GetCatalogItemVariables(ctx context.Context, catalogID, ca
 		}
 	}
 	return out, nil
+}
+
+// IsCatalogItemCSMOnly implements CatalogRepository.
+func (r *catalogRepo) IsCatalogItemCSMOnly(ctx context.Context, catalogItemID string) (bool, error) {
+	var csmOnly bool
+	if err := r.db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM catalog_item WHERE id = $1 AND csm_only)`,
+		catalogItemID).Scan(&csmOnly); err != nil {
+		return false, fmt.Errorf("check catalog item csm_only: %w", err)
+	}
+	return csmOnly, nil
 }

@@ -97,8 +97,22 @@ A "security report analysis" case is also phoned, like a critical (S1)
 support case, because it has the same one-hour response target: the customer
 team's (CRE) call chain for the case's team, with S1's timing, and only while
 S1 cases are being phoned; a case with no team goes to the shift leads, as a
-support case does. A severity set on it later changes nothing: the chain
-carries on, and stops only as a support case's does. Its call cards, its call script and its reminder
+support case does. A support case that an engineer has already acknowledged
+and is then converted into a security report analysis is not phoned again:
+it was already acknowledged, and a new chain would start from the case's
+original creation time and ring every level at once. The same holds
+when its response SLA is already met (someone answered while no calls were
+running, for example after the calls were stopped by hand). Both checks page
+rather than silence a case: the acknowledgement is remembered for 180 days, and
+a record or response clock that cannot be read (or no entity-service client)
+counts as not answered, so a conversion is still phoned when neither check can
+say the case was answered. A case converted while its support
+chain is still running keeps that chain unchanged (the support case's timing; a
+later severity raise replaces it only when the team and shift settings allow a
+new chain, otherwise it carries on). A case converted
+before anyone answered and with no chain running is phoned as a security report:
+a severity set on that chain later changes nothing, and it stops only as a
+support case's does. Its call cards, its call script and its reminder
 emails name it "Security Report Analysis", never S1, and its cards go to the
 CRE chain's space like any other case's. Service requests, engagements and
 announcements are never phoned.
@@ -281,9 +295,11 @@ A few more routing details specific to the escalation chains:
 
 #### 2.1.7.1 Stopping calls by hand
 
-A CRE, SRE or SME rota admin, the portal admin, the CRE head or the CS head
-can stop a running call chain from the portal (a button
-on the case and incident pages, or the stop page a Chat card links to),
+The portal admin, the CRE head or the CS head can stop any running call chain
+from the portal; a rota admin only their own family's: a CRE rota admin a case's
+chain, an SRE rota admin an incident's, and any CRE, SRE or SME rota admin a Git
+issue's or an alert email's. The stop is made in the portal (Stop calls in a
+case's or incident's Call alerts tab, or the stop page a Chat card links to),
 giving a reason. The entity service records the stop and publishes
 `paging.stop_requested`; this service ends what is running now:
 
@@ -297,8 +313,28 @@ giving a reason. The entity service records the stop and publishes
 
 Only the running chain stops. A later event (a new comment, a new alert, an
 issue raised again) starts a new chain as usual. The stopped card and the
-case or incident note say "Stopped manually by <name>: <reason>"; logs only
-say "Stopped manually", never the reason, name or email.
+case or incident note say "Stopped manually: <reason>", without the name of
+whoever stopped it (only an admin or a head can); logs only say "Stopped
+manually", never the reason, name or email.
+
+#### 2.1.7.2 The Call alerts tab
+
+The case and incident pages have a **Call alerts** tab, shown to the same
+people who may stop that record's calls: the portal admin and the CRE and CS
+heads on both, a CRE rota admin on a case, an SRE rota admin on an incident. It shows where the chain is (the level being
+called now, or how it ended), who each level calls, when, and how each call
+went, with **Stop calls** while it rings, and the earlier chains below.
+When no listed chain is running (or none is listed), a quieter **Stop calls
+anyway** stays: a chain can ring with no state shown here, since a report
+can be dropped, and a stop acts on the record, not on a listed chain.
+Each level carries its role as its own ladder names it ("L1 Support" on the
+SRE ladder, "First responders" on the CRE one). On a chain whose channel is
+log only, a step that was only logged reads "Logged only (nobody
+contacted)", never as a call or a card. This service sends each chain's state to the entity service whenever it
+changes (best effort: a report that cannot be sent is dropped, never
+delaying a call). A call that went out while the chain was being stopped is
+still shown as called, even though the stop arrived first. Names only, never an email or a phone number. Specialist
+(SME) pages are not shown yet.
 
 #### 2.1.8 Where this configuration actually lives, and what happens if it's wrong
 
@@ -413,17 +449,16 @@ computed completely differently from 2.2.1:
 
 - An **ordinary** announcement's audience is every one of the target
   project's own registered portal users.
-- A **security** announcement (a distinct flag set at creation, not a
-  different case type) narrows that audience down to only the project
-  contacts specifically designated as that project's security contacts —
-  nobody else on the project receives it.
-- If a project genuinely has nobody holding the targeted role at all (no
-  portal users on an ordinary announcement, or no designated security
-  contact on a security one), the service does not give up and send
-  nothing — it falls back to the same watch-list-plus-default-stakeholders
-  combination an ordinary case would use (2.2.1), so the announcement still
-  reaches someone connected to that project rather than silently reaching
-  no one.
+- A **security** announcement (a distinct flag set at creation, or the
+  "Security Announcement" tag, not a different case type) narrows that audience down to the project
+  contacts specifically designated as that project's security contacts. If
+  the project has no security contact at all (by the same rule the portal
+  uses for visibility: any non-deactivated security contact counts), it goes
+  to the project's portal users instead.
+- An announcement has no watch list. Later events about it (comments, status
+  changes) go to the same audience as the creation email, and the account's
+  default stakeholders are included as for any case. A project with nobody
+  in the audience and no default stakeholders produces no email.
 - Like every other non-case-type notification, an announcement is
   email-only — it never generates a chat alert, regardless of severity or
   whether it's a security announcement.
@@ -533,7 +568,7 @@ unless noted otherwise.
 | Notification | What triggers it | Channel(s) | Who receives it |
 |---|---|---|---|
 | Case created | A new case is opened | Email, and chat unless the case is low severity or one of a few case types that are email-only | The case's recipient list; chat goes to a fixed monitoring space |
-| Announcement created | An announcement case is created for a project | Email only, never chat | Every registered portal user on the project — or, for a security announcement, only that project's designated security contacts (section 2.2.3) |
+| Announcement created | An announcement case is created for a project | Email only, never chat | Every registered portal user on the project — or, for a security announcement, that project's designated security contacts, or its portal users when it has none (section 2.2.3) |
 | Comment added | A comment is posted on a case | Email, with a different layout for an internal-only note | The case's recipient list, narrowed to WSO2 addresses only for an internal note (section 2.2.2) |
 | Status changed | A case's status changes | Email | The case's recipient list; customers see Work In Progress and Waiting On WSO2 as "In Progress" and are not emailed for a move between them (section 2.2.5) |
 | Case assigned | A case gets a new assignee | Email | The case's recipient list |

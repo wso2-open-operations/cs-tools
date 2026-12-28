@@ -701,7 +701,7 @@ func (p Plan) executionSummary(placed []bool, failed []string, cancelledAt *time
 		if cancelledAt != nil && !b.opensA.Before(*cancelledAt) {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("[%s][%s][OK][Start : Escalation Step]", b.opensA.Format(stamp), b.level))
+		lines = append(lines, fmt.Sprintf("[%s][%s][OK][Start : Call level]", b.opensA.Format(stamp), b.level))
 		for ii, is := range b.issues {
 			lines = append(lines, fmt.Sprintf("[%s][%s][ERROR][%s][%s]",
 				is.At.Format(stamp), is.Level, is.Reason, is.Detail))
@@ -797,7 +797,7 @@ func (p Plan) WorkNote(placed []bool, failed []string, cancelledAt *time.Time, r
 	const stamp = "2006-01-02 15:04:05"
 	var b strings.Builder
 	lines, problems := p.executionSummary(placed, failed, cancelledAt, reason)
-	b.WriteString("Execution Summary Of the Escalation Flow\n\n")
+	b.WriteString("Call alert summary\n\n")
 	if problems > 0 {
 		b.WriteString(callProblemsLine(problems))
 	}

@@ -424,7 +424,7 @@ export function normalizeProfiles(profiles: readonly string[]): string[] {
 export interface ProductFormValues {
   name: string;
   code: string;
-  class: "software" | "service";
+  class: "software" | "service" | "internal_app";
   unit: string;
   businessUnit: string;
   manufacturer: string;

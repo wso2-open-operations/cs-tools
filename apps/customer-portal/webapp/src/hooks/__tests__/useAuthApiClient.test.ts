@@ -19,6 +19,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuthApiClient } from "@hooks/useAuthApiClient";
 import { ASGARDEO_UNAUTHENTICATED_CODE } from "@constants/apiConstants";
 
+// vitest.setup.ts replaces this hook with a stub for component tests; this file
+// tests the real one.
+vi.unmock("@/hooks/useAuthApiClient");
+
 const getIdTokenMock = vi.fn();
 const signInMock = vi.fn();
 

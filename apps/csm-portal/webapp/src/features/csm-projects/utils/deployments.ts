@@ -71,3 +71,24 @@ export const DEPLOYED_PRODUCT_CATEGORY_OPTIONS = ["pdp", "ms", "ps", "cl", "pc"]
 export function deployedProductCategoryLabel(category?: string | null): string {
   return category ? category.toUpperCase() : "—";
 }
+
+/**
+ * Which products a project's type takes when adding a deployed product:
+ * `internal` (Internal App Support: internal apps only, no version), `cloud`
+ * (Cloud Support / Cloud Evaluation Support: cloud products, no version) or
+ * `software` (every other type: software products, with a version).
+ * Matched on the project type's exact name, as the entity service does.
+ * `undefined` while the type is not known.
+ */
+export type DeployedProductProjectKind = "internal" | "cloud" | "software";
+
+const CLOUD_PROJECT_TYPE_NAMES: readonly string[] = ["Cloud Support", "Cloud Evaluation Support"];
+
+export function deployedProductProjectKind(
+  projectTypeName: string | null | undefined,
+): DeployedProductProjectKind | undefined {
+  if (!projectTypeName) return undefined;
+  if (projectTypeName === "Internal App Support") return "internal";
+  if (CLOUD_PROJECT_TYPE_NAMES.includes(projectTypeName)) return "cloud";
+  return "software";
+}

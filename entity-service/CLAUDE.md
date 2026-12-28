@@ -4,8 +4,8 @@ Go HTTP server (`net/http`, standard library only) that owns all core CS-platfor
 
 ## Architecture
 
-> PostgreSQL is the only data source; there is no `DATA_SOURCE` setting. The `sn_writeback_failures` table and the `sn_*` id columns remain in the
-> schema (migrations are forward-only); nothing writes the table.
+> PostgreSQL is the only data source; there is no `DATA_SOURCE` setting. Migration 0325 dropped the `sn_writeback_failures` table and the
+> `sn_sys_id` columns on `customer_call` and `time_card`; `work_item_tag.sn_sys_id` remains because migrated tag rows carry a value there.
 
 > **`cmd/` holds exactly one directory: `cmd/api`.** Never add a second
 > `package main` there — Choreo's build picks this service's main package from
@@ -26,7 +26,7 @@ Middleware chain wraps the mux: **CorrelationID → Recovery → Logger → User
 
 `CorrelationID` reads the `X-CSM-Correlation-ID` request header forwarded by the portal BFF, or generates a UUID v4 if absent. The ID is stored in the request context and echoed in the response header. All access log lines and panic logs include the correlation ID for end-to-end request tracing.
 
-`Logger`'s access log line also carries `callerId` — the same Asgardeo user UUID `apps/csm-portal/backend`/`apps/customer-portal/backend-v2` already log for the request that reached them (their `UserInfo.UserID`, the `userid` claim), decoded here from the `x-user-id-token` those BFFs forward — so one request can be traced across services by that one value, not just the correlation ID. Falls back to the client id from a pure machine-to-machine caller's own `x-jwt-assertion` token when there's no end user in the loop, or `-` when neither validated (no tokens presented, or a token that failed validation — its claims are never trusted or logged). This needs its own plumbing (`auth.IdentityHolder`, a mutable pointer `Logger` installs into the request context before `auth.Middleware` runs) rather than the simpler `auth.WithIdentity`/`IdentityFromContext` pair every handler/service already uses to read the caller's identity: `auth.Middleware` returns early with a 401 without ever calling `next.ServeHTTP` on an invalid token, so a value it only ever handed *forward* down the chain (the normal way `context.WithValue` works) would never reach `Logger`, which wraps it — and a rejected request must still show up in this access log. See `auth.IdentityHolder`'s own doc comment for the full reasoning.
+`Logger`'s access log line also carries `callerId` — the same Asgardeo user UUID `apps/csm-portal/backend`/`apps/customer-portal/backend` already log for the request that reached them (their `UserInfo.UserID`, the `userid` claim), decoded here from the `x-user-id-token` those BFFs forward — so one request can be traced across services by that one value, not just the correlation ID. Falls back to the client id from a pure machine-to-machine caller's own `x-jwt-assertion` token when there's no end user in the loop, or `-` when neither validated (no tokens presented, or a token that failed validation — its claims are never trusted or logged). This needs its own plumbing (`auth.IdentityHolder`, a mutable pointer `Logger` installs into the request context before `auth.Middleware` runs) rather than the simpler `auth.WithIdentity`/`IdentityFromContext` pair every handler/service already uses to read the caller's identity: `auth.Middleware` returns early with a 401 without ever calling `next.ServeHTTP` on an invalid token, so a value it only ever handed *forward* down the chain (the normal way `context.WithValue` works) would never reach `Logger`, which wraps it — and a rejected request must still show up in this access log. See `auth.IdentityHolder`'s own doc comment for the full reasoning.
 
 ## Running locally
 
@@ -117,6 +117,20 @@ and the assignable-role allow-list are organisation vocabulary and live in the C
 portal backend (`apps/csm-portal/backend`), resolved once at startup. This service
 holds no organisation vocabulary at all — do not reintroduce it.
 
+## A responder slot can be another team's (`team_member.alert_tier_team_id`, 0391)
+
+Someone a rotation moves onto a CRE team without making them a member (the Brazil rotation onto
+Americas) holds that team's responder slot on their **own** membership row: `alert_tier` plus
+`alert_tier_team_id` = the team it is for (NULL = the row's own team). So a reader of `alert_tier`
+must decide which: the slot's team is `COALESCE(alert_tier_team_id, team_id)` (the unique index,
+the team-members read the pager uses, readiness), and a row's own tier is `alert_tier` only where
+`alert_tier_team_id IS NULL` (Rota Settings, the own-team Case Paging row). Reading `alert_tier`
+alone pages the person for the wrong team. A new writer of a tier goes through
+`oneSlotWithALentOne` (locks all the person's memberships in id order): a person holds one slot
+wherever a lent one is involved, across all their teams. A new write that makes someone a team's
+lead or head calls `clearLentSlotOnPromotion`, or they stay that team's responder. Details: `docs/specs/team-schedule.md`,
+"Responders on a rotation".
+
 ## SME leads for CRE case Git issues (`/team-schedule/sme-git-issue-alerts`)
 
 Migration 0311; details in `docs/specs/team-schedule.md`, "SME leads for CRE case Git issues".
@@ -175,6 +189,14 @@ Two choices to keep:
   queued, the sync still runs and then the delivery fails, so it shows as failed on GitHub and can be
   redelivered (the sync answers the redelivery as already applied); a failed publish is the
   drainer's to retry and fails nothing.
+- **The issue sync skips an SME team's repository** (`IsSMETeamRepository`, skip reason
+  `SkipReasonSMETeamRepository`) before the claim and before any config-file read or token
+  use: those repositories send webhooks only for the recorder below. The handler logs that
+  skip at DEBUG, every other outcome at INFO. A failed lookup is returned (the
+  delivery answers 500 and stays retryable, but GitHub does not redeliver on its own: the
+  delivery must be redelivered by hand from the repository's webhook settings, or by a
+  recovery script; the recorder is idempotent, so that is safe), never read as "not an SME
+  repository".
 - **The stop check reads what the webhooks stored, not GitHub** (migration 0315,
   `WithSMEGitIssueStateRecorder`, `GET /sme-git-issues/status`, service credential
   only). The calls stop when the issue is assigned and "In Progress" on a project
@@ -314,6 +336,10 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
     no longer due; they stay valid to record, as older rows carry them. The task copies the
     CRE rota admins on each notice.
 
+## Case emails say who is a project contact (`customerRecipients`)
+
+The five `case.*` email events (created, comment added, status changed, assigned, severity changed) carry `customerRecipients`, the part of `recipients` who get the customer-portal link: the case's watchers who are contacts of its project in state `REGISTERED`, `INVITED` or `RE-INVITED` (so an external user is never sent the CSM link; a `DEACTIVATED` contact or one with no state is not a contact, and an external watcher who is neither is left off the watch list, by `fetchCaseWatchers` and again by the pre-send `caseEventWatchList`, which keeps the same three states; `WatchListUser.IsProjectContact`, read by `fetchCaseWatchers` through `account_contact.user_id`), whatever their user type, so an internal user added as a contact is treated as a customer. A default watcher is never one (the five stakeholders and the onboarding owner, even when also a contact), nor is the case's assigned engineer (`withAssignedEngineer`: an internal user who is both gets the CSM link, since work notes exist only there; a customer project's engineer is not a contact, so nothing changes), nobody is one on an internal case (`work_item.is_internal`, hidden from the customer portal, so a customer link could not open it), and for an announcement every recipient resolved from the project's contacts is. Always sent (`caseCustomerRecipients`, never nil): `[]` means nobody is a contact. csm-notification-service sends them the customer link and everyone else the CSM link; a consumer without the field classifies by role. The events also carry `recipientUserIds` (lowercased email to user id, from the watch list, stakeholders included), which the consumer logs instead of addresses. Deploy csm-notification-service first, it decodes strictly.
+
 ## Announcements never name their author
 
 An announcement's own `createdBy` is `domain.SystemUserReference()` (`email: "system"`, `name: "System"`) on
@@ -338,7 +364,7 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 - **Who added or changed a row is the row's own columns** (`created_by`, `created_on`, `updated_by`, `updated_on`), not the log. An audited table must carry them or an equivalent: `work_item`'s cover the 14 type tables that share its id, `case_attachment` has `uploaded_by`, `plg_note_revision` has `edited_by` / `edited_on`.
 - **Adding the columns to a table that lacks them** goes in a migration of its own, as `0304` did: nullable, `created_on DEFAULT now()`, `created_by DEFAULT audit_actor()`, and a `BEFORE UPDATE` trigger `csm_stamp_update` (`audit_stamp_update()`) that sets `updated_on` / `updated_by`. It is an ordinary trigger, so it does not fire under `session_replication_role = replica`; the audit trigger does.
 - **`created_by` is mandatory on `role`, `team`, `team_member`, `"user"` and `user_role`** (`0305`): `NOT NULL` with `DEFAULT audit_actor()`, so an insert that leaves it out is stamped instead of failing. A table that still holds a NULL stops the migration, naming the table and the row count.
-- **`x-scope-to-memberships: true` narrows a staff user to their own projects.** The customer portal backend sends it for a read-only staff user; `ResolveScope` honors it only for that client id (`CUSTOMER_PORTAL_BACKEND_CLIENT_ID`) and only for an INTERNAL-only user, returning `ProjectIDs` from `RegisteredProjectIDs` with `HasInternalAccess` still true, the same shape an external user gets. Every other caller, client id or user type ignores it, and absent means unchanged. It can only narrow, never widen.
+- **Staff on the customer portal.** For an INTERNAL-only user, `ResolveScope` (customer portal backend client id only) has two outcomes, and no tab or flag is involved. (1) The backend sends `x-scope-to-memberships: true` for a user outside its write groups: `ProjectIDs` from `RegisteredProjectIDs`, `HasInternalAccess` false, so they are a customer on their contact projects and see nothing else. (2) Otherwise they are staff (`Unrestricted`) with `ContactProjectIDs` filled in, and on a case whose project is in that list they are treated as the customer: the customer state table, no resolution fields (`UpdateCase`) and the customer-reply move to Waiting on WSO2. Everywhere else they keep their staff rules, except that closing a case outside their contact projects is refused (403). Every other caller, client id or user type ignores the header, and it can only narrow. (3) An **account owner** outside the write groups: the backend sends `x-view-all-read-only: true` (`auth.Identity.ViewAllReadOnly`) instead; `scopeForUser` (`internalViewOwnerReadOnly`) asks `OwnsAccount` (the user is in any of `customer_success_manager_id`, `technical_owner_id`, `secondary_technical_owner_id`, `account_manager_id`, `renewal_account_manager_id` of a non-deleted account, fixed text, no setting) and returns `Unrestricted` + `ReadOnly`: every project for a read (read-only transaction, `viewerProjectIDsStatement`). A write is different: `callerIdentityMiddleware` drops the header and sets `ScopeToMemberships`, so the owner is a customer on their contact projects (writable there, refused elsewhere). A non-owner falls back to (1); `x-scope-to-memberships` wins when both headers are sent, so the My projects filter still narrows. `GET /users/me` reports `ownsAccounts` for an INTERNAL user. See `docs/specs/internal-users-in-customer-portal.md`.
 - **Who is the actor.** The trigger reads `app.audit_actor`, then `app.viewer_email`, then the database role. `repository.WithSystemIdentity` clears the viewer, so it keeps the person in `SearchScope.AuditActor`, and `queueIdentity` / `setCallerIdentity` set `app.audit_actor` with `app.viewer_email`. `ResolveScope` fills `AuditActor` for staff on any portal and for an `M2M_CLIENT_IDS` service that forwards a user token. A job with no request has no person, so its rows name the database role.
 - **A failing log insert does not fail the business write** (migration `0306`, which replaces the function `0295` installed; `0295` is not edited because prod had already applied it). `audit_log_row_change` runs its work in a block with an `EXCEPTION WHEN OTHERS` handler (a subtransaction per audited row change), so an error while logging (disk full, a damaged log table, a fault in the function) becomes one WARNING per row change, `audit: could not log UPDATE on public.user record <record id> columns [first_name, last_name]: <error> (SQLSTATE <code>)`, and the update or delete goes through. It names the table, the record (the audit key) and every column that was to be logged, never a value; it carries no actor, as an email is personal data. If working those out fails too, they read `(unknown)`. That change's log rows are all skipped, never half written. The cost is silent gaps in the history, so alert on that WARNING in the database log, on disk space and on `audit_partition_health()`. Measured on 10,000 audited updates, the handler adds no visible time. A transaction that logs more than 64 row changes holds more than 64 subtransaction ids; PostgreSQL then slows other sessions' snapshots until it ends (not measured here), so keep bulk jobs to short transactions. A missed month is not such an error: its rows go to the catch-all partition.
 - The `INSERT` branch in `audit_log_row_change` and `'INSERT'` in the action check are unused but kept: a database with older INSERT triggers keeps working while it is converted.
@@ -543,6 +569,14 @@ since `project.name` is nullable, unlike `project.key`; `subscriptionType` is li
 incident to its project's `key`/`subscriptionType` without a second lookup — see
 `apps/csm-portal/backend`'s own `CLAUDE.md` for the consumer.
 
+## An open outage only exists under an open incident
+
+Enforced where the rows are written, so the portal, bulk edit and the API all meet it (requirements CHG-229, CUS-611 to CUS-613).
+
+- **Ending the incident** (`updateIncidentLifecycleTx`, state to RESOLVED / CLOSED / CANCELED from another state): every open outage (`outage.work_item_id` = the incident, `end_on IS NULL`) must be named in the request's `closeOutages`, or the update is a 409 "Close outage <n> before resolving this incident." and nothing is saved. Named ones are closed in the same transaction (end time given, else now; duration set like an outage's own update, so the outage notice and outbox triggers fire as for a close from the outage page). An id that is not an outage of the incident is a 400; one already closed is skipped. A move to another state never checks, and `closeOutages` with one is a 400. A re-send of the state the incident is already in is not checked, but a `closeOutages` list sent with it is acted on. A listed outage with no end is closed at now, held to the same "not before its start" rule as a given end (an open outage can start in the future).
+- **Outage writes** (`insertOutage`, `guardOpenUnderEndedIncident`): create under a Resolved/Closed/Canceled incident needs an end (400); reopening a closed outage (end set to null), or moving an open outage to such an incident, is a 409 worded per state. An outage already open under an ended incident (data from before the rule) stays editable and can be closed.
+- **Lock order is the contract.** Both sides take the incident row first (`FOR UPDATE` in the incident update, `FOR SHARE` in `lockIncidentState`) and the outage rows after, so a resolve racing an outage create or reopen serializes instead of leaving one open (and never deadlocks). A new writer that opens an outage or changes an incident's state must keep that order.
+
 ## Problem service: the problem's own, else its incident's
 
 `problem.service_id` is set on only a small share of problems (the incident-report flow, and since the portal create copies it, new ones from an incident), but most problems have a primary incident that has a service. So the `serviceId` search filter and the `service` on a search row read `COALESCE(problem.service_id, primary incident.service_id)` (the `psv` join in `problemFromJoins`) rather than the column alone, which would match almost nothing; nothing is backfilled. A new reader that lists or counts problems per service must use the same expression.
@@ -597,16 +631,23 @@ it during shutdown, after `srv.Shutdown`.
 
 `CallAlertStopService` (`internal/service/call_alert_stop_service.go`) lets an allowed person stop a
 call chain that is ringing now. Routes (registered with the paging chain routes in `routes.go`):
-`GET /call-alert-stops/permission` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
+`GET /call-alert-stops/permission[?targetType=]` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
 reason}` → 202 with the saved stop). The CSM portal backend proxies both behind `PermView` (a rota
 admin may hold only the view role), so this check is the only one.
 
-- **Who**: `canStopCalls` over the paging caller authority (`pagingAuthority`): portal admin, CRE/SRE/SME
-  rota admin, or a head (CRE or CS), or a holder of an `AUTH_ADMIN_ROLES` token role (`holdsAnyRole`, as
-  `rota_access_service` checks admins). No team lead of any family: a stop silences the calls for
-  everyone. The caller must be internal with an email (403 otherwise).
+- **Who**: `canStopCalls(targetType)` over the paging caller authority (`pagingAuthority`). The portal
+  admin and a head (CRE or CS) may stop anything; so may a holder of an `AUTH_ADMIN_ROLES` token role
+  (`holdsAnyRole`, read as portal admin, as `rota_access_service` checks admins). Otherwise the rota
+  admin of the family whose calls they are: a CRE rota admin a `case`'s, an SRE rota admin an
+  `incident`'s; a `git_issue`'s or `mail_alert`'s any CRE/SRE/SME rota admin. A `case`'s calls also
+  the Americas Team Lead (`americas_team_lead` on any team, `pagingAuthority.americasLead`), at any
+  hour: they cover CRE at night with nobody else there to stop a false alarm. No `targetType` on the
+  permission read ("may stop anything?") is any of these people. So an SRE rota admin is refused on a
+  case, and a CRE rota admin or the Americas Team Lead on an incident (403 naming who may). No other
+  team lead: a stop silences the calls for everyone. The caller must be internal with an email (403 otherwise). An unknown `targetType` on the
+  permission read is a 400. The Call alerts tab (`GET /call-alert-chains`) uses the same check.
 - **Targets** (`normalizeStopTarget`): `case`/`incident` a UUID (lower-cased), `git_issue`
-  `owner/repo#n` (lower-cased, the SME pager's schedule id), `mail_alert` a rule name (trimmed, at most
+  `owner/repo#n` (lower-cased, the SME pager's schedule id, at most 300 characters: the column), `mail_alert` a rule name (trimmed, at most
   200 runes, no control characters). Reason: control characters collapsed, 3 to 500 runes. Anything else
   is a 400 before anything is saved.
 - **Order**: the row is saved in `call_alert_stop` (migration 0325: target, reason, requester email,
@@ -615,13 +656,52 @@ admin may hold only the view role), so this check is the only one.
   notification service can tell a chain started later in the stop's own second. A publish failure is a 503 and leaves the row without
   `published_on`; no publisher configured is a 503 before saving. A failed `published_on` write only logs.
 - **The event names the person by name** (`requestedBy`, the `"user"` row's name; empty, or one holding
-  `@`, becomes "someone"), never by email: the notification service puts it on a Chat card and a case note.
+  `@`, becomes "someone"), never by email. The notification service no longer shows it: its card, case
+  note and the Call alerts tab say only "Stopped manually: <reason>". The person stays in `call_alert_stop`.
 - What stops, and that only the running chain stops, is the notification service's
   (`integrations/csm-notification-service/CLAUDE.md`, "Stopping calls by hand"). It decodes the event
   strictly: **deploy it first**.
 - Logs carry the stop id and target type, never the target id, reason or email.
 - Tests: `call_alert_stop_service_test.go` (who may, targets, refusals, the published payload, never an
   email as the name).
+
+## Call alert chains (`/call-alert-chains`, migration 0326)
+
+`CallAlertChainService` (`internal/service/call_alert_chain_service.go`) keeps the latest snapshot of each
+case and incident call chain for the portal's Call alerts tab. csm-notification-service pushes it (its
+`CLAUDE.md`, "Reporting call chains to entity-service"); the live state stays in its Redis.
+
+- `PUT /call-alert-chains/{chainId}` (`serviceOnly`, and an internal caller with no user token): 204. The id
+  is `<CRE|SRE>:<case|incident>:<targetId>:<started, Unix ms>` and must match the body (Unix seconds
+  still accepted from an older sender; milliseconds keep two chains started within one second apart). `validateChainReport`
+  bounds everything (levels `L0`-`L9`, issue codes `^[A-Z_]{1,40}$`, known outcomes and statuses, names
+  required and never holding `@`, at most 200 calls a level), so a bad report is a 400 and nothing is stored.
+- **Upsert** (`call_alert_chain_repo.go`, one transaction, under an advisory lock on target and ladder so two
+  processes reporting at once cannot both leave a chain running): only a `running` row takes an update, and only from
+  a report at least as new (`reported_on`), so a late or duplicate report never rewinds an ended chain.
+  **Call outcomes only move forward** (`writeChainRow`, `mergeChainOutcomes`; the stored row is read
+  `FOR UPDATE` and merged in Go): a call `called`, `posted` or `failed` in either report wins over
+  `scheduled` or `cancelled` in the other (matched by level, attempt, time and name, and among calls
+  alike in all four, two people with one display name, by their order in the level), in both
+  directions, so a running report never undoes one and an ended or newer row still takes one. That
+  is how a call that went out while the chain was being stopped (its end froze it as cancelled) is
+  shown called, whichever report arrives first. Nothing else about an ended row changes. Then
+  any older running row for the same target and ladder becomes `replaced` (ended at the new chain's start). A
+  report under the seconds id (an older sender) is stored under the millisecond id
+  (`millisecondChainID`, from `started_on`), and a row stored under the seconds id before (same prefix,
+  same second, same `started_on`), running or ended, is renamed to the millisecond id, so the chain has
+  one row whichever form arrives first. When both ids are already stored (reported before that), the
+  seconds row is folded in before it is deleted (`foldLegacyChainRow`): it replaces a running
+  millisecond row when it ended or was reported later, an ended millisecond row keeps its end, and no
+  call outcome is lost either way.
+- `GET /call-alert-chains?targetType=&targetId=`: newest first, at most 10. The same people as
+  `canStopCalls(targetType)` (`stopCallsCaller`, shared with the stop service): a case's chains for a
+  CRE rota admin or the Americas Team Lead, an incident's for an SRE rota admin, both for the portal
+  admin and the heads; anyone else 403.
+- Audited (`register_audit`, `snapshot` and `reported_on` left out: they change on every report).
+- Tests: `call_alert_chain_service_test.go`; the merge in `call_alert_chain_outcome_test.go`; the lock in
+  `call_alert_chain_repo_integration_test.go`, late outcomes and the fold in
+  `call_alert_chain_outcome_integration_test.go` (real Postgres).
 
 ## Service request events (`sr.*`)
 
@@ -672,7 +752,7 @@ depends only on the `service.UserCache`/`service.UserCacheInvalidator`
 interfaces in `interfaces.go`. `rdb.Close()` runs from `closePublishers` at
 shutdown.
 
-Keys (all under `entity:v1:user:`; bump `v1` when a cached shape changes):
+Keys (all under `entity:v2:user:`; bump `v2` when a cached shape changes):
 
 | Key | Value |
 |---|---|
@@ -899,6 +979,18 @@ Migration `0325` adds `account.ai_tool_use_enabled BOOLEAN NOT NULL DEFAULT TRUE
 - **Internal only.** It is returned as `isAiUseEnabled` on `GET /accounts/{id}` (an internal-only route, so internal staff and internal service clients) and as `account.isAiUseEnabled` on `GET /projects/{id}`, the project one only for internal staff on an internal portal (`scope.Unrestricted && !scope.ViaCustomerPortal`, like the onboarding price), so the customer portal's backend never receives it and its DTOs do not carry it. Both are read by their own query, so a database that has not applied the migration still serves the account and the project: only a missing column (SQLSTATE `42703`) leaves the field out; any other failure on the account read is an error, so a stored `false` never reads as enabled. It is on no search or other customer-facing shape.
 - **Changed through the existing `PATCH /accounts/{id}`** (`isAiUseEnabled`, alone or with the team fields). A request that carries it is admitted only for the CSM portal backend's client id acting for a signed-in person (`WithAIToolUsageAdmin`, the same split as who may de-escalate: its `PermAdmin` route gate is the one admin check); any other caller gets a 403. A request with only team fields keeps the old rule (any internal caller), and its SQL never names the new column, so team edits work on a database that has not applied the migration yet.
 - **Salesforce never writes it** (`TestUpdateAccountFromSalesforceQuery_ColumnSet` pins that).
+
+## Internal accounts and projects (no Salesforce record)
+
+`POST /accounts` and `POST /accounts/{id}/projects` (CSM portal backend acting for a person only, `requireCSMPortalAdminCaller`) create an account and an `Internal App Support` project (with its `Production` `PRIMARY_PRODUCTION` deployment, written in the same statement) that exist only here. Products of the new `INTERNAL_APP` class (`product_category_enum`, migration 0327) have no product versions. An `INTERNAL_APP` product can have only one active deployed product per deployment (a repeat is a 409; the check runs under an advisory lock on deployment and product, so two simultaneous adds cannot both pass). Their `sf_id` is NULL and `account.is_internal` (migration 0343) is the one marker for "no Salesforce record" (a project is internal when its account is); the account number starts with `ACCT`; the account's `activation_date` and the project's `start_date` are the day of creation (migration 0350 filled older ones); `created_by` is the caller's email. A project can only be added under an `is_internal` account. Internal account names are unique among live internal accounts (partial index `account_internal_name_uq`, migration 0343, backing the friendlier check in `createAccountQuery`; a race maps to the same 409), and Salesforce's link-by-number step skips `is_internal` rows.
+
+- **Own routes, no flag:** the CSM portal adds, removes and re-roles internal people through `POST /projects/{id}/internal-contacts`, `.../internal-contacts/remove` and `.../internal-contacts/roles` (`InternalMemberService`, `InternalMemberHandler`). They are registered whenever there is a database, need neither `CSM_MIGRATION_PORTAL_WRITES_ENABLED` nor the Sales Entity settings, and refuse a project that has a Salesforce record with a 400, so customer onboarding is untouched. The `/contacts` routes keep their internal branch for the Customer Portal. An internal project takes only the `Portal user` and `Admin` roles on every one of these paths (invite, add, re-role; `checkInternalProjectRoles`, a 400 for any other), so Security Contact and Lead cannot be given there even by a direct API call.
+- **Who can be invited:** `Invite` on such a project (`inviteInternalUser`, `InternalMembershipRepository`) accepts an address in one of the domains in `metadata` key `internal_invitation_allowed_domains` (comma-separated, migration 0329, audited; read per invite, so an admin changes it without a deploy); anything else is a 400. The user is the one whose `user_name` is the address, else the one holding it as an email (more than one at either step is a 409), else it is created (an existing one is left as it is, and an integration user is refused; a contact already on the address under another user is a 409) and given the `internal` role at invite time, never removed when the membership is deactivated (it is the domain allow-list that vouches for the person, as for `CreateUser`), `account_contact` (no `sf_id`, the table needs one) and `project_contact` (+ groups) are written `REGISTERED` at once (the person already has an account, so there is no invitation to accept). A user who was deactivated on purpose (`is_active = FALSE`) is refused with a 400 until reactivated through user management: adding never reactivates anyone, and nothing goes to Salesforce. The `project_contact.invited` event is still published, now with `isInternalMember: true` (set by the internal-invite path, which runs only when `account.is_internal`) and `projectId`, with the user's stored first and last name (an existing user keeps their own, so the email greets them by name, not by the address prefix), so csm-notification-service skips the Asgardeo step and sends an "added to the project" email linking to the project in the Customer Portal; it is keyed by `domain.InternalMembershipKey` (`CSM_INTERNAL-<project_contact id>`) because the consumer needs a membership id and only checks it is non-empty and equals the entity id; the same key is used for its onboarding steps.
+- **Deployed products:** an Internal App Support project takes only `INTERNAL_APP` products and those go nowhere else; `versionId` is empty for them and required for every other product (`checkDeployedProductRules`), except a `SERVICE` (cloud) product in a `Cloud Support` or `Cloud Evaluation Support` project (`domain.CloudProjectTypeNames`, matched exactly on `project_type.name`), where it is optional and, when sent, must still belong to the product. Nothing else is newly refused: a `SERVICE` product elsewhere and a `SOFTWARE` product in a cloud project stay valid with a version, because both exist in synced data and the CSM portal's picker is what steers staff away from them. A project counts as internal by its account's `is_internal`, not its type name. The type has both `has_deployment_*_access` flags off (migration 0328), so the Customer Portal hides them. The flags are only returned as project features; no write endpoint checks them.
+- **Registration and resend:** `POST /users/me/memberships/register` first runs `RegisterInternalMemberships`, one `UPDATE ... RETURNING` that now only catches contacts added before people were registered on being added: it moves the caller's INVITED / RE-INVITED contacts on such projects to `REGISTERED` (matched on email, case-insensitively), records the `REGISTRATION` step and publishes `project_contact.registered` (Welcome email), both keyed by `InternalMembershipKey` and best effort. It touches no Salesforce and runs even when the person has no Salesforce membership; the route's existing switches (`CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` and the Salesforce clients it is gated on) still decide whether it is registered at all. Resend publishes the invited event with the same key and skips the Salesforce-id checks.
+- **Update roles, deactivate and the dry run** (`UpdateRoles`, `Deactivate`, `ValidateInvitation`) take the same branch (`isInternalProject`): the groups are replaced or the contact set `DEACTIVATED` in this database (`SetInternalMemberGroups`, `DeactivateInternalMember`), nothing goes to Salesforce, and an unknown address is a 404. Admin on an internal project is the project's `Admin` group alone: no internal write grants or revokes the account-level `customer_admin` (it has no project column, so it would make the person an admin of every project), and `syncDerivedAdminRole` ignores memberships on internal-only projects so a Salesforce write never turns that group into the global role either (no migration removes a role already granted that way; an admin removes it by hand). The Customer Portal backend already lets a project `ADMIN` manage that project's contacts, and its Settings page shows user management to the caller's own project Admin. The dry run applies the domain and existing-contact rules and writes nothing. A REGISTERED member of an internal project in its Admin group (`InternalMembershipRepository.IsProjectAdmin`) may write that project's contacts (`authorizeMembershipWrite`) without any global role, and on such a project a global `customer_admin`/`partner_admin` does not count without it (the Customer Portal backend and Settings page apply the same rule); other projects still need `customer_admin`/`partner_admin`.
+- **Account names:** `POST /accounts` refuses a name another internal account already has (ignoring case and surrounding spaces) with a 409, checked in the INSERT itself and not by a constraint (the database stays free to hold duplicates, e.g. from Salesforce); two requests at the same instant can still both pass. The account search takes `internalOnly` (`is_internal`) so the portal can list just these accounts.
+- **Request limits:** `isCsIntegrationUser: true` on an invite is a 400. A project key clash is a 409 only for the `project_key_key` constraint; account `name` and project `name` limits count characters (VARCHAR(255)).
 
 ## Salesforce Account ingest
 
@@ -1859,12 +1951,19 @@ Publishers (all best-effort and logged on failure, none fails the request):
   `security_report_analysis` it is the case's own resolved watch-list emails, unioned with the
   account's default-watcher stakeholders resolved fresh via
   `CaseRepository.AccountDefaultWatcherEmails` (see "Case watch list" below). For `announcement`
-  it is `CaseService.ProjectContactEmailsByRole`: every `project_contact` currently holding the
-  `SECURITY_CONTACT` project role when `req.IsSecurityAnnouncement` is true, else every contact
-  holding `PORTAL_USER`, bypassing the watch-list mechanism (a project contact often has no
-  matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). It falls back to the
-  case's own watch-list emails (still unioned with the account's default watchers) when no
-  contact holds the requested role.
+  it is `resolveAnnouncementContacts` over `CaseService.ProjectContactEmailsByRole`: every
+  `project_contact` holding `PORTAL_USER` for a general announcement; for a security announcement
+  (`req.IsSecurityAnnouncement` on creation; on later events the database rule, type SECURITY or the
+  "Security Announcement" tag, read by `CaseRepository.AnnouncementIsSecurity`, assumed security
+  if that read fails) every contact holding `SECURITY_CONTACT`, or every `PORTAL_USER`
+  contact when the project has no security contact by the database's own rule (`CaseRepository.ProjectHasSecurityContact`, which calls `project_has_security_contact`: any non-deactivated security contact counts, even one with no emailable state, and a failed check means no fallback; the lead-user role is not special-cased), bypassing the watch-list mechanism (a project contact often has no
+  matching `"user"` row, and `work_item_watcher.user_id` is `NOT NULL`). An announcement has no
+  watch list: `CreateCase` does not subscribe its author, and every later `case.*` event about it
+  (comment added, status changed, severity changed, assigned) is addressed the same way, the role
+  contacts resolved at send time plus the default watchers (`announcementAudience`, applied by
+  `caseEventWatchList`). Watcher rows an announcement already has, or gets from a watch-list
+  edit, are ignored. When no contact holds the role, only the default watchers are notified, and
+  with none nothing is published.
 
   `csm-notification-service`'s `handleCaseCreated` mirrors this split on the Chat side: its Google
   Chat alert is skipped for these four non-`"case"` types; they notify by email only.
@@ -2128,7 +2227,7 @@ create.
 
 Work item, comment-image and deployment attachment files (`work_item_attachment`,
 `comment_attachment`, `deployment_attachment`; `case_attachment` is an older table: nothing writes it and
-nothing lists it any more, existing rows are only moved with their ticket) are read and written by the portal backends (`apps/customer-portal/backend-v2`,
+nothing lists it any more, existing rows are only moved with their ticket) are read and written by the portal backends (`apps/customer-portal/backend`,
 `apps/csm-portal/backend`) in Azure Blob Storage, through `libs/azblobstore`. **This service never
 touches a file**: it has no file store and needs no storage setting. It keeps the access checks (the
 caller's own row-level security), the three attachment tables, the size and type rules, and the
@@ -2428,6 +2527,9 @@ by the ingest's duplicate guard.
 | `POST /projects/{id}/contacts/validate` | `{email, inviterEmail?}` | **200** + `ProjectMembershipValidation` (`valid:false` + `reason` CONFLICT/FORBIDDEN/INVALID + `message` for a refusal; INVALID with the generic support message when a Salesforce id is missing) | 400 bad address, 403 not internal, 404, 503 |
 | `PATCH /projects/{id}/contacts/{email}` | `{roles: []}` | **200** + `ProjectMembership` | 400, 403, 404, 409 missing Salesforce id, 503 |
 | `DELETE /projects/{id}/contacts/{email}` | — | **204** | 400, 403, 404, 409 missing Salesforce id, 503 |
+| `POST /projects/{id}/internal-contacts` | same body as the invite | **201** + `ProjectMembership` | 400 not an internal project / domain not allowed / deactivated user, 403, 404, 409. Internal projects only; **not** behind `CSM_MIGRATION_PORTAL_WRITES_ENABLED` or the Sales Entity settings |
+| `POST /projects/{id}/internal-contacts/remove` | `{email}` | **204** | 400 not an internal project, 403, 404. Email in the body, not the URL; same ungated registration |
+| `POST /projects/{id}/internal-contacts/roles` | `{email, roles}` (at least one role) | **200** + `ProjectMembership` | 400 not an internal project / unknown, no or not-allowed roles (only Portal user and Admin), 403, 404. Email in the body; same ungated registration (the `PATCH .../contacts/{email}` route is behind the Salesforce-write flag) |
 | `POST /projects/{id}/contacts/{email}/resend-invitation` | — | **204** | 400, 403, 404, 409 not INVITED or missing Salesforce id, **429** inside the cooldown, 503 |
 
 - **Invite** resolves the project and its account, finds the Salesforce
@@ -2490,7 +2592,7 @@ already there (role change, deactivate, re-invite, resend) also needs that
 membership's `project_contact.sf_id` and its contact's Salesforce id. If any
 is NULL or blank, `requireSalesforceLinks` (resend: an inline check) refuses
 the call with a **409** carrying a generic, per-operation message ("This
-contact can't be updated right now. Please contact WSO2 support.") **before any
+contact can't be updated right now. Please contact Choreo Labs support.") **before any
 Salesforce call**, and logs the operation, the project and membership ids and
 which ids were missing. The alternative was worse on every path: a NULL
 `project.sf_id` failed the target read with a raw driver error (bare 500); a
@@ -4311,7 +4413,7 @@ implementation for each.
   check left inside the service, an external/customer caller could otherwise
   reach any of these three directly with nothing but a valid token and act on
   a comment they don't own, bypassing `csm-portal-backend` entirely —
-  `customer-portal-backend-v2` is confirmed to never call any of the three
+  `customer-portal-backend` is confirmed to never call any of the three
   (only create/search), so this closes that gap for free.
 - **`GET /comments/{id}`** returns a single comment by id, also with no
   author/role check and also `internalOnly` for the same reason — it exists
@@ -4501,7 +4603,7 @@ notes and their correct count — preserves the exact original behavior; `true` 
 `type IS DISTINCT FROM 'WORK_NOTE'::comment_type_enum` to both the count query and the comment
 branch of the data query (`IS DISTINCT FROM`, not `<>`, so a comment with no type at all still
 counts/shows — a plain `<>` against NULL is neither true nor false in a `WHERE` clause and would
-silently exclude it too). Only `apps/customer-portal/backend-v2`'s handler sets it, and always
+silently exclude it too). Only `apps/customer-portal/backend`'s handler sets it, and always
 forces it server-side rather than trusting the request body — see that repo's own CLAUDE.md.
 
 ## Case tags, case watch list, account/project contacts, and user roles
@@ -4695,7 +4797,7 @@ changed.
   has none — see that method's own doc comment) is skipped the same way
   `isSupportEngineerAuthor` already treats it: can't confirm, not an error.
   This needed no new eligibility check of its own:
-  `validateWatchListProjectMembership`/`filterActiveWatchListUsers` already
+  `validateWatchListProjectMembership`/`caseEventWatchList` already
   apply to whatever ends up in `work_item_watcher` regardless of how it got
   there, so a commenter who later leaves the project is dropped from future
   emails by that existing mechanism exactly like any other persisted
@@ -4712,11 +4814,12 @@ changed.
   membership immediately before each `case.*` email goes out, for
   everything except case creation.** `validateWatchListProjectMembership`
   only ever ran once, when a watcher was first added — someone who later
-  left the project (deactivated, or never finished registering) kept being
-  emailed indefinitely, since nothing re-checked. `filterActiveWatchListUsers`/
-  `isActiveProjectWatcher` (`case_service.go`) re-run that same two-part
-  check (INTERNAL staff, or a REGISTERED `project_contact` on the case's
-  project) against `cv.WatchList`/`before.WatchList` right before each of
+  left the project (deactivated) kept being emailed indefinitely, since
+  nothing re-checked. `caseEventWatchList`/
+  `isActiveProjectWatcher` (`case_service.go`) re-run a two-part check
+  (INTERNAL staff, or a REGISTERED, INVITED or RE-INVITED `project_contact`
+  on the case's project: an invited contact keeps getting the emails, while
+  adding a watcher still needs a REGISTERED one) against `cv.WatchList`/`before.WatchList` right before each of
   `publishCommentAddedEvent`/`publishStatusChangedEvent`/
   `publishSeverityChangedEvent`/`publishCaseAssigned`'s own Postgres-path
   call sites, silently dropping (logged at INFO, not an error) anyone no
@@ -4724,7 +4827,14 @@ changed.
   requested in the same `CreateCase` call couldn't possibly have gone stale
   within that same request. A repository error while checking a
   given watcher keeps that watcher rather than risk silently dropping a
-  real recipient over a transient failure.
+  real recipient over a transient failure. A rejected new watcher's 400
+  (`watcherRejectionMessage`) mentions "(and internal users)" except for a
+  customer-portal caller (`scope.ViaCustomerPortal`) or an unresolvable scope,
+  who are told only that registered contacts can be added. A customer-portal
+  caller (`scope.ViaCustomerPortal`) also cannot remove a watcher who is not a
+  live contact of the case's project (`guardCustomerWatcherRemoval`, on both the
+  replace and the add/remove path): a 400 "Support engineers cannot be removed
+  from the watch list." The customer portal editor applies the same rule.
 - **Account contacts** (`account_contact`, migration 0026) and **project
   contacts** (`project_contact` + `project_contact_group`/`project_group`/
   `project_group_role`/`project_role`, migrations 000022-000025): new
@@ -4803,7 +4913,7 @@ Until this was added, `caseService.UpdateCase`'s only check on a requested `stat
 `validCaseState[*req.State]` -- is the value a real enum member -- never whether moving to it from
 the case's current state was a legal move for the caller's own tier. A customer-facing BFF
 forwarding a caller's own `stateKey` unchecked could move any case to any state (confirmed live:
-`apps/customer-portal/backend-v2` did exactly this before its own BFF-level fix landed first).
+`apps/customer-portal/backend` did exactly this before its own BFF-level fix landed first).
 `caseStateTransitionsExternal`/`caseStateTransitionsInternal` port ServiceNow's
 `ALLOWED_STATE_TRANSITIONS`/`SUPERUSER_STATE_TRANSITIONS` scoped-app tables directly.
 
@@ -4813,7 +4923,7 @@ forwarding a caller's own `stateKey` unchecked could move any case to any state 
   calling `ResolveScope` twice per request): `caseStateTransitionsInternal` for WSO2 staff,
   `caseStateTransitionsExternal` for everyone else. A caller's own portal (CSM vs. customer) is
   irrelevant here -- entity-service decides by access scope, not by which BFF forwarded the
-  request, which is also why `apps/customer-portal/backend-v2`'s own transition guard has to carve
+  request, which is also why `apps/customer-portal/backend`'s own transition guard has to carve
   staff out for itself (it applies the customer table unconditionally to every caller of its own
   endpoint, since it has no equivalent scope check) rather than relying on this being enforced
   twice consistently.
@@ -5627,12 +5737,12 @@ GitHub sync's `SetState` (refuses to leave a customer state).
   the `Devops Approval` fallback), the CAB group and the Review pool. The
   same test is applied again at decision time (`approverDecisionBlock`, also what
   drives `canDecide`): a non-internal user holding an internal-stage row is
-  refused with a 403 (`only active internal (WSO2) users can approve or reject
+  refused with a 403 (`only active internal (Choreo Labs) users can approve or reject
   the <stage> stage ...`) and gets `canDecide=false`. The customer stages
   (below) are the exception: their approvers are the project's registered
   customer contacts, external by nature. An internal stage whose group has
   members but no eligible internal one is a 400 that says so (`... has no active
-  internal (WSO2) members to provision as <stage> approvers: external/customer
+  internal (Choreo Labs) members to provision as <stage> approvers: external/customer
   users and inactive users cannot approve an internal stage`).
 * **Approver pools.**
   * *Peer Approval* — Normal only. **Every active internal member of the change's
@@ -5971,7 +6081,7 @@ assigned team of the Review stage yields nobody, it now ends with counts of that
 members and why none counted -- by `user_type` (`NOT_AVAILABLE`, `EXTERNAL`, `SYSTEM`, none),
 inactive, no user record, the creator -- never names
 (`describeExcludedMembers`/`noInternalMembersError`), e.g. `the "CAB Approval" group has no
-active internal (WSO2) members to provision as CAB Approval approvers: external/customer users
+active internal (Choreo Labs) members to provision as CAB Approval approvers: external/customer users
 and inactive users cannot approve an internal stage (the "CAB Approval" group: 14 members, none
 eligible: 9 user_type NOT_AVAILABLE, 3 inactive, 1 external, 1 creator)`. The peer pool lists
 each group it tried (the assigned group, then `Devops Approval`).
@@ -6653,7 +6763,7 @@ outcome). Code: `change_request_links.go`
   Approve / Reject buttons -- the contract it was built against ServiceNow with). Both
   end in the same code and leave the same state, flags and rows; see "Customer answers
   through PATCH" below. backend-v2 lets customer-side roles reach both routes through a
-  narrow `decide` permission (`apps/customer-portal/backend-v2/CLAUDE.md`); who may
+  narrow `decide` permission (`apps/customer-portal/backend/CLAUDE.md`); who may
   answer *which* change is decided here, not there.
 * **Nobody to ask: no stage, and no way for staff to answer for the customer.** A project with no
   eligible contact (a ticked box needs a project since the lock: Request Approval is refused without
@@ -6813,8 +6923,8 @@ ServiceNow, and the ones raised before this rule, were never asked through our f
 they carry no customer-stage rows (and `customer_approval_required` /
 `customer_review_required` are false on migrated rows), so "designated" alone would hide
 every one of them from the customers who see them today. No existing column says where a
-row came from (`created_by` is an email on both, `sn_sys_id` columns exist on other
-tables only, number series and id shapes are unsafe) and no column may be added, so the
+row came from (`created_by` is an email on both, the only `sn_sys_id` column left is on
+`work_item_tag`, number series and id shapes are unsafe) and no column may be added, so the
 one deterministic marker is **time**: `work_item.created_on` against the instant in
 **`CR_STRICT_VISIBILITY_FROM`** (RFC 3339 with a zone). Created **before** it = legacy;
 at or after = strict. **Unset or empty = no cutover: every change request is legacy**
@@ -6987,7 +7097,7 @@ The stored time stays as it was: the Re-schedule changes the planned window only
   change request`; 409 `the customer's proposed time changed after you opened this change request (it is now <RFC 3339>);
   read it again before responding`; 409 `the planned implementation time of this change request changed after you opened
   it (it is now <start> to <end>); read it again before responding`; 409 `nobody is recorded as having proposed this time
-  (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose
+  (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose
   a different time" to ask the customer to approve a time` (**`errorCode: change_request_proposer_not_recorded`**: no
   staff action stands in for the customer's consent, so a time that no registered contact of the project is recorded as
   having proposed is never accepted; see **Who proposed it**); 400 `change request is on hold; take it off hold
@@ -7275,8 +7385,8 @@ decision route on their own `REQUESTED` row, like anyone.
   plannedEndOn must be <RFC 3339>, or be left out`: the portal's dialog sends the derived end so a
   server that still takes a whole window keeps working); the start is not the planned start (400
   `plannedStartOn is the planned start already: propose a different start`), nor the standing
-  proposal (400 `that time is already proposed and is waiting for WSO2's response`) nor one WSO2
-  already declined (400 `WSO2 asked for a different time than that one: propose another start`).
+  proposal (400 `that time is already proposed and is waiting for Choreo Labs' response`) nor one WSO2
+  already declined (400 `Choreo Labs asked for a different time than that one: propose another start`).
   Then ONE write: `customer_updated_on = start`, the answer cleared. The change stays in
   Customer Approval; the planned window, every stage and approver row and the state are untouched.
 * **The planned window is parsed here, not by Postgres** (`change_request_window.go`,
@@ -8354,7 +8464,7 @@ column) gained a third fixture row with an object-shaped `update_level_info` pin
 ## GET /projects/{id} and POST /projects/search were missing most of a project's own fields
 
 Found by diffing the Postgres and ServiceNow customer-portal responses field-for-field
-(HAR capture comparison) against the real customer-portal-backend-v2 traffic: `GetProjectByID`
+(HAR capture comparison) against the real customer-portal-backend traffic: `GetProjectByID`
 never selected most of `ProjectDetailsView`'s own fields, even though every one of them has a
 real Postgres column (migration 0014) -- `account.ownerEmail`/`technicalOwnerEmail`,
 `closureState`, `onboardingStatus`, `goLivePlanDate`, `onboardingExpiryDate`, and all six
@@ -9187,6 +9297,8 @@ list, so its `"state"` filter takes the `incident_task_state_enum` label strings
 
 **Incident `productName` is applied, by the incident's service name.** An incident has no product of its own, so the filter matches `inc.service_id` against the `service` rows whose name (trimmed, case-insensitive) is one of the values, as a union; an incident with no service never matches. It was once accepted and ignored, which made the Product filter on the incidents list return every incident. Incident `assignmentGroupId` is applied too (`wi.assignment_group_id`).
 
+**The incident search result carries `service`** (`SearchIncidentView.Service`, from `LEFT JOIN service ssv ON ssv.id = inc.service_id` in `incidentSearchGroupJoin`, selected last in `incidentSelectColumns`). It was only on the detail view, so the CSM list had no Service column and nothing to export. An incident with no service reads `null`; the count query does not join `service`, so it is unaffected.
+
 **Filters with no backing column are accepted, validated, and silently not
 applied** (never rejected outright) -- matching `changeRequestWhereClause`'s
 own established precedent for the identical class of gap (e.g.
@@ -9634,6 +9746,7 @@ signatures with `GET /projects/{key}/secret-key` (`instance_ingestion_*.go`).
   row field is `licenseDownloadedOn` on `POST /projects/search` (`project.consumption_tracking_file_generated_on`,
   selected beside the owner columns): `SearchProjects` sets it on the view only when `scope.Unrestricted`, and it is
   `omitempty`, so a customer's response has no such key at all.
+  `sortBy: "licenseDownloadedOn"` orders by that column (never-downloaded projects last; internal callers only, 403 otherwise, like the filters), so the portal's License Download Status list can show the latest download first.
 - **A retried report is stored once.** `hourly_usage_summary` has no unique key, and counters are
   summed, so `InsertUsageStats` skips a row whose node, count type and `counted_on` are already
   there (under the node lock, so it cannot race). Both sums (the live recompute and
@@ -9762,7 +9875,7 @@ new response field speculatively.
 
 ## GET /metadata and GET /projects/{id}/metadata
 
-`apps/customer-portal/backend-v2`'s `/filters` and `/features` endpoints are built purely from
+`apps/customer-portal/backend`'s `/filters` and `/features` endpoints are built purely from
 `GetProjectMetadata`, with no fallback.
 
 **`GetProjectMetadata` has its own narrow interface**, `service.ProjectMetadataService`, and its own
@@ -9939,7 +10052,7 @@ not one shared allow-list -- see `AccessClientConfig`'s own doc comment:
   an earlier revision, when a caller that always forwards a user token
   needed a role distinct from one that sometimes doesn't -- superseded by
   the two singular configs below once it became clear those callers
-  (apps/csm-portal/backend, apps/customer-portal/backend-v2) needed
+  (apps/csm-portal/backend, apps/customer-portal/backend) needed
   fundamentally different treatment, not just a different list entry. Which
   real client ids belong in `M2MClientIDs` is a deployment decision this
   file doesn't prescribe.
@@ -9949,7 +10062,7 @@ not one shared allow-list -- see `AccessClientConfig`'s own doc comment:
   decision table above. Must be set together or not at all
   (`config.Validate`).
 - **`CustomerPortalBackendClientID`** (`CUSTOMER_PORTAL_BACKEND_CLIENT_ID`,
-  singular): `apps/customer-portal/backend-v2`'s client id, checked FIRST and
+  singular): `apps/customer-portal/backend`'s client id, checked FIRST and
   always resolved from the forwarded user token -- this is the structural fix
   for the deployment mistake the three-config split exists to prevent: a
   customer-facing BFF's client id ending up with unconditional,
@@ -10148,7 +10261,7 @@ project of the dev database (Customer 3 Project) they disagreed three ways: Outs
   `TestGetProjectCaseStats_RowsWithoutAStateAreNotOutstanding` is the service half.
 - **Active Chats** is the customer portal backend's: it read the Active count by ServiceNow's numeric id out of a
   state breakdown whose ids are raw enum labels, so the card was absent/0 (see
-  `apps/customer-portal/backend-v2/CLAUDE.md`). entity-service's `activeCount` here is Open + Active; the portal
+  `apps/customer-portal/backend/CLAUDE.md`). entity-service's `activeCount` here is Open + Active; the portal
   card and its list use the Active state alone.
 - **Resolved via Chat (Last 30d) is really 30 days.** A conversation has no resolved-on column, so "resolved in the
   last 30 days" is state `RESOLVED` and `work_item.updated_on` within 30 days (a resolved chat is rarely touched
@@ -11002,7 +11115,7 @@ below). `true` grants the `internal` role and revokes every `externalSideRoles` 
 `project_membership_repo.go`'s own `syncGlobalRoles` already established for a Salesforce-driven
 account reclassification — just invoked directly here instead of from inside a membership upsert.
 Combinable with `timeZone`/`phone` in the same call, or sent alone; `UpdateUser`'s own "at least one
-field" check now accepts any of the three.
+field" check now accepts any of the four (`timeZone`, `phone`, `makeInternal`, `active`).
 
 - **Restricted to a `@wso2.com` target**, the same `wso2EmailDomain` check `CreateUser`'s own
   `requestsInternalUserType` branch already enforces (see above) — an external/customer address
@@ -11376,6 +11489,24 @@ against `SrProductCategories`) only — the two types the matrix actually
 names; every other type is unaffected, and a project type with no entry for
 the request's own type ("N/A" in the matrix, an empty/nil slice) stays
 unrestricted exactly as before this check existed.
+
+**Staff-only items are exempt.** When CSM-portal staff raise a service
+request from a `csm_only` catalog item (migration 0311), this check is skipped
+(`isStaffOnlyItemRaisedByStaff`, `case_csm_only.go`): they raise it on a
+customer's behalf, so the categories a customer may raise against don't apply
+(the Component Log Request for a CDP customer's `cl` product, which no project
+type allows). Any other caller isn't looked up and gets this check exactly as
+before. For staff, the catalog then offers every other item only where the
+project's own type allows a service request on the product
+(`availableCatalogItemsCTE`, `catalog_repo.go`), so opening a project or
+product for a staff-only item never offers an item that would be refused;
+customers' catalog is unchanged. A `csm_only` item also matches a routing
+rule's `product_unit` only on a known, equal unit. The cloud products have no
+unit recorded, so it is taken from their product line ("WSO2 Developer
+Platform" is CHOREO, Bijira and Devant are BIJIRA and DEVANT; Asgardeo stays
+unknown): the Component Log Request's CL + CHOREO/BIJIRA/DEVANT rules (0313 for CHOREO;
+CL + BIJIRA and CL + DEVANT are rows inserted directly in each environment's database, not
+by a migration) put it on CDP Choreo, Bijira and Devant, not Asgardeo.
 
 **Fail-closed on an uncategorized deployed product, by deliberate product
 decision — the opposite of `SearchDeployedProducts`' own read-side
@@ -11760,9 +11891,12 @@ Spec: `docs/requirements/product-led-growth.md`. Routes are wired in `internal/s
 - **Validation values.** `value_source` is `MANUAL` (an engineer) or `VALIDATION` (the job). Apply never overwrites a `MANUAL` value and skips it with reason `MANUAL`; it abandons the pairing only when the job sent `abandon` with its own `EXCLUDED` eligibility outcome, the run is open and the close task is not engineer-set. **Promotion** is the same shape for the other outcome: `promote` with its own `ELIGIBLE` outcome closes the run and moves the pairing from REGISTRATION to PLG_CS_ELIGIBLE with a history row (`leaveRegistration`, shared with the abandon), and it leaves the validation queue; it is withdrawn (`stale`, nothing written) when the classification the run will hold is INTERNAL or DISPOSABLE, never combined with `abandon`, and refused with 400 unless the values carry `ELIGIBLE`. The validation queue item and the identities read (`POST /plg/organizations/identities`) carry the organisation's signup **region** (`organizationRegionSQL`: the earliest registration that has one, lower-cased), which picks the Cloud endpoint for the owner's email.
 - **Registration run.** A pairing has one attached registration run; if it ever had more, every reader (validation queue and apply, analytics, the organisation page) takes the oldest, via `registrationRunOrder`, the run the job writes to.
 - **Counting.** Each organisation is counted once, under its entry (earliest) registration (`entryRegistrationOnly`). The Overview registration trend is a daily, zero-filled "Choreo Cloud Registrations" total (first series) plus one line per region: the 5 busiest in the period, lower-cased, the rest as `OTHER (region)`. Only registrations with a region are counted, so the total is the sum of the region lines.
+- **Chart drill-down.** `POST /plg/analytics/dashboard/registrations` lists the registrations behind one chart segment (`plg_analytics_drilldown_repo.go`). It reuses the dashboard's own cohort and top-N folding (`entryRegistrationOnly`, `foldRemainder`, the region/UTM predicates), so a segment's total equals the chart's count; change a chart's counting and the drill-down's predicate together (`plg_analytics_drilldown_integration_test.go` compares every segment). The trend names its remainder line `OTHER (region)`, the bars name theirs `OTHER`, so the trend branch maps the one to the other. A drill-down is a live filter, not a snapshot: it takes the chart's start date and reads up to now, so a registration that lands after the chart loaded can change a total or move a source into or out of the remainder, and a reopened link shows the cohort as it is today. Rows carry the company id only, never a name or email: the portal's audited reveal is the only way to read identity.
+- **Weekly report table.** `POST /plg/analytics/eligible-corporate-registrations` (service credential only: a row carries the owner's Cloud user id, which the portal's drill-down never returns) lists each organisation's entry registration in the period whose owner's email is `CORPORATE` and whose registration outcome is `ELIGIBLE`, newest first, with the period's total (`limit` default 200, at most 1000). `csm-scheduled-tasks`' `plg_overview_report` reads it with `GET /plg/analytics/dashboard` and looks the owner's email up in the Cloud Directory itself, so entity-service stores and returns no email.
+- **Activation.** `plg_org_platform.activated_on` (migration 0353) is when an organisation first opened a product's console, set by the activation task's `POST /plg/registrations/ingest` events (`existingOrganizationOnly`) and only inside the organisation's trial (`activationTrialDays`, else `expired`): a product the event adds is activated from it, a pairing already there (the entry product) only has the time recorded, and the time only ever moves earlier, so a repeat or a backfill is safe (`markActivated`; status `updated` when it changed, else `unchanged`). A time before the pairing registered is held at it. The Overview's `activationsByProduct` counts pairings by `activated_on` in the period; its drill-down dimension `activatedProduct` lists the same pairings (its own cohort, not the entry registrations).
 - **Region.** A signup's region (Moesif `metadata.region`) is `plg_registration_metadata.region`, handled exactly like `preferred_language` (same cleaning and length cap, kept once known); the dashboard's `registrationsByRegion` counts entry registrations by it (a registration with no region is left out; busiest 10 and `OTHER`; a region literally named "other" is listed as `OTHER (region)`, so it never shares a label with the remainder).
 - **Search `query`** (organisation and registration lists) matches the Cloud organisation id (`moesif_company_id`) only, case-insensitive substring; name and email are the separate `organizationName` / `registeredEmail` filters. The registrations list reads it from `plg_organization` in a subquery, as the view has no company id.
-- **Health** defaults to `NONE` (migrations 0281/0282) until an engineer marks it.
+- **Health** defaults to `NONE` (migrations 0281/0282) until an engineer marks it. The subscription tier gained `ENTERPRISE` (a negotiated contract) and `SUSPENDED` (the trial ended and nothing was bought) in 0351 and 0352; neither has dates, and Suspended is a tier, not a health. Both lists, organisations and registrations, filter by `subscriptionTiers` and `healthStates`; the organisation list matches an organisation with a pairing in any of them, the registration list the row's own.
 
 ## OpenAPI spec
 
@@ -11908,3 +12042,75 @@ of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, 
 `NULL::text` in the page query, so the column is never read, with the scan shape unchanged; the WHERE
 clause is untouched.
 `/cases/search` only: aggregate, announcement-registry and every other search ignore it.
+
+## Component Log Request log collection (`POST` / `DELETE /cases/{id}/log-collection`)
+
+The CSM portal backend calls `POST` right after a Component Log Request (a service request
+from that catalog item) is created, and `DELETE` when one it started is closed.
+`LogCollectionService` (`internal/service/log_collection_service.go`) sends a GitHub
+repository dispatch to `LOG_COLLECTION_REPO`: `request_logs` with the form answers, or
+`purge_case` with the case id. The workflows there collect the logs, post the result on the
+case as a work note, and delete the logs a grace period after the close.
+
+The caller chooses nothing but the case and the answers:
+
+- **Repository and event type** come from config and the route. The router has no fallback
+  token: only a `GITHUB_REPO_TOKENS` entry for `LOG_COLLECTION_REPO` (or its owner) may send
+  them, and `Config.Validate` refuses to start without one.
+- **Requester** (`requested_by`, shown on the SRE team's Chat alert) is the signed-in user
+  from the token, never the body. The body refuses unknown fields.
+- **Caller**: internal, the CSM portal backend's client id, and a signed-in person, as
+  `PortalBannerService` checks. The catalog item is not stored on a service request, so the
+  backend's check at creation is the only one; other callers would bypass it.
+- **Case**: `POST` needs an open service request created in the last 10 minutes (the backend
+  retries for up to 2); `DELETE` needs the `component-log-request` tag the backend adds once
+  collection starts. Otherwise 409. A tag lookup that fails reads as no tag (see
+  `CaseView.Tags`), so that close's logs go at the end of the pipeline's retention instead.
+
+A failed dispatch is a 503, which the backend retries. Tests:
+`log_collection_service_test.go`, `log_collection_handler_test.go`, and
+`TestConfig_Validate_LogCollectionRepo`.
+
+## POST /users/search matches a pasted user id, and `searchQueryEmails`
+
+When `searchQuery` is UUID-shaped, `userRepo.SearchUsers` ORs `u.id = $n::uuid` into the
+username/email `ILIKE` group (the text is only bound as a uuid when `validate.IsUUID`
+says it is one, so a plain query can never fail the cast). `searchQueryEmails` adds
+`lower(u.email) = ANY(...)` to the same OR group, only inside a non-empty `searchQuery`.
+It exists because the Asgardeo ID is not stored here: the CSM backend resolves it through
+SCIM and sends the user's email. Test: `user_search_id_integration_test.go`
+(`CASE_STATS_TEST_DSN`).
+
+## Activating / deactivating a user (`PATCH /users/{id}`'s `active` field)
+
+`req.Active` (`*bool`) sets `"user".is_active` through `UserRepository.SetUserActive`
+(`updated_on`/`updated_by` stamped with the signed-in admin's email). There is no role change: the
+access service already treats an explicit `is_active = FALSE` as "no scope" on the paths that resolve
+the caller from their user row (`scopeForUser` -> `userTypes` skips inactive rows; `UsersByEmail` is
+read per request, so no cache delay): the Customer Portal backend and direct user-token callers, once
+no other active row shares the email (`user.email` is not unique and `SetUserActive` flips one row, so
+another active row for the same address still grants access). **It
+does not cover the CSM Portal's own staff**: `ResolveScope`'s CSM-backend branch returns
+`Unrestricted` for a staff-domain email without reading `is_active`, so deactivating a staff member
+does not remove their CSM Portal data access. Closing that would be a change to `ResolveScope`
+(refusing only when the email has rows and all are inactive, since a staff member is provisioned on
+first sign-in and an older inactive row can sit beside an active one). The user search's `active`
+filter reads the column.
+
+- **Same gate as `makeInternal`**: `requireCSMPortalBackendCaller(ctx, action)` now takes the action
+  phrase for its refusal messages, and runs when either `makeInternal` or `active` is present, so a
+  plain timeZone/phone PATCH keeps the broader `RequireInternalCaller` gate. The admin decision is
+  the backend's `PermAdmin` check.
+- **No self-deactivation**: `active: false` looks the target up first (`GetUserDetail`) and refuses
+  (400) when its email equals the signed-in actor's, before anything is written, including a
+  combined timeZone/phone write in the same request. An admin who deactivated themselves could not
+  undo it from the portal. `active: true` needs no lookup, and a repeat of the current value
+  succeeds.
+- No `@wso2.com` restriction (customer contacts can be deactivated); no role or Asgardeo change, so
+  the person can still sign in, they are just refused data.
+- `cachedUserService.UpdateUser` invalidates the target's cached profile on an error as well as on
+  success: the request can make up to three separate writes (profile, role sync, `active`), so a
+  failure in a later one leaves an earlier one committed.
+- `PatchUserMeUpdated.Active` carries the resulting value, set only when the request had `active`.
+  Tests: `user_service_set_active_test.go`, `user_set_active_integration_test.go`
+  (`CASE_STATS_TEST_DSN`).

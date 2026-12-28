@@ -15,7 +15,7 @@
 // under the License.
 
 // Wire types for backend-v2's /pending-verifications endpoints. Mirrors
-// apps/customer-portal/backend-v2/internal/dto/pending_verification.go exactly —
+// apps/customer-portal/backend/internal/dto/pending_verification.go exactly —
 // keep in sync with that file's json tags, not entity-service's internal
 // UPPER_SNAKE_CASE vocabulary.
 

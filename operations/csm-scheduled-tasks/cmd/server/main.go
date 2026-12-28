@@ -66,6 +66,7 @@ import (
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/moesif"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/notify"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/opencases"
+	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgoverview"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgsignups"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/plgvalidation"
 	"github.com/wso2-open-operations/cs-tools/operations/csm-scheduled-tasks/internal/queryhours"
@@ -1101,6 +1102,8 @@ func main() {
 
 	const rotaWeekdayTaskName = "rota_weekday_reminder"
 	rotaWeekdayTo, rotaWeekdayCc := recipientsFor(recipientOverrides, rotaWeekdayTaskName)
+	const rotaMondayTaskName = "rota_monday_reminder"
+	rotaMondayTo, rotaMondayCc := recipientsFor(recipientOverrides, rotaMondayTaskName)
 	const rotaWeekendTaskName = "rota_weekend_notice"
 	rotaWeekendTo, rotaWeekendCc := recipientsFor(recipientOverrides, rotaWeekendTaskName)
 	const rotaWeekendReminderTaskName = "rota_weekend_reminder"
@@ -1540,6 +1543,16 @@ func main() {
 					os.Exit(1)
 				}
 			}
+			var backfillFrom time.Time
+			if raw := strings.TrimSpace(os.Getenv("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM")); raw != "" {
+				var perr error
+				if backfillFrom, perr = time.Parse("2006-01-02", raw); perr != nil {
+					slog.Error("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM must be a date, YYYY-MM-DD", "err", perr)
+					os.Exit(1)
+				}
+				slog.Warn("PLG_MOESIF_SYNC_ACTIVATION_BACKFILL_FROM is set: activation runs read back to that date; unset it once the backfill has run",
+					"from", raw)
+			}
 			trialDays := envInt("PLG_MOESIF_SYNC_ACTIVATION_TRIAL_DAYS", 0)
 			if trialDays <= 0 {
 				trialDays = plgsignups.DefaultActivationTrialDays
@@ -1564,6 +1577,7 @@ func main() {
 					Events:           events,
 					PlatformProducts: platformProducts,
 					TrialDays:        trialDays,
+					BackfillFrom:     backfillFrom,
 					MaxOrganisations: envInt("PLG_MOESIF_SYNC_ACTIVATION_MAX_ORGANISATIONS", 0),
 					BatchSize:        plgCfg.SyncBatchSize,
 				}, time.Now),
@@ -1599,13 +1613,16 @@ func main() {
 		})
 	}
 
-	// The three rota reminder tasks, on the days and times the rota's owners
+	// The rota reminder tasks, on the days and times the rota's owners
 	// asked for, all at 03:30 UTC = 09:00 Colombo (Colombo has no DST;
 	// TZ=UTC-dependent like every schedule here, see
 	// internal/schedule.PeriodKey):
 	//   - rota_weekday_reminder, Sun-Thu: the next working day's windows, the
 	//     day before each (Sunday announces Monday), one email each with its
 	//     calendar invitation;
+	//   - rota_monday_reminder, Fri: the coming Monday's windows again, an
+	//     advance notice before the weekend on top of Sunday's (same
+	//     invitations, so Sunday's arrive as updates);
 	//   - rota_weekend_notice, Mon-Thu: once the coming weekend is fully
 	//     marked, its summary and one invitation per team per day, sent once
 	//     (on Monday when it is already marked); until then the rota admins
@@ -1663,7 +1680,7 @@ func main() {
 			if copyTaskRecipients {
 				copied = append(append(copied, to...), cc...)
 			}
-			return rotareminder.Config{
+			cfg := rotareminder.Config{
 				Family:          family,
 				Rotations:       rotations,
 				Copy:            copied,
@@ -1684,12 +1701,22 @@ func main() {
 				AlertTo:         append(append([]string{}, to...), alertRecipients...),
 				AlertCc:         cc,
 			}
+			// The rota handlers get the raw email client, so a tryout of one
+			// runs as "Send a test to me" aimed at its debug list: every email,
+			// alerts included, goes there marked [Test], invitations carry test
+			// event ids, and the weekend send record is neither read nor
+			// written, so the real reminders still go out afterwards.
+			if isTryoutOf(task, os.Getenv("TRYOUT_TASK")) {
+				cfg = rotareminder.AsTryout(cfg, debugFor(recipientOverrides, task))
+			}
+			return cfg
 		}
 		weekdayRotations := parseRotations("ROTA_REMINDER_WEEKDAY_SHIFTS",
 			envString("ROTA_REMINDER_WEEKDAY_SHIFTS", "CRE_MORNING=Morning,CRE_MORNING_OC=On-call,CRE_EVENING=Evening"))
 		weekendRotations := parseRotations("ROTA_REMINDER_WEEKEND_SHIFTS",
 			envString("ROTA_REMINDER_WEEKEND_SHIFTS", "CRE_WEEKEND=LK Weekend,CRE_WEEKEND_NIGHT=Americas Weekend,CRE_WEEKEND_NIGHT_OC=Americas On-call"))
 		rotaWeekdaySchedule := scheduleFor(scheduleOverrides, rotaWeekdayTaskName, "30 3 * * 0-4")
+		rotaMondaySchedule := scheduleFor(scheduleOverrides, rotaMondayTaskName, "30 3 * * 5")
 		rotaWeekendSchedule := scheduleFor(scheduleOverrides, rotaWeekendTaskName, "30 3 * * 1-4")
 		rotaWeekendReminderSchedule := scheduleFor(scheduleOverrides, rotaWeekendReminderTaskName, "30 3 * * 5")
 		// "Send now" requests are picked up at every run: the schedule is finer
@@ -1699,7 +1726,8 @@ func main() {
 		// each rota_weekday_reminder run (Sun-Thu), so the rota admins hear of
 		// an incomplete weekday rota with a working evening to fix it.
 		rotaMarkCheckSchedule := scheduleFor(scheduleOverrides, rotaMarkCheckTaskName, "30 11 * * 0-3,6")
-		// The weekday reminders, scheduled and "Send now", copy the rota admins.
+		// The weekday reminders, scheduled (Monday's Friday one included) and
+		// "Send now", copy the rota admins.
 		withAdmins := func(cfg rotareminder.Config) rotareminder.Config {
 			cfg.Admins = teamScheduleClient
 			return cfg
@@ -1712,6 +1740,14 @@ func main() {
 					withAdmins(rotaConfig(rotaWeekdayTaskName, rotaWeekdaySchedule, weekdayRotations, rotaWeekdayTo, rotaWeekdayCc))),
 				To: rotaWeekdayTo,
 				Cc: rotaWeekdayCc,
+			},
+			registry.Task{
+				Name:     rotaMondayTaskName,
+				Schedule: rotaMondaySchedule,
+				Handler: rotareminder.MondayReminder(teamScheduleClient, emailClient,
+					withAdmins(rotaConfig(rotaMondayTaskName, rotaMondaySchedule, weekdayRotations, rotaMondayTo, rotaMondayCc))),
+				To: rotaMondayTo,
+				Cc: rotaMondayCc,
 			},
 			registry.Task{
 				Name:     rotaMarkCheckTaskName,
@@ -1756,15 +1792,23 @@ func main() {
 		// there, so it goes once. Every reminder day is a weekday (a weekend
 		// holiday gets no tag), so the task runs Monday to Friday.
 		holidayReminderSchedule := scheduleFor(scheduleOverrides, holidayReminderTaskName, "30 3 * * 1-5")
+		// A tryout sends to the task's debug list and records no stage, so
+		// the leads still get that reminder when it is next due.
+		holidayRedirect := splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO"))
+		holidayTryout := isTryoutOf(holidayReminderTaskName, os.Getenv("TRYOUT_TASK"))
+		if holidayTryout {
+			holidayRedirect = debugFor(recipientOverrides, holidayReminderTaskName)
+		}
 		tasks = append(tasks, registry.Task{
 			Name:     holidayReminderTaskName,
 			Schedule: holidayReminderSchedule,
 			Handler: holidayreminder.Run(teamScheduleClient, emailClient, holidayreminder.Config{
 				ScheduleURL:   scheduleURL,
-				RedirectTo:    splitComma(os.Getenv("ROTA_REMINDER_REDIRECT_TO")),
+				RedirectTo:    holidayRedirect,
 				EmailsEnabled: alertsEnabled,
 				Zone:          rotaZone,
 				Anchor:        periodStart(holidayReminderSchedule),
+				Tryout:        holidayTryout,
 			}),
 			To: holidayReminderTo,
 			Cc: holidayReminderCc,
@@ -1891,6 +1935,20 @@ func main() {
 		}
 	}
 
+	// The weekly PLG overview: the Overview's charts for the last week and a table of the corporate,
+	// eligible registrations in it, mailed to the task's own SUB_CRON_RECIPIENTS entry. OFF unless
+	// PLG_OVERVIEW_REPORT_ENABLED=true. registry.Task.To/Cc stay nil, as for the other reports.
+	var plgOverviewRecipientTasks []string
+	plgOverviewEnabled := envBool("PLG_OVERVIEW_REPORT_ENABLED", false)
+	if plgOverviewEnabled {
+		task, hasRecipients := plgOverviewReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret,
+			entityServiceScopes, emailClient, alertsEnabled, scheduleOverrides, recipientOverrides)
+		tasks = append(tasks, task)
+		if hasRecipients {
+			plgOverviewRecipientTasks = append(plgOverviewRecipientTasks, plgoverview.TaskName)
+		}
+	}
+
 	var tasksWithRecipients []string
 	for _, t := range tasks {
 		if !gronx.IsValid(t.Schedule) {
@@ -1915,6 +1973,7 @@ func main() {
 	// checked here by name instead.
 	reportTasksWithOwnRecipients := append(append([]string{}, regressionTasksWithRecipients...), eolUsageTaskWithRecipients...)
 	reportTasksWithOwnRecipients = append(reportTasksWithOwnRecipients, acpExcludedRecipientTasks...)
+	reportTasksWithOwnRecipients = append(reportTasksWithOwnRecipients, plgOverviewRecipientTasks...)
 	if alertsEnabled && emailBaseURL == "" && (len(alertRecipients) > 0 || len(tasksWithRecipients) > 0 || len(reportTasksWithOwnRecipients) > 0) {
 		slog.Error("failure alert recipients are configured but EMAIL_BASE_URL is not; refusing to start since those alerts could never actually send",
 			"alertRecipientsSet", len(alertRecipients) > 0, "tasksWithOwnRecipients", tasksWithRecipients,
@@ -1928,6 +1987,9 @@ func main() {
 	runNowReportTasks := reportTaskNames()
 	if acpExcludedEnabled {
 		runNowReportTasks = append(runNowReportTasks, acpexcludedscan.TaskName)
+	}
+	if plgOverviewEnabled {
+		runNowReportTasks = append(runNowReportTasks, plgoverview.TaskName)
 	}
 	if missing := tasksMissingReportRunNow(tasks, runNowReportTasks); len(missing) > 0 {
 		slog.Error("report tasks without the run-now recipient override", "tasks", missing)
@@ -1953,6 +2015,10 @@ func main() {
 		return
 	}
 	if tryout := strings.TrimSpace(os.Getenv("TRYOUT_TASK")); tryout != "" {
+		if reason := tryoutRefusal(tryout); reason != "" {
+			slog.Error("TRYOUT_TASK refused", "task", tryout, "reason", reason)
+			os.Exit(1)
+		}
 		runTryout(tasks, tryout, debugFor(recipientOverrides, tryout), alertsEnabled)
 		return
 	}
@@ -2078,6 +2144,55 @@ func acpExcludedProjectsReportTask(entityServiceBaseURL, oauthTokenURL, oauthCli
 		RunNowNarrow: reportRunNow(email, emailClient,
 			func(sender notify.Sender, rec []string) func(ctx context.Context) error {
 				return acpexcludedscan.SendReport(client, sender, orRecipients(to, rec), cc, opts)
+			}),
+	}, len(to) > 0
+}
+
+// plgOverviewReportTask builds the plg_overview_report task. Called only when
+// PLG_OVERVIEW_REPORT_ENABLED=true. The bool says whether the task has a configured audience, for
+// the EMAIL_BASE_URL check.
+//
+// The owners' emails come from the Cloud Directory (the CLOUD_API_* settings of the registration
+// validation); without CLOUD_API_BASE_URL the table is sent without them and says so.
+// PLG_OVERVIEW_REPORT_DAYS (default 7) and PLG_OVERVIEW_REPORT_MAX_ROWS (default 200) tune it.
+func plgOverviewReportTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecret string, entityServiceScopes []string,
+	emailClient notify.Sender, alertsEnabled bool,
+	scheduleOverrides map[string]string, recipientOverrides map[string]subCronRecipients) (registry.Task, bool) {
+	client, err := plgoverview.NewClient(plgoverview.Config{
+		BaseURL:      entityServiceBaseURL,
+		TokenURL:     oauthTokenURL,
+		ClientID:     oauthClientID,
+		ClientSecret: oauthClientSecret,
+		Scopes:       entityServiceScopes,
+	})
+	if err != nil {
+		slog.Error("invalid entity-service configuration for the PLG overview report; refusing to start", "err", err)
+		os.Exit(1)
+	}
+	// A typed nil in an interface would not be nil, so the directory is set only when there is one.
+	var directory plgoverview.Directory
+	if os.Getenv("CLOUD_API_BASE_URL") != "" {
+		directory = newRegionalDirectory()
+	} else {
+		slog.Warn("PLG overview report: CLOUD_API_BASE_URL is not set; the table is sent without the owners' emails")
+	}
+
+	to, cc := recipientsFor(recipientOverrides, plgoverview.TaskName)
+	email := notify.ForReport(emailClient, debugFor(recipientOverrides, plgoverview.TaskName))
+	opts := plgoverview.Options{
+		EmailsEnabled: alertsEnabled,
+		Days:          envInt("PLG_OVERVIEW_REPORT_DAYS", 0),
+		MaxRows:       envInt("PLG_OVERVIEW_REPORT_MAX_ROWS", 0),
+	}
+	return registry.Task{
+		Name:     plgoverview.TaskName,
+		Schedule: scheduleFor(scheduleOverrides, plgoverview.TaskName, plgoverview.DefaultSchedule),
+		Handler:  plgoverview.SendReport(client, directory, email, to, cc, opts, time.Now),
+		// --recipients/--cc of a manual run-now only; see reportRunNow.
+		RunNowFlags: reportRunNowFlags,
+		RunNowNarrow: reportRunNow(email, emailClient,
+			func(sender notify.Sender, rec []string) func(ctx context.Context) error {
+				return plgoverview.SendReport(client, directory, sender, orRecipients(to, rec), cc, opts, time.Now)
 			}),
 	}, len(to) > 0
 }
@@ -2312,6 +2427,23 @@ func debugFor(overrides map[string]subCronRecipients, taskName string) []string 
 		}
 	}
 	return out
+}
+
+// isTryoutOf is whether this process is a tryout (TRYOUT_TASK) of task.
+func isTryoutOf(task, tryout string) bool {
+	return strings.TrimSpace(tryout) == task
+}
+
+// tryoutRefusal is why a task may not be tried out, or "" when it may.
+// rota_manual_reminder claims the waiting "Send now" requests from the Rota
+// Access card: a tryout would send them to the debug list and report them
+// sent, so the rota never gets them. The card's "Send a test to me" is the
+// safe way to see what it sends.
+func tryoutRefusal(task string) string {
+	if task == "rota_manual_reminder" {
+		return "it would claim real \"Send now\" requests and report them sent; use the Rota Access card's \"Send a test to me\" instead"
+	}
+	return ""
 }
 
 // tasksWithDebugRecipients names every task whose SUB_CRON_RECIPIENTS entry

@@ -34,7 +34,7 @@ import {
   Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
-import { Pencil, Plus, Search } from "@wso2/oxygen-ui-icons-react";
+import { Pencil, Search } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type JSX } from "react";
 import MultiSelectField from "@components/MultiSelectField";
 import QueryErrorState from "@components/QueryErrorState";
@@ -42,8 +42,6 @@ import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { useSuccessBanner } from "@context/success-banner/SuccessBannerContext";
 import { useGetCatalogProducts } from "@features/csm-products/api/useGetCatalogProducts";
 import { useGetAllCatalogVersions } from "@features/csm-products/api/useGetCatalogVersions";
-import AddProductDialog from "@features/csm-products/components/AddProductDialog";
-import AddVersionDialog from "@features/csm-products/components/AddVersionDialog";
 import CatalogStatusChip from "@features/csm-products/components/CatalogStatusChip";
 import VersionDetailsDialog from "@features/csm-products/components/VersionDetailsDialog";
 import VersionEditDialog from "@features/csm-products/components/VersionEditDialog";
@@ -59,7 +57,6 @@ import {
   filterCatalogListings,
   isClearedListingView,
   NO_LISTING_FILTERS,
-  isListedProduct,
   sortListings,
   type CatalogDateField,
   type CatalogEolFilter,
@@ -136,8 +133,9 @@ function todayLocal(): string {
  * their status and dates. Cloud (SaaS) products and retired versions are never
  * listed; discontinued versions are, and can be filtered on. A version can be
  * added only to a product that is not end of life. A catalogue manager can
- * add a product, add a version and edit a version's support status and dates,
- * retiring it from the same dialog; every save applies at once.
+ * edit a version's support status and dates, retiring it from the same dialog;
+ * every save applies at once. Add product and Add product version sit above the
+ * tabs (ProductsLayout).
  */
 export default function ProductCatalogPage(): JSX.Element {
   const canManage = usePortalAccess().canManageProductCatalog;
@@ -148,8 +146,6 @@ export default function ProductCatalogPage(): JSX.Element {
   // opens on DEFAULT_LISTING_SORT.
   const [sort, setSort] = useState<ListSort<CatalogDateField> | null>(DEFAULT_LISTING_SORT);
   const [viewing, setViewing] = useState<CatalogListing | null>(null);
-  const [addingProduct, setAddingProduct] = useState(false);
-  const [addingVersion, setAddingVersion] = useState(false);
   const [editing, setEditing] = useState<CatalogListing | null>(null);
 
   const products = useGetCatalogProducts();
@@ -181,8 +177,6 @@ export default function ProductCatalogPage(): JSX.Element {
   const defaultFilters = defaultFiltersInUse(filters);
   const defaultStatus = defaultFilters.includes("status");
   const defaultPublished = defaultFilters.includes("published");
-  // A version can only be added to a listed (on-premise, not end-of-life) product.
-  const versionTargets = useMemo(() => (products.data ?? []).filter(isListedProduct), [products.data]);
   const loading = products.isLoading || versions.isLoading;
   const failed = products.isError ? products : versions.isError ? versions : null;
   const columnCount = canManage ? 8 : 7;
@@ -203,8 +197,6 @@ export default function ProductCatalogPage(): JSX.Element {
   };
 
   const saved = (message: string): void => {
-    setAddingProduct(false);
-    setAddingVersion(false);
     setEditing(null);
     showSuccess(message);
   };
@@ -294,16 +286,6 @@ export default function ProductCatalogPage(): JSX.Element {
           <Typography variant="body2" color="text.secondary">
             {visible.length} of {listings.length} versions
           </Typography>
-        )}
-        {canManage && (
-          <Box sx={{ display: "flex", gap: 1, ml: "auto" }}>
-            <Button variant="outlined" size="small" startIcon={<Plus size={16} />} onClick={() => setAddingProduct(true)}>
-              Add product
-            </Button>
-            <Button variant="contained" size="small" startIcon={<Plus size={16} />} onClick={() => setAddingVersion(true)}>
-              Add product version
-            </Button>
-          </Box>
         )}
       </Box>
 
@@ -422,10 +404,6 @@ export default function ProductCatalogPage(): JSX.Element {
         </Box>
       )}
 
-      {addingProduct && <AddProductDialog onClose={() => setAddingProduct(false)} onSaved={saved} />}
-      {addingVersion && (
-        <AddVersionDialog products={versionTargets} onClose={() => setAddingVersion(false)} onSaved={saved} />
-      )}
       {viewing && (
         <VersionDetailsDialog
           listing={viewing}

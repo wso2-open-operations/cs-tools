@@ -39,10 +39,11 @@ import (
 type SalesforceContactRepository interface {
 	// Upsert writes one contact in one transaction: "user" (by sf_id, then by
 	// unique email), the global roles, account_contact on in.AccountID (by
-	// sf_id, then user_name) with is_primary_contact, the deactivation of
+	// sf_id, then user) with is_primary_contact, the deactivation of
 	// the contact's account_contact rows on accounts it has moved away from,
 	// the derived admin role, and the ledger row. ConflictError when the
-	// email matches more than one user.
+	// email matches more than one user, or a changed email is already held by
+	// another user.
 	Upsert(ctx context.Context, in domain.SalesforceContactUpsert, state domain.UpsertSalesforceIngestStateRequest) (domain.SalesforceContactUpsertResult, error)
 	// DeactivateBySfID soft-deletes a contact Salesforce has deleted:
 	// account_contact.is_active and "user".is_active go FALSE by sf_id, and
@@ -53,6 +54,10 @@ type SalesforceContactRepository interface {
 	// carried the id; the ledger is written either way. affected lists the
 	// "user" rows that were deactivated (sf_id is not unique there).
 	DeactivateBySfID(ctx context.Context, contactSfID string, state domain.UpsertSalesforceIngestStateRequest) (found bool, affected []domain.AffectedUser, err error)
+	// CountLiveMembershipsNotAtEmail counts the memberships of the Salesforce
+	// contact that are not DEACTIVATED and carry an address other than email
+	// (case-insensitive). After the memberships have been re-run it must be zero.
+	CountLiveMembershipsNotAtEmail(ctx context.Context, contactSfID, email string) (int64, error)
 }
 
 type salesforceContactRepo struct {
@@ -118,10 +123,10 @@ func upsertContactTx(ctx context.Context, tx querier, in domain.SalesforceContac
 		return res, err
 	}
 
-	// 1. user — by sf_id, then by email (must be unique), else insert. The
-	// membership upsert's own helper, so both writers resolve the same row.
-	var userName string
-	res.UserID, userName, res.CreatedUser, err = upsertMembershipUser(ctx, tx, domain.SalesforceMembershipUpsert{
+	// 1. user — by sf_id, then the account_contact link, then email (must be
+	// unique), then user_name, else insert. The membership upsert's own helper,
+	// so both writers resolve the same row.
+	user, err := upsertMembershipUser(ctx, tx, domain.SalesforceMembershipUpsert{
 		ContactSfID:         in.ContactSfID,
 		ContactEmail:        in.Email,
 		ContactName:         in.Name,
@@ -132,6 +137,9 @@ func upsertContactTx(ctx context.Context, tx querier, in domain.SalesforceContac
 	if err != nil {
 		return res, err
 	}
+	res.UserID, res.CreatedUser = user.ID, user.Created
+	res.EmailChanged, res.PreviousEmail = user.EmailChanged, user.PreviousEmail
+	userName := user.UserName
 	if prior != nil && prior.EventType == domain.SalesforceEventDeleted && !res.CreatedUser {
 		if _, err := tx.Exec(ctx, `
 			UPDATE "user" SET is_active = TRUE, updated_on = NOW(), updated_by = $2 WHERE id = $1`,
@@ -146,13 +154,13 @@ func upsertContactTx(ctx context.Context, tx querier, in domain.SalesforceContac
 	}
 
 	// 3. account_contact on the contact's current account.
-	res.AccountContactID, res.CreatedAccountContact, err = upsertAccountContact(ctx, tx, in.ContactSfID, in.AccountID, userName, in.IsPrimaryContact, actor, "")
+	res.AccountContactID, res.CreatedAccountContact, err = upsertAccountContact(ctx, tx, in.ContactSfID, in.AccountID, res.UserID, userName, in.IsPrimaryContact, actor, "")
 	if err != nil {
 		return res, err
 	}
 
 	// 4. account move.
-	res.DeactivatedAccountContacts, err = deactivateMovedAccountContacts(ctx, tx, in.ContactSfID, in.AccountID, userName, actor)
+	res.DeactivatedAccountContacts, err = deactivateMovedAccountContacts(ctx, tx, in.ContactSfID, in.AccountID, res.UserID, actor)
 	if err != nil {
 		return res, err
 	}
@@ -161,6 +169,15 @@ func upsertContactTx(ctx context.Context, tx querier, in domain.SalesforceContac
 	res.IsAccountAdmin, err = syncDerivedAdminRole(ctx, tx, res.UserID, in.AdminRoleName, in.ManagedAdminRoles, in.IsCsAdmin, actor)
 	if err != nil {
 		return res, err
+	}
+	// Read the membership the address change is announced through inside this
+	// transaction: if the read fails the whole change rolls back and the event is
+	// retried with the change still pending.
+	if res.EmailChanged && !in.IsCsIntegrationUser {
+		res.InviteMembership, err = latestLiveMembershipOfUser(ctx, tx, res.UserID, in.ContactSfID)
+		if err != nil {
+			return res, err
+		}
 	}
 	return res, nil
 }
@@ -189,7 +206,7 @@ func deactivateContactMemberships(ctx context.Context, q querier, contactSfID, a
 // deactivated row are re-pointed at the new account's row by the membership
 // fan-out that follows the contact write. Returns how many rows it
 // deactivated.
-func deactivateMovedAccountContacts(ctx context.Context, tx querier, contactSfID, accountID, userName, actor string) (int64, error) {
+func deactivateMovedAccountContacts(ctx context.Context, tx querier, contactSfID, accountID, userID, actor string) (int64, error) {
 	tag, err := tx.Exec(ctx, `
 		UPDATE account_contact ac
 		SET is_active = FALSE, updated_on = NOW(), updated_by = $4
@@ -201,14 +218,30 @@ func deactivateMovedAccountContacts(ctx context.Context, tx querier, contactSfID
 			FROM project_contact pc
 			JOIN account_contact mac ON mac.id = pc.account_contact_id
 			JOIN project p ON p.id = pc.project_id
-			WHERE (mac.sf_id = $1 OR LOWER(mac.user_name) = LOWER($3))
+			WHERE (mac.sf_id = $1 OR mac.user_id = $3::uuid)
 			  AND p.account_id = ac.account_id
 			  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum))`,
-		contactSfID, accountID, userName, actor)
+		contactSfID, accountID, userID, actor)
 	if err != nil {
 		return 0, fmt.Errorf("upsert contact: deactivate moved account_contact rows: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+func (r *salesforceContactRepo) CountLiveMembershipsNotAtEmail(ctx context.Context, contactSfID, email string) (int64, error) {
+	var n int64
+	err := r.db.QueryRow(ctx, `
+		SELECT count(*)
+		FROM project_contact pc
+		JOIN account_contact ac ON ac.id = pc.account_contact_id
+		WHERE ac.sf_id = $1
+		  AND LOWER(pc.email) <> LOWER($2)
+		  AND (pc.state IS NULL OR pc.state <> 'DEACTIVATED'::project_contact_state_enum)`,
+		contactSfID, email).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count memberships at another address: %w", err)
+	}
+	return n, nil
 }
 
 func (r *salesforceContactRepo) DeactivateBySfID(ctx context.Context, contactSfID string, state domain.UpsertSalesforceIngestStateRequest) (bool, []domain.AffectedUser, error) {

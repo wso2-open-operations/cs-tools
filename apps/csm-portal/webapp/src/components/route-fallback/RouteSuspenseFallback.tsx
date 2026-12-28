@@ -14,15 +14,29 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { Box, LinearProgress } from "@wso2/oxygen-ui";
+import { Box } from "@wso2/oxygen-ui";
 import { type JSX } from "react";
+import WheelLoader from "@components/wheel-loader/WheelLoader";
+
+interface RouteSuspenseFallbackProps {
+  /**
+   * Centre the wheel on the whole window, header included, rather than on the
+   * content area. For the full-page loading states (sign-in, the access check,
+   * first load): the boot screen in index.html centres its wheel on the window,
+   * so this one takes over in the same place instead of jumping down by half
+   * the header's height.
+   */
+  centerOnWindow?: boolean;
+}
 
 /**
- * Fallback rendered while a lazily-loaded route chunk is being fetched. Sits
- * inside the persistent app shell so only the content region shows progress,
- * mirroring the primary-coloured LinearProgress used elsewhere in the layout.
+ * Fallback rendered while a page is loading. Sits inside the persistent app
+ * shell so only the content region shows progress, with the brand's wheel
+ * loader centred in it, or on the window (see `centerOnWindow`).
  */
-export default function RouteSuspenseFallback(): JSX.Element {
+export default function RouteSuspenseFallback({
+  centerOnWindow = false,
+}: RouteSuspenseFallbackProps): JSX.Element {
   return (
     <Box
       sx={{
@@ -33,12 +47,10 @@ export default function RouteSuspenseFallback(): JSX.Element {
         alignItems: "center",
         justifyContent: "center",
         gap: 2,
+        ...(centerOnWindow && { position: "fixed", inset: 0, pointerEvents: "none" }),
       }}
     >
-      <LinearProgress
-        color="inherit"
-        sx={{ color: "primary.main", width: "80%", maxWidth: 400, height: 4 }}
-      />
+      <WheelLoader />
     </Box>
   );
 }

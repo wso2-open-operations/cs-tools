@@ -98,7 +98,8 @@ type entityUserIdentity struct {
 // the SCIM "internal" org, which this lookup does not query. Best-effort like
 // every other enrichment on this profile: any failure (decode, lookup,
 // re-encode) is logged and the response returned unchanged, never failing
-// the request.
+// the request. The account's Asgardeo UUID rides along as asgardeoUserId when
+// the lookup found one, so the profile can show it for support to copy.
 func (h *UsersHandler) withExternalAccountStatus(ctx context.Context, raw []byte, callerID string) []byte {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &envelope); err != nil {
@@ -134,6 +135,11 @@ func (h *UsersHandler) withExternalAccountStatus(ctx context.Context, raw []byte
 		return raw
 	}
 	envelope["externalAccount"] = encoded
+	if info.ID != "" {
+		if encodedID, err := json.Marshal(info.ID); err == nil {
+			envelope["asgardeoUserId"] = encodedID
+		}
+	}
 
 	out, err := json.Marshal(envelope)
 	if err != nil {

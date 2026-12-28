@@ -18,3 +18,9 @@
 export const PRODUCT_CLASS = {
   PRODUCT_MODEL: "product_model",
 } as const;
+
+/** Debounce for the product-name search input (ms). */
+export const PRODUCT_SEARCH_DEBOUNCE_MS = 300;
+
+/** Longest search term the backend accepts. */
+export const PRODUCT_SEARCH_QUERY_MAX_LENGTH = 200;

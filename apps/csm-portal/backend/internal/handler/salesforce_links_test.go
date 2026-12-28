@@ -33,6 +33,7 @@ func TestSalesforceRecordURL(t *testing.T) {
 	}{
 		{"account", testSFBase, "Account", "001000000000001AAA", testSFBase + "/lightning/r/Account/001000000000001AAA/view"},
 		{"project", testSFBase, "Project__c", "a01000000000001AAA", testSFBase + "/lightning/r/Project__c/a01000000000001AAA/view"},
+		{"contact", testSFBase, "Contact", "003000000000001AAA", testSFBase + "/lightning/r/Contact/003000000000001AAA/view"},
 		{"unset base", "", "Account", "001000000000001AAA", ""},
 		{"blank base", "   ", "Account", "001000000000001AAA", ""},
 		{"missing id", testSFBase, "Account", "", ""},
@@ -155,5 +156,38 @@ func TestSalesforceLinkOnHandlers(t *testing.T) {
 	}
 	if _, ok := get(t, NewProjectHandler(proj).GetProject, "/projects/x")["salesforceUrl"]; ok {
 		t.Error("project link present with feature off")
+	}
+}
+
+func TestSalesforceLinkOnUserDetail(t *testing.T) {
+	const userID = "00000000-0000-0000-0000-000000000000"
+	entity := &mockEntityUserClient{
+		getUserFn: func(context.Context, string) ([]byte, error) {
+			return []byte(`{"id":"` + userID + `","userName":"jane.doe@example.com","userType":"customer","sfId":"003000000000001AAA","groups":[]}`), nil
+		},
+	}
+	get := func(t *testing.T, h *UsersHandler) map[string]any {
+		t.Helper()
+		r := withUser(httptest.NewRequest(http.MethodGet, "/users/"+userID, nil))
+		r.SetPathValue("id", userID)
+		w := httptest.NewRecorder()
+		h.GetUser(w, r)
+		assertStatus(t, w, http.StatusOK)
+		return decodeJSON[map[string]any](t, w)
+	}
+
+	// The link must survive the teams, external-account and portal-role
+	// enrichments, which re-shape the body before it is annotated.
+	got := get(t, NewUsersHandler(&mockSCIMClient{}, entity, testDirectory(t), nil).WithSalesforceBaseURL(testSFBase))
+	if got["salesforceUrl"] != testSFBase+"/lightning/r/Contact/003000000000001AAA/view" || got["sfId"] != "003000000000001AAA" {
+		t.Errorf("user detail link = %v (sfId %v)", got["salesforceUrl"], got["sfId"])
+	}
+
+	off := get(t, NewUsersHandler(&mockSCIMClient{}, entity, testDirectory(t), nil))
+	if _, ok := off["salesforceUrl"]; ok {
+		t.Error("user link present with feature off")
+	}
+	if off["sfId"] != "003000000000001AAA" {
+		t.Errorf("sfId must pass through with the feature off, got %v", off["sfId"])
 	}
 }

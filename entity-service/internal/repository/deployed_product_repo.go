@@ -36,6 +36,11 @@ import (
 // DeployedProductRepository defines the persistence operations for the
 // deployed_product table (migration 0019).
 type DeployedProductRepository interface {
+	// ProjectIDsForDeployedProductReads resolves a deployed product id and a
+	// deployment id to their owning project ids (two entries, in that order);
+	// "" marks an id that matches no record.
+	ProjectIDsForDeployedProductReads(ctx context.Context, deployedProductID, deploymentID string) ([]string, error)
+
 	// SearchDeployedProducts returns a filtered, paginated slice of enriched deployed-product
 	// views together with the total count of matching rows before pagination.
 	// COUNT and SELECT are executed concurrently on separate pool connections.
@@ -475,6 +480,25 @@ type deployedProductRepo struct {
 	db *Scoped
 }
 
+// ProjectIDsForDeployedProductReads implements DeployedProductRepository.
+func (r *deployedProductRepo) ProjectIDsForDeployedProductReads(ctx context.Context, deployedProductID, deploymentID string) ([]string, error) {
+	var viaProduct, viaDeployment *string
+	err := r.db.QueryRow(ctx, `SELECT
+		(SELECT d.project_id::text FROM deployed_product dp JOIN deployment d ON d.id = dp.deployment_id WHERE dp.id = $1::uuid),
+		(SELECT d.project_id::text FROM deployment d WHERE d.id = $2::uuid)`, deployedProductID, deploymentID).Scan(&viaProduct, &viaDeployment)
+	if err != nil {
+		return nil, fmt.Errorf("resolve deployed product projects: %w", err)
+	}
+	out := []string{"", ""}
+	if viaProduct != nil {
+		out[0] = *viaProduct
+	}
+	if viaDeployment != nil {
+		out[1] = *viaDeployment
+	}
+	return out, nil
+}
+
 // NewDeployedProductRepository constructs a DeployedProductRepository whose
 // every query runs under the caller identity on ctx (deployed_product has
 // row-level security, migration 0176).
@@ -836,11 +860,20 @@ const advanceDeployedProductNumberSeqQuery = `
 
 // deployedProductCreateRefsQuery reads, under the caller's row-level security,
 // the project of the deployment and whether the version belongs to the
-// product. A deployment the caller may not see reads as absent.
+// product, plus the product's class, whether the project's account is internal
+// (is_internal; the Internal App Support rules) and whether the project's type is
+// a cloud one ($5, domain.CloudProjectTypeNames). A deployment the caller may not see reads as
+// absent. $2 is NULL for a product with no versions. The product row is locked
+// FOR SHARE until the insert commits, so a catalogue save changing its class
+// (which takes FOR UPDATE) waits instead of slipping between check and insert.
 const deployedProductCreateRefsQuery = `
 	SELECT
 		(SELECT d.project_id::text FROM deployment d WHERE d.id = $1::uuid),
-		EXISTS (SELECT 1 FROM product_version v WHERE v.id = $2::uuid AND v.product_id = $3::uuid)`
+		EXISTS (SELECT 1 FROM product_version v WHERE v.id = $2::uuid AND v.product_id = $3::uuid),
+		(SELECT p.category::text FROM product p WHERE p.id = $3::uuid FOR SHARE OF p),
+		(SELECT COALESCE(a.is_internal, FALSE) FROM project pr LEFT JOIN account a ON a.id = pr.account_id WHERE pr.id = $4::uuid),
+		EXISTS (SELECT 1 FROM project pr JOIN project_type pt ON pt.id = pr.project_type_id
+		        WHERE pr.id = $4::uuid AND pt.name = ANY($5::text[]))`
 
 const createDeployedProductQuery = `
 	INSERT INTO deployed_product (
@@ -873,6 +906,13 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 		category = &c
 	}
 
+	// An INTERNAL_APP product has no versions, so versionId is empty for it; a
+	// SERVICE product in a cloud project may leave it empty too.
+	var versionID *string
+	if req.VersionID != "" {
+		versionID = &req.VersionID
+	}
+
 	for attempt := 0; ; attempt++ {
 		if _, err := r.db.Exec(WithSystemIdentity(ctx), advanceDeployedProductNumberSeqQuery); err != nil {
 			return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: advance number sequence: %w", err)
@@ -880,8 +920,11 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 		created, err := InTxReturning(ctx, r.db, func(tx pgx.Tx) (domain.CreatedDeployedProduct, error) {
 			var deploymentProjectID *string
 			var versionOfProduct bool
-			if err := tx.QueryRow(ctx, deployedProductCreateRefsQuery, req.DeploymentID, req.VersionID, req.ProductID).
-				Scan(&deploymentProjectID, &versionOfProduct); err != nil {
+			var productClass *string
+			var isInternalProject *bool
+			var isCloudProject bool
+			if err := tx.QueryRow(ctx, deployedProductCreateRefsQuery, req.DeploymentID, versionID, req.ProductID, req.ProjectID, domain.CloudProjectTypeNames).
+				Scan(&deploymentProjectID, &versionOfProduct, &productClass, &isInternalProject, &isCloudProject); err != nil {
 				return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: read references: %w", err)
 			}
 			if deploymentProjectID == nil {
@@ -890,8 +933,26 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			if !strings.EqualFold(*deploymentProjectID, req.ProjectID) {
 				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: "deploymentId does not belong to projectId"}
 			}
-			if !versionOfProduct {
-				return domain.CreatedDeployedProduct{}, &apierror.ValidationError{Msg: "versionId is not a version of productId"}
+			if err := checkDeployedProductRules(productClass, isInternalProject != nil && *isInternalProject, isCloudProject, versionID != nil, versionOfProduct); err != nil {
+				return domain.CreatedDeployedProduct{}, err
+			}
+			if productClass != nil && *productClass == internalAppProductClass {
+				// An internal app is deployed once per deployment. The lock makes two
+				// simultaneous adds queue, so the second sees the first.
+				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('deployed_product_internal_app:' || $1::uuid::text || ':' || $2::uuid::text, 0))`,
+					req.DeploymentID, req.ProductID); err != nil {
+					return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: lock internal app: %w", err)
+				}
+				var already bool
+				if err := tx.QueryRow(ctx, `
+					SELECT EXISTS (SELECT 1 FROM deployed_product
+					               WHERE deployment_id = $1::uuid AND product_id = $2::uuid AND active IS DISTINCT FROM FALSE)`,
+					req.DeploymentID, req.ProductID).Scan(&already); err != nil {
+					return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: check existing internal app: %w", err)
+				}
+				if already {
+					return domain.CreatedDeployedProduct{}, &apierror.ConflictError{Msg: "this internal app is already deployed in this deployment"}
+				}
 			}
 			if beforeDeployedProductInsert != nil {
 				beforeDeployedProductInsert(ctx)
@@ -901,7 +962,7 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			err := tx.QueryRow(ctx, createDeployedProductQuery,
 				createdBy, req.Description,
 				req.Cores, req.TPS,
-				req.ProjectID, req.DeploymentID, req.ProductID, req.VersionID,
+				req.ProjectID, req.DeploymentID, req.ProductID, versionID,
 				category,
 			).Scan(&c.ID, &c.CreatedOn, &c.CreatedBy)
 			return c, err
@@ -933,11 +994,57 @@ func (r *deployedProductRepo) CreateDeployedProduct(ctx context.Context, req dom
 			}
 		}
 		var ve *apierror.ValidationError
-		if errors.As(err, &ve) {
+		var ce *apierror.ConflictError
+		if errors.As(err, &ve) || errors.As(err, &ce) {
 			return domain.CreatedDeployedProduct{}, err
 		}
 		return domain.CreatedDeployedProduct{}, fmt.Errorf("create deployed product: %w", err)
 	}
+}
+
+// internalAppProductClass is product.category for an INTERNAL_APP product.
+var internalAppProductClass = strings.ToUpper(string(domain.ProductClassInternalApp))
+
+// serviceProductClass is product.category for a SERVICE (cloud) product.
+var serviceProductClass = strings.ToUpper(string(domain.ProductClassService))
+
+// checkDeployedProductRules decides which product a project may take and
+// whether a version goes with it.
+//
+//   - Internal App Support projects (account.is_internal, not the name of the
+//     type) take only INTERNAL_APP products, which have no versions, and no
+//     other project takes them.
+//   - Every other product needs a versionId that belongs to the product, except
+//     a SERVICE (cloud) product in a cloud project (project_type "Cloud Support"
+//     or "Cloud Evaluation Support"): its versionId is optional, and when given
+//     it must still belong to the product, so a combination valid before this
+//     rule stays valid.
+//
+// A SERVICE product in another project type, and a SOFTWARE product in a cloud
+// project, are not refused: both exist in synced data, and the CSM portal's
+// picker is what steers staff away from them.
+func checkDeployedProductRules(productClass *string, isInternalProject, isCloudProject, hasVersion, versionOfProduct bool) error {
+	isInternalApp := productClass != nil && *productClass == internalAppProductClass
+	isService := productClass != nil && *productClass == serviceProductClass
+	switch {
+	case isInternalProject && !isInternalApp:
+		return &apierror.ValidationError{Msg: "only INTERNAL_APP products can be deployed in an Internal App Support project"}
+	case isInternalApp && !isInternalProject:
+		return &apierror.ValidationError{Msg: "INTERNAL_APP products can only be deployed in an Internal App Support project"}
+	case isInternalApp && hasVersion:
+		return &apierror.ValidationError{Msg: "versionId must be empty for an INTERNAL_APP product"}
+	case isInternalApp:
+		return nil
+	case !hasVersion && isService && isCloudProject:
+		return nil
+	case !hasVersion && isService:
+		return &apierror.ValidationError{Msg: "versionId is required (it is optional only for a SERVICE product in a Cloud Support or Cloud Evaluation Support project)"}
+	case !hasVersion:
+		return &apierror.ValidationError{Msg: "versionId is required"}
+	case !versionOfProduct:
+		return &apierror.ValidationError{Msg: "versionId is not a version of productId"}
+	}
+	return nil
 }
 
 // isRowSecurityRefusal reports whether an insufficient_privilege (42501) error

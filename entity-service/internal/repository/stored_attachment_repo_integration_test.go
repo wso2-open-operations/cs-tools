@@ -91,7 +91,9 @@ func storedAttachmentFixture(t *testing.T) (*pgxpool.Pool, repository.StoredAtta
 		{`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, number, account_id) VALUES ($1, $2, $2, 't', 't', 'SAPROJ1', 'SA 1', 'SA-PRJ-1', $3), ($4, $2, $2, 't', 't', 'SAPROJ2', 'SA 2', 'SA-PRJ-2', $3)`, []any{saProject1, now, saAccount, saProject2}},
 		{`INSERT INTO deployment (id, created_on, updated_on, created_by, updated_by, number, name, is_active, project_id) VALUES ($1, $2, $2, 't', 't', 'SA-DEP-1', 'SA prod', true, $3), ($4, $2, $2, 't', 't', 'SA-DEP-2', 'SA other', true, $5)`, []any{saDeployment, now, saProject1, saDeployment2, saProject2}},
 		{`INSERT INTO "user" (id, created_on, updated_on, user_name, email, user_type) VALUES ($1, $2, $2, 'sa', $3, 'EXTERNAL')`, []any{saUser, now, saCustomer}},
-		{`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id) VALUES ($1, $2, $2, 't', 't', 'SA Customer', $3)`, []any{saContact, now, saAccount}},
+		// the AFTER INSERT trigger recomputes user_type from roles; a membership grants only an EXTERNAL user
+		{`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, []any{saUser}},
+		{`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id) VALUES ($1, $2, $2, 't', 't', 'SA Customer', $3, $4)`, []any{saContact, now, saAccount, saUser}},
 		{`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state) VALUES (gen_random_uuid(), $1, $1, 't', 't', $2, $3, $4, 'REGISTERED')`, []any{now, saCustomer, saContact, saProject1}},
 		{`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type, project_id) VALUES
 			($1, $5, $5, 't', 't', 'SA-CS-1', 'WSO2-SA1', 'open', 'CASE', $6),

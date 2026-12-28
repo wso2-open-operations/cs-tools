@@ -45,6 +45,8 @@ export function usePatchUser(): UseMutationResult<
       ),
     onSuccess: (_data, { id }) => {
       queryClient.invalidateQueries({ queryKey: ["csm-user-by-id", id] });
+      // The users list shows each row's status, which `active` changes.
+      queryClient.invalidateQueries({ queryKey: ["csm-users-search"] });
     },
   });
 }

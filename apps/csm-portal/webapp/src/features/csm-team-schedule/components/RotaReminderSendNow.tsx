@@ -45,6 +45,16 @@ const ROTATIONS: Record<RotaReminderKind, readonly Rotation[]> = {
   ],
 };
 
+/**
+ * The SRE turns the weekend summary lists, and whose people it is also sent
+ * to: the same codes as csm-scheduled-tasks' SREWeekendSupport. A row takes
+ * either weekend shape (TZ1+2 / TZ3, or Day / Night).
+ */
+const SRE_WEEKEND: readonly { label: string; codes: readonly string[] }[] = [
+  { label: "SRE Weekend", codes: ["SRE_WE_TZ1", "SRE_WE_DAY"] },
+  { label: "SRE Night", codes: ["SRE_TZ3", "SRE_WE_NIGHT"] },
+];
+
 const OPTIONS: readonly { kind: RotaReminderKind; label: string }[] = [
   { kind: "morning", label: "Morning" },
   { kind: "evening", label: "Evening" },
@@ -81,15 +91,15 @@ function personKey(a: ScheduleAssignment): string {
 }
 
 /**
- * Who is on each rotation on each day, and how many different people that is
- * in all (one person on two rotations is one email). Assignments of any other
+ * Who is on each rotation on each day, and the different people that is in
+ * all (one person on two rotations is one email). Assignments of any other
  * rotation are not what the reminder is about and are left out.
  */
 function buildPreview(
   kind: RotaReminderKind,
   days: readonly string[],
   assignments: readonly ScheduleAssignment[],
-): { days: PreviewDay[]; people: number } {
+): { days: PreviewDay[]; people: Set<string> } {
   const everyone = new Set<string>();
   const perDay = days.map((date): PreviewDay => ({
     date,
@@ -104,7 +114,39 @@ function buildPreview(
       return { label, names: [...names.values()].sort((x, y) => x.localeCompare(y)) };
     }),
   }));
-  return { days: perDay, people: everyone.size };
+  return { days: perDay, people: everyone };
+}
+
+/**
+ * The preview with each day's SRE rows after its CRE ones, their people named
+ * with their tier ("Kim (L1)") and counted once with everybody else. A day
+ * with nobody from CRE gets none: the summary does not cover it, so its SRE
+ * people are not emailed.
+ */
+function withSre(
+  preview: { days: PreviewDay[]; people: Set<string> },
+  sre: readonly ScheduleAssignment[],
+): { days: PreviewDay[]; people: Set<string> } {
+  const everyone = new Set(preview.people);
+  const days = preview.days.map((day): PreviewDay => {
+    if (day.rotations.every((r) => r.names.length === 0)) return day;
+    const rows = SRE_WEEKEND.map(({ label, codes }) => {
+      const turns = new Map<string, ScheduleAssignment>();
+      for (const a of sre) {
+        if (!codes.includes(a.shiftCode) || a.rotaDate.slice(0, 10) !== day.date) continue;
+        const key = personKey(a);
+        everyone.add(key);
+        if (!turns.has(key)) turns.set(key, a);
+      }
+      const nameOf = (a: ScheduleAssignment): string => a.engineer.name || a.engineer.email;
+      const names = [...turns.values()]
+        .sort((x, y) => (x.tier ?? "").localeCompare(y.tier ?? "") || nameOf(x).localeCompare(nameOf(y)))
+        .map((a) => (a.tier ? `${nameOf(a)} (${a.tier})` : nameOf(a)));
+      return { label, names };
+    });
+    return { ...day, rotations: [...day.rotations, ...rows] };
+  });
+  return { days, people: everyone };
 }
 
 /** The people on a rotation as "3 · Ann, Ben, Cid", or "nobody". */
@@ -137,7 +179,8 @@ function statusCell(r: RotaReminderRequest): string {
  * The "Send now" panel of the CRE rota reminders card: asks for the next working
  * day's Morning or Evening reminder, or the weekend's, and their calendar
  * invitations, to go out now rather
- * than at their usual time. It shows who would be emailed first and asks once
+ * than at their usual time. It shows who would be emailed first (for the weekend,
+ * the SRE people the summary also goes to) and asks once
  * more before it asks. The ask is queued: the scheduled task sends it at its
  * next run. "Send a test to me" asks for the same reminder to reach only the
  * person asking, with no confirmation, since it cannot reach anybody else. The
@@ -160,7 +203,9 @@ export default function RotaReminderSendNow(): JSX.Element {
 
   const requests = useRotaReminderRequests(FAMILY);
   const send = useSendRotaReminder(FAMILY);
-  const roster = useReminderPreview(from, to, true);
+  const roster = useReminderPreview(FAMILY, from, to, true);
+  const weekend = kind === "weekend";
+  const sre = useReminderPreview("SRE", from, to, weekend);
 
   const recent = requests.data ?? [];
   // A test copy reaches only the person who asked and changes nothing real, so
@@ -169,8 +214,14 @@ export default function RotaReminderSendNow(): JSX.Element {
     (r) => !r.test && covers(r.kind, kind) && (r.status === "QUEUED" || r.status === "SENDING"),
   );
 
-  const preview = roster.data ? buildPreview(kind, days, roster.data.assignments) : null;
-  const nobody = preview !== null && preview.people === 0;
+  // The sender goes ahead without the SRE people when their rota cannot be
+  // read, so a failed read here is said but does not hold the reminder back.
+  const sreFailed = weekend && sre.isError && !sre.data;
+  const loading = roster.isLoading || (weekend && sre.isLoading);
+  const crePreview = roster.data && !loading ? buildPreview(kind, days, roster.data.assignments) : null;
+  const preview = crePreview && weekend && sre.data ? withSre(crePreview, sre.data.assignments) : crePreview;
+  const people = preview?.people.size ?? 0;
+  const nobody = preview !== null && people === 0;
   const canAsk = preview !== null && !nobody && !waiting && !send.isPending;
   const whenText = describeDays(days);
 
@@ -249,7 +300,7 @@ export default function RotaReminderSendNow(): JSX.Element {
         ) : null}
       </fieldset>
 
-      {roster.isLoading ? <p className="cp-help">Loading who is on the rota…</p> : null}
+      {loading ? <p className="cp-help">Loading who is on the rota…</p> : null}
       {roster.isError ? (
         <div className="ra-err" role="alert">
           Could not load the rota for the preview.
@@ -279,6 +330,16 @@ export default function RotaReminderSendNow(): JSX.Element {
             </tbody>
           </table>
           <p className="cp-help">People on leave are left out.</p>
+          {weekend && sre.data && !nobody ? (
+            <p className="cp-help">
+              The SRE people get the weekend summary email only, with no calendar invitation.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {sreFailed ? (
+        <div className="ra-err" role="alert">
+          Could not load the SRE weekend rota, so the SRE people who also get the summary are not listed or counted.
         </div>
       ) : null}
       {nobody ? (
@@ -291,7 +352,7 @@ export default function RotaReminderSendNow(): JSX.Element {
 
       {confirming ? (
         <div className="rrs-acts" role="group" aria-labelledby={id("confirm")}>
-          <span id={id("confirm")}>{(preview?.people ?? 0) === 1 ? "Email 1 person now?" : `Email ${preview?.people ?? 0} people now?`}</span>
+          <span id={id("confirm")}>{people === 1 ? "Email 1 person now?" : `Email ${people} people now?`}</span>
           <button type="button" className="btn sm primary" disabled={!canAsk} onClick={ask}>
             Yes, send
           </button>

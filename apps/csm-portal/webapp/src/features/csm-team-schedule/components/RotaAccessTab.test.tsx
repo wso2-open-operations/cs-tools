@@ -427,6 +427,63 @@ describe("RotaAccessTab", () => {
       expect(lastChange()).toEqual({ kind: "member", teamKey: "nova", userId: ME, grant: true });
     });
 
+    it("shows an SME team's Rota Manager only Team members, for their own team", () => {
+      const teams: ScheduleTeam[] = [
+        { key: "nova", name: "Nova", family: "SME", sortOrder: 1, members: [member(BEN, "Ben")] },
+        { key: "pulsar", name: "Pulsar", family: "SME", sortOrder: 2, members: [member(ANA, "Ana")] },
+      ];
+      smeGit.data = { teams: [], canEdit: false };
+      access.data = {
+        canManage: { rotaAdmins: false, markerFamilies: [], markerTeams: [], memberFamilies: [], memberTeams: ["nova"] },
+        rotaAdmins: [],
+        markers: [],
+      };
+      render(<RotaAccessTab teams={teams} />);
+      expect(screen.getByRole("heading", { name: "Team members" })).toBeInTheDocument();
+      expect(screen.getByRole("list", { name: "Nova members" })).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "Pulsar members" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Rota Managers" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Rota admins" })).toBeNull();
+    });
+
+    it("lets a CRE rota admin who also marks an SME team reach that team's members", () => {
+      const teams: ScheduleTeam[] = [
+        { key: "lyra", name: "Lyra", family: "CRE", sortOrder: 1, members: [member(ANA, "Ana")] },
+        { key: "nova", name: "Nova", family: "SME", sortOrder: 2, members: [member(BEN, "Ben")] },
+      ];
+      smeGit.data = { teams: [], canEdit: false };
+      access.data = {
+        canManage: { rotaAdmins: false, markerFamilies: ["CRE"], markerTeams: [], memberFamilies: ["CRE"], memberTeams: ["nova"] },
+        rotaAdmins: [],
+        markers: [],
+      };
+      render(<RotaAccessTab teams={teams} />);
+      expect(screen.getByRole("list", { name: "Lyra members" })).toBeInTheDocument();
+      const members = screen.getByRole("heading", { name: "Team members" }).closest("section") as HTMLElement;
+      fireEvent.click(within(members).getByRole("tab", { name: "SME" }));
+      expect(screen.getByRole("list", { name: "Nova members" })).toBeInTheDocument();
+    });
+
+    it("keeps a CRE admin's member controls while the SME teams fail to load", () => {
+      const teams: ScheduleTeam[] = [
+        { key: "lyra", name: "Lyra", family: "CRE", sortOrder: 1, members: [member(ANA, "Ana")] },
+        { key: "nova", name: "Nova", family: "SME", sortOrder: 2, members: [member(BEN, "Ben")] },
+      ];
+      smeGit.data = undefined;
+      smeGit.isError = true;
+      access.data = {
+        canManage: { rotaAdmins: false, markerFamilies: ["CRE"], markerTeams: [], memberFamilies: ["CRE"], memberTeams: ["nova"] },
+        rotaAdmins: [],
+        markers: [],
+      };
+      render(<RotaAccessTab teams={teams} />);
+      expect(screen.getByRole("list", { name: "Lyra members" })).toBeInTheDocument();
+      expect(screen.queryByText("The SME teams could not be loaded.")).toBeNull();
+      const members = screen.getByRole("heading", { name: "Team members" }).closest("section") as HTMLElement;
+      fireEvent.click(within(members).getByRole("tab", { name: "SME" }));
+      expect(within(members).getByRole("alert")).toHaveTextContent("The SME teams could not be loaded.");
+    });
+
     it("offers a CRE team's lead no member changes", () => {
       access.data = {
         canManage: { rotaAdmins: false, markerFamilies: [], markerTeams: ["lyra"], memberFamilies: [], memberTeams: [] },

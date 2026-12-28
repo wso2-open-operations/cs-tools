@@ -85,5 +85,49 @@ describe("EditUserModal", () => {
       expect(screen.getByRole("checkbox", { name: /admin/i })).toBeChecked();
     });
   });
+  describe("Internal App Support project", () => {
+    const contact = {
+      id: "1",
+      email: "u@test.dev",
+      firstName: "U",
+      lastName: "One",
+      isCsIntegrationUser: false,
+      isCsAdmin: false,
+      isLead: false,
+      isPortalUser: true,
+      isSecurityContact: false,
+    } as never;
+    const roleBox = (name: string) =>
+      screen.getByText(name).closest("label")!.querySelector("input")!;
+
+    it("disables the roles the project type does not take", () => {
+      render(
+        <EditUserModal
+          open
+          contact={contact}
+          projectTypeLabel="Internal App Support"
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />,
+      );
+      expect(roleBox("Admin")).not.toBeDisabled();
+      expect(roleBox("Portal User")).not.toBeDisabled();
+      expect(roleBox("Lead")).toBeDisabled();
+      expect(roleBox("Security Contact")).toBeDisabled();
+    });
+
+    it("lets a role the person already holds be switched off", () => {
+      render(
+        <EditUserModal
+          open
+          contact={{ ...(contact as object), isSecurityContact: true } as never}
+          projectTypeLabel="Internal App Support"
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />,
+      );
+      expect(roleBox("Security Contact")).not.toBeDisabled();
+    });
+  });
 });
 

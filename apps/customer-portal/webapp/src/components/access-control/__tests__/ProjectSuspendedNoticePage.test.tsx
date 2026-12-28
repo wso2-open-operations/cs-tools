@@ -26,7 +26,11 @@ vi.mock("@api/useAttachmentPreview", () => ({
 describe("ProjectSuspendedNoticePage", () => {
   it("renders", () => {
     render(<ProjectSuspendedNoticePage project={{ id: "p", name: "Proj", closureState: "Suspended" } as never} />);
-    expect(screen.getByText(/This project was suspended/i)).toBeInTheDocument();
+    // The notice is a generic message since 6e5440420; the "suspended for the
+    // following reasons" line only appears when the project lists reasons.
+    expect(screen.getByText("Project Suspension Notice")).toBeInTheDocument();
+    expect(screen.getByText(/This project has been suspended/i)).toBeInTheDocument();
+    expect(screen.queryByText(/suspended for the following reasons/i)).not.toBeInTheDocument();
   });
 
   it("names WSO2 and the default billing address when nothing is configured", () => {

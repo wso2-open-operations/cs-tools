@@ -49,6 +49,34 @@ type AccessRepository interface {
 	// contact of. INVITED/RE-INVITED (not yet accepted) and DEACTIVATED
 	// contacts are deliberately excluded: they do not grant access.
 	RegisteredProjectIDs(ctx context.Context, email string) ([]string, error)
+	// OwnsAccount reports whether an active INTERNAL user with this email is the
+	// person named in any of the account owner columns (customer success
+	// manager, technical owner, secondary technical owner, account manager,
+	// renewal account manager) of any account that is not deleted.
+	OwnsAccount(ctx context.Context, email string) (bool, error)
+}
+
+// accountOwnerMatch is shared with the user repository's by-id form. The owner
+// columns are fixed text here, never a setting, so nothing reaches SQL from outside.
+const accountOwnerMatch = `u.id IN (a.customer_success_manager_id, a.technical_owner_id,
+	a.secondary_technical_owner_id, a.account_manager_id, a.renewal_account_manager_id)`
+
+// OwnsAccount implements AccessRepository.
+func (r *accessRepo) OwnsAccount(ctx context.Context, email string) (bool, error) {
+	if r.db == nil {
+		return false, r.errNoPool()
+	}
+	var owns bool
+	err := r.db.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM "user" u
+		   JOIN account a ON `+accountOwnerMatch+`
+		   WHERE LOWER(u.email) = LOWER($1) AND u.user_type::TEXT = 'INTERNAL'
+		     AND u.is_active IS DISTINCT FROM FALSE AND a.deleted_on IS NULL)`, email).Scan(&owns)
+	if err != nil {
+		return false, fmt.Errorf("access: owns account: %w", err)
+	}
+	return owns, nil
 }
 
 type accessRepo struct {
@@ -107,6 +135,7 @@ func (r *accessRepo) RegisteredProjectIDs(ctx context.Context, email string) ([]
 		 JOIN project p ON p.id = pc.project_id AND p.is_active IS DISTINCT FROM FALSE
 		 LEFT JOIN account a ON a.id = p.account_id
 		 WHERE LOWER(pc.email) = LOWER($1) AND pc.state::TEXT = $2 AND a.deleted_on IS NULL
+		   AND `+linkedMemberUserExists("$1")+`
 		 ORDER BY 1`, email, registeredContactState)
 	if err != nil {
 		return nil, fmt.Errorf("access: registered projects: %w", err)

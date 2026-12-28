@@ -28,36 +28,73 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
-// userQuerier fakes the user lookups upsertMembershipUser runs: by sf_id, then
-// by email. It records the UPDATE so a test can read the reactivation flag.
+// userQuerier fakes the user lookups upsertMembershipUser runs, in its
+// resolution order: by sf_id, by the account_contact link, by email, by
+// user_name; then the new-address collision check. It records the UPDATE so a
+// test can read the reactivation flag.
 type userQuerier struct {
-	bySfID  bool   // the sf_id lookup finds the user
-	byEmail bool   // the email lookup finds the user
-	userSf  string // that user's stored sf_id
-	execs   []recordedExec
+	bySfID     bool   // the sf_id lookup finds the user
+	byLink     bool   // the account_contact link finds the user
+	byEmail    bool   // the email lookup finds the user
+	byUserName bool   // the user_name lookup finds a row
+	userSf     string // that user's stored sf_id
+	userEmail  string // that user's stored email, "" = the contact's own
+	heldBy     string // another user id already holding the new address
+	execs      []recordedExec
 }
 
-type userRow struct{ id, name, sf string }
+// userRow is one found user: id, user_name, email, sf_id.
+type userRow struct{ id, name, email, sf string }
 
 func (r userRow) Scan(dest ...any) error {
 	if r.id == "" {
 		return pgx.ErrNoRows
 	}
-	*dest[0].(*string), *dest[1].(*string) = r.id, r.name
-	if len(dest) > 2 {
-		switch d := dest[2].(type) {
-		case *int64:
-			*d = 1
-		case *string:
-			*d = r.sf
-		}
+	*dest[0].(*string), *dest[1].(*string), *dest[2].(*string), *dest[3].(*string) = r.id, r.name, r.email, r.sf
+	if len(dest) > 4 {
+		*dest[4].(*int64) = 1
 	}
 	return nil
 }
 
-func (q *userQuerier) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
-	if q.bySfID {
-		return userRow{id: "user-1", name: "jane@acme.com", sf: q.userSf}
+// idRow answers the collision check's single id column.
+type idRow string
+
+func (r idRow) Scan(dest ...any) error {
+	if r == "" {
+		return pgx.ErrNoRows
+	}
+	*dest[0].(*string) = string(r)
+	return nil
+}
+
+// textRow answers a single text column.
+type textRow string
+
+func (r textRow) Scan(dest ...any) error { *dest[0].(*string) = string(r); return nil }
+
+func (q *userQuerier) found() userRow {
+	email := q.userEmail
+	if email == "" {
+		email = "jane@acme.com"
+	}
+	return userRow{id: "user-1", name: "jane@acme.com", email: email, sf: q.userSf}
+}
+
+func (q *userQuerier) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	switch {
+	case strings.Contains(sql, `WHERE sf_id = $1`):
+		if q.bySfID {
+			return q.found()
+		}
+	case strings.Contains(sql, `WHERE LOWER(user_name) = $1`):
+		if q.byUserName {
+			return q.found()
+		}
+	case strings.Contains(sql, `user_type::text`):
+		return textRow("EXTERNAL")
+	case strings.Contains(sql, `id <> $2`):
+		return idRow(q.heldBy)
 	}
 	return userRow{}
 }
@@ -67,9 +104,15 @@ func (q *userQuerier) Exec(_ context.Context, sql string, args ...any) (pgconn.C
 	return pgconn.CommandTag{}, nil
 }
 
-func (q *userQuerier) Query(context.Context, string, ...any) (pgx.Rows, error) {
+func (q *userQuerier) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, `FROM account_contact ac`) {
+		if q.byLink {
+			return &userRows{rows: []userRow{q.found()}}, nil
+		}
+		return &userRows{}, nil
+	}
 	if q.byEmail {
-		return &userRows{rows: []userRow{{"user-1", "jane@acme.com", q.userSf}}}, nil
+		return &userRows{rows: []userRow{q.found()}}, nil
 	}
 	return &userRows{}, nil
 }
@@ -110,8 +153,8 @@ func TestUpsertMembershipUserReactivatesOnlyAReplacedContact(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			in := domain.SalesforceMembershipUpsert{ContactSfID: "003NEW", ContactEmail: "jane@acme.com", State: tc.st}
-			if _, _, created, err := upsertMembershipUser(context.Background(), tc.q, in, "test"); err != nil || created {
-				t.Fatalf("err = %v, created = %v", err, created)
+			if got, err := upsertMembershipUser(context.Background(), tc.q, in, "test"); err != nil || got.Created {
+				t.Fatalf("err = %v, created = %v", err, got.Created)
 			}
 			var got *bool
 			for _, e := range tc.q.execs {

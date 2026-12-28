@@ -54,7 +54,14 @@ export const CHANGE_REQUEST_APPROVALS_ENDPOINT = (id: string) => `/change-reques
 export const CHANGE_REQUEST_STATS_ENDPOINT = (id: string) => `/projects/${id}/stats/change-requests`;
 export const USER_ACTIONS_ENDPOINT = (id: string, email: string) => `/projects/${id}/contacts/${email}`;
 export const METADATA_ENDPOINT = "/metadata";
-export const ATTACHMENT_DETAIL_ENDPOINT = (id: string) => `/attachments/${id}`;
+// Stored attachments: uploaded in chunks after the record exists, read back as a stream.
+export const ATTACHMENT_UPLOAD_ENDPOINT = "/attachments/upload";
+export const ATTACHMENT_UPLOAD_CHUNK_ENDPOINT = (id: string, index: number) =>
+  `/attachments/upload/${encodeURIComponent(id)}/chunks/${index}`;
+export const ATTACHMENT_UPLOAD_CONFIRM_ENDPOINT = (id: string) =>
+  `/attachments/upload/${encodeURIComponent(id)}/confirm`;
+export const ATTACHMENT_DOWNLOAD_ENDPOINT = (id: string) => `/attachments/download/${encodeURIComponent(id)}/content`;
+export const ATTACHMENT_INLINE_IMAGE_ENDPOINT = (id: string) => `/attachments/inline/${encodeURIComponent(id)}/content`;
 export const NOVERA_WEBSOCKET_INITIALIZATION_ENDPOINT = (sessionId: string) =>
   import.meta.env.CUSTOMER_PORTAL_BACKEND_URL.replace("https://", "wss://").replace(
     "/v1.0",

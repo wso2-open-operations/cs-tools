@@ -58,9 +58,17 @@ describe("DirectoryEntityChip", () => {
     );
     fireEvent.click(screen.getByText("Alpha Team"));
     expect(navigateMock).toHaveBeenCalledWith("/admin/teams/alpha", {
-      state: { name: "Alpha Team", from: "/customers/accounts/acct-1" },
+      state: { name: "Alpha Team", from: "/customers/accounts/acct-1", teamKey: "alpha" },
     });
     expect(parentOnClick).not.toHaveBeenCalled();
+  });
+
+  it("links a team by its kebab-case key and carries the real key in state", () => {
+    renderAt("/customers/accounts/acct-1", <DirectoryEntityChip id="americas_cre_team" name="Americas" routeBase="/admin/teams" />);
+    fireEvent.click(screen.getByText("Americas"));
+    expect(navigateMock).toHaveBeenCalledWith("/admin/teams/americas-cre-team", {
+      state: { name: "Americas", from: "/customers/accounts/acct-1", teamKey: "americas_cre_team" },
+    });
   });
 
   it("encodes the id in the destination path", () => {

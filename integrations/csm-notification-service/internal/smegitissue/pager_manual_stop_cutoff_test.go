@@ -36,7 +36,7 @@ func TestScenario_LateStopLeavesANewerScheduleRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := ladderID(ev.Repository, ev.IssueNumber)
-	if err := p.Stop(ctx, id, "by Ana Perera: an older stop", stopAskedAt); err != nil {
+	if err := p.Stop(ctx, id, "an older stop", stopAskedAt); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := p.rdb.Exists(ctx, stopPrefix+id).Result(); n != 0 {
@@ -57,7 +57,7 @@ func TestScenario_StopAtOrAfterTheScheduleMarksIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := ladderID(ev.Repository, ev.IssueNumber)
-	if err := p.Stop(ctx, id, "by Ana Perera: same instant", clk.t); err != nil {
+	if err := p.Stop(ctx, id, "same instant", clk.t); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := p.rdb.Exists(ctx, stopPrefix+id).Result(); n != 1 {
@@ -92,7 +92,7 @@ func TestScenario_StopMarksAScheduleWithNoMadeTime(t *testing.T) {
 	if err := p.rdb.Set(ctx, statePrefix+id, old, stateTTL).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Stop(ctx, id, "by Ana Perera: old schedule", clk.t.Add(-time.Hour)); err != nil {
+	if err := p.Stop(ctx, id, "old schedule", clk.t.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := p.rdb.Exists(ctx, stopPrefix+id).Result(); n != 1 {

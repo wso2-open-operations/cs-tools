@@ -85,7 +85,10 @@ negative offset is treated as 0.
 
 **USR-032** Filters (all combine with AND; each list matches any value in it):
 - free text, matched anywhere in the user name or email, ignoring case (up to 200
-  characters, longer refused);
+  characters, longer refused). When the text is a user id it also matches that user. A
+  caller may also pass emails (up to 50) that the free text matches exactly, ignoring
+  case, for an id this service cannot map itself (the portal does this for Asgardeo IDs);
+  they do nothing without free text;
 - user names, and emails, each an exact match, up to 50 values each;
 - role names, up to 50 values (see USR-033);
 - user ids, group ids and team ids (each must be valid identifiers);
@@ -189,6 +192,18 @@ internal shall be refused. A user id that is not valid is refused; an id with no
 
 **USR-071** The response shall name who made the change: the caller's email when it is
 available, otherwise "internal".
+
+**USR-072** The CSM portal backend, acting for a signed-in person, may also activate or
+deactivate another person (`active` true/false). Any other caller shall be refused, as for
+making a person internal. A person cannot deactivate their own account. Setting the value
+a person already has succeeds. A deactivated person is then refused by the data endpoints
+that look the caller up by their user row (USR-014; access-control.md), from the next
+request on, provided no other active user row shares the same email (email is not unique,
+and only the one row is changed). That does not include the CSM portal's own staff: the portal backend acting
+for a staff-domain email is trusted without reading the flag. The answer includes the
+resulting `active` value.
+*Check:* deactivate a user, then search active = false: they appear; active = true: they
+do not.
 
 ## 10. Teams and groups
 

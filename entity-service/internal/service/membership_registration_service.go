@@ -18,11 +18,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/events"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/middleware"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/salesentity"
@@ -55,6 +57,9 @@ type membershipRegistrationService struct {
 	// envelope -- see RegisterInvitedMemberships step 4.
 	events SalesforceEventService
 	steps  repository.OnboardingStepRepository
+	// publisher announces an accepted internal invitation (Welcome email);
+	// nil when Event Hub is not configured.
+	publisher EventPublisherService
 }
 
 // NewMembershipRegistrationService constructs a MembershipRegistrationService. events must be the
@@ -66,8 +71,9 @@ func NewMembershipRegistrationService(
 	sales membershipRegistrationSalesClient,
 	events SalesforceEventService,
 	steps repository.OnboardingStepRepository,
+	publisher EventPublisherService,
 ) MembershipRegistrationService {
-	return &membershipRegistrationService{repo: repo, sales: sales, events: events, steps: steps}
+	return &membershipRegistrationService{repo: repo, sales: sales, events: events, steps: steps, publisher: publisher}
 }
 
 // RegisterInvitedMemberships implements MembershipRegistrationService.
@@ -82,6 +88,18 @@ func (s *membershipRegistrationService) RegisterInvitedMemberships(ctx context.C
 	email, err := emailFromJWT(token)
 	if err != nil {
 		return &apierror.ValidationError{Msg: "x-user-id-token: " + err.Error()}
+	}
+
+	// Projects with no Salesforce record are registered in this database
+	// alone; the Salesforce flip below never sees them.
+	// Best effort, like the rest of the extra work: a fault here must not stop
+	// the Salesforce registration below.
+	internal, err := s.repo.RegisterInternalMemberships(ctx, email)
+	if err != nil {
+		slog.ErrorContext(ctx, "register internal memberships failed", "err", err)
+	}
+	for _, m := range internal {
+		s.recordInternalRegistration(ctx, m, email)
 	}
 
 	memberships, err := s.repo.InvitedMembershipsByEmail(ctx, email)
@@ -212,3 +230,46 @@ func (s *membershipRegistrationService) recordRegistrationStep(
 // recordDatabaseStepFailed bounds its own: the Salesforce side is already
 // committed, so this must not be what makes the request time out.
 const recordRegistrationStepTimeout = 3 * time.Second
+
+// recordInternalRegistration records the REGISTRATION step and publishes the
+// Welcome email event for an accepted internal invitation, best effort: the
+// state is already saved, so neither may fail the request.
+func (s *membershipRegistrationService) recordInternalRegistration(ctx context.Context, m domain.RegisteredInternalMembership, email string) {
+	key := domain.InternalMembershipKey(m.ProjectContactID)
+	now := time.Now().UTC()
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordRegistrationStepTimeout)
+	defer cancel()
+	if _, err := s.steps.Upsert(recordCtx, domain.UpsertOnboardingStepRequest{
+		MembershipSfID:   key,
+		Step:             domain.OnboardingStepRegistration,
+		Status:           domain.OnboardingStepSucceeded,
+		EventType:        domain.SalesforceEventUpdated,
+		EventModifiedOn:  now,
+		Email:            email,
+		ProjectContactID: &m.ProjectContactID,
+		UpdatedBy:        domain.PortalMembershipWriteActor,
+	}); err != nil {
+		slog.ErrorContext(ctx, "register memberships: recording the REGISTRATION step for an internal membership failed", "membershipKey", key, "err", err)
+	}
+	if s.publisher == nil {
+		return
+	}
+	payload, err := json.Marshal(events.ProjectContactRegisteredPayload{
+		MembershipSfID:  key,
+		Email:           email,
+		GivenName:       m.GivenName,
+		FamilyName:      m.FamilyName,
+		ProjectName:     m.ProjectName,
+		ProjectKey:      m.ProjectKey,
+		EventModifiedOn: now.Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "register memberships: encode project_contact.registered payload", "membershipKey", key, "err", err)
+		return
+	}
+	pubCtx, pubCancel := context.WithTimeout(context.WithoutCancel(ctx), publishInvitedTimeout)
+	defer pubCancel()
+	if err := s.publisher.Publish(pubCtx, events.TypeProjectContactRegistered, key, payload); err != nil {
+		slog.ErrorContext(ctx, "register memberships: publish project_contact.registered", "membershipKey", key, "err", err)
+	}
+}

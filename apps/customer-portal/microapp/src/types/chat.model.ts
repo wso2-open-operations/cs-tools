@@ -22,6 +22,18 @@ export interface Chat {
   createdOn: Date;
   createdBy: string;
   statusId?: string;
+  /** The state's label, e.g. "ACTIVE"; decides whether the chat can be resumed. */
+  statusLabel?: string;
+}
+
+/** One message of a conversation. */
+export interface ChatComment {
+  id: string;
+  content: string;
+  createdOn: Date;
+  /** "Novera" for Novera's messages, otherwise the author's name. */
+  createdBy: string;
+  isBot: boolean;
 }
 
 export interface Message {

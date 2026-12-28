@@ -16,7 +16,7 @@
 
 import type { PaginationResponse, SearchRequestBase } from "@/types/common";
 
-// Item type for a product from GET /products.
+// Item type for a product from POST /products/search.
 export type ProductItem = {
   id: string;
   label?: string;

@@ -693,7 +693,7 @@ const BAD_REQUEST_MESSAGES: ReadonlyArray<readonly [needle: string, message: str
     "That time is already proposed and is waiting for WSO2's response. Choose a different start.",
   ],
   [
-    "WSO2 asked for a different time than that one",
+    "asked for a different time than that one",
     "WSO2 asked for a different time than that one. Choose another start.",
   ],
   // The end the proposal implies (start + the planned length) would pass the last

@@ -19,6 +19,7 @@ import { useParams } from "react-router";
 import { useState, useMemo, useEffect, type JSX } from "react";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import useGetProjectDetails from "@api/useGetProjectDetails";
+import useGetProjectContacts from "@features/settings/api/useGetProjectContacts";
 import useCustomerPermissions, { normalizeCustomerRoles } from "@hooks/useCustomerPermissions";
 import { isPendingVerificationSettingsEnabled } from "@config/pendingVerificationSettingsConfig";
 import TabBar from "@components/tab-bar/TabBar";
@@ -35,7 +36,7 @@ import { SettingsPageTabId } from "@features/settings/types/settings";
 import { resolveSettingsPageTabId } from "@features/settings/utils/settingsPage";
 import { consumePendingSettingsTab } from "@features/settings/utils/settingsStorage";
 import { ProjectType } from "@/types/permission";
-import { isProjectRestricted } from "@utils/permission";
+import { isInternalAppSupportProject, isProjectRestricted } from "@utils/permission";
 import { hasCustomerAdminRole } from "@features/settings/utils/settings";
 
 /**
@@ -58,28 +59,51 @@ export default function SettingsPage(): JSX.Element {
     () => hasCustomerAdminRole(userDetails?.roles),
     [userDetails?.roles],
   );
-  // Partner admins manage contacts too; the backend already allows them.
-  const canManageUsers = useMemo(
-    () => isCustomerAdmin || normalizeCustomerRoles(userDetails?.roles).includes("partner_admin"),
-    [isCustomerAdmin, userDetails?.roles],
-  );
-
-  // The AI Assistant settings save through PATCH /projects/{id}, which the
-  // backend gates on projects:update. Deriving the UI from the same permission
-  // keeps the two from disagreeing. Only customer_admin holds it; WSO2-side
-  // roles are intentionally excluded (mirrors rbac.go in backend-v2).
+  // An Internal App Support project has no account-wide admin role: whoever
+  // holds the project's own Admin group there manages its users, and only there.
+  const isInternalApp = isInternalAppSupportProject(projectDetails?.type?.label);
+  const { data: projectContacts } = useGetProjectContacts(projectId || "");
+  // The caller's own Admin membership on THIS project (any project type).
+  const isProjectAdminContact = useMemo(() => {
+    const me = userDetails?.email?.trim().toLowerCase();
+    return (
+      !!me &&
+      (projectContacts ?? []).some(
+        (c) => c.isCsAdmin && c.email?.trim().toLowerCase() === me,
+      )
+    );
+  }, [projectContacts, userDetails?.email]);
+  // Internal users (WSO2 staff, account owners) are the only ones a project
+  // Admin contact row promotes, whatever their global role. External users keep
+  // the account-wide roles as the only signal, as before.
+  const isStaff = useMemo(() => {
+    const roles = normalizeCustomerRoles(userDetails?.roles);
+    return roles.includes("internal") || roles.includes("agent") || roles.includes("admin");
+  }, [userDetails?.roles]);
+  const internalProjectAdmin = isStaff && isProjectAdminContact;
   const { can } = useCustomerPermissions();
-  const canUpdateProject = can("projects", "update");
+  const isPartnerAdmin = normalizeCustomerRoles(userDetails?.roles).includes("partner_admin");
+  // On an Internal App Support project the account-wide admin roles do not
+  // count: only the project's own Admin does.
+  const canManageUsers = isInternalApp
+    ? isProjectAdminContact
+    : isCustomerAdmin || isPartnerAdmin || internalProjectAdmin;
+  // PATCH /projects/{id}: the backend accepts a global customer_admin
+  // (projects:update) or an internal user who is the project's own Admin.
+  const canUpdateProject = isInternalApp
+    ? isProjectAdminContact
+    : can("projects", "update") || internalProjectAdmin;
 
   const isRestricted = isProjectRestricted(projectDetails?.closureState);
 
   const hideRestrictedTabs = useMemo(() => {
     const projectTypeLabel = projectDetails?.type?.label;
     return (
+      isInternalApp ||
       projectTypeLabel === ProjectType.CLOUD_SUPPORT ||
       projectTypeLabel === ProjectType.CLOUD_EVALUATION_SUPPORT
     );
-  }, [projectDetails?.type?.label]);
+  }, [isInternalApp, projectDetails?.type?.label]);
 
   // Kill switch for the Pending Verification tab, hidden until the
   // auto-closure scheduler integration is deployed -- see
@@ -145,6 +169,7 @@ export default function SettingsPage(): JSX.Element {
         <SettingsUserManagement
           projectId={projectId}
           canAddOrRemoveUsers={canManageUsers && !isRestricted}
+          projectTypeLabel={projectDetails?.type?.label}
         />
       )}
       {displayTab === SettingsPageTabId.AI && (
@@ -156,7 +181,7 @@ export default function SettingsPage(): JSX.Element {
       {displayTab === SettingsPageTabId.REGISTRY_TOKENS && (
         <SettingsRegistryTokens
           projectId={projectId}
-          isAdmin={isCustomerAdmin}
+          isAdmin={isCustomerAdmin || internalProjectAdmin}
           isRestricted={isRestricted}
         />
       )}

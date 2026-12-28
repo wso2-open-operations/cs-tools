@@ -23,11 +23,15 @@ package claude
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
+
+// defaultAPIKeyHeader is the header the SDK sends the key in.
+const defaultAPIKeyHeader = "x-api-key"
 
 // maxRetries is how often the SDK retries a failed call (a connection error,
 // 408, 409, 429 or 5xx) before giving up. One retry absorbs a passing gateway
@@ -45,8 +49,14 @@ const maxRetryWait = 5 * time.Second
 // ANTHROPIC_CUSTOM_HEADERS, profiles, ...) are switched off, so a stray
 // variable in the container cannot redirect calls or add a credential.
 type Config struct {
-	// APIKey is sent as the x-api-key header. A secret: never log it.
+	// APIKey is sent as the x-api-key header, or as APIKeyHeader when that is
+	// set. A secret: never log it.
 	APIKey string
+	// APIKeyHeader is the header the gateway reads the key from. Empty (or
+	// x-api-key in any case) keeps the SDK's x-api-key. Any other name carries
+	// the key instead, and x-api-key is not sent. Must be a valid header name
+	// (the caller validates it).
+	APIKeyHeader string
 	// BaseURL is an Anthropic-compatible gateway the calls go to instead of
 	// the Anthropic API; empty means the Anthropic API. Requests go to
 	// BaseURL + "/v1/messages".
@@ -59,10 +69,15 @@ type Config struct {
 func NewClient(cfg Config) anthropic.Client {
 	opts := []option.RequestOption{
 		option.WithoutEnvironmentDefaults(),
-		option.WithAPIKey(cfg.APIKey),
 		option.WithRequestTimeout(cfg.Timeout),
 		option.WithMaxRetries(maxRetries),
 		option.WithMiddleware(noLongRetryWait),
+	}
+	if cfg.APIKeyHeader == "" || strings.EqualFold(cfg.APIKeyHeader, defaultAPIKeyHeader) {
+		opts = append(opts, option.WithAPIKey(cfg.APIKey))
+	} else {
+		// Not WithAPIKey: it would also send the key as x-api-key.
+		opts = append(opts, option.WithHeader(cfg.APIKeyHeader, cfg.APIKey))
 	}
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))

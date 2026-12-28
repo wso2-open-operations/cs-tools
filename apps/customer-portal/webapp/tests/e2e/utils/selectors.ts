@@ -49,8 +49,8 @@ export const ACCOUNT_MENU = {
   logoutItem: "Log out",
   /** The modal the Profile item opens; its dialog is labelled by this heading. */
   profileModalTitle: "Profile",
-  /** Dismisses the profile modal without saving. ⚠️ The modal shows Full Name,
-   * Email and Mobile Number as DISABLED TEXTBOXES, so their contents are input
+  /** Dismisses the profile modal without saving. ⚠️ The modal shows Full Name
+   * and Email as DISABLED TEXTBOXES, so their contents are input
    * values — `getByText` cannot see them. */
   closeButton: "Close profile",
   /** The profile modal's time zone `Select` (aria-label "Time Zone"). */

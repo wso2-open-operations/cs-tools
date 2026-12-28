@@ -64,6 +64,12 @@ const (
 	avSecurityViaTagID = "33333333-3333-3333-3333-333333333333"
 )
 
+// avContactEmails are the seeded memberships' emails; each gets its own linked contact.
+var avContactEmails = []string{
+	"av-general@test.local", "av-secure-only@test.local", "av-full-access@test.local",
+	"av-lead@test.local", "av-biz-contact-alone@test.local",
+}
+
 // seedAnnouncementVisibilityFixtures creates one project with five contacts
 // (one per real project_group -- General Access, Security Only, Full
 // Access, Lead User Group, Business Contact Group alone) and three
@@ -89,6 +95,9 @@ func seedAnnouncementVisibilityFixtures(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, avProjectID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account_contact WHERE id = $1`, avContactID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, avAccountID)
+		for _, email := range avContactEmails {
+			dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, linkedContactIDFor(email))
+		}
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -111,8 +120,6 @@ func seedAnnouncementVisibilityFixtures(t *testing.T, pool *pgxpool.Pool) {
 
 	mustExec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'AV Test Account', 'AV-ACC-1', 'AV-SF-ACC-1')`, avAccountID, now)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'AV Test Contact', $3)`, avContactID, now, avAccountID)
 	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, account_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'AVTESTPROJ', 'AV-SF-PROJ-1', 'AV Test Project', $3)`, avProjectID, now, avAccountID)
 
@@ -124,6 +131,9 @@ func seedAnnouncementVisibilityFixtures(t *testing.T, pool *pgxpool.Pool) {
 		"av-biz-contact-alone@test.local": "Business Contact  Group",
 	}
 	for email, group := range contacts {
+		// Each membership needs its own contact linked to a user holding its email.
+		contactID := linkedContactIDFor(email)
+		seedLinkedContact(t, func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, contactID, avAccountID, email, now)
 		var groupID string
 		err := pool.QueryRow(ctx, `SELECT id FROM project_group WHERE "group" = $1`, group).Scan(&groupID)
 		if err != nil {
@@ -139,7 +149,7 @@ func seedAnnouncementVisibilityFixtures(t *testing.T, pool *pgxpool.Pool) {
 		// of role.
 		err = pool.QueryRow(ctx, `INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
 			VALUES (gen_random_uuid(), $1, $1, 'test', 'test', $2, $3, $4, 'REGISTERED') RETURNING id`,
-			now, email, avContactID, avProjectID).Scan(&contactRowID)
+			now, email, contactID, avProjectID).Scan(&contactRowID)
 		if err != nil {
 			t.Fatalf("seed project_contact %s: %v", email, err)
 		}
@@ -325,6 +335,7 @@ func seedAnnouncementSecurityFallbackFixture(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id = $1`, avNoSecProjectID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account_contact WHERE id = $1`, avNoSecContactID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, avNoSecAccountID)
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, avNoSecContactID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -345,8 +356,7 @@ func seedAnnouncementSecurityFallbackFixture(t *testing.T, pool *pgxpool.Pool) {
 
 	mustExec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'AV No-Sec Test Account', 'AV-ACC-2', 'AV-SF-ACC-2')`, avNoSecAccountID, now)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'AV No-Sec Test Contact', $3)`, avNoSecContactID, now, avNoSecAccountID)
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, avNoSecContactID, avNoSecAccountID, "av-nosec-portal-user@test.local", now)
 	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, name, account_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'AVNOSECPROJ', 'AV-SF-PROJ-2', 'AV No-Sec Test Project', $3)`, avNoSecProjectID, now, avNoSecAccountID)
 

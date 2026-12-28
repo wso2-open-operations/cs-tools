@@ -24,6 +24,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
@@ -98,4 +99,92 @@ func TestCallerIdentityMiddleware_AnUnresolvedScopeAttachesNothing(t *testing.T)
 	if attached {
 		t.Error("a scope was attached for a request whose scope could not be resolved")
 	}
+}
+
+// A read-only caller (an account owner's "owned" view) may read but not change: a
+// request that is not a read is refused before any handler runs, and a read
+// goes through with the scope attached.
+func TestCallerIdentityMiddleware_ReadOnlyCallerMayOnlyRead(t *testing.T) {
+	access := stubAccess{scope: service.AccessScope{ReadOnly: true, ProjectIDs: []string{"p1"}}}
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/cases/1", http.StatusOK},
+		{http.MethodPost, "/cases/search", http.StatusOK},
+		{http.MethodPost, "/projects/aggregate", http.StatusOK},
+		{http.MethodPost, "/cases/volume-trend", http.StatusOK},
+		{http.MethodPost, "/attachments/locate", http.StatusOK},
+		{http.MethodPost, "/attachments/upload", http.StatusForbidden},
+		{http.MethodPost, "/attachments/delete", http.StatusForbidden},
+		{http.MethodPost, "/cases", http.StatusForbidden},
+		{http.MethodPost, "/cases/1/comments", http.StatusForbidden},
+		{http.MethodPatch, "/cases/1", http.StatusForbidden},
+		{http.MethodPut, "/cases/1", http.StatusForbidden},
+		{http.MethodDelete, "/cases/1", http.StatusForbidden},
+	} {
+		called := false
+		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+		rec := httptest.NewRecorder()
+		callerIdentityMiddleware(access)(next).ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != tc.want {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+		if called != (tc.want == http.StatusOK) {
+			t.Errorf("%s %s: handler called = %v", tc.method, tc.path, called)
+		}
+	}
+}
+
+// Everyone else is untouched: only a ReadOnly scope is limited to reads.
+func TestCallerIdentityMiddleware_OtherCallersMayWrite(t *testing.T) {
+	for name, scope := range map[string]service.AccessScope{
+		"customer": {ViewerEmail: "a@customer.example", ProjectIDs: []string{"p1"}},
+		"staff":    {Unrestricted: true},
+	} {
+		called := false
+		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+		rec := httptest.NewRecorder()
+		callerIdentityMiddleware(stubAccess{scope: scope})(next).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/cases", nil))
+		if !called || rec.Code != http.StatusOK {
+			t.Errorf("%s: POST /cases = %d, handler called = %v, want it to pass", name, rec.Code, called)
+		}
+	}
+}
+
+// An account owner's view-all header applies to reads only: a write is resolved
+// as a customer scoped to the caller's contact projects, so they can act on a
+// project they are a contact of and nowhere else.
+func TestCallerIdentityMiddleware_OwnerWriteResolvesAsCustomer(t *testing.T) {
+	for _, tc := range []struct {
+		method, path               string
+		wantReadOnly, wantMemberOf bool
+	}{
+		{http.MethodGet, "/cases/1", true, false},
+		{http.MethodPost, "/cases/search", true, false},
+		{http.MethodPatch, "/cases/1", false, true},
+		{http.MethodPost, "/cases/1/comments", false, true},
+	} {
+		var got auth.Identity
+		access := identityEchoAccess{got: &got}
+		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req = req.WithContext(auth.WithIdentity(req.Context(), auth.Identity{ViewAllReadOnly: true}))
+		callerIdentityMiddleware(access)(next).ServeHTTP(httptest.NewRecorder(), req)
+		if got.ViewAllReadOnly != tc.wantReadOnly || got.ScopeToMemberships != tc.wantMemberOf {
+			t.Errorf("%s %s: identity viewAllReadOnly=%v scopeToMemberships=%v, want %v/%v",
+				tc.method, tc.path, got.ViewAllReadOnly, got.ScopeToMemberships, tc.wantReadOnly, tc.wantMemberOf)
+		}
+	}
+}
+
+// identityEchoAccess records the identity ResolveScope was asked about.
+type identityEchoAccess struct {
+	service.AccessService
+	got *auth.Identity
+}
+
+func (s identityEchoAccess) ResolveScope(ctx context.Context) (service.AccessScope, error) {
+	*s.got = auth.IdentityFromContext(ctx)
+	return service.AccessScope{}, nil
 }

@@ -281,7 +281,7 @@ func TestChangeRequestSeedIntegration_AssignedGroupProvisionsOnlyTheInternalPers
 	// john.smith (external, in the group) cannot decide even with a row forced
 	// in; alice can, and the seeded CAB group takes over.
 	f.forceApprover(id, "Peer Approval", seedJohnID)
-	f.wantForbidden("john.smith on the peer stage", f.decide(id, seedJohnID, "approved"), "only active internal (WSO2) users")
+	f.wantForbidden("john.smith on the peer stage", f.decide(id, seedJohnID, "approved"), "only active internal (Choreo Labs) users")
 	if err := f.decide(id, seedAliceID, "approved"); err != nil {
 		t.Fatalf("alice peer approval: %v", err)
 	}

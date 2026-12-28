@@ -23,12 +23,14 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/mail"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	xhtml "golang.org/x/net/html"
 )
@@ -66,6 +68,9 @@ var projectContactInvitedExistingTemplateRaw string
 //go:embed templates/project_contact_invited_reminder.html
 var projectContactInvitedReminderTemplateRaw string
 
+//go:embed templates/project_contact_added_internal.html
+var projectContactAddedInternalTemplateRaw string
+
 //go:embed templates/project_contact_registered.html
 var projectContactRegisteredTemplate string
 
@@ -78,34 +83,24 @@ var approvalRequestedTemplateRaw string
 //go:embed templates/approval_decided.html
 var approvalDecidedTemplateRaw string
 
-// wso2LogoURL is WSO2's own official logo asset, served from wso2.cachefly.net
-// (WSO2's public CDN for site assets — not third-party hosting). An earlier
-// version embedded the logo as an inline base64 data: URI instead, avoiding
-// any external fetch — but Gmail (and most major webmail clients) strip
-// data: URI images from received HTML mail as a security measure, which is
-// why the logo showed as a broken image regardless of how it was encoded.
-// A cid:-referenced inline MIME attachment would avoid the external fetch
-// too, but the internal email-sending service this client calls only
-// supports plain Content-Disposition: attachment, not inline/Content-ID —
-// so a real, fetchable URL is the only option that actually renders today.
-// This CDN URL, not a self-hosted endpoint, was the explicit choice made
-// over hosting the same bytes from this service's own endpoint, which
-// isn't reachable from outside WSO2's network.
-const wso2LogoURL = "https://wso2.cachefly.net/wso2/sites/all/image_resources/logos/WSO2-Logo-Black.png"
+// defaultLogoURL is the dark-coloured logo used on the light header of most
+// emails when EMAIL_LOGO_DARK_URL is unset. It must be a real, publicly
+// fetchable https URL: Gmail (and most major webmail clients) strip data: URI
+// images, and the internal email-sending service this client calls only
+// supports plain Content-Disposition: attachment, not inline/Content-ID, so a
+// cid: reference is not an option either.
+const defaultLogoURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-navy-400px.png"
 
-// wso2LogoLightURL is the same logo for the dark header band of the
-// onboarding emails, written straight into those templates' HTML. The
-// identifier says "Light" (the logo's own color, for the EMAIL_LOGO_LIGHT_URL
-// override below) even though the actual CDN asset's own filename says
-// "White" — that's WSO2's own naming for the file, not a convention this
-// service controls.
-const wso2LogoLightURL = "https://wso2.cachefly.net/wso2/sites/all/image_resources/logos/WSO2-Logo-White.png"
+// defaultLogoLightURL is the light-coloured logo for the dark header band of
+// the onboarding emails (EMAIL_LOGO_LIGHT_URL overrides it), written straight
+// into those templates' HTML.
+const defaultLogoLightURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-light-400px.png"
 
-// bakeLogo substitutes wso2LogoURL into raw's <!-- [LOGO_SRC] --> placeholder.
+// bakeLogo substitutes defaultLogoURL into raw's <!-- [LOGO_SRC] --> placeholder.
 // Done once per template at package init rather than on every Render* call,
 // since the logo never varies between emails.
 func bakeLogo(raw string) string {
-	return strings.Replace(raw, "<!-- [LOGO_SRC] -->", wso2LogoURL, 1)
+	return strings.Replace(raw, "<!-- [LOGO_SRC] -->", defaultLogoURL, 1)
 }
 
 var (
@@ -121,6 +116,7 @@ var (
 	projectContactInvitedNewTemplate      = bakeLogo(projectContactInvitedNewTemplateRaw)
 	projectContactInvitedExistingTemplate = bakeLogo(projectContactInvitedExistingTemplateRaw)
 	projectContactInvitedReminderTemplate = bakeLogo(projectContactInvitedReminderTemplateRaw)
+	projectContactAddedInternalTemplate   = bakeLogo(projectContactAddedInternalTemplateRaw)
 
 	projectReactivatedTemplate = bakeLogo(projectReactivatedTemplateRaw)
 
@@ -135,7 +131,7 @@ func logoTemplates() []*string {
 		&crPlanDateNoticeTemplate, &caseAssignedTemplate, &caseCreatedTemplate,
 		&internalNoteTemplate, &severityChangedTemplate,
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&projectReactivatedTemplate, &slaBreachTeamTemplate, &slaBreachAssigneeTemplate,
 		&caseEscalatedTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
 		&casePagingTemplate, &approvalRequestedTemplate, &approvalDecidedTemplate,
@@ -151,19 +147,19 @@ func SetLogoURLs(logo, logoLight string) {
 	logo, logoLight = strings.TrimSpace(logo), strings.TrimSpace(logoLight)
 	for _, t := range logoTemplates() {
 		if logo != "" {
-			*t = strings.ReplaceAll(*t, wso2LogoURL, html.EscapeString(logo))
+			*t = strings.ReplaceAll(*t, defaultLogoURL, html.EscapeString(logo))
 		}
 		if logoLight != "" {
-			*t = strings.ReplaceAll(*t, wso2LogoLightURL, html.EscapeString(logoLight))
+			*t = strings.ReplaceAll(*t, defaultLogoLightURL, html.EscapeString(logoLight))
 		}
 	}
 }
 
-// onboardingTemplates lists the four onboarding email templates.
+// onboardingTemplates lists the five onboarding email templates.
 func onboardingTemplates() []*string {
 	return []*string{
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 	}
 }
 
@@ -343,7 +339,7 @@ func companyNameTemplates() []*string {
 		&severityChangedTemplate, &projectReactivatedTemplate, &slaBreachTeamTemplate,
 		&slaBreachAssigneeTemplate, &statusChangedTemplate,
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
-		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate,
+		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&casePagingTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
 		&approvalRequestedTemplate, &approvalDecidedTemplate,
 	}
@@ -479,7 +475,7 @@ func (b *inlineImageBudget) allow(size int) bool {
 // URI. This exists because Gmail (and most major webmail clients) strip a
 // data: image src from received HTML on render, regardless of how
 // correctly it's encoded — the same reason internal/notifications' own
-// wso2LogoURL switched the WSO2 logo off a baked-in data: URI. A proper
+// defaultLogoURL switched the logo off a baked-in data: URI. A proper
 // cid:-referenced MIME part is the universally-supported way any mail
 // client renders an inline image; entity-service has no way to produce
 // one, hence this extraction step. See ServiceNow's own outbound mail (a
@@ -856,10 +852,91 @@ func sanitizeAnnouncementRichText(s string, budget *inlineImageBudget) (string, 
 	return sanitizeRichTextMode(s, budget, true)
 }
 
+// Limits on the work done when rendering email HTML. Normal comments are far
+// below both; they only bound oversized input.
+const (
+	// maxRichTextInput is the most HTML (in bytes) handed to the tokenizer. It
+	// sits above the inline image caps, since images arrive as base64 text.
+	maxRichTextInput = 16 << 20
+	// maxOpenTagDepth is the deepest open-tag stack kept. A tag opened beyond
+	// it is dropped, while its inner text is still rendered.
+	maxOpenTagDepth = 256
+)
+
+// droppedTrackedTags are the tag names that produce output when written, and
+// so the only ones whose dropped start tags are counted (see the depth check).
+var droppedTrackedTags = map[string]bool{
+	"p": true, "div": true, "span": true, "a": true, "blockquote": true,
+	"pre": true, "code": true, "li": true, "ul": true, "ol": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"b": true, "strong": true, "i": true, "em": true, "u": true, "s": true,
+	"table": true, "tr": true, "th": true, "td": true,
+}
+
+// truncateRichTextInput cuts s to at most maxRichTextInput bytes, on a rune
+// boundary and before any tag the cut would leave half written.
+func truncateRichTextInput(s string) string {
+	if len(s) <= maxRichTextInput {
+		return s
+	}
+	s = s[:maxRichTextInput]
+	// Cut at the start of the last rune only when that rune is incomplete.
+	if n := len(s); n > 0 {
+		i := n - 1
+		for i > 0 && !utf8.RuneStart(s[i]) {
+			i--
+		}
+		if !utf8.FullRuneInString(s[i:]) {
+			s = s[:i]
+		}
+	}
+	// A '<' after the last '>' starts either literal text ("1 < 2") or a tag
+	// the cut left half written. Only the tokenizer can tell: a tag it cannot
+	// finish ends in an error token that still holds the unread bytes, while
+	// literal text comes back as a text token and is kept.
+	if i := strings.LastIndexByte(s, '<'); i > strings.LastIndexByte(s, '>') {
+		z := xhtml.NewTokenizer(strings.NewReader(s[i:]))
+		if z.Next() == xhtml.ErrorToken && len(z.Raw()) > 0 {
+			s = s[:i]
+		}
+	}
+	return s
+}
+
+// truncatedNotice is appended to the rendered output when the input was cut at
+// maxRichTextInput, so a reader can tell the cut was deliberate.
+const truncatedNotice = "<br>[Content truncated]"
+
+// trimBoundaryBreaksBytes is trimBoundaryBreaks on a byte slice. It returns a
+// sub-slice of p and allocates nothing.
+func trimBoundaryBreaksBytes(p []byte) []byte {
+	br := []byte("<br>")
+	p = bytes.TrimSpace(p)
+	for bytes.HasSuffix(p, br) {
+		p = bytes.TrimSpace(p[:len(p)-len(br)])
+	}
+	for bytes.HasPrefix(p, br) {
+		p = bytes.TrimSpace(p[len(br):])
+	}
+	return p
+}
+
 func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) (string, []InlineImage) {
+	truncated := false
+	if len(s) > maxRichTextInput {
+		slog.Warn("rich text input truncated before rendering", "originalBytes", len(s), "limitBytes", maxRichTextInput)
+		s = truncateRichTextInput(s)
+		truncated = true
+	}
 	z := xhtml.NewTokenizer(strings.NewReader(s))
 	var b bytes.Buffer
 	var stack []openTag
+	// dropped counts start tags dropped past maxOpenTagDepth, by name, whose
+	// end tag has not been seen yet.
+	dropped := map[string]int{}
+	// cellDepth is the number of table cells currently open on the stack, so
+	// a paragraph can tell whether it is inside a cell without a stack scan.
+	cellDepth := 0
 	var images []InlineImage
 
 	// closeTopTag pops the stack's top entry and writes its close. A table
@@ -872,9 +949,15 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 		top := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if top.cell {
-			cell := trimBoundaryBreaks(string(b.Bytes()[top.cellStart:]))
-			b.Truncate(top.cellStart)
-			b.WriteString(cell)
+			cellDepth--
+			// Rewrite the cell only when trimming removed something, so the
+			// common case neither allocates nor copies.
+			buf := b.Bytes()
+			cell := buf[top.cellStart:]
+			if trimmed := trimBoundaryBreaksBytes(cell); len(trimmed) != len(cell) {
+				n := copy(cell, trimmed)
+				b.Truncate(top.cellStart + n)
+			}
 		}
 		b.WriteString(top.out)
 	}
@@ -890,7 +973,11 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 			for len(stack) > 0 {
 				closeTopTag()
 			}
-			return trimBoundaryBreaks(b.String()), images
+			out := trimBoundaryBreaks(b.String())
+			if truncated {
+				out += truncatedNotice
+			}
+			return out, images
 
 		case xhtml.TextToken:
 			b.WriteString(escapeHTML(string(z.Text())))
@@ -952,14 +1039,29 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 				continue
 			}
 
+			// Past the depth cap a tag is dropped: nothing is written for it
+			// and nothing is pushed, so its inner text is still rendered and
+			// every open tag that was written still gets its close. Dropped
+			// tags are counted by name so that their own end tags are
+			// consumed here and never close an outer tag that was written.
+			// Only names the sanitizer writes output for are counted: an
+			// unknown tag writes nothing, so its end tag closing an
+			// unknown entry early changes nothing, and counting it would
+			// let the map grow with every distinct name in the input. The
+			// map therefore never holds more than droppedTrackedTags.
+			if len(stack) >= maxOpenTagDepth {
+				drainAttrs(z, hasAttr)
+				if droppedTrackedTags[tag] {
+					dropped[tag]++
+				}
+				continue
+			}
+
 			switch tag {
 			case "p", "div":
 				// A table cell keeps the plain rule: its own paragraph breaks are
 				// trimmed so a row does not grow an empty line (see closeTopTag).
-				inCell := false
-				for _, open := range stack {
-					inCell = inCell || open.cell
-				}
+				inCell := cellDepth > 0
 				if keepStyles && !inCell {
 					style := inlineStyleAttr(z, hasAttr)
 					if tag == "p" {
@@ -1030,6 +1132,7 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 				}
 				b.WriteString(open)
 				stack = append(stack, openTag{name: tag, out: "</" + tag + ">", cell: true, cellStart: b.Len()})
+				cellDepth++
 			case "span":
 				style := ""
 				if keepStyles {
@@ -1070,6 +1173,10 @@ func sanitizeRichTextMode(s string, budget *inlineImageBudget, keepStyles bool) 
 
 		case xhtml.EndTagToken:
 			name, _ := z.TagName()
+			if n := dropped[string(name)]; n > 0 {
+				dropped[string(name)] = n - 1
+				continue
+			}
 			if len(stack) > 0 && stack[len(stack)-1].name == string(name) {
 				closeTopTag()
 			}
@@ -1505,6 +1612,9 @@ type ProjectContactInvitedEmailData struct {
 	ProjectKey  string
 	Roles       []string
 	PortalURL   string
+	// ProjectURL is the project's page in the Customer Portal, the target of
+	// the "added to a project" email's button.
+	ProjectURL string
 	// AccountCreated is true only when the identity step ran for this
 	// record and created the account. The "new" template then says so;
 	// otherwise it only explains how to sign in, making no claim about
@@ -1565,8 +1675,16 @@ func renderProjectContactInvited(tmpl string, d ProjectContactInvitedEmailData) 
 		"<!-- [PROJECT_KEY] -->", escapeHTML(d.ProjectKey),
 		"<!-- [ROLES] -->", escapeHTML(roles),
 		"<!-- [PORTAL_URL] -->", escapeHTML(d.PortalURL),
+		"<!-- [PROJECT_URL] -->", escapeHTML(d.ProjectURL),
 	)
 	return replacer.Replace(tmpl)
+}
+
+// RenderProjectContactAddedInternalEmail fills in the notice sent to an
+// internal person added as a contact of an internal project: they already have
+// an account, so it says only that they were added and links to the project.
+func RenderProjectContactAddedInternalEmail(d ProjectContactInvitedEmailData) string {
+	return renderProjectContactInvited(projectContactAddedInternalTemplate, d)
 }
 
 // ProjectContactRegisteredEmailData fills the Welcome email sent after a

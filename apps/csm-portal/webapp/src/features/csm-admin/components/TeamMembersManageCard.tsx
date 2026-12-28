@@ -106,7 +106,8 @@ function ManageBody({ teamKey }: { teamKey: string }): JSX.Element {
   const tierByUser = useMemo(() => {
     const out = new Map<string, AlertTier | "">();
     for (const m of chain.data?.members ?? []) {
-      if (m.teamKey === teamKey) out.set(m.userId, tierOfRank(m.responderRank));
+      // A rotation row (homeTeamKey) is someone else's membership, held for this team.
+      if (m.teamKey === teamKey && !m.homeTeamKey) out.set(m.userId, tierOfRank(m.responderRank));
     }
     return out;
   }, [chain.data, teamKey]);

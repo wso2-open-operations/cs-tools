@@ -18,9 +18,12 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -321,6 +324,53 @@ func (f *fakeTeamSearchClient) SearchTeams(_ context.Context, body []byte) ([]by
 	return f.resp, f.err
 }
 
+// pagedTeamSearchClient serves total teams and, like entity-service, refuses a
+// page larger than 50.
+type pagedTeamSearchClient struct {
+	total int
+	pages []int
+}
+
+func (f *pagedTeamSearchClient) SearchTeams(_ context.Context, body []byte) ([]byte, error) {
+	var req struct {
+		Pagination struct{ Limit, Offset int } `json:"pagination"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, err
+	}
+	if req.Pagination.Limit > 50 {
+		return nil, errors.New("limit cannot exceed 50")
+	}
+	f.pages = append(f.pages, req.Pagination.Limit)
+	teams := []map[string]string{}
+	for i := req.Pagination.Offset; i < min(req.Pagination.Offset+req.Pagination.Limit, f.total); i++ {
+		teams = append(teams, map[string]string{"id": fmt.Sprintf("team-%d", i), "name": fmt.Sprintf("Team %d", i)})
+	}
+	return json.Marshal(map[string]any{"teams": teams, "total": f.total})
+}
+
+func TestReferenceHandler_SearchTeams_PagesLargeRequests(t *testing.T) {
+	fake := &pagedTeamSearchClient{total: 120}
+	h := NewReferenceHandler(testDirectory(t)).WithEntityClient(fake)
+	w := httptest.NewRecorder()
+	h.SearchTeams(w, withUser(httptest.NewRequest(http.MethodPost, "/teams/search",
+		strings.NewReader(`{"pagination":{"limit":120}}`))))
+
+	assertStatus(t, w, http.StatusOK)
+	got := decodeJSON[directory.SearchTeamsResponse](t, w)
+	if len(got.Teams) != 120 || got.Total != 120 {
+		t.Errorf("got %d teams, total %d, want 120 and 120", len(got.Teams), got.Total)
+	}
+	for i, team := range got.Teams {
+		if want := fmt.Sprintf("team-%d", i); team.ID != want {
+			t.Fatalf("teams[%d].id = %q, want %q (every upstream page, in order)", i, team.ID, want)
+		}
+	}
+	if want := []int{50, 50, 20}; !slices.Equal(fake.pages, want) {
+		t.Errorf("upstream page sizes = %v, want %v", fake.pages, want)
+	}
+}
+
 func TestReferenceHandler_SearchTeams_FromEntityService(t *testing.T) {
 	const unknownID = "99999999-9999-9999-9999-999999999999"
 
@@ -390,5 +440,53 @@ func TestReferenceHandler_SearchTeams_MatchesRegistryNamesIgnoringCase(t *testin
 	got := decodeJSON[directory.SearchTeamsResponse](t, w)
 	if len(got.Teams) != 1 || got.Teams[0].ID != "abt-1" || got.Teams[0].Family != "cre-abt" {
 		t.Errorf("teams = %+v, want the registry row for a differently-cased team name", got.Teams)
+	}
+}
+
+func TestReferenceHandler_SearchTeams_AccountBasedTeamNotInRegistry(t *testing.T) {
+	const sreID = "43A1B721-4774-07D0-5878-B2C4116D43A1"
+	fake := &fakeTeamSearchClient{resp: []byte(`{"teams":[` +
+		`{"id":"` + sreID + `","name":"unlisted sre","type":"sre-abt"},` +
+		`{"id":"22222222-2222-2222-2222-222222222222","name":"unlisted cre","type":"cre-abt"},` +
+		`{"id":"33333333-3333-3333-3333-333333333333","name":"unlisted other","type":"sre-iaas"}],"total":3}`)}
+	h := NewReferenceHandler(testDirectory(t)).WithEntityClient(fake)
+	w := httptest.NewRecorder()
+	h.SearchTeams(w, withUser(httptest.NewRequest(http.MethodPost, "/teams/search", strings.NewReader(`{}`))))
+
+	assertStatus(t, w, http.StatusOK)
+	got := decodeJSON[directory.SearchTeamsResponse](t, w).Teams
+	if len(got) != 3 {
+		t.Fatalf("teams = %+v, want 3", got)
+	}
+	if got[0].Family != "sre-abt" || got[0].SreGroupID != strings.ToLower(sreID) || got[0].CreGroupID != "" {
+		t.Errorf("sre-abt row = %+v, want family and its lower-cased id as sreGroupId", got[0])
+	}
+	if got[1].Family != "cre-abt" || got[1].CreGroupID != "22222222-2222-2222-2222-222222222222" || got[1].SreGroupID != "" {
+		t.Errorf("cre-abt row = %+v, want family and its id as creGroupId", got[1])
+	}
+	if got[2].Family != "" || got[2].SreGroupID != "" || got[2].CreGroupID != "" {
+		t.Errorf("other row = %+v, want no family or group id", got[2])
+	}
+}
+
+func TestReferenceHandler_SearchTeams_UnusedAccountTeamTypeIsLeftOut(t *testing.T) {
+	fake := &fakeTeamSearchClient{resp: []byte(`{"teams":[` +
+		`{"id":"11111111-1111-1111-1111-111111111111","name":"apollo","type":"sre-abt","hasAccounts":true},` +
+		`{"id":"22222222-2222-2222-2222-222222222222","name":"SaaS Night cover","type":"sre-abt","hasAccounts":false},` +
+		`{"id":"33333333-3333-3333-3333-333333333333","name":"iaas","type":"sre-iaas","hasAccounts":false},` +
+		`{"id":"44444444-4444-4444-4444-444444444444","name":"older entity","type":"cre-abt"}],"total":4}`)}
+	h := NewReferenceHandler(testDirectory(t)).WithEntityClient(fake)
+	w := httptest.NewRecorder()
+	h.SearchTeams(w, withUser(httptest.NewRequest(http.MethodPost, "/teams/search", strings.NewReader(`{}`))))
+
+	assertStatus(t, w, http.StatusOK)
+	var names []string
+	for _, tm := range decodeJSON[directory.SearchTeamsResponse](t, w).Teams {
+		names = append(names, tm.Name)
+	}
+	// A lower-case name is capitalised; an account-based type nobody uses is dropped;
+	// another type is kept whatever its flag; a response with no flag is not filtered.
+	if want := []string{"Apollo", "iaas", "Older entity"}; !slices.Equal(names, want) {
+		t.Errorf("names = %v, want %v", names, want)
 	}
 }

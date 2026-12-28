@@ -246,3 +246,74 @@ describe("CasePagingPanel: the CRE chain as a team-by-level matrix", () => {
     await waitFor(() => expect(document.activeElement?.id).toBe("cp-r1-lyra"));
   });
 });
+
+describe("CasePagingPanel: people a rotation moves onto Americas", () => {
+  /** Val's colleague Rio is on the Brazil rotation: listed under Americas on
+   *  their own (Vega) membership, with the home team named. */
+  function rotationChain(rank = 0): PagingChainResponse {
+    const base = matrixChain();
+    return {
+      ...base,
+      canEdit: { ...base.canEdit, responderTeams: ["vega", "americas"] },
+      members: [
+        ...base.members,
+        pagingMember({ membershipId: "v4", name: "Rio Rota", ...abt("vega", "Vega_abt_cre_team") }),
+        pagingMember({
+          membershipId: "v4",
+          name: "Rio Rota",
+          responderRank: rank,
+          homeTeamKey: "vega",
+          homeTeamName: "Vega_abt_cre_team",
+          ...AMERICAS,
+        }),
+      ],
+    };
+  }
+
+  it("offers them as an Americas responder, naming their home team, and sends the team with the pick", async () => {
+    chain.data = rotationChain();
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /Edit alert chain/ }));
+    const pick = screen.getByLabelText("Americas 2nd responder");
+    expect(within(pick).getByRole("option", { name: "Rio Rota · Vega (rotation)" })).toBeInTheDocument();
+    fireEvent.change(pick, { target: { value: "v4" } });
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({ membershipId: "v4", responderRank: 2, teamKey: "americas" }),
+    );
+  });
+
+  it("shows one holding an Americas slot under Americas, and clears it for Americas", async () => {
+    chain.data = rotationChain(2);
+    renderPanel();
+    const slots = within(screen.getByRole("list", { name: "Americas responders" })).getAllByRole("listitem");
+    expect(slots[1]).toHaveTextContent("Rio Rota · Vega (rotation)");
+    // Their own team's column does not show the Americas slot.
+    expect(screen.getByRole("list", { name: "Vega responders" })).not.toHaveTextContent("Rio Rota");
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit alert chain/ }));
+    fireEvent.change(screen.getByLabelText("Americas 2nd responder"), { target: { value: "" } });
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({ membershipId: "v4", responderRank: 0, teamKey: "americas" }),
+    );
+  });
+
+  it("keeps them out of Americas' Team leads and America lead pickers", () => {
+    chain.data = rotationChain();
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /Edit alert chain/ }));
+    const addLead = screen.getByRole("combobox", { name: "Add a Americas Team lead" });
+    expect(within(addLead).queryByRole("option", { name: /Rio Rota/ })).not.toBeInTheDocument();
+    const head = screen.getByLabelText("Americas America lead");
+    expect(within(head).queryByRole("option", { name: /Rio Rota/ })).not.toBeInTheDocument();
+  });
+
+  it("still offers them under their own team, with no team sent", async () => {
+    chain.data = rotationChain();
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /Edit alert chain/ }));
+    const pick = screen.getByLabelText("Vega 3rd responder");
+    expect(within(pick).getByRole("option", { name: "Rio Rota" })).toBeInTheDocument();
+    fireEvent.change(pick, { target: { value: "v4" } });
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ membershipId: "v4", responderRank: 3 }));
+  });
+});

@@ -19,6 +19,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ThemeProvider, createTheme } from "@wso2/oxygen-ui";
 import AttachmentListItem from "@case-details-attachments/AttachmentListItem";
 import type { CaseAttachment } from "@features/support/types/cases";
+import { formatDateTime } from "@features/support/utils/support";
+import { TestProviders } from "@utils/test-utils/TestProviders";
 
 const mockAttachment: CaseAttachment = {
   id: "att-1",
@@ -37,13 +39,13 @@ function renderItem(
   isDownloadLoading = false,
 ) {
   return render(
-    <ThemeProvider theme={createTheme()}>
+    <TestProviders><ThemeProvider theme={createTheme()}>
       <AttachmentListItem
         attachment={att}
         onDownload={onDownload}
         isDownloadLoading={isDownloadLoading}
       />
-    </ThemeProvider>,
+    </ThemeProvider></TestProviders>,
   );
 }
 
@@ -55,7 +57,10 @@ describe("AttachmentListItem", () => {
     expect(
       screen.getByText(/Uploaded by user@example.com/),
     ).toBeInTheDocument();
-    expect(screen.getByText("2026-02-13 10:00:00")).toBeInTheDocument();
+    // The row shows the created time through formatDateTime (since 66f799ddd), not the raw API string.
+    expect(
+      screen.getByText(formatDateTime(mockAttachment.createdOn)),
+    ).toBeInTheDocument();
   });
 
   it("should call onDownload when Download button is clicked", () => {

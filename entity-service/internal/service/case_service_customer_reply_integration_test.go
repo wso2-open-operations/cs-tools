@@ -131,16 +131,20 @@ func seedCustomerReplyFixture(t *testing.T, pool *pgxpool.Pool) {
 
 	mustExec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'Customer Reply Test Account', 'CR-ACC-1', 'sf-cr-acc-1')`, crAccountID, now)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'Customer Reply Test Contact', $3)`, crContactID, now, crAccountID)
-	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'CRTEST', 'sf-crtest', $3)`, crProjectID, now, crAccountID)
-	mustExec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
-		VALUES (gen_random_uuid(), $1, $1, 'test', 'test', $2, $3, $4, 'REGISTERED')`, now, crCustomerEmail, crContactID, crProjectID)
 	mustExec(`INSERT INTO "user" (id, created_on, updated_on, user_name, first_name, last_name, email, user_type)
 		VALUES ($1, $2, $2, 'cr-customer', 'Dave', 'Mendis', $3, 'EXTERNAL')`, crCustomerUserID, now, crCustomerEmail)
 	mustExec(`INSERT INTO "user" (id, created_on, updated_on, user_name, first_name, last_name, email, user_type)
 		VALUES ($1, $2, $2, 'cr-staff', 'Jane', 'Doe', $3, 'INTERNAL')`, crStaffUserID, now, crStaffEmail)
+	// user_type is recomputed from roles by the AFTER INSERT trigger; re-assert it, and link the
+	// membership's account_contact to the customer (a membership grants only a linked, active person).
+	mustExec(`UPDATE "user" SET user_type = 'EXTERNAL'::user_type_enum WHERE id = $1`, crCustomerUserID)
+	mustExec(`UPDATE "user" SET user_type = 'INTERNAL'::user_type_enum WHERE id = $1`, crStaffUserID)
+	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id, user_id)
+		VALUES ($1, $2, $2, 'test', 'test', 'Customer Reply Test Contact', $3, $4)`, crContactID, now, crAccountID, crCustomerUserID)
+	mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
+		VALUES ($1, $2, $2, 'test', 'test', 'CRTEST', 'sf-crtest', $3)`, crProjectID, now, crAccountID)
+	mustExec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
+		VALUES (gen_random_uuid(), $1, $1, 'test', 'test', $2, $3, $4, 'REGISTERED')`, now, crCustomerEmail, crContactID, crProjectID)
 
 	workItem := func(id, number, typ string) {
 		mustExecScoped(`INSERT INTO work_item (id, created_on, updated_on, created_by, updated_by, number, wso2_id, subject, type, project_id)

@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { clampSearchQuery } from "@utils/searchQuery";
 import type {
   BeChangeRequestApproval,
   BeChangeRequestCategory,
@@ -26,7 +27,7 @@ import type {
   BeChangeRequestType,
 } from "@api/backend/types";
 import { formatBackendTimestampForDisplay, parseBackendTimestamp } from "@utils/dateTime";
-import { isBlankHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { isBlankHtml, sanitizeEditorHtml } from "@utils/sanitizeHtml";
 import { anyOfPayload, completeAnyOfGroups, type AnyOfGroup } from "@features/csm-operations/utils/operationsAnyOf";
 
 type ChipColor = "default" | "info" | "warning" | "success" | "error";
@@ -1559,6 +1560,8 @@ export function buildChangeRequestSearchFilters(
   filters: ChangeRequestFilters,
   debouncedSearch: string,
 ): NonNullable<BeChangeRequestSearchPayload["filters"]> {
+  // Never send a free-text query longer than the backend accepts.
+  debouncedSearch = clampSearchQuery(debouncedSearch);
   // SRE team and tag share the one generic `filters` array, so both entries
   // are collected here rather than each spreading its own `filters` key.
   const fieldFilters = [
@@ -1671,10 +1674,14 @@ export interface CloneChangeRequestNavState {
   category?: BeChangeRequestCategory;
 }
 
-/** Rich-text field carried into the clone form only when it has real content. */
+/**
+ * Rich-text field carried into the clone form only when it has real content.
+ * It keeps the default sanitiser policy, so that cloning does not narrow what
+ * the editor emitted when the field was saved.
+ */
 function cloneableHtml(html?: string | null): string | undefined {
   if (!html || isBlankHtml(html)) return undefined;
-  return sanitizeRichTextHtml(html);
+  return sanitizeEditorHtml(html);
 }
 
 /**

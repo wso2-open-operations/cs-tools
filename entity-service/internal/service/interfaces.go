@@ -277,6 +277,16 @@ type AccountService interface {
 	// account's ServiceNow record changes for any reason. Intentional, by
 	// product decision — ServiceNow remains authoritative.
 	UpdateAccountTeams(ctx context.Context, req domain.UpdateAccountTeamsRequest) (domain.AccountDetail, error)
+	// CreateAccount creates an account with no Salesforce record, for the CSM
+	// portal backend acting for a signed-in admin only (a 403 for anyone else).
+	// A ValidationError is returned for a missing or too long name.
+	CreateAccount(ctx context.Context, req domain.CreateAccountRequest) (domain.AccountDetail, error)
+	// CreateAccountProject adds an Internal-type project to an account made by
+	// CreateAccount, for the same caller. A ValidationError is returned for a
+	// malformed id, a missing name or a key that is not letters, digits and
+	// hyphens; a NotFoundError when the account is missing or has a Salesforce
+	// record; a ConflictError when the key is taken.
+	CreateAccountProject(ctx context.Context, accountID string, req domain.CreateAccountProjectRequest) (domain.CreatedProject, error)
 }
 
 // SalesforceEventService handles POST /salesforce/events. Account fetch goes
@@ -1661,4 +1671,20 @@ type InlineImageLinker interface {
 	// LinkDescriptionImages, right after the record exists, links the drafts its
 	// description shows to it. Best effort: it never returns an error.
 	LinkDescriptionImages(ctx context.Context, workItemID, projectID, authorEmail, html string)
+}
+
+// InternalMemberService adds people to, and removes them from, a project whose
+// account is internal (no Salesforce record). It is separate from
+// ProjectMembershipWriteService so it works without the Salesforce connection
+// that service needs, and it refuses any project that has a Salesforce record
+// with a ValidationError. Callers are authorized like ProjectMembershipWriteService.
+type InternalMemberService interface {
+	// AddInternalMember adds the person, whose address must be in an allowed
+	// domain, as REGISTERED and publishes the "added to the project" event.
+	AddInternalMember(ctx context.Context, projectID string, req domain.CreateProjectMembershipRequest) (domain.ProjectMembership, error)
+	// RemoveInternalMember deactivates the person's membership.
+	RemoveInternalMember(ctx context.Context, projectID, email string) error
+	// UpdateInternalMemberRoles replaces the roles of an existing contact (at
+	// least one) in this database alone.
+	UpdateInternalMemberRoles(ctx context.Context, projectID string, req domain.UpdateInternalMembershipRolesRequest) (domain.ProjectMembership, error)
 }

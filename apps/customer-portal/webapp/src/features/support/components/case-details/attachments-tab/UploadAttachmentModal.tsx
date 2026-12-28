@@ -32,8 +32,10 @@ import {
 import { X } from "@wso2/oxygen-ui-icons-react";
 import { useCallback, useRef, useState, type JSX } from "react";
 import {
+  EMPTY_FILE_MESSAGE,
   entityAttachmentMaxBytes,
   formatLimit,
+  isEmptyFile,
 } from "@config/attachmentLimitsConfig";
 import { useStoredAttachmentUpload } from "@api/useStoredAttachments";
 import {
@@ -107,12 +109,15 @@ export default function UploadAttachmentModal({
   const [name, setName] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [fileSizeErrorVisible, setFileSizeErrorVisible] = useState(false);
+  const [fileEmptyErrorVisible, setFileEmptyErrorVisible] = useState(false);
 
   const fileTooLarge = file ? file.size > maxBytes : false;
+  const fileEmpty = file ? isEmptyFile(file) : false;
   const displayName = name.trim() || (file ? getBaseFileName(file.name) : "");
   const canUpload =
     !!file &&
     !fileTooLarge &&
+    !fileEmpty &&
     !!displayName &&
     (!!onSelect || (!isPending && (!!caseId || !!deploymentId)));
 
@@ -120,6 +125,7 @@ export default function UploadAttachmentModal({
     setFile(null);
     setName("");
     setFileSizeErrorVisible(false);
+    setFileEmptyErrorVisible(false);
     setUploadStep(null);
     setProgress(null);
     setStoredError(null);
@@ -143,6 +149,7 @@ export default function UploadAttachmentModal({
       } else {
         setFileSizeErrorVisible(false);
       }
+      setFileEmptyErrorVisible(!!selected && isEmptyFile(selected));
       if (selected && !name.trim()) {
         setName(getBaseFileName(selected.name));
       }
@@ -183,7 +190,7 @@ export default function UploadAttachmentModal({
   );
 
   const handleUpload = useCallback(() => {
-    if (!file || fileTooLarge) return;
+    if (!file || fileTooLarge || isEmptyFile(file)) return;
     const normalizedName = (name.trim() || getBaseFileName(file.name)).trim();
     const attachmentName = ensureExtension(
       normalizedName,
@@ -306,6 +313,15 @@ export default function UploadAttachmentModal({
             sx={{ mb: 2 }}
           >
             File size exceeds {maxLabel} limit.
+          </Alert>
+        )}
+        {fileEmptyErrorVisible && (
+          <Alert
+            severity="error"
+            onClose={() => setFileEmptyErrorVisible(false)}
+            sx={{ mb: 2 }}
+          >
+            {EMPTY_FILE_MESSAGE}
           </Alert>
         )}
         {storedError && (

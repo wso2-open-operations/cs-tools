@@ -126,6 +126,7 @@ var projectSearchSortColumns = map[string]string{
 	"goLiveDate":                        "p.onboarding_go_live_date",
 	"onboardingExpiryDate":              "p.onboarding_expiry_date",
 	"productionReadinessCompletionDate": "p.onboarding_production_readiness_completion_date",
+	"licenseDownloadedOn":               "p.consumption_tracking_file_generated_on",
 }
 
 // projectSearchOrderBy builds ORDER BY from a whitelist; the service has already

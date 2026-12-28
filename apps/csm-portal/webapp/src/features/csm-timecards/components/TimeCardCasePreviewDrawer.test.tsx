@@ -23,6 +23,12 @@ import { MemoryRouter } from "react-router";
 
 const getMock = vi.fn();
 const postMock = vi.fn();
+// The comment hooks reach @config/apiConfig, which throws at module load when
+// the runtime config (window.config) is absent, as it is under vitest. Stub it
+// the same way the other tests in this app do.
+vi.mock("@config/apiConfig", () => ({
+  apiConfig: { backendUrl: "https://example.test", streamEnabled: false },
+}));
 vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({ get: getMock, post: postMock }),
 }));
@@ -93,6 +99,25 @@ describe("TimeCardCasePreviewDrawer", () => {
 
     await waitFor(() => expect(screen.getByText("Cluster fails to start")).toBeInTheDocument());
     expect(getMock).toHaveBeenCalledWith("/cases/case-1");
+  });
+
+  it("renders no image from the work-log comment, since nothing resolves attachments here", () => {
+    getMock.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(
+      <TimeCardCasePreviewDrawer
+        card={{
+          ...CARD,
+          workLogComment:
+            '<p>hi</p><img src="/0123456789abcdef0123456789abcdef.iix" alt="a"><img src="0123456789abcdef0123456789abcdef" alt="b"><img src="https://files.example.com/a/0123456789abcdef0123456789abcdef.iix?x=1" alt="c">',
+        }}
+        actions={[]}
+        onClose={vi.fn()}
+        onDecide={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("hi")).toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull();
   });
 
   it("shows an error message when the case fails to load", async () => {

@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
@@ -79,7 +80,8 @@ func (s *pgProjectUpdateService) UpdateProject(ctx context.Context, id string, r
 	if s.access == nil {
 		return domain.ProjectUpdateResponse{}, &apierror.UnauthorizedError{Msg: "x-user-id-token header is required"}
 	}
-	if _, err := authorizeProject(ctx, s.access, id); err != nil {
+	scope, err := authorizeProject(ctx, s.access, id)
+	if err != nil {
 		return domain.ProjectUpdateResponse{}, err
 	}
 	if !hasStoredProjectFields(req) {
@@ -98,6 +100,15 @@ func (s *pgProjectUpdateService) UpdateProject(ctx context.Context, id string, r
 	updatedBy, err := s.resolveUpdatedBy(ctx)
 	if err != nil {
 		return domain.ProjectUpdateResponse{}, err
+	}
+
+	// Only the project's own settings are open to a customer-side caller. The
+	// closure-state fields and the other support-team fields are internal only,
+	// even on a project the caller is a registered contact of.
+	if !isInternalScope(scope) {
+		if fields := internalOnlyProjectFields(req); len(fields) > 0 {
+			return domain.ProjectUpdateResponse{}, &apierror.ForbiddenError{Msg: "only internal users may change " + strings.Join(fields, ", ")}
+		}
 	}
 
 	result, err := s.repo.UpdateProject(ctx, id, req, updatedBy)
@@ -155,4 +166,50 @@ func hasOnboardingDates(req domain.ProjectUpdateRequest) bool {
 	return req.OnboardingStartDate != nil || req.OnboardingGoLivePlanDate != nil ||
 		req.OnboardingGoLiveDate != nil || req.OnboardingExpiryDate != nil ||
 		req.OnboardingProductionReadinessCompletionDate != nil
+}
+
+// Project field rules for PATCH /projects/{id}:
+//
+//	field                                   customer-side   note
+//	hasAgent, hasKbReferences               allowed         the project's AI assistant settings; the
+//	                                                        customer portal sends these.
+//	verificationEnabled                     allowed         the project's pending-verification setting;
+//	                                                        the customer portal sends this.
+//	endDateClosureState,                    internal only   inputs to the project's closure state.
+//	  invoiceDueDateClosureState,
+//	  complianceViolationClosureState
+//	closureState                            internal only   direct override of the closure state.
+//	suspensionProcessState,                 internal only   account closure process fields.
+//	  suspensionProcessOverridden
+//	onboardingStatus, onboardingOwner,      internal only   onboarding tracking.
+//	  the five onboarding dates
+//
+// "Internal" is the same test as for case fields (isInternalScope).
+
+// internalOnlyProjectFields names the fields in req that only an internal
+// caller may set, in the order of the table above.
+func internalOnlyProjectFields(req domain.ProjectUpdateRequest) []string {
+	var fields []string
+	add := func(set bool, name string) {
+		if set {
+			fields = append(fields, name)
+		}
+	}
+	add(req.EndDateClosureState != nil, "endDateClosureState")
+	add(req.InvoiceDueDateClosureState != nil, "invoiceDueDateClosureState")
+	add(req.ComplianceViolationClosureState != nil, "complianceViolationClosureState")
+	add(req.ClosureState != nil, "closureState")
+	// != nil, not len > 0: an explicit JSON null is stored by the repository as
+	// the literal null (like hasStoredProjectFields), so it must be refused here
+	// too rather than treated as "not provided".
+	add(req.SuspensionProcessState != nil, "suspensionProcessState")
+	add(req.SuspensionProcessOverridden != nil, "suspensionProcessOverridden")
+	add(req.OnboardingStatus != nil, "onboardingStatus")
+	add(req.OnboardingOwner != nil, "onboardingOwner")
+	add(req.OnboardingStartDate != nil, "onboardingStartDate")
+	add(req.OnboardingGoLivePlanDate != nil, "onboardingGoLivePlanDate")
+	add(req.OnboardingGoLiveDate != nil, "onboardingGoLiveDate")
+	add(req.OnboardingExpiryDate != nil, "onboardingExpiryDate")
+	add(req.OnboardingProductionReadinessCompletionDate != nil, "onboardingProductionReadinessCompletionDate")
+	return fields
 }

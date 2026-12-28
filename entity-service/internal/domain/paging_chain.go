@@ -45,6 +45,14 @@ type PagingChainMember struct {
 	// ResponderRank is 1, 2 or 3 for the 1st, 2nd and 3rd responder of the
 	// team's Tier 1, 0 for none. Stored as alert_tier T1-T3.
 	ResponderRank int `json:"responderRank"`
+	// HomeTeamKey and HomeTeamName are set only on a rotation row: a person a
+	// rotation (the Brazil rotation) moves onto this team, who stays a member
+	// of their own team, the home team named here. MembershipID is then their
+	// home membership, and ResponderRank the slot it holds for this team
+	// (team_member.alert_tier_team_id, migration 0391). Such a row may only be
+	// picked as a responder: it is not a member of this team.
+	HomeTeamKey  string `json:"homeTeamKey,omitempty"`
+	HomeTeamName string `json:"homeTeamName,omitempty"`
 	// CanEditPhone is whether the caller may set this person's paging-only
 	// phone number (see PagingPhone).
 	CanEditPhone bool `json:"canEditPhone"`
@@ -177,6 +185,11 @@ type UpdatePagingMemberRequest struct {
 	// cre_head or cs_head. A new America lead, CRE head or CS head replaces
 	// the previous one, who steps back to lead or engineer.
 	Role *string `json:"role,omitempty"`
+	// TeamKey, with ResponderRank only, is the team whose slot it is. Absent
+	// or the membership's own team: their own team's slot. Another team: a
+	// person a rotation moves onto that team, given (or cleared from) that
+	// team's slot on their home membership.
+	TeamKey *string `json:"teamKey,omitempty"`
 }
 
 // PagingReadinessResponse answers "would each paging chain reach someone over

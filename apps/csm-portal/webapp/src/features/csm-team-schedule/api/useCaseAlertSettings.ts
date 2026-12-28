@@ -60,12 +60,13 @@ export function canViewCaseAlertSettings(s: CaseAlertSettings | undefined): bool
  * leads nothing, the tab): the server answers view false, not a refusal, for
  * somebody who may see nothing.
  */
-export function useCaseAlertSettings(): UseQueryResult<CaseAlertSettings, Error> {
+export function useCaseAlertSettings(enabled = true): UseQueryResult<CaseAlertSettings, Error> {
   const api = useBackendApi();
   return useQuery<CaseAlertSettings, Error>({
     queryKey: SETTINGS_KEY,
     queryFn: async () => (await api.get<CaseAlertSettings>(BASE)) ?? NO_CASE_ALERT_SETTINGS,
     staleTime: 60 * 1000,
+    enabled,
   });
 }
 

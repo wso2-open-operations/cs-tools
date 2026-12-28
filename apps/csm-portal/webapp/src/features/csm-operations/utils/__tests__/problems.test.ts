@@ -86,6 +86,12 @@ describe("countActiveProblemFilters", () => {
     expect(countActiveProblemFilters({ ...DEFAULT_PROBLEM_FILTERS, states: ["NEW"] })).toBe(1);
   });
 
+  it("is 1 when an assignee filter is set", () => {
+    expect(
+      countActiveProblemFilters({ ...DEFAULT_PROBLEM_FILTERS, assigneeIds: ["user-1"] }),
+    ).toBe(1);
+  });
+
   it("is 1 when an SRE team filter is set", () => {
     expect(
       countActiveProblemFilters({ ...DEFAULT_PROBLEM_FILTERS, sreTeamIds: ["team-1"] }),
@@ -125,7 +131,7 @@ describe("buildProblemSearchFilters", () => {
 
   it("merges state and SRE team into one filters array alongside searchQuery", () => {
     const out = buildProblemSearchFilters(
-      { search: "", states: ["NEW", "ASSESS"], sreTeamIds: ["team-apollo"], serviceIds: [] },
+      { search: "", states: ["NEW", "ASSESS"], sreTeamIds: ["team-apollo"], serviceIds: [], assigneeIds: [] },
       "disk",
     );
     expect(out).toEqual({
@@ -142,6 +148,12 @@ describe("buildProblemSearchFilters", () => {
     expect(
       buildProblemSearchFilters({ ...DEFAULT_PROBLEM_FILTERS, serviceIds: ["svc-1", "svc-2"] }, ""),
     ).toEqual({ filters: [{ field: "serviceId", op: "in", values: ["svc-1", "svc-2"] }] });
+  });
+
+  it("sends selected assignees as an assignedUserId/in generic filter entry", () => {
+    expect(
+      buildProblemSearchFilters({ ...DEFAULT_PROBLEM_FILTERS, assigneeIds: ["user-1", "user-2"] }, ""),
+    ).toEqual({ filters: [{ field: "assignedUserId", op: "in", values: ["user-1", "user-2"] }] });
   });
 
   it("sends selected SRE teams as an assignmentGroupId/in generic filter entry", () => {

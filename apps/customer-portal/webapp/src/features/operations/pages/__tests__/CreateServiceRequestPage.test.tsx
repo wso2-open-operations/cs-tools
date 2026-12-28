@@ -97,6 +97,18 @@ vi.mock("@features/operations/api/useGetCatalogItemVariables", () => ({
   useGetCatalogItemVariables: () => ({ data: undefined, isLoading: false }),
 }));
 
+vi.mock("@features/settings/api/useGetProjectContacts", () => ({
+  default: () => ({
+    data: [
+      { firstName: "Jane", lastName: "Doe", email: "jane@test.dev", membershipStatus: "REGISTERED", isCsAdmin: false, isPortalUser: true, isSecurityContact: false },
+      { firstName: "Sam", lastName: "Sec", email: "sam@test.dev", membershipStatus: "REGISTERED", isCsAdmin: false, isPortalUser: false, isSecurityContact: true },
+      { firstName: "Ian", lastName: "Invited", email: "ian@test.dev", membershipStatus: "INVITED", isCsAdmin: false, isPortalUser: true, isSecurityContact: false },
+    ],
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
 vi.mock("@features/operations/api/usePostCase", () => ({
   usePostCase: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -193,6 +205,20 @@ vi.mock("@context/success-banner/SuccessBannerContext", () => ({
 }));
 
 describe("CreateServiceRequestPage", () => {
+  it("pre-fills the watch list with the project's eligible registered contacts", () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <CreateServiceRequestPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("Jane Doe")).toBeInTheDocument();
+    // A security-only contact is not pre-filled, and an invited one is not offered.
+    expect(screen.queryByText("Sam Sec")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ian Invited")).not.toBeInTheDocument();
+  });
+
   it("renders create service request heading", () => {
     render(
       <QueryClientProvider client={queryClient}>

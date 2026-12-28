@@ -20,6 +20,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import PreferencesDialog from "@components/header/PreferencesDialog";
 import { ThemePreferenceProvider } from "@context/theme/ThemePreferenceContext";
 import { CaseTabsBehaviorProvider } from "@context/case-tabs/CaseTabsBehaviorContext";
+import { HostContext, type Host, type HostShell } from "@context/host/HostContext";
+
+/** A host whose shell names its theme, as One App's does. */
+function hostWithTheme(themeName: string): Host {
+  const view = { actionsSlot: null, searchQuery: "", themeName };
+  const shell: HostShell = {
+    subscribe: () => () => {},
+    getSnapshot: () => view,
+    setNav: vi.fn(),
+    setSearchResults: vi.fn(),
+    setPageTitle: vi.fn(),
+    setAccountMenu: vi.fn(),
+    locationChanged: vi.fn(),
+  };
+  return { name: "One App", onExit: vi.fn(), getTokens: vi.fn(), shell };
+}
 
 function renderDialog(open = true, onClose = vi.fn()) {
   return {
@@ -37,6 +53,34 @@ function renderDialog(open = true, onClose = vi.fn()) {
 describe("PreferencesDialog", () => {
   beforeEach(() => {
     localStorage.clear();
+  });
+
+  it("disables the theme select, and says why, while the host sets the theme", () => {
+    render(
+      <HostContext.Provider value={hostWithTheme("AcrylicOrangeTheme")}>
+        <ThemePreferenceProvider>
+          <CaseTabsBehaviorProvider>
+            <PreferencesDialog open onClose={vi.fn()} />
+          </CaseTabsBehaviorProvider>
+        </ThemePreferenceProvider>
+      </HostContext.Provider>,
+    );
+    expect(screen.getByLabelText("Select theme")).toHaveClass("Mui-disabled");
+    expect(screen.getByText("One App sets the theme. Change it there.")).toBeInTheDocument();
+  });
+
+  it("keeps the theme select when the host names no theme the portal knows", () => {
+    render(
+      <HostContext.Provider value={hostWithTheme("NoSuchTheme")}>
+        <ThemePreferenceProvider>
+          <CaseTabsBehaviorProvider>
+            <PreferencesDialog open onClose={vi.fn()} />
+          </CaseTabsBehaviorProvider>
+        </ThemePreferenceProvider>
+      </HostContext.Provider>,
+    );
+    expect(screen.getByLabelText("Select theme")).not.toHaveClass("Mui-disabled");
+    expect(screen.queryByText(/sets the theme/)).not.toBeInTheDocument();
   });
 
   it("renders nothing visible when closed", () => {

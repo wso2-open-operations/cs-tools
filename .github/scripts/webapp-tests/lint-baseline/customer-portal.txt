@@ -1,3 +1,19 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
 # Lint errors on main (eslint, severity error): <file> | <rule id> | <message>.
 # Line numbers are not part of the identity; rules that print a source frame are keyed by message plus the flagged line's text.
 # One line per occurrence. Regenerate from main when errors are fixed (a fixed entry is only reported, never failed).
@@ -116,7 +132,6 @@ src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @ty
 src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-unused-vars | '_h' is defined but never used.
 src/features/dashboard/components/cases-table/__tests__/CasesList.test.tsx | @typescript-eslint/no-unused-vars | '_sx' is defined but never used.
-src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.
 src/features/dashboard/components/cases-table/__tests__/CasesTable.test.tsx | @typescript-eslint/no-explicit-any | Unexpected any. Specify a different type.

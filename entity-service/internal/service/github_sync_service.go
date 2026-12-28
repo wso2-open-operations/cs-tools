@@ -346,6 +346,12 @@ func NewGithubSyncServiceWriting(repo repository.GithubSyncRepository, mutate re
 	return &githubSyncService{repo: repo, gh: gh, integrationLogins: integrationLoginSet(integrationLogin), issueAuthorLogin: strings.TrimSpace(integrationLogin), labels: labels, mutate: mutate}
 }
 
+// SkipReasonSMETeamRepository is the skip reason for a delivery from an SME
+// team's repository (sme_git_issue_team). Such a repository sends webhooks
+// only for the SME Git issue state recorder; the issue sync has nothing to do
+// with it. The delivery handler compares against it to log the skip quietly.
+const SkipReasonSMETeamRepository = "repository belongs to an SME team"
+
 func skip(reason string) (Outcome, error) { return Outcome{Skipped: reason}, nil }
 
 // HandleWebhook implements GithubSyncService.
@@ -398,6 +404,27 @@ func (s *githubSyncService) HandleWebhook(ctx context.Context, d Delivery) (Outc
 		}
 	} else if s.isOwnIssue(p) {
 		return skip("issue was raised by this service")
+	}
+
+	// An SME team's repository sends webhooks only for the SME Git issue state
+	// recorder, which has already run in front of this. It is not a
+	// service-request repository, so answering it would mean a pointless
+	// config-file read from GitHub per delivery (and an error for every one of
+	// them while no token is set). Like the guards above it touches nothing, so
+	// it sits outside the claim.
+	//
+	// A failed lookup is returned, not swallowed: the delivery answers 500 and
+	// stays retryable. GitHub does not redeliver a failed delivery by itself,
+	// so it needs a manual redelivery (or a recovery script); that run goes
+	// through the (idempotent) recorder again. Treating it as "not an
+	// SME repository" would instead fall through to the GitHub read this check
+	// exists to avoid. No claim is held yet, so there is nothing to release.
+	sme, err := s.repo.IsSMETeamRepository(ctx, p.Repository.Owner.Login, p.Repository.Name)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if sme {
+		return skip(SkipReasonSMETeamRepository)
 	}
 
 	if err := s.repo.ClaimDelivery(ctx, d.ID, d.Event, p.Action); err != nil {

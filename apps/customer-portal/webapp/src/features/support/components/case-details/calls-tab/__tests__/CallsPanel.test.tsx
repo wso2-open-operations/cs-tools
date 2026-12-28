@@ -22,6 +22,7 @@ import { format } from "date-fns";
 import { useGetCallRequests } from "@features/support/api/useGetCallRequests";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import {
+  CaseStatus,
   CALL_REQUEST_STATE_CANCELLED,
   CALL_REQUEST_STATE_CONCLUDED,
   CALL_REQUEST_STATE_CUSTOMER_REJECTED,
@@ -137,7 +138,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     expect(screen.getByTestId("calls-list-skeleton")).toBeInTheDocument();
   });
@@ -171,7 +172,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     const [, , stateKeys] = vi.mocked(useGetCallRequests).mock.calls[0];
@@ -213,7 +214,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     expect(lastStateKeys()).toBeUndefined();
@@ -237,7 +238,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     fireEvent.mouseDown(screen.getByRole("combobox"));
@@ -255,7 +256,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     vi.mocked(useGetCallRequests).mockReturnValue({
@@ -282,7 +283,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     expect(screen.getByRole("combobox")).toHaveAttribute("aria-disabled", "true");
@@ -294,7 +295,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     fireEvent.mouseDown(screen.getByRole("combobox"));
@@ -323,7 +324,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
@@ -345,7 +346,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     expect(
       screen.getByText(/Error loading call requests/i),
@@ -375,7 +376,7 @@ describe("CallsPanel", () => {
                 scheduleTime: "2024-11-05 14:00:00",
                 createdOn: "2024-10-29 10:00:00",
                 updatedOn: "2024-10-29 10:00:00",
-                state: { id: "1", label: "Pending on WSO2" },
+                state: { id: "pending_on_wso2", label: "Pending on WSO2" },
               },
             ],
           },
@@ -386,10 +387,12 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     expect(screen.getByText(/Call Request/i)).toBeInTheDocument();
-    expect(screen.getByText(/Pending on WSO2/i)).toBeInTheDocument();
+    // A request pending on WSO2 is shown to the customer as In Progress (33200ba31).
+    expect(screen.getByText("In Progress")).toBeInTheDocument();
+    expect(screen.queryByText(/Pending on WSO2/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Test notes/i)).toBeInTheDocument();
   });
 
@@ -408,7 +411,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     expect(
       screen.getByText(/No call requests found for this case/i),
@@ -426,7 +429,7 @@ describe("CallsPanel", () => {
       scheduleTime: "2024-11-05 14:00:00",
       createdOn: "2024-10-29 10:00:00",
       updatedOn: "2024-10-29 10:00:00",
-      state: { id: "1", label: "Pending on WSO2" },
+      state: { id: "pending_on_wso2", label: "Pending on WSO2" },
     };
     vi.mocked(useGetCallRequests).mockReturnValue({
       isPending: false,
@@ -444,7 +447,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     fireEvent.click(screen.getByRole("button", { name: /Cancel/i }));
@@ -504,7 +507,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     expect(screen.getByRole("button", { name: /Approve/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Reject/i })).toBeInTheDocument();
@@ -544,7 +547,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     fireEvent.click(screen.getByRole("button", { name: /^Reject$/i }));
 
@@ -604,7 +607,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     fireEvent.click(screen.getByRole("button", { name: /Approve/i }));
     expect(screen.getByText(/Approve Call Request/i)).toBeInTheDocument();
@@ -654,7 +657,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     fireEvent.click(screen.getByRole("button", { name: /Approve/i }));
 
@@ -716,14 +719,16 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
+    // ListPagination is a table pagination: a range label and previous/next buttons.
+    expect(screen.getByText(/1.10 of 25/)).toBeInTheDocument();
     expect(
-      screen.getByRole("navigation", { name: /pagination/i }),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: /go to previous page/i }),
+    ).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: /Go to page 2/i }));
+    fireEvent.click(screen.getByRole("button", { name: /go to next page/i }));
 
     await waitFor(() => expect(mockFetchNextPage).toHaveBeenCalled());
   });
@@ -750,7 +755,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
     expect(
       screen.getByRole("region", { name: /time zone required/i }),
@@ -786,7 +791,7 @@ describe("CallsPanel", () => {
       <CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />,
     );
     expect(
@@ -817,7 +822,7 @@ describe("CallsPanel", () => {
     renderWithProviders(<CallsPanel
         projectId={mockProjectId}
         caseId={mockCaseId}
-        caseStatusLabel="Work In Progress"
+        caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
       />);
 
     fireEvent.click(screen.getByRole("button", { name: /^Request Call$/ }));
@@ -863,7 +868,7 @@ describe("CallsPanel", () => {
       renderWithProviders(<CallsPanel
           projectId={mockProjectId}
           caseId={mockCaseId}
-          caseStatusLabel="Work In Progress"
+          caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
           caseSeverityId="14"
         />);
 
@@ -927,7 +932,7 @@ describe("CallsPanel", () => {
       renderWithProviders(<CallsPanel
           projectId={mockProjectId}
           caseId={mockCaseId}
-          caseStatusLabel="Work In Progress"
+          caseStatusLabel={CaseStatus.WORK_IN_PROGRESS}
           caseSeverityId="14"
         />);
 

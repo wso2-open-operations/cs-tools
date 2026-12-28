@@ -219,7 +219,11 @@ project. See [sla.md](../specs/sla.md).
 **CAS-092** The service shall publish a "case created" event so the notification service can
 email the ticket's watchers. The event is not published if the ticket has no project, or if
 it is a case with no severity. For an announcement the recipients are the project's contacts
-with the portal-user role, or the security-contact role for a security announcement.
+with the portal-user role; for a security announcement, its security contacts, or its portal
+users when the project has no security contact (by the same rule portal visibility uses: any
+non-deactivated security contact counts). They are the same people for every later
+event on the announcement (comments, status changes). An announcement has no watch list. The
+account's default watchers are included as for every ticket.
 
 **CAS-093** The new ticket's state shall be **Open**, for all five kinds. A new case shows
 escalation level 0 and is not flagged as escalated (see CAS-105).

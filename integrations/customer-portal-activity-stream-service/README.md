@@ -8,13 +8,13 @@ Cloned from `integrations/csm-portal-activity-stream-service`, adapted for `apps
 
 - The REST API's :8080 listener has `WriteTimeout`/`IdleTimeout` that would kill long-lived SSE connections. The stream needs its own listener with both timeouts disabled.
 - Horizontal scale: each replica must see 100% of events (per-replica consumer group + `LatestOffset`), and the BroadcastHub only knows its own process's subscribers. Separating the stream lets it scale independently of the BFF.
-- Choreo deployment: the stream has its own endpoint declaration (`.choreo/component.yaml`) and OpenAPI spec (`openapi.yaml`), distinct from `apps/customer-portal/backend-v2`'s REST API.
+- Choreo deployment: the stream has its own endpoint declaration (`.choreo/component.yaml`) and OpenAPI spec (`openapi.yaml`), distinct from `apps/customer-portal/backend`'s REST API.
 
 ## Event flow
 
 ```
 apps/csm-portal/backend ──┐
-apps/customer-portal/backend-v2 ──┤──▶ entity-service ──▶ Event Hub "case-events" ──▶ this service (own consumer group) ──▶ BroadcastHub ──▶ browser EventSource
+apps/customer-portal/backend ──┤──▶ entity-service ──▶ Event Hub "case-events" ──▶ this service (own consumer group) ──▶ BroadcastHub ──▶ browser EventSource
 ```
 
 Both portals' backends call the same entity-service endpoints; the publish is a side effect of entity-service's own `CreateCaseComment`/`UpdateCase`, unconditional on which portal called it. This service, `csm-portal-activity-stream-service`, and `csm-notification-service` each consume the same topic independently, in their own consumer groups.

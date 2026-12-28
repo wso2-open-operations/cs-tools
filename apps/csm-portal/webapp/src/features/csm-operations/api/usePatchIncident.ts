@@ -66,6 +66,14 @@ export function usePatchIncident(): UseMutationResult<
         queryKey: [ApiQueryKeys.INCIDENTS],
       });
       refreshIncidentRecord(queryClient, variables.id, variables.patch);
+      // Closing the incident closed these outages too: their list and details are cached apart.
+      const closed = variables.patch.closeOutages ?? [];
+      if (closed.length > 0) {
+        void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.OUTAGES] });
+        for (const { outageId } of closed) {
+          void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.OUTAGE_DETAILS, outageId] });
+        }
+      }
     },
   });
 }

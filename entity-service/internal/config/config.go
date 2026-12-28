@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/validate"
@@ -310,6 +311,12 @@ type Config struct {
 	// GithubOutboundInterval is how often to drain the outbound queue when the
 	// last pass came back short. A backlog drains at full speed regardless.
 	GithubOutboundInterval time.Duration
+	// LogCollectionRepo is LOG_COLLECTION_REPO: the "owner/repository" whose
+	// workflows collect a Component Log Request's logs and delete them after
+	// the request is closed. Its token must be in GITHUB_REPO_TOKENS; the
+	// shared GITHUB_TOKEN is never used for it. Unset, the log-collection
+	// routes answer 503.
+	LogCollectionRepo string
 
 	// SpecialistHandoffConfig is SPECIALIST_HANDOFF_CONFIG, raw: the JSON
 	// that routes "Escalate to specialist team" handoffs (products, their
@@ -647,7 +654,7 @@ type Config struct {
 	// author.
 	//
 	// This is deliberately NOT where apps/csm-portal/backend or
-	// apps/customer-portal/backend-v2 belong, even though both are
+	// apps/customer-portal/backend belong, even though both are
 	// internal-to-WSO2 services: both forward a human's own request, so
 	// both need the human's identity to actually matter for scoping --
 	// see CSMPortalBackendClientID and CustomerPortalBackendClientID below, which is why
@@ -682,7 +689,7 @@ type Config struct {
 	// see Validate.
 	CSMPortalUserDomain string
 	// CustomerPortalBackendClientID is CUSTOMER_PORTAL_BACKEND_CLIENT_ID, the single
-	// client id of apps/customer-portal/backend-v2 (or any successor). It
+	// client id of apps/customer-portal/backend (or any successor). It
 	// is checked FIRST, before M2MClientIDs or CSMPortalBackendClientID, and
 	// always resolves purely from the forwarded x-user-id-token -- never
 	// unconditionally trusted, by construction, regardless of what else
@@ -861,6 +868,7 @@ func Load() *Config {
 		GithubIntegrationLogin:          os.Getenv("GITHUB_INTEGRATION_LOGIN"),
 		GithubRepoConfigPath:            strings.TrimSpace(os.Getenv("GITHUB_REPO_CONFIG_PATH")),
 		GithubOutboundInterval:          envDuration("GITHUB_OUTBOUND_INTERVAL", 15*time.Second),
+		LogCollectionRepo:               strings.TrimSpace(os.Getenv("LOG_COLLECTION_REPO")),
 		CSMPortalBaseURL:                os.Getenv("CSM_PORTAL_BASE_URL"),
 		SpecialistHandoffConfig:         os.Getenv("SPECIALIST_HANDOFF_CONFIG"),
 		SpecialistHandoffGithubTokens:   os.Getenv("SPECIALIST_HANDOFF_GITHUB_TOKENS"),
@@ -1274,8 +1282,20 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
-	if _, err := github.ParseRepoTokens(c.GithubRepoTokens); err != nil {
+	repoTokens, err := github.ParseRepoTokens(c.GithubRepoTokens)
+	if err != nil {
 		return err
+	}
+	if v := c.LogCollectionRepo; v != "" {
+		owner, repo, ok := strings.Cut(v, "/")
+		if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") || strings.ContainsFunc(v, unicode.IsSpace) {
+			return fmt.Errorf("LOG_COLLECTION_REPO %q is not owner/repository", v)
+		}
+		_, byRepo := repoTokens[strings.ToLower(v)]
+		_, byOwner := repoTokens[strings.ToLower(owner)]
+		if !byRepo && !byOwner {
+			return fmt.Errorf("LOG_COLLECTION_REPO %q has no token in GITHUB_REPO_TOKENS", v)
+		}
 	}
 	if v := c.CaseEscalationNotices; v != "" && v != "true" && v != "false" {
 		return fmt.Errorf("CASE_ESCALATION_NOTICES_ENABLED %q must be true, false or unset", v)

@@ -47,17 +47,18 @@ func TestLoadConfigDefaults(t *testing.T) {
 // and trimmed.
 func TestLoadConfigReadsAndTrimsEveryVariable(t *testing.T) {
 	c, err := loadConfig(env(map[string]string{
-		"ANTHROPIC_API_KEY":  " key\n",
-		"CLAUDE_MODEL":       " claude-opus-5-5 ",
-		"CLAUDE_TIMEOUT":     "90s",
-		"CLAUDE_BASE_URL":    " https://gateway.example.test/v1/anthropic?x=1 ",
-		"EMAIL_DOMAIN_MODEL": " claude-sonnet-5-5 ",
+		"ANTHROPIC_API_KEY":     " key\n",
+		"CLAUDE_MODEL":          " claude-opus-5-5 ",
+		"CLAUDE_TIMEOUT":        "90s",
+		"CLAUDE_BASE_URL":       " https://gateway.example.test/v1/anthropic?x=1 ",
+		"EMAIL_DOMAIN_MODEL":    " claude-sonnet-5-5 ",
+		"CLAUDE_API_KEY_HEADER": " API-Key ",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := config{APIKey: "key", Model: "claude-opus-5-5", Timeout: 90 * time.Second,
-		BaseURL: "https://gateway.example.test/v1/anthropic?x=1", EmailDomainModel: "claude-sonnet-5-5"}
+		BaseURL: "https://gateway.example.test/v1/anthropic?x=1", EmailDomainModel: "claude-sonnet-5-5", APIKeyHeader: "API-Key"}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("config = %+v, want %+v", c, want)
 	}
@@ -99,6 +100,10 @@ func TestLoadConfigRejectsBadValues(t *testing.T) {
 		"base url relative":      {"CLAUDE_BASE_URL": "/v1"},
 		"base url other scheme":  {"CLAUDE_BASE_URL": "ftp://gateway.example.test"},
 		"base url no host":       {"CLAUDE_BASE_URL": "https://"},
+		"key header with space":  {"CLAUDE_API_KEY_HEADER": "API Key"},
+		"key header with colon":  {"CLAUDE_API_KEY_HEADER": "API-Key:"},
+		"key header with CRLF":   {"CLAUDE_API_KEY_HEADER": "A\r\nX-Injected"},
+		"key header non-ASCII":   {"CLAUDE_API_KEY_HEADER": "Api-Kéy"},
 	} {
 		if _, err := loadConfig(env(vars)); err == nil {
 			t.Errorf("%s: no error", name)

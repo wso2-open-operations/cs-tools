@@ -46,6 +46,7 @@ type mockEntityScheduleClient struct {
 	dismissFn       func(ctx context.Context, body []byte) ([]byte, error)
 	absencesFn      func(ctx context.Context, body []byte) ([]byte, error)
 	onDutyFn        func(ctx context.Context, at string) ([]byte, error)
+	markersFn       func(ctx context.Context, from, to string) ([]byte, error)
 
 	createFn   func(ctx context.Context, body []byte) ([]byte, error)
 	updateFn   func(ctx context.Context, id string, body []byte) ([]byte, error)
@@ -102,7 +103,10 @@ func (m *mockEntityScheduleClient) UpdatePagingMember(ctx context.Context, id st
 	return body, nil
 }
 
-func (m *mockEntityScheduleClient) GetScheduleEditMarkers(context.Context, string, string) ([]byte, error) {
+func (m *mockEntityScheduleClient) GetScheduleEditMarkers(ctx context.Context, from, to string) ([]byte, error) {
+	if m.markersFn != nil {
+		return m.markersFn(ctx, from, to)
+	}
 	return nil, nil
 }
 

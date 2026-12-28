@@ -449,3 +449,77 @@ func TestTimeCardService_UpdateTimeCard_NoProjectHoursRecomputer(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// TestTimeCardService_MultipleApprovers: several approvers pass through to the
+// repository as given, repeated ids are dropped (the junction table is unique
+// on card+approver, so a repeat would otherwise surface as a 500), the
+// submitter anywhere in the list is rejected, and on an edit a nil list stays
+// nil (leave unchanged) while an empty list stays empty (clear).
+func TestTimeCardService_MultipleApprovers(t *testing.T) {
+	ctx := contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com"))
+	userRepo := stubUserRepo{
+		getUserByEmail: func(context.Context, string) (domain.User, error) {
+			return domain.User{ID: testUUID, Email: "jane.doe@example.com"}, nil
+		},
+	}
+	a := "77777777-0000-4000-8000-0000000000a1"
+	b := "77777777-0000-4000-8000-0000000000b2"
+	c := "77777777-0000-4000-8000-0000000000c3"
+
+	t.Run("create dedupes, keeps order, case-insensitive", func(t *testing.T) {
+		var got []string
+		repo := &stubTimeCardRepo{
+			createTimeCard: func(_ context.Context, r domain.CreateTimeCardRequest, _ string) (domain.TimeCardView, error) {
+				got = r.ApproverIDs
+				return domain.TimeCardView{}, nil
+			},
+		}
+		req := validCreateTimeCardRequest()
+		req.ApproverIDs = []string{a, b, strings.ToUpper(a), c, b}
+		if _, err := NewTimeCardService(repo, userRepo).CreateTimeCard(ctx, req); err != nil {
+			t.Fatalf("CreateTimeCard: %v", err)
+		}
+		if want := []string{a, b, c}; !reflect.DeepEqual(got, want) {
+			t.Errorf("approvers passed to repo = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("create rejects the submitter anywhere in the list", func(t *testing.T) {
+		repo := &stubTimeCardRepo{
+			createTimeCard: func(context.Context, domain.CreateTimeCardRequest, string) (domain.TimeCardView, error) {
+				t.Fatal("repository must not be called")
+				return domain.TimeCardView{}, nil
+			},
+		}
+		req := validCreateTimeCardRequest()
+		req.ApproverIDs = []string{a, testUUID, c}
+		if _, err := NewTimeCardService(repo, userRepo).CreateTimeCard(ctx, req); err == nil {
+			t.Fatal("expected an error, got nil")
+		}
+	})
+
+	t.Run("update: nil stays nil, empty stays empty, list is deduped", func(t *testing.T) {
+		var got []string
+		repo := &stubTimeCardRepo{
+			updateTimeCardFields: func(_ context.Context, r domain.UpdateTimeCardRequest, _ string) (domain.TimeCardView, error) {
+				got = r.ApproverIDs
+				return domain.TimeCardView{}, nil
+			},
+		}
+		svc := NewTimeCardService(repo, userRepo)
+		for _, tc := range []struct {
+			in, want []string
+		}{
+			{nil, nil},
+			{[]string{}, []string{}},
+			{[]string{a, a, b}, []string{a, b}},
+		} {
+			if _, err := svc.UpdateTimeCard(ctx, domain.UpdateTimeCardRequest{ID: testUUID, ApproverIDs: tc.in}); err != nil {
+				t.Fatalf("UpdateTimeCard(%v): %v", tc.in, err)
+			}
+			if !reflect.DeepEqual(got, tc.want) || (got == nil) != (tc.want == nil) {
+				t.Errorf("UpdateTimeCard(%v): repo got %#v, want %#v", tc.in, got, tc.want)
+			}
+		}
+	})
+}

@@ -20,6 +20,7 @@ import { useCallback, useMemo, useState, type JSX } from "react";
 import QueryErrorState from "@components/QueryErrorState";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
+import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import {
   useApplyAbsence,
   useCreateAbsenceKind,
@@ -61,6 +62,8 @@ import { canManageRotaAccess, mayEditWeekOf, useRotaAccess } from "../api/useRot
 import { canViewCaseAlertSettings, useCaseAlertSettings } from "../api/useCaseAlertSettings";
 import { useGetPagingChain } from "../api/usePagingChain";
 import GenerateRotaDialog from "../components/GenerateRotaDialog";
+import SpecialRotationDialog from "../components/SpecialRotationDialog";
+import { SpecialDayContext } from "../utils/specialDayContext";
 import ImportRotaDialog from "../components/ImportRotaDialog";
 import { rotaImportOffered } from "../utils/rotaImport";
 import { GENERATED_ROTA } from "../api/useGenerateRota";
@@ -95,6 +98,9 @@ import {
   todayClockOptions,
   zoneAbbreviation,
   zoneLabelOn,
+  specialOn,
+  clearRuns,
+  type ClearRun,
   zoneColumnOf,
 } from "../utils/rota";
 import { isSettled, sitsAboveTeamLeads } from "../utils/myWeek";
@@ -234,6 +240,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
   const [weekFromPaging, setWeekFromPaging] = useState(false);
 
   const { user } = useCurrentUser();
+  /** A reader limited to their own SME teams, read-only (product_team): the
+   *  backend narrows what it sends them, and the reads that only a lead, a
+   *  rota admin or a paging role could use are not made for them at all --
+   *  they would be refused. */
+  const { isSmeScheduleOnly: smeOnly } = usePortalAccess();
   // The clock this reader is on: their CSM profile timezone, through the
   // portal's own resolver. Set it there once and every view follows,
   // including after a move from Colombo to San Francisco.
@@ -286,11 +297,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
 
   // Which teams this reader may edit. Asked once: it changes when somebody is
   // made a lead, not while they are looking at a rota.
-  const leadTeams = useMyLeadTeams();
+  const leadTeams = useMyLeadTeams(!smeOnly);
   /** The editable teams held only as the team's rota marker: their days may
    *  be marked, but Generate month, the tags and Case Paging are not offered
    *  for them -- those stay with the team's lead and the family's rota admin. */
-  const markerOnlyTeams = useMarkerOnlyTeams();
+  const markerOnlyTeams = useMarkerOnlyTeams(!smeOnly);
   const fullTeams = useMemo(() => {
     const markerOnly = new Set((markerOnlyTeams.data ?? []).map((k) => k.toLowerCase()));
     return (leadTeams.data ?? []).filter((k) => !markerOnly.has(k.toLowerCase()));
@@ -346,11 +357,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
    *  of the paging chain -- the CRE and CS heads, a portal admin. Engineers
    *  never see it. The probe is the CRE chain the tab opens on, so it is the
    *  same read, not a second. */
-  const pagingProbe = useGetPagingChain("CRE");
+  const pagingProbe = useGetPagingChain("CRE", !smeOnly);
   const pagingCan = pagingProbe.data?.canEdit;
   // Also offered to whoever may see the Case Alerts settings (a CSM admin who
   // leads nothing, say): the tab is where those settings live.
-  const alertSettings = useCaseAlertSettings();
+  const alertSettings = useCaseAlertSettings(!smeOnly);
   const showPaging =
     fullTeams.length > 0 ||
     (!!pagingCan &&
@@ -362,7 +373,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
 
   /** Rota access is offered to whoever the server says may change some of
    *  it: a CSM admin, or a rota admin naming their own group's markers. */
-  const rotaAccess = useRotaAccess();
+  const rotaAccess = useRotaAccess(!smeOnly);
   const showAccess = canManageRotaAccess(rotaAccess.data);
 
   /** The alert chains Case Alerts shows this reader: their own -- the chain
@@ -418,8 +429,9 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     const editable = (leadTeams.data ?? [])
       .map((k) => familyOfTeam.get(k))
       .filter((f): f is Family => Boolean(f));
+    if (smeOnly) return "SME";
     return readerFamily(user?.team?.family, user?.roles, editable);
-  }, [user?.team?.family, user?.roles, leadTeams.data, catalogue.data?.teams]);
+  }, [smeOnly, user?.team?.family, user?.roles, leadTeams.data, catalogue.data?.teams]);
 
   /** Nobody's group: a manager, who belongs to no team and runs no rota. */
   const isManager = myFamily === undefined;
@@ -431,14 +443,14 @@ export default function CsmTeamSchedulePage(): JSX.Element {
    *  rota). Read from the two reads the page already makes, so it waits on
    *  them: until both have answered the tab strip is held back, so My week
    *  never shows and then disappears. */
-  const aboveLeadsKnown = isSettled(rotaAccess) && isSettled(pagingProbe);
+  const aboveLeadsKnown = smeOnly || (isSettled(rotaAccess) && isSettled(pagingProbe));
   const aboveTeamLeads =
-    aboveLeadsKnown && sitsAboveTeamLeads(readerEmail, rotaAccess.data?.canManage.rotaAdmins, pagingProbe.data?.members);
+    !smeOnly && aboveLeadsKnown && sitsAboveTeamLeads(readerEmail, rotaAccess.data?.canManage.rotaAdmins, pagingProbe.data?.members);
 
   /** The tab the page opens on. An engineer's first question is their own
    *  rota, so they land on My week; somebody above the team leads holds none,
    *  and comes here to see who is covering, so they land on Today. */
-  const tab: ViewTab = tabChoice ?? (aboveTeamLeads ? "today" : "mine");
+  const tab: ViewTab = tabChoice ?? (aboveTeamLeads || smeOnly ? "today" : "mine");
 
   /**
    * Which tabs are on the strip at all. Somebody above the team leads holds no
@@ -459,7 +471,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     aboveTeamLeads && tab === "mine"
       ? "today"
       : (tab === "paging" && !pagingOffered) || (tab === "access" && !showAccess)
-        ? aboveTeamLeads
+        ? aboveTeamLeads || smeOnly
           ? "today"
           : "mine"
         : tab;
@@ -494,7 +506,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
   /** The groups the switch offers, the reader's own first: an SRE engineer
    *  reads "SRE | CRE", because the first thing in a pair reads as the
    *  default, and theirs is. One group means no switch at all. */
-  const families: Family[] = !crossesGroups
+  const families: Family[] = !crossesGroups || smeOnly
     ? [family]
     : (() => {
         // Only the families the catalogue has a team in: SME appears once its
@@ -608,9 +620,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     // The teams of the rotas shown (see shownTeams).
     teams: shownTeams,
     families,
-    // The rota picker, over the rotas shown (see picksRota).
-    // SME's rotas are grouped Cloud / Product, and the picker is left off the
-    // Roster and This week, where the rota would change nothing.
+    // Left off the Roster and This week, where the rota changes nothing.
     rotas:
       picksRota && rotaPickerMatters(family, view)
         ? familyRotas
@@ -680,6 +690,20 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     (catalogue.data?.teams ?? []).some(
       (t) => t.rotaCode === GENERATED_ROTA && fullTeams.includes(t.key),
     );
+  const [specialOpen, setSpecialOpen] = useState(false);
+  const scopeRotaRow = (catalogue.data?.rotas ?? []).find((r) => r.code === scopeRota);
+  // The rota the Special rotation dialog switches: always the SaaS rota, which
+  // is the one PUT to, whatever else is in scope.
+  const specialRotaRow = (catalogue.data?.rotas ?? []).find((r) => r.code === GENERATED_ROTA);
+  // A special day is a weekend only for the zones of the rota that has the
+  // span, as on the server (team_schedule_shift_works_on): the SRE roster also
+  // holds IaaS's zones, which keep their weekdays.
+  const specialDay = useCallback(
+    (iso: string, zoneCode?: string) =>
+      specialOn(scopeRotaRow, iso) &&
+      (zoneCode === undefined || rotaOfZone.get(zoneCode) === scopeRotaRow?.code),
+    [scopeRotaRow, rotaOfZone],
+  );
   // An SRE or SME rota's "Import rota", on its roster, to a reader who may edit one of its teams; the server checks every entry again.
   const [importOpen, setImportOpen] = useState(false);
   const canImportRota =
@@ -938,16 +962,26 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     const runs = rotaRevertRuns(rows, shifts, userId, from, to, appliedCode);
     if (!runs) return undefined;
     return () =>
-      applyRevertRuns(runs, (r) =>
-        applyRange.mutateAsync({
+      applyRevertRuns(runs, async (r) => {
+        const res = await applyRange.mutateAsync({
           userId,
           teamKey,
           shiftCode: r.code,
           from: r.from,
           to: r.to,
           note: "undone from the roster",
-        }),
-      );
+        });
+        // A day the window is not worked on (a weekday window on a weekend)
+        // is skipped by the server, not written: that day was not put back.
+        // The days before the first skipped one are back; say so.
+        if (res.skipped > 0) {
+          const first = [...res.skippedDates].sort()[0] ?? r.from;
+          throw new UndoIncomplete(
+            first,
+            new Error(`${r.code} could not be put back on ${res.skippedDates.join(", ")}.`),
+          );
+        }
+      });
   };
 
   /** Leave or an allocation marked over days that had none: taking it off
@@ -968,7 +1002,13 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     };
   };
 
-  const applyToCell = (shiftCode: string, from: string, to: string, tier?: ScheduleTier): void => {
+  const applyToCell = (
+    shiftCode: string,
+    from: string,
+    to: string,
+    tier?: ScheduleTier,
+    emptyOtherDays?: boolean,
+  ): void => {
     if (!picker) return;
     const label = shifts.get(shiftCode)?.label ?? shiftCode;
     // Americas cover for somebody not on the Americas team is the Brazil
@@ -989,6 +1029,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         to,
         note: "set from the roster",
         ...(tier ? { tier } : {}),
+        ...(emptyOtherDays && shiftCode ? { emptyOtherDays: true } : {}),
       },
       {
         onSuccess: () => recordChange(picker, from, to, tier ? `${tier} · ${label}` : label, revert),
@@ -1068,6 +1109,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         ...(clear.zoneCode ? { zoneCode: clear.zoneCode } : {}),
         from: a.rotaDate,
         to: a.rotaDate,
+        // As the roster's Clear: the server puts the day back to the standing
+        // window where that window is worked, and empties it where it is not
+        // (a special rotation day), instead of skipping the day and leaving
+        // the turn in place.
+        ...(clear.shiftCode ? { emptyOtherDays: true } : {}),
         note: "cleared from the week",
       },
       {
@@ -1247,7 +1293,63 @@ export default function CsmTeamSchedulePage(): JSX.Element {
       );
       return;
     }
-    applyToCell(shiftCode, from, to);
+    // A day the standing window is worked on goes back to it, a special
+    // rotation day for a zoned window is emptied, and a plain weekend is left
+    // alone. One code cannot say both, so a span that needs both goes as one
+    // request that empties the special days (emptyOtherDays): the server
+    // writes the whole span in one transaction, all or nothing.
+    const runs = clearRuns(shiftCode, shifts.get(shiftCode), from, to, specialDay);
+    if (runs.length <= 1) {
+      // The standing code still goes with emptyOtherDays: the server reads
+      // the current special span, so a day that became special after this
+      // page loaded is emptied rather than skipped.
+      applyToCell(runs[0]?.code ?? shiftCode, from, to, undefined, true);
+      return;
+    }
+    void clearSpan(picker, shiftCode, runs, from, to, shifts.get(shiftCode)?.label ?? shiftCode);
+  };
+
+  /** Clear a span whose days need different writes, in one request. One
+   *  change is recorded for the span, and its undo puts back every run. */
+  const clearSpan = async (
+    target: CellPickerTarget,
+    shiftCode: string,
+    runs: ClearRun[],
+    from: string,
+    to: string,
+    baseLabel: string,
+  ): Promise<void> => {
+    const reverts = runs.map((r) => rotaRevert(target.userId, target.teamKey, r.from, r.to, r.code));
+    const undo = reverts.every((u) => u !== undefined)
+      ? async () => {
+          for (const [i, u] of reverts.entries()) {
+            try {
+              await u!();
+            } catch (err) {
+              // Runs before this one are back; say so, so only the rest stay marked.
+              if (i === 0 || err instanceof UndoIncomplete) throw err;
+              throw new UndoIncomplete(runs[i].from, err);
+            }
+          }
+        }
+      : undefined;
+    try {
+      await applyRange.mutateAsync({
+        userId: target.userId,
+        teamKey: target.teamKey,
+        shiftCode,
+        from,
+        to,
+        emptyOtherDays: true,
+        note: "set from the roster",
+      });
+      recordChange(target, from, to, `cleared, back to ${baseLabel} on the days it is worked`, undo);
+    } catch (err) {
+      // One transaction on the server: a refusal leaves the whole span as it was.
+      showError(notSaved("That change to the rota was not saved.", err), err);
+    } finally {
+      setPicker(null);
+    }
   };
 
   // SRE works in time zones, so its day is a lane per zone. CRE runs on one
@@ -1265,7 +1367,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
    *  an empty ladder would read as "nobody is on" rather than as a catalogue
    *  that failed to load. */
   const zonesOnDay = useMemo(() => {
-    const weekend = anchor.getDay() === 0 || anchor.getDay() === 6;
+    const weekend = anchor.getDay() === 0 || anchor.getDay() === 6 || specialDay(anchorIso);
     const scope = weekend ? "WEEKEND" : "WEEKDAY";
     const staffed = new Set<string>();
     for (const sh of shifts.values()) {
@@ -1286,7 +1388,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     }
     const kept = own.filter((z) => staffed.has(z.code));
     return kept.length > 0 ? kept : own;
-  }, [anchor, shifts, zones, family, rota, rows, dayTz]);
+  }, [anchor, anchorIso, specialDay, shifts, zones, family, rota, rows, dayTz]);
 
   /** Leave and allocations over the day being viewed, for the off-rota column.
    *  The day view reads the rota days either side as well; those are only for
@@ -1345,8 +1447,10 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     }
     const weekendDay = anchor.getDay() === 0 || anchor.getDay() === 6;
     return zonesOnDay.map((z) => {
-      // At the weekend the TZ1 lane is TZ1 and TZ2 together.
-      const name = zoneLabelOn(shifts, z.code, weekendDay);
+      // At the weekend, and on a special rotation day (for the special rota's
+      // own zones), the TZ1 lane is TZ1 and TZ2 together (TZ1+2, the Day crew).
+      const special = specialDay(anchorIso, z.code);
+      const name = zoneLabelOn(shifts, z.code, weekendDay || special, special);
       // A zone whose tiers are one crew for every team (SaaS TZ3) is the
       // night cover, whichever team each of its people is on.
       const shared = [...shifts.values()].some((sh) => sh.zoneCode === z.code && sh.sharedAcrossTeams);
@@ -1354,7 +1458,11 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         name,
         sub: shared
           ? `${z.label} · night cover, one crew for every team`
-          : name === zoneLabelOn(shifts, z.code, false) ? z.label : "Weekend crew",
+          : name === zoneLabelOn(shifts, z.code, false)
+            ? z.label
+            : special
+              ? "Special rotation · Day crew"
+              : "Weekend crew",
         shared,
         colour: zoneColour(z.code),
         // The same resolution the month roster uses: an assignment's own zone,
@@ -1364,7 +1472,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         layout: "zone" as const,
       };
     });
-  }, [anchor, family, rows, shifts, zonesOnDay, creAtWork, readFrom, anchorIso, readTo]);
+  }, [anchor, family, rows, shifts, zonesOnDay, creAtWork, readFrom, anchorIso, readTo, specialDay]);
 
   /** The teams the edit bar says this reader can change, by name and in the
    *  catalogue's order. A rota admin can change every team of the group, and
@@ -1487,9 +1595,23 @@ export default function CsmTeamSchedulePage(): JSX.Element {
     }
     return m;
   }, [rows, absences.data?.absences, teamMembers]);
+  /** Everyone the catalogue lists on a team in view. A restricted reader's
+   *  overlay reads name only these people: the backend refuses a request that
+   *  names anyone off their teams, so a past assignee who has since left would
+   *  otherwise cost the whole read. The roster keeps those rows regardless. */
+  const catalogueMemberIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of catalogue.data?.teams ?? []) for (const mem of t.members ?? []) ids.add(mem.userId);
+    return ids;
+  }, [catalogue.data?.teams]);
   const engagementUserIds = useMemo(
-    () => distinctUserIds([...engagementPeople.keys()].map((userId) => ({ userId }))),
-    [engagementPeople],
+    () =>
+      distinctUserIds(
+        [...engagementPeople.keys()]
+          .filter((userId) => !smeOnly || catalogueMemberIds.has(userId))
+          .map((userId) => ({ userId })),
+      ),
+    [engagementPeople, smeOnly, catalogueMemberIds],
   );
   // Week and roster views, over the days on screen: the week, or the roster's
   // own window (the exact days its grid draws, padding days included). A
@@ -1559,6 +1681,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
 
   return (
     <TeamColourProvider teams={catalogue.data?.teams ?? []}>
+    <SpecialDayContext.Provider value={specialDay}>
     <div className="csm-ts" style={SCHEDULE_THEME_VARS}>
       <div className="wrap">
         <h1>Team Schedule</h1>
@@ -1748,6 +1871,12 @@ export default function CsmTeamSchedulePage(): JSX.Element {
             {canGenerateRota ? (
               <button className="btn sm" onClick={() => setGenerateOpen(true)}>
                 <span>Generate month</span>
+              </button>
+            ) : null}
+
+            {canGenerateRota ? (
+              <button className="btn sm" onClick={() => setSpecialOpen(true)}>
+                <span>{specialRotaRow?.specialStartsOn ? "Special rotation: on" : "Special rotation"}</span>
               </button>
             ) : null}
 
@@ -2036,6 +2165,14 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         />
       ) : null}
       {canGenerateRota ? (
+        <SpecialRotationDialog
+          open={specialOpen}
+          onClose={() => setSpecialOpen(false)}
+          rota={specialRotaRow}
+          shifts={catalogue.data?.shifts}
+        />
+      ) : null}
+      {canGenerateRota ? (
         <GenerateRotaDialog
           open={generateOpen}
           onClose={() => setGenerateOpen(false)}
@@ -2044,6 +2181,7 @@ export default function CsmTeamSchedulePage(): JSX.Element {
         />
       ) : null}
     </div>
+    </SpecialDayContext.Provider>
     </TeamColourProvider>
   );
 }

@@ -110,6 +110,7 @@ func seedCallRequestSearchFixtures(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = scoped.Exec(ctx, `DELETE FROM account WHERE id = ANY($1::text[]::uuid[])`, []string{crAccX, crAccY, crAccNone})
 		_, _ = scoped.Exec(ctx, `DELETE FROM "group" WHERE id = ANY($1::text[]::uuid[])`, []string{crTeamX, crTeamY})
 		_, _ = scoped.Exec(ctx, `DELETE FROM "user" WHERE id = ANY($1::text[]::uuid[])`, []string{crOwnerA, crOwnerB})
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := scoped.Exec(ctx, q, a...); return err }, crCustomerContact)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -142,8 +143,7 @@ func seedCallRequestSearchFixtures(t *testing.T, pool *pgxpool.Pool) {
 	// The customer: a REGISTERED membership of project X is what the database turns into
 	// app.viewer_project_ids for that email (setViewerProjectIDsSQL), and so into what
 	// is_project_member lets through. Nothing registers them on projects Y or none.
-	exec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'cr-customer', $3)`, crCustomerContact, now, crAccX)
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := scoped.Exec(ctx, q, a...); return err }, crCustomerContact, crAccX, crCustomerEmail, now)
 	exec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
 		VALUES (gen_random_uuid(), $1, $1, 'test', 'test', $2, $3, $4, 'REGISTERED')`, now, crCustomerEmail, crCustomerContact, crProjX)
 

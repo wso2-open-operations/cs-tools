@@ -43,9 +43,25 @@ type fakeGhRepo struct {
 	// accountProjects is "accountID/projectID" -> account name for the pairs
 	// AccountProject confirms.
 	accountProjects map[string]string
+	// smeRepos is the lower-cased "owner/repo" set IsSMETeamRepository
+	// answers from; smeErr fails the lookup. smeCalls and mappingCalls count
+	// how often each was asked.
+	smeRepos     map[string]bool
+	smeErr       error
+	smeCalls     int
+	mappingCalls int
+}
+
+func (f *fakeGhRepo) IsSMETeamRepository(_ context.Context, owner, repo string) (bool, error) {
+	f.smeCalls++
+	if f.smeErr != nil {
+		return false, f.smeErr
+	}
+	return f.smeRepos[strings.ToLower(owner+"/"+repo)], nil
 }
 
 func (f *fakeGhRepo) RepoMapping(context.Context, string, string) (*repository.RepoMapping, error) {
+	f.mappingCalls++
 	return f.mapping, f.mappingErr
 }
 func (f *fakeGhRepo) ChangeRequestByGitReference(context.Context, string) (*repository.GithubChangeRequest, error) {

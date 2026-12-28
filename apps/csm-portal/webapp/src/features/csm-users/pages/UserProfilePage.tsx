@@ -34,7 +34,9 @@ import { ArrowLeft, Pencil } from "@wso2/oxygen-ui-icons-react";
 import { useMemo, useState, type JSX, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import QueryErrorState from "@components/QueryErrorState";
-import { usePortalAccess } from "@context/current-user/usePortalAccess";
+import CopyableValue from "@components/CopyableValue";
+import SalesforceIdLink from "@components/SalesforceIdLink";
+import { usePortalAccess, useSafeCurrentUserId } from "@context/current-user/usePortalAccess";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
@@ -48,6 +50,7 @@ import {
 import { grantableRoleLabel } from "@features/csm-users/utils/grantableRoleLabels";
 import EditUserRolesDialog from "@features/csm-users/components/EditUserRolesDialog";
 import MakeUserInternalDialog from "@features/csm-users/components/MakeUserInternalDialog";
+import SetUserActiveDialog from "@features/csm-users/components/SetUserActiveDialog";
 import { BE_MAX_PAGE_LIMIT } from "@constants/apiConstants";
 import {
   INTERNAL_USER_ROLES,
@@ -146,7 +149,9 @@ interface ProjectAccessStatus {
  * doesn't grant case access is the fundamental failure ("No access", with the
  * reason called out inline); one that grants access but hasn't completed
  * registration yet reads "Invited" rather than "Has access", since the
- * person hasn't actually logged in to see it.
+ * person hasn't actually logged in to see it. A membership that was removed
+ * (DEACTIVATED) reads "Deactivated": it also grants no case access, but it is
+ * not waiting on anything, so it must not read "Invited" or count as blocked.
  *
  * "No access" has two causes and the reason line distinguishes them, because
  * the fix differs: no contact record linked at all (the invite never
@@ -154,7 +159,18 @@ interface ProjectAccessStatus {
  * own address is another (the row names the wrong address, and the project is
  * invisible to both people).
  */
+function isDeactivatedMembership(pa: UserProjectAccess): boolean {
+  return (pa.registrationState ?? "").toLowerCase() === "deactivated";
+}
+
 function deriveProjectAccessStatus(pa: UserProjectAccess): ProjectAccessStatus {
+  if (isDeactivatedMembership(pa)) {
+    return {
+      label: "Deactivated",
+      color: "default",
+      reason: "This membership was removed, so this person has no access to this project.",
+    };
+  }
   if (!pa.grantsCaseAccess) {
     // A linked row whose addresses agree is only waiting on registration.
     if (
@@ -446,6 +462,52 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
 }
 
 /**
+ * The admin-only "Deactivate user" / "Activate user" button and its confirm
+ * dialog. Not offered on the signed-in admin's own profile: deactivating
+ * yourself would lock you out with no way to undo it from here (the backend
+ * refuses it regardless). Rendered keyed by `user.id` by the page, which stays
+ * mounted across a profile change, so one user's dialog state never carries
+ * over to the next.
+ */
+function ActiveToggle({ user }: { user: NormalizedUserDetail }): JSX.Element | null {
+  const [open, setOpen] = useState(false);
+  // The action the admin chose, fixed when the dialog opens. The profile
+  // refreshes after a successful change, so deriving it from `user.active`
+  // while the dialog is open would flip it and report the opposite result.
+  const [activate, setActivate] = useState(false);
+  const access = usePortalAccess();
+  const currentUserId = useSafeCurrentUserId();
+
+  if (!access.canSetUserActive || user.active === undefined || user.id === currentUserId) return null;
+  const nextActivate = !user.active;
+
+  return (
+    <>
+      <Button
+        size="small"
+        variant="outlined"
+        color={nextActivate ? "primary" : "error"}
+        className="csm-print-hide"
+        sx={{ ml: "auto" }}
+        onClick={() => {
+          setActivate(nextActivate);
+          setOpen(true);
+        }}
+      >
+        {nextActivate ? "Activate user" : "Deactivate user"}
+      </Button>
+      <SetUserActiveDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        userId={user.id}
+        userEmail={user.email}
+        activate={activate}
+      />
+    </>
+  );
+}
+
+/**
  * An external user's per-project access, as a data table matching the
  * platform's other project tables (see `ProjectContactsTab`): project name
  * linked to its detail page, the project's short key, the roles this contact
@@ -455,6 +517,9 @@ function PermissionsCard({ user }: { user: NormalizedUserDetail }): JSX.Element 
  */
 function AccessibleProjectsCard({ user }: { user: NormalizedUserDetail }): JSX.Element {
   const access = user.projectAccess ?? [];
+  // A removed membership is neither blocked nor a live project, so it is left
+  // out of both sides of "Blocked on N of M".
+  const liveAccessCount = access.filter((pa) => !isDeactivatedMembership(pa)).length;
   const blockedCount = access.filter((pa) => deriveProjectAccessStatus(pa).label === "No access").length;
 
   return (
@@ -482,8 +547,8 @@ function AccessibleProjectsCard({ user }: { user: NormalizedUserDetail }): JSX.E
         <>
           {blockedCount > 0 && (
             <Alert severity="warning" variant="outlined">
-              Blocked on {blockedCount} of {access.length} project
-              {access.length === 1 ? "" : "s"} — see the reason under each row below.
+              Blocked on {blockedCount} of {liveAccessCount} project
+              {liveAccessCount === 1 ? "" : "s"} — see the reason under each row below.
             </Alert>
           )}
           <TableContainer sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
@@ -686,6 +751,7 @@ export default function UserProfilePage(): JSX.Element {
               />
             )
           )}
+          <ActiveToggle key={user.id} user={user} />
         </Box>
         <Typography variant="body2" color="text.secondary">
           {user.email}
@@ -751,6 +817,20 @@ export default function UserProfilePage(): JSX.Element {
           </MetaCell>
           {!internal && !isWso2Email(user.email) && (
             <ExternalAccountMetaCell status={user.externalAccount} />
+          )}
+          <MetaCell label="Asgardeo ID">
+            {/* Keyed by the user: this page stays mounted across a profile change, and the copied tick must not carry over. */}
+            <CopyableValue key={user.id} label="Asgardeo ID" value={user.asgardeoUserId} />
+          </MetaCell>
+          {/* A customer contact's record in the external CRM; staff have none. */}
+          {!internal && (
+            <MetaCell label="Salesforce ID">
+              <SalesforceIdLink
+                sfId={user.sfId}
+                salesforceUrl={user.salesforceUrl}
+                mono
+              />
+            </MetaCell>
           )}
           <MetaCell label="Created on">
             <Typography variant="body2">{formatDateTime(user.createdOn)}</Typography>

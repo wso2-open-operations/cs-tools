@@ -23,6 +23,7 @@ import useGetAIChatHistory from "@features/support/api/useGetAIChatHistory";
 import { useGetCaseAttachments } from "@features/support/api/useGetCaseAttachments";
 import useGetCaseCommentsInfinite from "@features/support/api/useGetCaseCommentsInfinite";
 import useGetCaseDetails from "@features/support/api/useGetCaseDetails";
+import { CORRELATION_ID_HEADER } from "@utils/correlationId";
 import { useGetConversationMessages } from "@features/support/api/useGetConversationMessages";
 import { useGetConversationStats } from "@features/support/api/useGetConversationStats";
 import useGetConversationSummary from "@features/support/api/useGetConversationSummary";
@@ -151,8 +152,10 @@ describe("support API query hooks - batch 1", () => {
       wrapper: getWrapper(queryClient),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    // Every request now carries a per-request correlation id header.
     expect(mockAuthFetch).toHaveBeenCalledWith("https://api.test/cases/case-1", {
       method: "GET",
+      headers: { [CORRELATION_ID_HEADER]: expect.any(String) },
     });
   });
 

@@ -38,6 +38,8 @@ import {
 import type { CatalogListing } from "@features/csm-products/utils/catalogProducts";
 import type { CatalogCarbon } from "@features/csm-products/types/productCatalog";
 
+const CLASS_LABELS: Record<string, string> = { software: "Software", service: "Service", internal_app: "Internal App" };
+
 interface VersionDetailsDialogProps {
   listing: CatalogListing;
   /** Shows Edit, for catalogue managers. */
@@ -105,7 +107,7 @@ export default function VersionDetailsDialog({ listing, canEdit, onClose, onEdit
             rows={[
               ["Name", product.name],
               ["Code", text(product.code)],
-              ["Class", product.class === "service" ? "Service" : "Software"],
+              ["Class", CLASS_LABELS[product.class] ?? "Software"],
               ["Unit", optionLabel(PRODUCT_UNIT_OPTIONS, product.unit)],
               ["Business unit", optionLabel(PRODUCT_BUSINESS_UNIT_OPTIONS, product.businessUnit)],
               ["Manufacturer", optionLabel(PRODUCT_MANUFACTURER_OPTIONS, product.manufacturer)],

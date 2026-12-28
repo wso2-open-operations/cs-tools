@@ -35,6 +35,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No real name/email/URL/org-specific identifier copied from a screenshot, pasted log, or API
       response into code, tests, docs, or commit/PR text — use a generic placeholder.
 - [ ] No ticket/issue number or repo name cited in a code comment — explain the why directly.
+- [ ] Every `route(...)` added in `cmd/server/main.go` has its path in `openapi.yaml`. Choreo's gateway serves only
+      the paths in that file, so a route missing there answers 404 with no CORS header (the browser shows
+      "Failed to fetch") even though the handler exists — `POST /projects/{id}/contacts/remove` did this.
 
 ## API design and naming
 
@@ -66,6 +69,8 @@ failure class turns up during review that isn't on this list, add it here in the
       one — Go marshals map keys sorted and the upstream decoder lets the last case-insensitive
       match win, so a caller-sent `referenceid` sorted after the injected value and overrode it
       (caught in review on the incident-comment route).
+- [ ] A body rewrite or check keyed on an exact JSON key (`filters`, `searchQuery`) also covers the other casings the upstream decoder accepts, and a key spelled twice is refused: `{"Filters":{...}}` skipped the user-search email drop (caught in review on the Asgardeo ID search).
+- [ ] A failed SCIM call logs `scimFailureCause(err)`, never the raw `err`: its text carries up to 256 bytes of the response body (missed on the Asgardeo ID lookup, caught in review).
 
 ## Upstream passthrough
 
@@ -91,4 +96,4 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A new route pattern is checked for `net/http.ServeMux` ambiguity against existing patterns
       with a similar wildcard shape — an ambiguous pair panics the whole server at startup, and has
       actually done so in production in this family of backends (see the equivalent entry in
-      customer-portal/backend-v2's own `review.md`).
+      customer-portal/backend's own `review.md`).

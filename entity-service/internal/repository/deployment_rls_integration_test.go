@@ -73,6 +73,9 @@ func seedDeploymentRLSFixture(t *testing.T, pool *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM project WHERE id IN ($1, $2)`, depProjectOne, depProjectTwo)
 		_, _ = pool.Exec(ctx, `DELETE FROM account_contact WHERE id = $1`, depContactID)
 		_, _ = pool.Exec(ctx, `DELETE FROM account WHERE id = $1`, depAccountID)
+		for _, em := range []string{depMemberOne, depMemberTwo} {
+			dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }, linkedContactIDFor(em))
+		}
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -93,17 +96,18 @@ func seedDeploymentRLSFixture(t *testing.T, pool *pgxpool.Pool) {
 
 	mustExec(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'DEP Test Account', 'DEP-ACC-1', 'sf-dep-acc-1')`, depAccountID, now)
-	mustExec(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'DEP Test Contact', $3)`, depContactID, now, depAccountID)
+	pExec := func(q string, a ...any) error { _, err := pool.Exec(ctx, q, a...); return err }
+	seedLinkedContact(t, pExec, linkedContactIDFor(depMemberOne), depAccountID, depMemberOne, now)
+	seedLinkedContact(t, pExec, linkedContactIDFor(depMemberTwo), depAccountID, depMemberTwo, now)
 	for i, p := range []string{depProjectOne, depProjectTwo} {
 		key := []string{"DEPONE", "DEPTWO"}[i]
 		mustExec(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, name, sf_id, account_id)
 			VALUES ($1, $2, $2, 'test', 'test', $3, $3, $4, $5)`, p, now, key, "sf-"+key, depAccountID)
 	}
 	mustExec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
-		VALUES (gen_random_uuid(), $1, $1, 'test', 'test', $2, $3, $4, 'REGISTERED')`, now, depMemberOne, depContactID, depProjectOne)
+		VALUES (gen_random_uuid(), $1, $1, 'test', 'test', $2, $3, $4, 'REGISTERED')`, now, depMemberOne, linkedContactIDFor(depMemberOne), depProjectOne)
 	mustExec(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
-		VALUES (gen_random_uuid(), $1, $1, 'test', 'test', $2, $3, $4, 'REGISTERED')`, now, depMemberTwo, depContactID, depProjectTwo)
+		VALUES (gen_random_uuid(), $1, $1, 'test', 'test', $2, $3, $4, 'REGISTERED')`, now, depMemberTwo, linkedContactIDFor(depMemberTwo), depProjectTwo)
 	mustExec(`INSERT INTO product (id, created_on, updated_on, created_by, updated_by, manufacturer, category, name)
 		VALUES ($1, $2, $2, 'test', 'test', 'WSO2', 'SOFTWARE', 'DEP Test Product')`, depProductID, now)
 

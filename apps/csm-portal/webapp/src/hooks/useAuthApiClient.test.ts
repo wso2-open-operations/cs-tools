@@ -17,10 +17,11 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Matches useAuthApiClient.ts's SILENT_RECOVERY_POLL_INTERVAL_MS / _BUDGET_MS
-// (not exported — the chain polls on a short interval after kicking off
-// silent sign-in instead of trusting only its own return value; see that
-// file's comment for why). Tests use fake timers and advance past these.
+// Matches tokenRecovery.ts's SILENT_RECOVERY_POLL_INTERVAL_MS / _BUDGET_MS
+// (not exported). Recovery polls the token source on a short interval after
+// kicking off silent sign-in instead of trusting only its own return value;
+// see that file's comment for why. Tests use fake timers and advance past
+// these.
 const POLL_INTERVAL_MS = 700;
 const POLL_BUDGET_MS = 8_000;
 
@@ -56,6 +57,7 @@ vi.mock("@hooks/useLogger", () => ({
 }));
 
 import { useAuthApiClient } from "@hooks/useAuthApiClient";
+import { __resetTokenRecoveryForTests } from "@hooks/tokenRecovery";
 
 const TOKEN_EXPIRED_ERROR = { code: ASGARDEO_UNAUTHENTICATED_CODE, message: "unauthenticated" };
 
@@ -68,15 +70,23 @@ function jsonResponse(status: number, body: unknown = {}): Response {
 
 describe("useAuthApiClient", () => {
   const fetchMock = vi.fn();
+  // The token the (mocked) token source currently yields. A successful silent
+  // sign-in rotates it, which is what recovery looks for.
+  let currentToken = "access-token";
 
   beforeEach(() => {
     vi.useFakeTimers();
+    __resetTokenRecoveryForTests();
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockReset();
-    getAccessTokenMock.mockReset().mockResolvedValue("access-token");
+    currentToken = "access-token";
+    getAccessTokenMock.mockReset().mockImplementation(async () => currentToken);
     getIdTokenMock.mockReset().mockResolvedValue("id-token");
     signInMock.mockReset().mockResolvedValue(undefined);
-    signInSilentlyMock.mockReset().mockResolvedValue(true);
+    signInSilentlyMock.mockReset().mockImplementation(async () => {
+      currentToken = "refreshed-token";
+      return true;
+    });
     debugMock.mockReset();
     errorMock.mockReset();
     sessionStorage.clear();
@@ -123,7 +133,7 @@ describe("useAuthApiClient", () => {
     expect(signInMock).not.toHaveBeenCalled();
   });
 
-  it("recovers from a thrown token-expiry error via the bare retry alone, once the token is fresh", async () => {
+  it("recovers from a thrown token-expiry error by re-reading the token source, without silent sign-in", async () => {
     getAccessTokenMock
       .mockRejectedValueOnce(TOKEN_EXPIRED_ERROR)
       .mockResolvedValue("fresh-token");
@@ -133,49 +143,57 @@ describe("useAuthApiClient", () => {
     const response = await result.current("https://example.test/api/thing");
 
     expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signInSilentlyMock).not.toHaveBeenCalled();
     expect(signInMock).not.toHaveBeenCalled();
   });
 
-  it("recovers from a resolved 401 via the bare retry alone, once the second fetch succeeds", async () => {
+  it("recovers from a resolved 401 by refreshing the token and retrying once", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse(401))
       .mockResolvedValue(jsonResponse(200, { ok: true }));
 
     const { result } = renderHook(() => useAuthApiClient());
-    const response = await result.current("https://example.test/api/thing");
+    const responsePromise = result.current("https://example.test/api/thing");
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    const response = await responsePromise;
 
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(signInSilentlyMock).not.toHaveBeenCalled();
+    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
     expect(signInMock).not.toHaveBeenCalled();
   });
 
-  it("on a thrown token-expiry error that survives the bare retry, tries silent sign-in then recovers via the first poll", async () => {
+  it("on a thrown token-expiry error that persists, tries silent sign-in then recovers by polling the token source", async () => {
     getAccessTokenMock
       .mockRejectedValueOnce(TOKEN_EXPIRED_ERROR)
       .mockRejectedValueOnce(TOKEN_EXPIRED_ERROR)
       .mockResolvedValue("fresh-token");
+    signInSilentlyMock.mockResolvedValue(true);
     fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
 
     const { result } = renderHook(() => useAuthApiClient());
     const responsePromise = result.current("https://example.test/api/thing");
     // Silent sign-in's own return value isn't trusted as the sole recovery
-    // signal (see useAuthApiClient.ts) — the chain polls the original
-    // request on an interval instead; advance past the first one.
+    // signal (see tokenRecovery.ts): the token source is polled on an
+    // interval instead, never the backend.
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
     const response = await responsePromise;
 
     expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
     expect(signInMock).not.toHaveBeenCalled();
   });
 
-  it("on a resolved 401 that survives the bare retry, tries silent sign-in then recovers via the first poll", async () => {
+  it("recovers through polling when silent sign-in settles false but the token was in fact refreshed", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse(401))
-      .mockResolvedValueOnce(jsonResponse(401))
       .mockResolvedValue(jsonResponse(200, { ok: true }));
+    signInSilentlyMock.mockImplementation(async () => {
+      currentToken = "refreshed-token";
+      return false;
+    });
 
     const { result } = renderHook(() => useAuthApiClient());
     const responsePromise = result.current("https://example.test/api/thing");
@@ -183,13 +201,13 @@ describe("useAuthApiClient", () => {
     const response = await responsePromise;
 
     expect(response.status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(signInMock).not.toHaveBeenCalled();
   });
 
-  it("forces a full sign-in redirect once the poll budget is exhausted, when a resolved 401 survives every poll despite silent sign-in reporting success", async () => {
+  it("forces a full sign-in redirect once the poll budget is exhausted, when the token never changes despite silent sign-in reporting success, and never polls the backend meanwhile", async () => {
     fetchMock.mockResolvedValue(jsonResponse(401));
+    signInSilentlyMock.mockResolvedValue(true);
 
     const { result } = renderHook(() => useAuthApiClient());
     // redirectToSignIn returns a never-resolving promise once the redirect is
@@ -201,6 +219,7 @@ describe("useAuthApiClient", () => {
       expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
       expect(signInMock).toHaveBeenCalledTimes(1);
     });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem("csm.auth.lastForcedSignInAt")).not.toBeNull();
   });
 
@@ -211,8 +230,8 @@ describe("useAuthApiClient", () => {
     const { result } = renderHook(() => useAuthApiClient());
     void result.current("https://example.test/api/thing");
 
-    // Silent sign-in reporting failure ends polling after the next interval,
-    // not the full budget.
+    // Silent sign-in reporting failure ends recovery after one more token
+    // read, not the full budget.
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
     await vi.waitFor(() => {
       expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
@@ -220,8 +239,9 @@ describe("useAuthApiClient", () => {
     });
   });
 
-  it("skipSignInRedirect: surfaces a persistent 401 immediately after the poll budget, without ever redirecting, even on the very first occurrence", async () => {
+  it("skipSignInRedirect: surfaces a persistent 401 after the poll budget, without ever redirecting, even on the very first occurrence", async () => {
     fetchMock.mockResolvedValue(jsonResponse(401));
+    signInSilentlyMock.mockResolvedValue(true);
 
     const { result } = renderHook(() => useAuthApiClient());
     const responsePromise = result.current(
@@ -235,7 +255,7 @@ describe("useAuthApiClient", () => {
 
     expect(response.status).toBe(401);
     // Silent sign-in is still attempted (cheap, non-disruptive, and is what
-    // actually recovers a routine expired token) — only the disruptive
+    // actually recovers a routine expired token) - only the disruptive
     // full-page redirect is what this option skips.
     expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
     expect(signInMock).not.toHaveBeenCalled();
@@ -252,11 +272,14 @@ describe("useAuthApiClient", () => {
     });
     await vi.advanceTimersByTimeAsync(POLL_BUDGET_MS + POLL_INTERVAL_MS);
 
+    // Still inside the failed-recovery cool-down: no network, but the call
+    // reaches the terminal handling, which redirects.
     void result.current("https://example.test/api/normal-thing");
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
     await vi.waitFor(() => {
       expect(signInMock).toHaveBeenCalledTimes(1);
     });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("loop guard: does not redirect again, and instead lets the 401 propagate as a normal failure, when a forced sign-in happened moments ago", async () => {
@@ -276,7 +299,7 @@ describe("useAuthApiClient", () => {
     expect(signInSilentlyMock).toHaveBeenCalledTimes(1);
   });
 
-  it("recovers a POST Request with a body from a resolved 401 via the bare retry, without the body being consumed", async () => {
+  it("recovers a POST Request with a body from a resolved 401 via the single retry, without the body being consumed", async () => {
     const body = JSON.stringify({ hello: "world" });
     const requestBodies: string[] = [];
     fetchMock.mockImplementation(async (input) => {
@@ -292,7 +315,9 @@ describe("useAuthApiClient", () => {
     });
 
     const { result } = renderHook(() => useAuthApiClient());
-    const response = await result.current(request);
+    const responsePromise = result.current(request);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    const response = await responsePromise;
 
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);

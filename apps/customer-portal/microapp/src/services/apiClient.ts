@@ -61,7 +61,10 @@ apiClient.interceptors.request.use(
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
         config.headers["x-user-id-token"] = token;
-        config.headers["Content-Type"] = "application/json";
+        // JSON unless the request set its own type (an upload chunk is octet-stream).
+        if (!config.headers["Content-Type"]) {
+          config.headers["Content-Type"] = "application/json";
+        }
 
         // NOTE: This header is intended for local development testing only.
         // This manually injects the JWT assertion header and must remain disabled in production.

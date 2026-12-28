@@ -216,7 +216,7 @@ const manualStopPrefix = "stopped manually"
 func (p *Pager) Stop(ctx context.Context, id, why string, at time.Time) error {
 	id = strings.ToLower(strings.TrimSpace(id))
 	n, err := stopScript.Run(ctx, p.rdb, []string{statePrefix + id, stopPrefix + id},
-		manualStopPrefix+" "+why, stateTTL.Milliseconds(), nanoString(at)).Int()
+		manualStopPrefix+": "+why, stateTTL.Milliseconds(), nanoString(at)).Int()
 	if err != nil {
 		return fmt.Errorf("sme git issue: mark %s stopped: %w", id, err)
 	}

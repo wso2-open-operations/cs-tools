@@ -306,7 +306,11 @@ func TestChangeRequestEmergencyIntegration_MigratedEmergencyInACustomerStateIsAn
 	t.Run("Customer Approval: the customer approves", func(t *testing.T) {
 		f, id := migrated(t, "CUSTOMER_APPROVAL", true)
 		f.wantCanAnswer(id, "in Customer Approval, the migrated stage only", true, crScopeUserA1, crScopeUserA2)
-		f.wantCanAnswer(id, "in Customer Approval, the migrated stage only", false, crScopeUserSecurity, crScopeUserInactive)
+		f.wantCanAnswer(id, "in Customer Approval, the migrated stage only", false, crScopeUserSecurity)
+		// A deactivated user holds no grant at all: the change request is hidden from them (never told true).
+		if f.strangerCanAnswer(asContact(crScopeUserInactive), "a registered contact whose user is inactive", id) {
+			t.Fatal("a registered contact whose user is inactive is told customerCanAnswer = true")
+		}
 		if _, err := f.approveAs(id, crScopeUserA1, true); err != nil {
 			t.Fatalf("the customer's approval: %v", err)
 		}

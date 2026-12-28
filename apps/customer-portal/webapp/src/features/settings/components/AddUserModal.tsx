@@ -35,9 +35,13 @@ import {
   useTheme,
 } from "@wso2/oxygen-ui";
 import { Code, Crown, Monitor, Shield, Star, X } from "@wso2/oxygen-ui-icons-react";
+import { isInternalAppSupportProject } from "@utils/permission";
 import { useValidateProjectContact } from "@features/settings/api/useValidateProjectContact";
 import {
   ADD_USER_DETAILS_INTRO,
+  ADD_USER_DETAILS_INTRO_INTERNAL_APP,
+  ADD_USER_MODAL_ADD_USER,
+  ADD_USER_MODAL_ADDING,
   ADD_USER_EMAIL_INVALID_CONTACT_ERROR,
   ADD_USER_EMAIL_INVALID_ERROR,
   ADD_USER_EMAIL_LABEL,
@@ -57,6 +61,8 @@ import {
   ADD_USER_MODAL_SEND_INVITATION,
   ADD_USER_MODAL_TITLE,
   ADD_USER_MODAL_VALIDATING,
+  INTERNAL_APP_ALLOWED_ROLE_IDS,
+  INTERNAL_APP_ROLES_HINT,
 } from "@features/settings/constants/settingsConstants";
 import {
   AddUserModalStep,
@@ -116,8 +122,12 @@ export default function AddUserModal({
   onClose,
   onSubmit,
   isSubmitting = false,
+  projectTypeLabel,
 }: AddUserModalProps): JSX.Element {
   const theme = useTheme();
+  const isInternalApp = isInternalAppSupportProject(projectTypeLabel);
+  const isRoleLocked = (roleId: string) =>
+    isInternalApp && !INTERNAL_APP_ALLOWED_ROLE_IDS.includes(roleId);
   const [step, setStep] = useState<AddUserModalStep>(AddUserModalStep.EMAIL);
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState("");
@@ -202,6 +212,15 @@ export default function AddUserModal({
     );
   }, [email, validateContact]);
 
+  // The project type can arrive after a role was ticked: drop any role an
+  // Internal App Support project does not allow, so none is submitted.
+  useEffect(() => {
+    if (!isInternalApp) return;
+    if (!INTERNAL_APP_ALLOWED_ROLE_IDS.includes("lead")) setIsLead(false);
+    if (!INTERNAL_APP_ALLOWED_ROLE_IDS.includes("security")) setIsSecurityContact(false);
+    if (!INTERNAL_APP_ALLOWED_ROLE_IDS.includes("webuser")) setIsWebUser(false);
+  }, [isInternalApp]);
+
   const handleBackToEmail = useCallback(() => {
     setStep(AddUserModalStep.EMAIL);
     setFirstName("");
@@ -217,6 +236,7 @@ export default function AddUserModal({
   const handleRoleChange = useCallback(
     (roleId: (typeof ADD_USER_ROLES)[number]["id"]) => {
       if (isSubmitting) return;
+      if (isInternalApp && !INTERNAL_APP_ALLOWED_ROLE_IDS.includes(roleId)) return;
       if (roleId === "webuser") {
         const next = !isWebUser;
         setIsWebUser(next);
@@ -234,7 +254,7 @@ export default function AddUserModal({
         else setIsSecurityContact((p) => !p);
       }
     },
-    [isSubmitting, isWebUser],
+    [isSubmitting, isWebUser, isInternalApp],
   );
 
   const handleSubmit = useCallback(() => {
@@ -373,7 +393,7 @@ export default function AddUserModal({
         <>
           <DialogContent>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              {ADD_USER_DETAILS_INTRO}
+              {isInternalApp ? ADD_USER_DETAILS_INTRO_INTERNAL_APP : ADD_USER_DETAILS_INTRO}
             </Typography>
 
             <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
@@ -433,6 +453,11 @@ export default function AddUserModal({
                 <Typography variant="subtitle2" sx={{ mb: 1 }}>
                   Membership Roles
                 </Typography>
+                {isInternalApp && (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+                    {INTERNAL_APP_ROLES_HINT}
+                  </Typography>
+                )}
                 <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
                   {ADD_USER_ROLES.map((role, index) => {
                     const RoleIcon = role.Icon;
@@ -452,7 +477,7 @@ export default function AddUserModal({
                             : role.id === "portal"
                               ? isPortalUser
                               : isSecurityContact;
-                    const isDisabled = isSubmitting || (isOtherRole && isWebUser);
+                    const isDisabled = isSubmitting || isRoleLocked(role.id) || (isOtherRole && isWebUser);
 
                     return (
                       <Box key={role.id}>
@@ -529,7 +554,13 @@ export default function AddUserModal({
               onClick={handleSubmit}
               disabled={!isDetailsValid || isSubmitting}
             >
-              {isSubmitting ? ADD_USER_MODAL_SENDING : ADD_USER_MODAL_SEND_INVITATION}
+              {isSubmitting
+                ? isInternalApp
+                  ? ADD_USER_MODAL_ADDING
+                  : ADD_USER_MODAL_SENDING
+                : isInternalApp
+                  ? ADD_USER_MODAL_ADD_USER
+                  : ADD_USER_MODAL_SEND_INVITATION}
             </Button>
           </DialogActions>
         </>

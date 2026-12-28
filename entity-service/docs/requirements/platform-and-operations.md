@@ -31,14 +31,13 @@ document says what it guarantees to those callers and to the people who run it.
 file if one exists), check them all at start-up, and refuse to start, naming the problem, on the
 first error. It shall never start half-configured. A malformed `.env` file also stops start-up.
 
-**PLT-011** The checks (section 9) include: the two ports are valid and different; the data
-source is one of the three allowed values; all-or-nothing groups are complete; required
+**PLT-011** The checks (section 9) include: the two ports are valid and different; the database
+credentials are present; all-or-nothing groups are complete; required
 authentication settings are present; and the main durations are positive.
 
-**PLT-012** When a database is configured the service shall connect and confirm it answers
-(within ten seconds) before starting, and refuse to start if it does not. Without database
-settings it shall start with no database (legacy mode only, see
-data-sources-and-scheduled-tasks.md).
+**PLT-012** The service shall connect to the database and confirm it answers (within ten
+seconds) before starting, and refuse to start if it does not. The database settings are required
+(see data-sources-and-scheduled-tasks.md).
 
 **PLT-013** The service shall load the identity provider's signing keys at start-up and refuse to
 start if none can be loaded. A wrong or unreachable key address would otherwise leave a
@@ -243,20 +242,17 @@ Durations use Go style (`30s`, `5m`). "Together" means all or none. Placeholders
 | Server port / health port | 8080 / 8081 | The two listeners; must differ. |
 | Read, write, request and upstream timeouts | 60s each | Section 5. Must be greater than zero; an unreadable value stops start-up. |
 | Database host / port | localhost / 5432 | Where the data lives. |
-| Database user, password and name | none | Required in database and dual-write modes; all three or none in every mode. |
+| Database user, password and name | none | All three are required; start-up stops if any is unset. |
 | Database SSL mode | none (driver default) | Set explicitly: `disable` locally, `require` or stricter remotely. |
 | Database schema | user name, then public | The search path. |
 | Pool: maximum / minimum connections | 20 / 2 | Only an **unset** value uses the default. Maximum must be a positive whole number; minimum may be zero. A value that is not a number, or is out of range, stops start-up. |
 | Pool: maximum lifetime / idle time | 30m / 5m | Connection recycling. |
 
-### Data source and legacy connection
+### Data source
 
 | Setting | Default | Purpose |
 |---|---|---|
-| Data source (`DATA_SOURCE`) | `postgres` | One of `postgres` (database mode), `servicenow` (legacy mode) or `postgres-servicenow-dual-write` (dual-write mode); any other value stops start-up. See data-sources-and-scheduled-tasks.md. |
-| SLA data source (`SLA_DATA_SOURCE`) | `postgres` | `postgres` or `servicenow`; overrides the source for SLA reads. |
-| Product-usage read mode | `postgres` | `legacy` restores the legacy routing and only matters in dual-write mode. |
-| Legacy integration address, token address, client id, client secret | none | Needed when the data source or SLA source is legacy or dual-write; the secret is a secret. |
+| Data source (`DATA_SOURCE`, `SLA_DATA_SOURCE`) | removed | PostgreSQL is the only data source. Both settings were removed; a value left in the environment is ignored. |
 
 ### Authentication and callers
 

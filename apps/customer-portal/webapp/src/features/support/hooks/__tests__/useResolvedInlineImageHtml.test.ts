@@ -70,10 +70,7 @@ describe("useResolvedInlineImageHtml", () => {
     expect(result.current.resolvedHtml).toContain("This image is not available.");
     expect(result.current.resolvedHtml).not.toContain("removed");
     expect(result.current.resolvedHtml).not.toContain("ID:");
-    // The id stays out of the visible text; it is only kept for support.
-    expect(result.current.resolvedHtml).toContain(
-      'data-attachment-id="d29f3f669773c350182338f11153af3f"',
-    );
+    expect(result.current.resolvedHtml).not.toContain("d29f3f669773c350182338f11153af3f");
   });
 
   it("says an image was removed only for an id the server reported as removed", () => {

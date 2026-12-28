@@ -229,7 +229,7 @@ describe("ProjectContactsTab", () => {
     renderTab();
     expect(screen.queryByText("Customer Admin", { selector: ".MuiChip-label" })).not.toBeInTheDocument();
     expect(screen.getAllByText("Admin", { selector: ".MuiChip-label" })).toHaveLength(2);
-    expect(screen.getAllByText("Portal User", { selector: ".MuiChip-label" })).toHaveLength(2);
+    expect(screen.getAllByText("Portal User", { selector: ".MuiChip-label" })).toHaveLength(1);
     expect(screen.getByText("Security User", { selector: ".MuiChip-label" })).toBeInTheDocument();
   });
 
@@ -240,7 +240,8 @@ describe("ProjectContactsTab", () => {
     const link = screen.getByRole("link", { name: "Jane Doe" });
     expect(link).toHaveAttribute("href", `/people/${LINKED_CONTACT.id}`);
     expect(screen.getByText("registered")).toBeInTheDocument();
-    expect(screen.getByText("Portal User", { selector: ".MuiChip-label" })).toBeInTheDocument();
+    expect(screen.getByText("No project role")).toBeInTheDocument();
+    expect(screen.queryByText("Portal User", { selector: ".MuiChip-label" })).not.toBeInTheDocument();
   });
 
   it("renders an orphaned contact (no id) without a link, flagged, and without crashing", () => {
@@ -322,6 +323,11 @@ describe("ProjectContactsTab", () => {
     renderTab();
     expect(screen.getByText("Not registered", { selector: ".MuiChip-label" })).toBeInTheDocument();
     expect(screen.queryByText(/invited under a different address/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Customer portal access starts once this person completes sign-in. If they have not received the invitation, resend the invitation from Salesforce.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows an integration user as REGISTERED with no access fault", () => {

@@ -31,15 +31,18 @@ import {
  */
 export function usePortalAccess(): PortalAccess {
   let roles: string[] | undefined;
+  let smeMembership: boolean | undefined;
   try {
     // useCurrentUser always runs its `useContext` before it can throw, so the
-    // hook order is identical on every render; the lint rule can't see that.
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    roles = useCurrentUser().user?.roles;
+    // hook order is identical on every render.
+    const current = useCurrentUser();
+    roles = current.user?.roles;
+    smeMembership = current.smeMembership;
   } catch {
     roles = undefined;
+    smeMembership = undefined;
   }
-  return useMemo(() => getPortalAccess(roles), [roles]);
+  return useMemo(() => getPortalAccess(roles, smeMembership), [roles, smeMembership]);
 }
 
 /**

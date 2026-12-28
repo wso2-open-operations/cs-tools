@@ -18,7 +18,7 @@
 -- in line with what the customer portal backend already does in code.
 --
 -- Comments of type WORK_NOTE are the support team's internal notes. The
--- customer portal backend removes them in Go (apps/customer-portal/backend-v2,
+-- customer portal backend removes them in Go (apps/customer-portal/backend,
 -- dto.MapSearchCaseActivities), but the comment policies from 100008/100016 only
 -- ask for project membership, so the database itself did not distinguish them.
 -- Any caller of entity-service that did not apply the Go filter, and the

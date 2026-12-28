@@ -16,6 +16,7 @@
 import { Navigate, Route } from "react-router";
 
 import LeadershipDashboardPage from "./pages/dashboard/LeadershipDashboardPage";
+import RegistrationDrilldownPage from "./pages/dashboard/RegistrationDrilldownPage";
 import OrganizationDetailPage from "./pages/organizations/OrganizationDetailPage";
 import OrganizationsPage from "./pages/organizations/OrganizationsPage";
 import PlaybooksPage from "./pages/playbooks/PlaybooksPage";
@@ -48,6 +49,8 @@ export function plgRoutes() {
       <Route path="playbooks" element={<PlaybooksPage />} />
       {/* The Overview: the cohort charts. */}
       <Route path="overview" element={<LeadershipDashboardPage />} />
+      {/* The registrations behind a clicked chart segment. */}
+      <Route path="overview/registrations" element={<RegistrationDrilldownPage />} />
     </Route>
   );
 }

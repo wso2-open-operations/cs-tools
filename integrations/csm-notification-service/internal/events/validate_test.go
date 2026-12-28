@@ -403,3 +403,22 @@ func TestValidate_OutageStatusPageDue_CloudSlug(t *testing.T) {
 		}
 	}
 }
+
+// Every case.* email payload accepts customerRecipients, empty or not, and
+// still validates without it (an older publisher).
+func TestValidate_CustomerRecipients(t *testing.T) {
+	for name, c := range map[string]struct {
+		typ     Type
+		payload string
+	}{
+		"case.created":          {TypeCaseCreated, `{"reporterName":"n","projectName":"p","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseType":"Incident","priority":"P3","createdAt":"2026-01-01","description":"d","recipients":["r@x.com"],"customerRecipients":["r@x.com"],"recipientUserIds":{"r@x.com":"u1"}}`},
+		"case.comment_added":    {TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"customerRecipients":[]}`},
+		"case.status_changed":   {TypeStatusChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","newStatus":"Open","recipients":["r@x.com"],"customerRecipients":["r@x.com"]}`},
+		"case.assigned":         {TypeCaseAssigned, `{"assigneeName":"n","assigneeEmail":"e@x.com","projectId":"PROJ-1","caseId":"CASE-1","recipients":["r@x.com"],"customerRecipients":[]}`},
+		"case.severity_changed": {TypeSeverityChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"CRITICAL","recipients":["r@x.com"],"customerRecipients":["r@x.com"]}`},
+	} {
+		if err := Validate("CASE-1", c.typ, rawJSON(t, c.payload)); err != nil {
+			t.Errorf("%s: Validate() = %v, want nil", name, err)
+		}
+	}
+}

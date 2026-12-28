@@ -16,10 +16,11 @@
 
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeAll, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router";
 import AppLayout from "@layouts/AppLayout";
 import { LoaderProvider } from "@context/linear-loader/LoaderContext";
+import { TestProviders } from "@utils/test-utils/TestProviders";
 
 // Mock @wso2/oxygen-ui
 const mockShellActions = {
@@ -81,6 +82,12 @@ vi.mock("@asgardeo/react", () => ({
     isLoading: false,
     state: { isAuthenticated: true },
   }),
+}));
+
+// AppLayout holds back the routed content until the signed-in user's details
+// have settled, so report them as loaded without error.
+vi.mock("@features/settings/api/useGetUserDetails", () => ({
+  default: () => ({ error: null, isLoading: false }),
 }));
 
 // Mock IdleTimeoutProvider so it does not require auth/navigate
@@ -150,6 +157,11 @@ vi.mock("@components/side-nav-bar/SideBar", async () => ({
 }));
 
 describe("AppLayout", () => {
+  beforeAll(() => {
+    // jsdom does not implement Element.scrollTo, which the layout calls on route change.
+    Element.prototype.scrollTo = vi.fn();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockLocation.pathname = "/dashboard";
@@ -160,11 +172,13 @@ describe("AppLayout", () => {
 
   it("should render Header, Sidebar, Main, and Footer on a project page", () => {
     render(
-      <LoaderProvider>
-        <MemoryRouter>
-          <AppLayout />
-        </MemoryRouter>
-      </LoaderProvider>,
+      <TestProviders>
+        <LoaderProvider>
+          <MemoryRouter>
+            <AppLayout />
+          </MemoryRouter>
+        </LoaderProvider>
+      </TestProviders>,
     );
 
     expect(screen.getByTestId("header")).toBeInTheDocument();
@@ -177,11 +191,13 @@ describe("AppLayout", () => {
   it("should NOT render Sidebar on the project hub (landing page)", () => {
     mockLocation.pathname = "/";
     render(
-      <LoaderProvider>
-        <MemoryRouter>
-          <AppLayout />
-        </MemoryRouter>
-      </LoaderProvider>,
+      <TestProviders>
+        <LoaderProvider>
+          <MemoryRouter>
+            <AppLayout />
+          </MemoryRouter>
+        </LoaderProvider>
+      </TestProviders>,
     );
 
     expect(screen.getByTestId("header")).toBeInTheDocument();
@@ -191,11 +207,13 @@ describe("AppLayout", () => {
   it("should render global loader when isVisible is true", () => {
     mockUseLoader.isVisible = true;
     render(
-      <LoaderProvider>
-        <MemoryRouter>
-          <AppLayout />
-        </MemoryRouter>
-      </LoaderProvider>,
+      <TestProviders>
+        <LoaderProvider>
+          <MemoryRouter>
+            <AppLayout />
+          </MemoryRouter>
+        </LoaderProvider>
+      </TestProviders>,
     );
 
     expect(screen.getByTestId("linear-progress")).toBeInTheDocument();
@@ -204,11 +222,13 @@ describe("AppLayout", () => {
   it("should NOT render global loader when isVisible is false", () => {
     mockUseLoader.isVisible = false;
     render(
-      <LoaderProvider>
-        <MemoryRouter>
-          <AppLayout />
-        </MemoryRouter>
-      </LoaderProvider>,
+      <TestProviders>
+        <LoaderProvider>
+          <MemoryRouter>
+            <AppLayout />
+          </MemoryRouter>
+        </LoaderProvider>
+      </TestProviders>,
     );
 
     expect(screen.queryByTestId("linear-progress")).toBeNull();
@@ -216,11 +236,13 @@ describe("AppLayout", () => {
 
   it("should call toggleSidebar when header toggle is clicked", () => {
     render(
-      <LoaderProvider>
-        <MemoryRouter>
-          <AppLayout />
-        </MemoryRouter>
-      </LoaderProvider>,
+      <TestProviders>
+        <LoaderProvider>
+          <MemoryRouter>
+            <AppLayout />
+          </MemoryRouter>
+        </LoaderProvider>
+      </TestProviders>,
     );
 
     const toggleButton = screen.getByText("Toggle");
@@ -231,11 +253,13 @@ describe("AppLayout", () => {
 
   it("should pass shell actions to SideBar", () => {
     render(
-      <LoaderProvider>
-        <MemoryRouter>
-          <AppLayout />
-        </MemoryRouter>
-      </LoaderProvider>,
+      <TestProviders>
+        <LoaderProvider>
+          <MemoryRouter>
+            <AppLayout />
+          </MemoryRouter>
+        </LoaderProvider>
+      </TestProviders>,
     );
 
     fireEvent.click(screen.getByText("Select"));
@@ -248,11 +272,13 @@ describe("AppLayout", () => {
   it("should pass shell state to SideBar", () => {
     mockShellState.sidebarCollapsed = true;
     render(
-      <LoaderProvider>
-        <MemoryRouter>
-          <AppLayout />
-        </MemoryRouter>
-      </LoaderProvider>,
+      <TestProviders>
+        <LoaderProvider>
+          <MemoryRouter>
+            <AppLayout />
+          </MemoryRouter>
+        </LoaderProvider>
+      </TestProviders>,
     );
 
     expect(screen.getByText("Collapsed: true")).toBeInTheDocument();

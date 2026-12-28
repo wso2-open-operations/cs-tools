@@ -36,24 +36,32 @@ import useGetMetadata from "@api/useGetMetadata";
 import { useLogger } from "@hooks/useLogger";
 import { useLoader } from "@context/linear-loader/LoaderContext";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
+import ProjectViewTabs from "@features/project-hub/components/ProjectViewTabs";
+import { useProjectsView } from "@features/project-hub/utils/projectsView";
 import ProjectCard from "@features/project-hub/components/ProjectCard";
 import ProjectCardSkeleton from "@features/project-hub/components/project-card/ProjectCardSkeleton";
+import ServerErrorState from "@components/error/ServerErrorState";
 import PartnerGlobalSearch from "@features/project-hub/components/PartnerGlobalSearch";
 import UserGlobalSearch from "@features/project-hub/components/UserGlobalSearch";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import { hasPartnerAccess } from "@features/settings/constants/settingsConstants";
 import { clearLastSelectedProject } from "@features/settings/utils/settingsStorage";
 import { ChevronUp, FolderOpen, Search, X } from "@wso2/oxygen-ui-icons-react";
+import { normalizeCustomerRoles } from "@hooks/useCustomerPermissions";
 import { useAsgardeo } from "@asgardeo/react";
 import EmptyIcon from "@components/empty-state/EmptyIcon";
 import SearchNoResultsIcon from "@components/empty-state/SearchNoResultsIcon";
 import ApiErrorState from "@components/error/ApiErrorState";
+import { isForbiddenError, isUnauthorizedError } from "@utils/ApiError";
 import AccountSuspendedPage from "@/components/access-control/AccountSuspendedPage";
 import {
   PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE,
   PROJECT_HUB_EMPTY_DEFAULT_TITLE,
+  PROJECT_HUB_EMPTY_INTERNAL_SUBTITLE,
+  PROJECT_HUB_EMPTY_INTERNAL_TITLE,
   PROJECT_HUB_EMPTY_SEARCH_SUBTITLE,
   PROJECT_HUB_EMPTY_SEARCH_TITLE,
+  PROJECT_HUB_ERROR_DETAIL,
   PROJECT_HUB_ERROR_SUBTITLE,
   PROJECT_HUB_ERROR_TITLE,
   PROJECT_HUB_PROJECTS_PAGE_SIZE,
@@ -72,11 +80,19 @@ import {
 } from "@features/project-hub/utils/projectHub";
 
 /**
- * ProjectHub component.
+ * ProjectHub component: the view tabs (internal users only) above the project list.
  *
  * @returns {JSX.Element} The ProjectHub component.
  */
 export default function ProjectHub(): JSX.Element {
+  return (
+    <>
+      <ProjectHubContent />
+    </>
+  );
+}
+
+function ProjectHubContent(): JSX.Element {
   const theme = useTheme();
   const isLgUp = useMediaQuery(theme.breakpoints.up("lg"));
   const isXlUp = useMediaQuery(theme.breakpoints.up("xl"));
@@ -85,7 +101,15 @@ export default function ProjectHub(): JSX.Element {
   const { showLoader, hideLoader } = useLoader();
   const { isLoading: isAuthLoading } = useAsgardeo();
   useGetMetadata();
-  const { data: userDetails, isLoading: isLoadingUserDetails } = useGetUserDetails();
+  const {
+    data: userDetails,
+    isLoading: isLoadingUserDetails,
+    isPending: isUserDetailsPending,
+    isError: isUserDetailsError,
+    error: userDetailsError,
+    refetch: refetchUserDetails,
+  } = useGetUserDetails();
+  const { canChoose: canChooseView } = useProjectsView();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const debouncedSearchQuery = useDebouncedValue(
     searchQuery,
@@ -94,16 +118,27 @@ export default function ProjectHub(): JSX.Element {
 
   const {
     data,
-    error,
-    isLoading,
-    isError,
+    error: projectsError,
+    isLoading: isProjectsLoading,
+    isError: isProjectsError,
+    refetch: refetchProjects,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
   } = useInfiniteProjects({
     searchQuery: debouncedSearchQuery || undefined,
     pageSize: PROJECT_HUB_PROJECTS_PAGE_SIZE,
+    applyProjectsView: true,
   });
+
+  // The projects query is disabled until /users/me succeeds, so a failed
+  // /users/me would otherwise look like an empty project list.
+  const isError = isProjectsError || isUserDetailsError;
+  // Until /users/me settles (retries included) the projects query is disabled and
+  // reports not-loading, which would flash the empty state.
+  const isLoading =
+    isProjectsLoading || isLoadingUserDetails || Boolean(isUserDetailsPending);
+  const error = userDetailsError ?? projectsError;
 
   const projects = useMemo(() => flattenProjectPages(data), [data]);
   const totalRecords = getTotalRecords(data);
@@ -175,6 +210,13 @@ export default function ProjectHub(): JSX.Element {
     }
   }, [isLoading, showLoader, hideLoader]);
 
+  // An internal user outside the staff groups sees only the projects they are
+  // a contact of, so an empty list means they have none: point them to the CSM Portal.
+  const isInternal =
+    !isLoadingUserDetails &&
+    !canChooseView &&
+    normalizeCustomerRoles(userDetails?.roles).some((r) => r === "internal" || r === "agent");
+
   const isPartner =
     !isLoadingUserDetails &&
     hasPartnerAccess(userDetails?.roles ?? []);
@@ -198,8 +240,10 @@ export default function ProjectHub(): JSX.Element {
     !isFetchingNextPage &&
     projects.every((p) => p.closureState === ProjectClosureState.SUSPENDED);
 
+  // Staff pick between My and All projects, so they are never sent straight in.
   const isRedirectingToSingleProject =
     !isPartner &&
+    !canChooseView &&
     !isLoading &&
     !isAuthLoading &&
     !isError &&
@@ -279,7 +323,12 @@ export default function ProjectHub(): JSX.Element {
     projects.length > 1;
 
   if (showUserGlobalSearch) {
-    return <UserGlobalSearch />;
+    return (
+      <Box sx={{ display: "flex", flex: 1, flexDirection: "column", minHeight: 0, width: "100%" }}>
+        <ProjectViewTabs />
+        <UserGlobalSearch />
+      </Box>
+    );
   }
 
   const showSearchBar = shouldShowProjectHubSearchBar(
@@ -423,10 +472,20 @@ export default function ProjectHub(): JSX.Element {
               px: 2,
             }}
           >
-            <ApiErrorState
-              error={error}
-              fallbackMessage={`${PROJECT_HUB_ERROR_TITLE}\n${PROJECT_HUB_ERROR_SUBTITLE}`}
-            />
+            {isUnauthorizedError(error) || isForbiddenError(error) ? (
+              <ApiErrorState
+                error={error}
+                fallbackMessage={`${PROJECT_HUB_ERROR_TITLE}\n${PROJECT_HUB_ERROR_SUBTITLE}`}
+              />
+            ) : (
+              <ServerErrorState
+                error={error}
+                detail={PROJECT_HUB_ERROR_DETAIL}
+                onRetry={() => {
+                  void (isUserDetailsError ? refetchUserDetails() : refetchProjects());
+                }}
+              />
+            )}
           </Box>
         );
       case ProjectHubContentView.NO_GRID:
@@ -452,12 +511,16 @@ export default function ProjectHub(): JSX.Element {
             <Typography variant={hasSearchQuery ? "subtitle2" : "h4"}>
               {hasSearchQuery
                 ? PROJECT_HUB_EMPTY_SEARCH_TITLE
-                : PROJECT_HUB_EMPTY_DEFAULT_TITLE}
+                : isInternal
+                  ? PROJECT_HUB_EMPTY_INTERNAL_TITLE
+                  : PROJECT_HUB_EMPTY_DEFAULT_TITLE}
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {hasSearchQuery
                 ? PROJECT_HUB_EMPTY_SEARCH_SUBTITLE
-                : PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE}
+                : isInternal
+                  ? PROJECT_HUB_EMPTY_INTERNAL_SUBTITLE
+                  : PROJECT_HUB_EMPTY_DEFAULT_SUBTITLE}
             </Typography>
           </Box>
         );
@@ -519,6 +582,7 @@ export default function ProjectHub(): JSX.Element {
         justifyContent: isCenteredLayout ? "center" : "flex-start",
       }}
     >
+      <ProjectViewTabs />
       {/* Fixed header: title, subtitle, search bar */}
       {!hideHeaderBlock && (
         <Box

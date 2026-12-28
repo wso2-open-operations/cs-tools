@@ -592,6 +592,8 @@ export interface BeServiceRequestCreatePayload {
    * closed case within a reopen window.
    */
   relatedCaseId?: string;
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**
@@ -610,6 +612,8 @@ export interface BeSecurityReportCreatePayload {
   description: string;
   /** Files already uploaded as drafts of `projectId`; at least one is required. */
   attachmentIds: string[];
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**
@@ -625,6 +629,8 @@ export interface BeEngagementCreatePayload {
   description: string;
   engagementType: BeEngagementType;
   engagementPaymentType: BeEngagementPaymentType;
+  /** Watchers as emails; same rules as {@link BeCaseCreatePayload.watchList}. */
+  watchList?: string[];
 }
 
 /**
@@ -1814,7 +1820,8 @@ export type BeSubscriptionType =
   | "internal"
   | "platformer_subscription"
   | "cloud_support"
-  | "professional_services";
+  | "professional_services"
+  | "internal_app_support";
 
 export interface BeProject {
   id: string;
@@ -1882,6 +1889,8 @@ export interface BeProjectMetadata {
      * service request against this project.
      */
     srProductCategories?: string[] | null;
+    /** The project's type; `name` is "Internal App Support" for an internal project. */
+    projectType?: { id: string; name: string };
   };
 }
 
@@ -2140,7 +2149,7 @@ export interface BeDeploymentSearchResponse extends BeSearchResponseBase {
 // Products + product versions
 // ---------------------------------------------------------------------------
 
-export type BeProductClass = "software" | "service";
+export type BeProductClass = "software" | "service" | "internal_app";
 export type BeProductSupportStatus =
   | "available"
   | "extended"
@@ -2255,13 +2264,13 @@ export interface BeDeployedProductSearchResponse extends BeSearchResponseBase {
 }
 
 /**
- * Request body for `POST /deployments/{id}/products`. All three ID fields are
- * required per the OpenAPI spec. Sizing fields are optional.
+ * Request body for `POST /deployments/{id}/products`. `versionId` is left out
+ * for an internal_app product. Sizing fields are optional.
  */
 export interface BeDeployedProductCreatePayload {
   projectId: string;
   productId: string;
-  versionId: string;
+  versionId?: string;
   cores?: number;
   tps?: number;
   description?: string;
@@ -3274,11 +3283,15 @@ export interface BeAssignTeamLeadPayload {
  * makeInternal is narrower: admin-only, and only for a @wso2.com target --
  * true grants the "internal" role and revokes the external-side role set,
  * the only way to actually change the backend's user_type. Combinable with
- * timeZone/phone in the same call, or sent alone. */
+ * timeZone/phone in the same call, or sent alone.
+ *
+ * active is admin-only too: true activates, false deactivates the user. The
+ * backend refuses an admin deactivating their own account. */
 export interface BeUpdateUserPayload {
   timeZone?: string;
   phone?: string;
   makeInternal?: boolean;
+  active?: boolean;
 }
 
 export interface BeTeamSearchResponse {
@@ -3673,6 +3686,8 @@ export interface BeIncident {
   parent?: BeEntityRef | null;
   assignmentGroup?: BeEntityRef | null;
   assignedTo?: BeEntityRef | null;
+  /** The incident's service; absent or null when it has none (the list endpoint returns it). */
+  service?: BeEntityRef | null;
   createdOn?: string;
   createdBy?: string;
   updatedOn?: string;
@@ -3845,6 +3860,13 @@ export interface BeUpdateIncidentPayload {
   addWatchers?: string[];
   /** Users to remove from the watch list; the counterpart of `addWatchers`. */
   removeWatchers?: string[];
+  /**
+   * Open outages of the incident to close in the same request as a move to
+   * RESOLVED, CLOSED or CANCELLED. Every open outage must be listed or the
+   * backend refuses the move (409, naming the outage). `end` is a backend
+   * `YYYY-MM-DD HH:mm:ss` UTC string; omitted means now.
+   */
+  closeOutages?: { outageId: string; end?: string }[];
   workNotes?: string | null;
   additionalComments?: string | null;
   parentId?: string | null;
@@ -3995,7 +4017,11 @@ export interface BeProblemSearchView {
  * `problem_filters.go`) exactly. Notably smaller than incidents'/change
  * requests' own field sets — don't assume parity across resources.
  */
-export type BeProblemFieldFilterField = "state" | "assignmentGroupId" | "serviceId";
+export type BeProblemFieldFilterField =
+  | "state"
+  | "assignmentGroupId"
+  | "serviceId"
+  | "assignedUserId";
 
 /** `op` enum accepted by a problem search's generic `filters` array —
  * mirrors `problemFilterOpSet` in `problem_filters.go`; today every
@@ -5607,4 +5633,39 @@ export interface BeAuditChangeRequestsResponse {
 /** Body of an approve, reject or cancel. A note is required to reject. */
 export interface BeDecideAuditChangeRequestPayload {
   note?: string;
+}
+
+/** `POST /accounts`: an account with no Salesforce record. */
+export interface BeCreateInternalAccountPayload {
+  name: string;
+}
+
+export interface BeInternalAccount {
+  id: string;
+  name: string;
+}
+
+/** `POST /accounts/{id}/projects`: an Internal App Support project. */
+export interface BeCreateInternalProjectPayload {
+  name: string;
+  key: string;
+}
+
+export interface BeCreatedInternalProject {
+  id: string;
+  accountId: string;
+  name: string;
+  key: string;
+}
+
+/** `POST /projects/{id}/contacts` for an Internal App Support project. */
+export interface BeInviteInternalContactPayload {
+  email: string;
+  roles: string[];
+}
+
+/** `POST /projects/{id}/contacts/roles`: replaces the person's roles (at least one). */
+export interface BeUpdateInternalContactRolesPayload {
+  email: string;
+  roles: string[];
 }

@@ -90,7 +90,7 @@ function deriveAccessStatus(c: BeProjectContact): AccessStatus {
         label: "Not registered",
         color: "warning",
         reason:
-          "Access starts once this person completes sign-in. If they already have, the invited address may differ from their contact's own.",
+          "Customer portal access starts once this person completes sign-in. If they have not received the invitation, resend the invitation from Salesforce.",
       };
     }
     // Two distinct faults behind one verdict, and which one it is changes
@@ -261,7 +261,9 @@ export default function ProjectContactsTab({
                           ))}
                         </Box>
                       ) : (
-                        "—"
+                        <Typography variant="body2" color="text.secondary">
+                          No project role
+                        </Typography>
                       )}
                     </TableCell>
                     <TableCell>

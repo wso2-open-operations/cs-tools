@@ -18,7 +18,10 @@ package server
 
 import (
 	"net/http"
+	"strings"
 
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
@@ -54,10 +57,55 @@ func callerIdentityMiddleware(access service.AccessService) func(http.Handler) h
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
+			// An account owner sees every project read only, but on a project
+			// they are a contact of they act as a customer. So a write is resolved
+			// as a customer scoped to their contact projects (writable there,
+			// refused everywhere else); only a read keeps the view-all scope.
+			if id := auth.IdentityFromContext(ctx); id.ViewAllReadOnly && !isReadRequest(r) {
+				id.ViewAllReadOnly = false
+				id.ScopeToMemberships = true
+				ctx = auth.WithIdentity(ctx, id)
+			}
 			if scope, err := access.ResolveScope(ctx); err == nil {
+				if scope.ReadOnly && !isReadRequest(r) {
+					apierror.WriteJSON(w, http.StatusForbidden, "this view is read only")
+					return
+				}
 				ctx = repository.WithCallerIdentity(ctx, scope)
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// readOnlyPostSuffixes are the endings of POST routes that only read: the
+// search-style routes take their filter in the body. Anything else that is not
+// a GET is refused for a read-only caller, so a new write route is safe by default.
+var readOnlyPostSuffixes = []string{"/search", "/search-all", "/aggregate", "/volume-trend"}
+
+// readOnlyPostPaths are POST routes that only read and are matched exactly, not
+// by suffix: POST /attachments/locate resolves a stored file's location so the
+// backend can stream a download, and changes nothing. Upload and delete stay blocked.
+var readOnlyPostPaths = []string{"/attachments/locate"}
+
+// isReadRequest reports whether r cannot change anything, for a read-only caller.
+// This is the early, clear refusal; the read-only transaction behind it is the
+// guarantee (see repository.viewerProjectIDsStatement).
+func isReadRequest(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	case http.MethodPost:
+		for _, path := range readOnlyPostPaths {
+			if r.URL.Path == path {
+				return true
+			}
+		}
+		for _, suffix := range readOnlyPostSuffixes {
+			if strings.HasSuffix(r.URL.Path, suffix) {
+				return true
+			}
+		}
+	}
+	return false
 }

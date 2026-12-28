@@ -90,6 +90,10 @@ const isLeadership = (t: TeamGroup) =>
   t.members.some((m) => m.role === "cre_head" || m.role === "cs_head");
 const isABT = (t: TeamGroup) => t.type.toLowerCase().endsWith("abt");
 const canRespond = (m: PagingChainMember) => m.role === "engineer" || m.role === "sub_lead";
+/** A person a rotation moves onto the team, listed on their own team's
+ *  membership: a responder choice only, never one of its leads. */
+const onRotation = (m: PagingChainMember) => !!m.homeTeamKey;
+const ownMember = (m: PagingChainMember) => !onRotation(m);
 /** The Level 0 (L0) 1st-responder cell of a team's column: where "Set
  *  responders" lands. */
 const firstResponderCellId = (teamKey: string) => `cp-r1-${teamKey}`;
@@ -207,6 +211,11 @@ export default function CasePagingPanel({
   const head = (role: "cre_head" | "cs_head") => leadership?.members.find((m) => m.role === role);
 
   const nameOf = (m?: PagingChainMember) => (m ? m.name || m.email : undefined);
+  /** A responder's name, with the home team of someone on a rotation. */
+  const responderLabel = (m?: PagingChainMember) =>
+    m && onRotation(m)
+      ? `${nameOf(m)} · ${teamDisplayName(m.homeTeamName || m.homeTeamKey || "")} (rotation)`
+      : nameOf(m);
 
   /** One person's cell: the picker while editing (locked where the reader may
    *  not change it, saying who may), the name otherwise; and the number
@@ -220,6 +229,7 @@ export default function CasePagingPanel({
     onPick: (membershipId: string) => void;
     lockWho?: string;
     rank?: number;
+    labelOf?: (m?: PagingChainMember) => string | undefined;
   }): JSX.Element => (
     <>
       {editing ? (
@@ -234,12 +244,12 @@ export default function CasePagingPanel({
           <option value="">— not set —</option>
           {o.options.map((m) => (
             <option key={m.membershipId} value={m.membershipId}>
-              {nameOf(m)}
+              {(o.labelOf ?? nameOf)(m)}
             </option>
           ))}
         </select>
       ) : (
-        <span className={`cp-name${o.holder ? "" : " unset"}`}>{nameOf(o.holder) ?? "— not set —"}</span>
+        <span className={`cp-name${o.holder ? "" : " unset"}`}>{(o.labelOf ?? nameOf)(o.holder) ?? "— not set —"}</span>
       )}
       {o.holder ? <PhoneChip member={o.holder} controls={phone} /> : null}
       {editing && !o.allowed && o.lockWho ? <LockHint who={o.lockWho} /> : null}
@@ -379,6 +389,7 @@ export default function CasePagingPanel({
                               rank: r,
                               holder: t.members.find((m) => m.responderRank === r),
                               options: t.members.filter(canRespond),
+                              labelOf: responderLabel,
                               allowed: mayResponders(t.key),
                               onPick: (next) => {
                                 const holder = t.members.find((m) => m.responderRank === r);
@@ -390,11 +401,15 @@ export default function CasePagingPanel({
                                   showError(`That change to the alert chain was not saved. ${responderNeedsProfilePhoneMessage(nameOf(picked) ?? "This person")}.`);
                                   return;
                                 }
+                                // Someone on a rotation holds the slot for
+                                // this team from their own membership, so the
+                                // team goes with the change.
+                                const forTeam = (m?: PagingChainMember) => (m && onRotation(m) ? { teamKey: t.key } : {});
                                 void apply(
                                   next
-                                    ? [{ membershipId: next, responderRank: r }]
+                                    ? [{ membershipId: next, responderRank: r, ...forTeam(picked) }]
                                     : holder
-                                      ? [{ membershipId: holder.membershipId, responderRank: 0 }]
+                                      ? [{ membershipId: holder.membershipId, responderRank: 0, ...forTeam(holder) }]
                                       : [],
                                   `${t.key}|r${r}`,
                                 );
@@ -489,7 +504,7 @@ export default function CasePagingPanel({
                             }
                           >
                             <option value="">+ Add Team lead</option>
-                            {t.members.filter(canRespond).map((m) => (
+                            {t.members.filter(canRespond).filter(ownMember).map((m) => (
                               <option key={m.membershipId} value={m.membershipId}>
                                 {nameOf(m)}
                               </option>

@@ -14,9 +14,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { Box } from "@wso2/oxygen-ui";
+import { Box, Button, CircularProgress, Typography } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
-import { useLocation, useParams } from "react-router";
+import { Link as RouterLink, Navigate, useLocation, useParams } from "react-router";
 import { useCurrentUser } from "@context/current-user/CurrentUserContext";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import DirectoryMemberPage from "@features/csm-admin/components/DirectoryMemberPage";
@@ -25,12 +25,21 @@ import TeamLeadCard from "@features/csm-admin/components/TeamLeadCard";
 import TeamMembersManageCard from "@features/csm-admin/components/TeamMembersManageCard";
 import { useGetTeamMembers } from "@features/csm-admin/api/useTeamMembers";
 import { useTeamEntityId } from "@features/csm-admin/hooks/useTeamEntityId";
+import { useTeamKeyFromSegment } from "@features/csm-admin/hooks/useTeamKeyFromSegment";
 import { callerIsTeamLead } from "@features/csm-admin/utils/teamLeadAccess";
+import {
+  TEAMS_ROUTE,
+  isSnakeCaseTeamSegment,
+  teamKeyToSegment,
+} from "@features/csm-admin/utils/teamRoute";
 
 /**
  * A team's member list (`/admin/teams/:id`), filtered by `teamIds`. The `:id`
- * here is usually the team's registry key (e.g. "alpha"), not a UUID — see
- * `DirectoryMembersList`, which still uses it exactly that way below.
+ * is the team's registry key in kebab case (`americas_cre_team` is
+ * `/admin/teams/americas-cre-team`), or a backing group's UUID. The page turns
+ * it back into the real key (`useTeamKeyFromSegment`) for the member filter,
+ * and a request with the snake-case key (an older link or bookmark) is
+ * redirected to the kebab-case URL.
  *
  * On top of that unchanged list, this page also resolves the real backing
  * UUID (`useTeamEntityId`) and shows two admin/lead-only sections: the
@@ -45,9 +54,26 @@ import { callerIsTeamLead } from "@features/csm-admin/utils/teamLeadAccess";
  * role/group/team member pages.
  */
 export default function TeamMembersPage(): JSX.Element {
-  const { id } = useParams<{ id: string }>();
+  const { id: segment } = useParams<{ id: string }>();
   const location = useLocation();
-  const state = location.state as { name?: string } | null;
+
+  if (segment && isSnakeCaseTeamSegment(segment)) {
+    return (
+      <Navigate
+        to={`${TEAMS_ROUTE}/${encodeURIComponent(teamKeyToSegment(segment))}${location.search}${location.hash}`}
+        state={{ ...(location.state as object | null), teamKey: segment }}
+        replace
+      />
+    );
+  }
+
+  return <TeamMembers segment={segment} />;
+}
+
+function TeamMembers({ segment }: { segment: string | undefined }): JSX.Element {
+  const location = useLocation();
+  const state = location.state as { name?: string; teamKey?: string } | null;
+  const { teamKey: id, status, refetch } = useTeamKeyFromSegment(segment, state?.teamKey);
 
   const { isAdmin } = usePortalAccess();
   const { user } = useCurrentUser();
@@ -60,6 +86,40 @@ export default function TeamMembersPage(): JSX.Element {
   const { data: members } = useGetTeamMembers(isAdmin ? undefined : teamEntityId);
   const isLead = !isAdmin && callerIsTeamLead(members, user?.email);
   const canManageChatSpace = isAdmin || isLead;
+
+  if (status === "loading") {
+    return (
+      <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
+        <CircularProgress size={28} />
+      </Box>
+    );
+  }
+
+  if (status !== "resolved") {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
+        <Typography variant="h5">
+          {status === "error" ? "Could not load this team" : "Team not found"}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {status === "error"
+            ? "The team registry could not be read, so this team could not be identified."
+            : status === "ambiguous"
+              ? "More than one team matches this address. Open the team from the Teams list."
+              : "No team matches this address. Open the team from the Teams list."}
+        </Typography>
+        {status === "error" ? (
+          <Button variant="outlined" size="small" onClick={refetch}>
+            Retry
+          </Button>
+        ) : (
+          <Button component={RouterLink} to={TEAMS_ROUTE} variant="outlined" size="small">
+            Back to Teams
+          </Button>
+        )}
+      </Box>
+    );
+  }
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
@@ -77,7 +137,7 @@ export default function TeamMembersPage(): JSX.Element {
 
       {isAdmin && id && <TeamMembersManageCard teamKey={id} isAdmin={isAdmin} />}
 
-      <DirectoryMemberPage filterKey="teamIds" entityNoun="team" listPath="/admin/teams" />
+      <DirectoryMemberPage filterKey="teamIds" entityNoun="team" listPath={TEAMS_ROUTE} entityId={id} />
     </Box>
   );
 }

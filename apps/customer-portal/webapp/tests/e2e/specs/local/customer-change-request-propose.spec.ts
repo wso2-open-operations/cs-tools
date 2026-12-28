@@ -408,7 +408,7 @@ test.describe("Local stack — a customer proposes a new implementation time and
     // The same time again is refused in the dialog's words by the service (WSO2 asked for another); another start is a new proposal.
     const sameAgain = await customerApi("dave").patch(approval.id, { plannedStartOn: first.startUtc, plannedEndOn: addHours(first.startUtc, LENGTH_HOURS) });
     expect(sameAgain.status, JSON.stringify(sameAgain.body)).toBe(400);
-    expect(JSON.stringify(sameAgain.body)).toMatch(/WSO2 asked for a different time than that one/);
+    expect(JSON.stringify(sameAgain.body)).toMatch(/asked for a different time than that one/);
 
     await dave.button(UI.buttons.proposeNewTime).click();
     const zone = await dave.proposeTimeZone();
@@ -757,7 +757,7 @@ test.describe("Local stack — a customer proposes a new implementation time and
     expect(await proposalRow(approval.id)).toEqual({ proposedUtc: start.startUtc, answer: "" });
     const again = await dave.patch(approval.id, { plannedStartOn: start.startUtc, plannedEndOn: start.endUtc });
     expect(again.status, JSON.stringify(again.body)).toBe(400);
-    expect(JSON.stringify(again.body)).toMatch(/that time is already proposed and is waiting for WSO2's response/);
+    expect(JSON.stringify(again.body)).toMatch(/that time is already proposed and is waiting for (WSO2|Choreo Labs)['’]s? response/);
   });
 
   test(`WSO2 cannot answer a proposal it did not see, or one that is not there: a stale proposal, a stale window and nothing waiting are 409s in the service's words, and nothing changes`, async () => {

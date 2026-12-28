@@ -95,6 +95,26 @@ func (r *redirected) SendEmail(ctx context.Context, to, cc []string, subject, ht
 	return r.inner.SendEmail(ctx, r.debug, nil, "[Test copy] "+subject, testCopyNotice(htmlBody, to, cc))
 }
 
+// SendEmailWithAttachments is SendEmail with files, redirected the same way. An inner sender that
+// cannot attach files gets the email without them.
+func (r *redirected) SendEmailWithAttachments(ctx context.Context, to, cc []string, subject, htmlBody string, attachments []Attachment) error {
+	inner, ok := r.inner.(interface {
+		SendEmailWithAttachments(ctx context.Context, to, cc []string, subject, htmlBody string, attachments []Attachment) error
+	})
+	if !ok {
+		return r.SendEmail(ctx, to, cc, subject, htmlBody)
+	}
+	if r.runNow {
+		slog.Info("run-now: redirecting a report to the given recipients",
+			"subject", subject, "intendedTo", len(to), "intendedCc", len(cc), "to", len(r.debug), "cc", len(r.cc))
+		return inner.SendEmailWithAttachments(ctx, r.debug, r.cc, "[Test copy] "+subject,
+			testCopyNoticeFor(htmlBody, to, cc, "This run was started by hand with its recipients replaced."), attachments)
+	}
+	slog.Info("debug mail mode: redirecting a report to its debug recipients",
+		"subject", subject, "intendedTo", len(to), "intendedCc", len(cc), "debugRecipients", len(r.debug))
+	return inner.SendEmailWithAttachments(ctx, r.debug, nil, "[Test copy] "+subject, testCopyNotice(htmlBody, to, cc), attachments)
+}
+
 // cleanAddresses trims the addresses and drops blanks, so a trailing
 // comma in configuration never becomes an empty recipient.
 func cleanAddresses(in []string) []string {

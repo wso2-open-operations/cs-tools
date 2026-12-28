@@ -195,6 +195,7 @@ type mockEntityCaseClient struct {
 	addCaseTagFn               func(ctx context.Context, caseID string, body []byte) ([]byte, error)
 	removeCaseTagFn            func(ctx context.Context, caseID, tagID string) ([]byte, error)
 	searchTagsFn               func(ctx context.Context, body []byte) ([]byte, error)
+	getCatalogItemVariablesFn  func(ctx context.Context, catalogID, catalogItemID string) ([]byte, error)
 	getUserMeFn                func(ctx context.Context) ([]byte, error)
 	createUserFn               func(ctx context.Context, body []byte) ([]byte, error)
 	// getChangeRequestFn/getIncidentFn back the attachmentStorageEntityClient
@@ -403,6 +404,13 @@ func (m *mockEntityCaseClient) SearchTags(ctx context.Context, body []byte) ([]b
 	return []byte(`{"tags":[]}`), nil
 }
 
+func (m *mockEntityCaseClient) GetCatalogItemVariables(ctx context.Context, catalogID, catalogItemID string) ([]byte, error) {
+	if m.getCatalogItemVariablesFn != nil {
+		return m.getCatalogItemVariablesFn(ctx, catalogID, catalogItemID)
+	}
+	return []byte(`{"variables":[]}`), nil
+}
+
 // ----- mock updates client -----
 
 type mockUpdatesClient struct {
@@ -432,6 +440,7 @@ type mockSCIMClient struct {
 	updateUserPhoneFn    func(ctx context.Context, userID, mobile string) (*string, error)
 	getRoleFn            func(ctx context.Context, roleID string) ([]scim.RoleMember, error)
 	getUserByIDFn        func(ctx context.Context, userID string) (scim.UserAssignments, error)
+	lookupEmailByIDFn    func(ctx context.Context, userID string) (string, error)
 	addRoleMembersFn     func(ctx context.Context, roleID string, emails []string) error
 	removeRoleMembersFn  func(ctx context.Context, roleID string, emails []string) error
 }
@@ -476,6 +485,13 @@ func (m *mockSCIMClient) AddRoleMembers(ctx context.Context, roleID string, emai
 		return m.addRoleMembersFn(ctx, roleID, emails)
 	}
 	return nil
+}
+
+func (m *mockSCIMClient) LookupEmailByID(ctx context.Context, userID string) (string, error) {
+	if m.lookupEmailByIDFn != nil {
+		return m.lookupEmailByIDFn(ctx, userID)
+	}
+	return "", nil
 }
 
 func (m *mockSCIMClient) RemoveRoleMembers(ctx context.Context, roleID string, emails []string) error {

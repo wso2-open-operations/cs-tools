@@ -62,7 +62,7 @@ func TestRegistrationMetadataIsStoredKeptAndReported(t *testing.T) {
 	for key, src := range map[string]string{"api-platform": "linkedin", "integration-platform": "x"} {
 		if _, err := ingest.Register(ctx, domain.Registration{
 			CompanyID: company, UserID: owner, InitiatingProduct: key,
-			Metadata: &domain.RegistrationMetadata{UTMSource: src},
+			Metadata: &domain.RegistrationMetadata{UTMCampaign: src},
 		}, nil); err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}
@@ -105,7 +105,7 @@ func TestRegistrationMetadataIsStoredKeptAndReported(t *testing.T) {
 		t.Errorf("an event with no metadata stored %d rows", rows)
 	}
 
-	// Outcome, classification and UTM source reach the dashboard.
+	// Outcome, classification and UTM campaign reach the dashboard.
 	var pairing string
 	if err := pool.QueryRow(ctx, `
 		SELECT op.id::TEXT FROM plg_org_platform op JOIN plg_product p ON p.id = op.product_id
@@ -139,11 +139,11 @@ func TestRegistrationMetadataIsStoredKeptAndReported(t *testing.T) {
 	}
 	// Counts are compared with the baseline: other tests share this database.
 	gain := func(now, was []domain.CountByLabel, label string) int { return count(now, label) - count(was, label) }
-	if gain(got.UTMSources, before.UTMSources, "google") != 1 || count(got.UTMSources, "NOT_RECORDED") < 1 {
-		t.Errorf("utm sources = %+v", got.UTMSources)
+	if gain(got.UTMCampaigns, before.UTMCampaigns, "spring-launch") != 1 || count(got.UTMCampaigns, "NOT_RECORDED") < 1 {
+		t.Errorf("utm campaigns = %+v", got.UTMCampaigns)
 	}
-	if count(got.UTMSources, "linkedin") != 0 || count(got.UTMSources, "x") != 0 {
-		t.Errorf("utm sources count a non-entry registration: %+v", got.UTMSources)
+	if count(got.UTMCampaigns, "linkedin") != 0 || count(got.UTMCampaigns, "x") != 0 {
+		t.Errorf("utm campaigns count a non-entry registration: %+v", got.UTMCampaigns)
 	}
 	if gain(got.QualificationOverview, before.QualificationOverview, "ELIGIBLE") != 1 || count(got.QualificationOverview, "NOT_ASSESSED") < 1 {
 		t.Errorf("qualification = %+v", got.QualificationOverview)
@@ -151,26 +151,26 @@ func TestRegistrationMetadataIsStoredKeptAndReported(t *testing.T) {
 	if gain(got.EmailClassification, before.EmailClassification, "CORPORATE") != 1 || count(got.EmailClassification, "NOT_CLASSIFIED") < 1 {
 		t.Errorf("email classification = %+v", got.EmailClassification)
 	}
-	googleRow := func(rows []domain.UTMQualification) domain.UTMQualification {
+	campaignRow := func(rows []domain.CampaignQualification) domain.CampaignQualification {
 		for _, q := range rows {
-			if q.Label == "google" {
+			if q.Label == "spring-launch" {
 				return q
 			}
 		}
-		return domain.UTMQualification{}
+		return domain.CampaignQualification{}
 	}
-	g, g0 := googleRow(got.QualifiedByUTM), googleRow(before.QualifiedByUTM)
+	g, g0 := campaignRow(got.QualifiedByCampaign), campaignRow(before.QualifiedByCampaign)
 	if g.Eligible-g0.Eligible != 1 || g.Total-g0.Total != 1 || g.NotAssessed-g0.NotAssessed != 0 {
-		t.Errorf("qualified by utm = %+v (was %+v)", g, g0)
+		t.Errorf("qualified by campaign = %+v (was %+v)", g, g0)
 	}
 	// Later registrations of the same organisation (linkedin, x) are not entry registrations.
-	for _, q := range got.QualifiedByUTM {
+	for _, q := range got.QualifiedByCampaign {
 		if q.Label == "linkedin" || q.Label == "x" {
-			t.Errorf("qualified by utm counts a non-entry registration: %+v", q)
+			t.Errorf("qualified by campaign counts a non-entry registration: %+v", q)
 		}
 	}
-	if len(got.QualifiedByUTM) > maxUTMSources {
-		t.Errorf("qualified by utm has %d rows, cap is %d", len(got.QualifiedByUTM), maxUTMSources)
+	if len(got.QualifiedByCampaign) > maxUTMCampaigns {
+		t.Errorf("qualified by campaign has %d rows, cap is %d", len(got.QualifiedByCampaign), maxUTMCampaigns)
 	}
 }
 
@@ -239,7 +239,7 @@ func TestOrganizationDetailDoesNotBorrowALaterRegistrationsMetadata(t *testing.T
 	if _, err := ingest.Register(ctx, domain.Registration{
 		CompanyID: company, UserID: owner, InitiatingProduct: "integration-platform",
 		CreatedOn: &domain.SourceTime{Time: now.Add(-time.Hour)},
-		Metadata:  &domain.RegistrationMetadata{UTMSource: "later-product"},
+		Metadata:  &domain.RegistrationMetadata{UTMCampaign: "later-product"},
 	}, nil); err != nil {
 		t.Fatalf("later registration: %v", err)
 	}

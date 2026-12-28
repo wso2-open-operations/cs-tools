@@ -36,13 +36,21 @@ export function isCloudSupportSubscription(
   return !!type && CLOUD_SUPPORT_SUBSCRIPTION_TYPES.includes(type);
 }
 
+/** The subscription types "Create service request" is offered for. */
+const SERVICE_REQUEST_SUBSCRIPTION_TYPES: readonly string[] = [
+  "managed_cloud_subscription",
+  "cloud_support",
+  "cloud_evaluation_support",
+  "subscription",
+];
+
 /**
- * Coarse pre-filter for offering "Create service request": managed-cloud and
- * Cloud Support projects. Per-project eligibility is still decided after
- * selection by `BeProject.hasSr` and `features.hasServiceRequestReadAccess`,
- * so a Cloud Support project without a PDP subscription is still blocked
- * there. `cloud_evaluation_support` is deliberately excluded.
+ * Coarse pre-filter for offering "Create service request". Staff raise service
+ * requests for CDP customers (a Component Log Request) on Cloud Evaluation
+ * Support and Subscription projects too, which the project type alone does not
+ * allow; the CSM portal backend opens `BeProject.hasSr` and
+ * `features.hasServiceRequestReadAccess` for these types.
  */
 export function canRaiseServiceRequests(type: string | null | undefined): boolean {
-  return type === "managed_cloud_subscription" || type === "cloud_support";
+  return !!type && SERVICE_REQUEST_SUBSCRIPTION_TYPES.includes(type);
 }

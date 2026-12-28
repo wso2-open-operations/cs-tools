@@ -43,6 +43,7 @@ import { useState, type JSX } from "react";
 import { useSearchDeployedProducts } from "@features/csm-projects/api/useSearchDeployedProducts";
 import { useCreateDeployedProduct } from "@features/csm-projects/api/useCreateDeployedProduct";
 import { useUpdateDeployedProduct } from "@features/csm-projects/api/useUpdateDeployedProduct";
+import { useProjectMetadata } from "@features/csm-projects/api/useProjectMetadata";
 import {
   deployedProductCategoryLabel,
   formatDeploymentDate,
@@ -92,6 +93,8 @@ export default function DeployedProductsPanel({
   const { data, isLoading, isError, error } = useSearchDeployedProducts(deploymentId);
   const createDeployedProduct = useCreateDeployedProduct(deploymentId);
   const updateDeployedProduct = useUpdateDeployedProduct(deploymentId);
+  const { data: projectMetadata } = useProjectMetadata(projectId);
+  const projectTypeName = projectMetadata?.features?.projectType?.name;
 
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [menuTarget, setMenuTarget] = useState<BeDeployedProduct | null>(null);
@@ -321,6 +324,8 @@ export default function DeployedProductsPanel({
       {creating && projectId && (
         <CreateDeployedProductDialog
           projectId={projectId}
+          takenProductIds={products.flatMap((p) => (p.product?.id ? [p.product.id] : []))}
+          projectTypeName={projectTypeName}
           isSaving={createDeployedProduct.isPending}
           onClose={() => setCreating(false)}
           onCreate={handleCreate}

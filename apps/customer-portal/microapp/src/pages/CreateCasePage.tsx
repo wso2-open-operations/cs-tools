@@ -46,6 +46,7 @@ import { RichText, SectionCard } from "../components/shared";
 import { InfoField } from "../components/features/detail";
 import DOMPurify from "dompurify";
 import { DEPLOYMENT_DISABLED_PROJECT_TYPES } from "../config/constants";
+import { productLabel } from "@utils/products";
 
 type CreateCaseFormValues = {
   project: string;
@@ -64,6 +65,8 @@ export default function CreateCasePage() {
   const messages = location.state?.messages || [];
   const classifications: CaseClassificationResponseDto = location.state?.classifications;
   const relatedCase: Case | undefined = location.state?.case;
+  // The chat the case is raised from, if any: sent with the case, as the webapp does.
+  const conversationId: string | undefined = location.state?.conversationId;
   const queryClient = useQueryClient();
   const { projectId, projectName, type } = useProject();
   const notify = useNotify();
@@ -95,19 +98,22 @@ export default function CreateCasePage() {
         issueTypeKey: Number(values.type),
         severityKey: Number(values.severity),
         relatedCaseId: relatedCase?.id,
+        ...(conversationId && { conversationId }),
       });
 
-      await Promise.all(
-        attachments.map(async (attachment) => {
-          const content = await toBase64(attachment.raw);
-          await createAttachmentMutation.mutateAsync({
-            caseId: response.id,
-            type: attachment.type,
-            name: attachment.name,
-            content,
-          });
-        }),
-      );
+      // Files are uploaded once the case exists, one after another, as the webapp
+      // does. A file that fails does not undo the case: it is named instead.
+      const failed: string[] = [];
+      for (const attachment of attachments) {
+        try {
+          await createAttachmentMutation.mutateAsync({ caseId: response.id, file: attachment.raw });
+        } catch {
+          failed.push(attachment.name);
+        }
+      }
+      if (failed.length > 0) {
+        notify.error(`The case was created, but these files failed to upload: ${failed.join(", ")}.`);
+      }
 
       queryClient.invalidateQueries({ queryKey: ["cases"] });
 
@@ -157,7 +163,7 @@ export default function CreateCasePage() {
     () =>
       productQuery.data?.map((product) => ({
         value: product.id,
-        label: `${product.name} ${product.version}`,
+        label: productLabel(product),
       })) ?? [],
     [productQuery.data],
   );
@@ -491,15 +497,6 @@ function toAttachmentFile(file: File): AttachmentFile {
     type: file.type,
     raw: file,
   };
-}
-
-function toBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve((reader.result as string).split(",")[1]); // strips the data:*/*;base64, prefix
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
 
 const MAX_MB = 10;

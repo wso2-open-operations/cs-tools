@@ -65,7 +65,7 @@ func TestAggregateOrganizationsRefusesABadRequest(t *testing.T) {
 		"another groupBy":        {GroupBy: "lifecycleStage"},
 		"a negative maximum":     {GroupBy: "owner", MaxGroups: -1},
 		"too many groups":        {GroupBy: "owner", MaxGroups: 51},
-		"an unknown tier":        {GroupBy: "owner", Filters: domain.OrganizationSearchFilters{SubscriptionTiers: []domain.SubscriptionTier{"ENTERPRISE"}}},
+		"an unknown tier":        {GroupBy: "owner", Filters: domain.OrganizationSearchFilters{SubscriptionTiers: []domain.SubscriptionTier{"GOLD"}}},
 		"an owner id not a UUID": {GroupBy: "owner", Filters: domain.OrganizationSearchFilters{OwnerIDs: []string{"me"}}},
 	} {
 		repo := &ownerAggregateRepo{}

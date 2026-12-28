@@ -50,5 +50,14 @@ export function useCreateDeployedProduct(
         queryKey: [ApiQueryKeys.DEPLOYMENT_PRODUCTS, deploymentId ?? ""],
       });
     },
+    onError: (err) => {
+      // A 409 means the deployment already holds this internal app (added
+      // elsewhere meanwhile): refresh so the panel and the picker show it.
+      if ((err as { status?: number }).status === 409) {
+        queryClient.invalidateQueries({
+          queryKey: [ApiQueryKeys.DEPLOYMENT_PRODUCTS, deploymentId ?? ""],
+        });
+      }
+    },
   });
 }

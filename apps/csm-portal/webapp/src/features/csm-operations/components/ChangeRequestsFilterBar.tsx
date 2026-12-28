@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   AdapterDateFns,
   Box,
@@ -64,6 +65,7 @@ import AsyncTagMultiSelect from "@features/csm-cases/components/AsyncTagMultiSel
 import AsyncAssignedUserIdMultiSelect from "@features/csm-cases/components/AsyncAssignedUserIdMultiSelect";
 import AsyncProjectMultiSelect from "@features/csm-cases/components/AsyncProjectMultiSelect";
 import { useProjectNames } from "@features/csm-projects/api/useProjectNames";
+import { useUrlSyncedText } from "@hooks/useUrlSyncedText";
 
 const { DatePicker, LocalizationProvider } = DatePickers;
 
@@ -122,6 +124,12 @@ export default function ChangeRequestsFilterBar({
   isFiltersOpen,
   onFiltersToggle,
 }: ChangeRequestsFilterBarProps): JSX.Element {
+  // The box keeps its own text: bound to the URL-backed filter it would jump
+  // the cursor while editing mid-text (see useUrlSyncedText).
+  const [searchText, changeSearchText] = useUrlSyncedText(filters.search, (search) =>
+    onChange({ ...filters, search }),
+  );
+
   const activeCount = countActiveCRFilters(filters);
   const hasActive = activeCount > 0;
 
@@ -279,9 +287,10 @@ export default function ChangeRequestsFilterBar({
             fullWidth
             size="small"
             placeholder="Search by number or subject…"
-            value={filters.search}
-            onChange={(e) => onChange({ ...filters, search: e.target.value })}
+            value={searchText}
+            onChange={(e) => changeSearchText(e.target.value)}
             slotProps={{
+              htmlInput: { maxLength: SEARCH_QUERY_MAX_LENGTH },
               input: {
                 startAdornment: (
                   <InputAdornment position="start">

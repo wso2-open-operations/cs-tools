@@ -42,7 +42,7 @@ import (
 
 // msgAcceptNobodyRecordedFull is the whole refusal: pinned word for word because the pages and
 // the contract show it.
-const msgAcceptNobodyRecordedFull = `nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time`
+const msgAcceptNobodyRecordedFull = `nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time`
 
 // leftoverInCustomerApproval is a change in Customer Approval that carries a date nobody is
 // recorded as having proposed: a WSO2 user's, or one left over from an earlier cycle. It waits by
@@ -625,7 +625,7 @@ func TestChangeRequestProposalIntegration_ARecordedProposerIsAcceptedEndToEnd(t 
 }
 
 // A customer who proposes exactly the time that is stored but nobody proposed is told so, not
-// that it "is already proposed and waiting for WSO2's response" (it is not a proposal, and a
+// that it "is already proposed and waiting for Choreo Labs' response" (it is not a proposal, and a
 // second write of the same value could not make them its proposer).
 func TestChangeRequestProposalIntegration_ACustomerCannotClaimAStoredTimeByWritingItAgain(t *testing.T) {
 	f, id := leftoverInCustomerApproval(t)

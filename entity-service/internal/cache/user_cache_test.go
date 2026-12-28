@@ -216,7 +216,7 @@ func TestUserCache_KeysCarryNoEmail(t *testing.T) {
 	if userEmailKey("  "+strings.ToUpper(testEmail)+" ") != key {
 		t.Error("email index key is not case- and whitespace-insensitive")
 	}
-	if !strings.HasPrefix(key, userKeyPrefix) || !strings.HasPrefix(userDetailKey(testUserID), "entity:v1:") {
-		t.Error("keys are not namespaced under entity:v1:")
+	if !strings.HasPrefix(key, userKeyPrefix) || !strings.HasPrefix(userDetailKey(testUserID), "entity:v2:") {
+		t.Error("keys are not namespaced under entity:v2:")
 	}
 }

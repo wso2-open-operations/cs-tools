@@ -95,6 +95,16 @@ func (r *productRepo) SearchProducts(ctx context.Context, req domain.SearchProdu
 		argIdx++
 	}
 
+	if len(req.Classes) > 0 {
+		cats := make([]string, len(req.Classes))
+		for i, c := range req.Classes {
+			cats[i] = strings.ToUpper(c)
+		}
+		where += fmt.Sprintf(" AND p.category = ANY($%d::product_category_enum[])", argIdx)
+		filterArgs = append(filterArgs, cats)
+		argIdx++
+	}
+
 	countQuery := "SELECT COUNT(*) FROM product p " + where
 
 	dataQuery := fmt.Sprintf(

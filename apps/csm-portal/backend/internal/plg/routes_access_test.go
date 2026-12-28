@@ -66,6 +66,7 @@ var everydayRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/plg/playbooks"},
 	{http.MethodGet, "/plg/playbooks/pb-1"},
 	{http.MethodGet, "/plg/analytics/dashboard"},
+	{http.MethodPost, "/plg/analytics/dashboard/registrations"},
 	{http.MethodGet, "/plg/work-queue"},
 }
 

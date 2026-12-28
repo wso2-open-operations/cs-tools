@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Box,
   Button,
@@ -85,6 +86,7 @@ import {
   type UnifiedFilterRow,
 } from "@features/csm-cases/utils/filterFieldAdapters";
 import { describeRelativeDatePlaceholder } from "@utils/resolveRelativeDatePlaceholder";
+import { useUrlSyncedText } from "@hooks/useUrlSyncedText";
 
 
 /**
@@ -511,6 +513,12 @@ export default function CasesFilterBar({
   hideProjectFilter = false,
   showEngagementTypeFilter = false,
 }: CasesFilterBarProps): JSX.Element {
+  // The box keeps its own text: bound to the URL-backed filter it would jump
+  // the cursor while editing mid-text (see useUrlSyncedText).
+  const [searchText, changeSearchText] = useUrlSyncedText(filters.search, (search) =>
+    onChange({ ...filters, search }),
+  );
+
   const activeCount = countActiveFilters(filters);
   const hasActive = activeCount > 0;
 
@@ -703,9 +711,10 @@ export default function CasesFilterBar({
             fullWidth
             size="small"
             placeholder="Search by case #, subject or internal ID…"
-            value={filters.search}
-            onChange={(e) => onChange({ ...filters, search: e.target.value })}
+            value={searchText}
+            onChange={(e) => changeSearchText(e.target.value)}
             slotProps={{
+              htmlInput: { maxLength: SEARCH_QUERY_MAX_LENGTH },
               input: {
                 startAdornment: (
                   <InputAdornment position="start">

@@ -46,6 +46,9 @@ vi.mock("@context/error-page/ErrorPageContext", () => ({
 vi.mock("@providers/IdleTimeoutProvider", () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
+// The proactive token refresh has its own tests; it needs auth and logger
+// context that these layout tests do not provide.
+vi.mock("@components/ProactiveTokenRefresh", () => ({ default: () => null }));
 
 vi.mock("@context/case-tabs/CaseTabsContext", () => ({
   CaseTabsProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,

@@ -179,11 +179,11 @@ func TestSaasClashesWithHand_TheWeekendNightIsOneSlotForTheRota(t *testing.T) {
 		ShiftCode: saasShiftWeekendNight, Tier: &tier, RotaDate: "2026-11-07", Source: "MANUAL",
 	}}
 	planned := saasPlannedTurn{UserID: "apollo-05", TeamKey: "apollo", ShiftCode: saasShiftWeekendNight, Tier: saasTierL1, RotaDate: "2026-11-07"}
-	if !saasClashesWithHand(planned, byHand, saasTestWindowsDayNight) {
+	if !saasClashesWithHand(planned, byHand, saasTestWindowsDayNight, nil) {
 		t.Fatal("artemis's hand-set Night L1 should hold the slot for apollo too")
 	}
 	planned.ShiftCode, byHand[0].ShiftCode = saasShiftWeekendDay, saasShiftWeekendDay
-	if saasClashesWithHand(planned, byHand, saasTestWindowsDayNight) {
+	if saasClashesWithHand(planned, byHand, saasTestWindowsDayNight, nil) {
 		t.Fatal("the weekend Day is per team: artemis's Day L1 is not apollo's")
 	}
 }

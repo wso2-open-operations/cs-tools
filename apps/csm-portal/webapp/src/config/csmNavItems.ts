@@ -545,6 +545,15 @@ export const CSM_NAV_ITEMS: CsmNavSection[] = [
         icon: History,
         requires: "isAdmin",
       },
+      // Admin only: creates accounts and projects with no Salesforce record and
+      // invites people to them (PermAdmin on every route).
+      {
+        id: "admin.internal-accounts",
+        label: "Internal accounts",
+        href: "/admin/internal-accounts",
+        icon: Building2,
+        requires: "isAdmin",
+      },
       // The product catalogue behind the public Support Matrix and Release
       // Matrix. Declared in features/csm-products/config/productsNavItems.
       PRODUCT_CATALOG_NAV_NODE,
@@ -684,8 +693,18 @@ export function navNodeById(id: string): CsmNavNode | undefined {
   return flattenNavNodes().find((node) => node.id === id);
 }
 
+/**
+ * Whether `pathname` is `prefix` or sits beneath it. Case-insensitive because
+ * the router matches route paths case-insensitively: if this lookup were
+ * case-sensitive, a differently-cased URL (`/OPERATIONS/incidents`) would find
+ * no nav node, read as enabled, and escape the feature gate while the router
+ * still rendered the page. The comparison is lower-cased locally; neither
+ * argument is altered.
+ */
 function matchesPrefix(pathname: string, prefix: string): boolean {
-  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+  const path = pathname.toLowerCase();
+  const route = prefix.toLowerCase();
+  return path === route || path.startsWith(`${route}/`);
 }
 
 /** A nav node together with the route prefix of its that `pathname` matched. */

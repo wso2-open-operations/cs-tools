@@ -55,10 +55,10 @@ import {
   stripCustomerCommentAddedLabel,
   replaceInlineImageSources,
   formatCommentDate,
-  INLINE_COMMENT_HTML_PURIFY,
+  sanitizeCommentHtml,
+  inlineAttachmentImageSrcs,
   isNoveraOrBotSender,
 } from "@features/support/utils/support";
-import DOMPurify from "dompurify";
 import { useDarkMode } from "@utils/useDarkMode";
 import ChatMessageCard from "@case-details-activity/ChatMessageCard";
 import { useResolvedInlineImageHtml } from "@features/support/hooks/useResolvedInlineImageHtml";
@@ -131,13 +131,14 @@ export default function CommentBubble({
     comment.inlineAttachments,
   );
   const renderAsMarkdown = isNoveraComment;
+  const allowedImageSrcs = useMemo(
+    () => inlineAttachmentImageSrcs(comment.inlineAttachments),
+    [comment.inlineAttachments],
+  );
   const darkModeHtml = isDarkMode
     ? stripLightModeInlineStyles(withImages)
     : withImages;
-  const sanitizedHtml = DOMPurify.sanitize(
-    darkModeHtml,
-    INLINE_COMMENT_HTML_PURIFY,
-  );
+  const sanitizedHtml = sanitizeCommentHtml(darkModeHtml, { allowedImageSrcs });
   const { resolvedHtml: htmlContent, isLoading: isImagesLoading } =
     useResolvedInlineImageHtml(sanitizedHtml);
   const displayName = useMemo(() => {
@@ -469,6 +470,7 @@ export default function CommentBubble({
         ) : (
           <ChatMessageCard
             htmlContent={htmlContent}
+            allowedImageSrcs={allowedImageSrcs}
             markdownContent={withoutLabel}
             renderAsMarkdown={renderAsMarkdown}
             isCurrentUser={isCurrentUser}

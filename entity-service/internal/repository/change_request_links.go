@@ -200,8 +200,8 @@ func RejectRemovedPatchFields(req domain.PatchChangeRequestRequest) error {
 // a project_contact in state REGISTERED holding the PORTAL_USER project role
 // (the same "registered contact with role X on project Y" chain
 // callerIsRegisteredPortalContact uses), with the name and the "user"
-// row resolved the way ProjectContactRepository does it (account_contact.user_name
-// matched to "user".user_name, case-insensitively). A contact whose "user" row is
+// row resolved the way ProjectContactRepository does it (account_contact.user_id,
+// the link to "user".id). A contact whose "user" row is
 // deactivated is not listed. Contacts are the customer's own people, so they are
 // never mixed across projects: the only input is the project id.
 //
@@ -216,7 +216,7 @@ const customerContactsSQL = `
 	       u.id::text
 	FROM project_contact pc
 	JOIN account_contact ac ON ac.id = pc.account_contact_id
-	LEFT JOIN "user" u ON LOWER(u.user_name) = LOWER(ac.user_name)
+	LEFT JOIN "user" u ON u.id = ac.user_id
 	WHERE pc.project_id = $1::uuid
 	  AND pc.state = 'REGISTERED'::project_contact_state_enum
 	  AND COALESCE(u.is_active, true)

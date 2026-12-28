@@ -1,73 +1,75 @@
-# Copyright (c) 2026, WSO2 LLC. (https://www.wso2.com/) All Rights Reserved.
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
 #
 # WSO2 LLC. licenses this file to you under the Apache License,
 # Version 2.0 (the "License"); you may not use this file except
 # in compliance with the License.
 # You may obtain a copy of the License at
 #
-#     http://www.apache.org/licenses/LICENSE-2.0
+# http://www.apache.org/licenses/LICENSE-2.0
 #
 # Unless required by applicable law or agreed to in writing,
 # software distributed under the License is distributed on an
 # "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-# KIND, either express or implied. See the License for the
+# KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
 
-# asyncapi: '2.0.0'
-# info:
-#   title: 'WebSocket'
-#   version: 1.0.0
-# servers:
-#   localhost:
-#     url: localhost
-#     protocol: ws
-# channels:
-#   /:
-#    publish:
-#      operationId: ReceiveMessage
-#      message:
-#        $ref: '#/components/messages/message'
-#    subscribe:
-#      operationId: SendMessage
-#      message:
-#        $ref: '#/components/messages/message'
-# components:
-#   messages:
-#     message:
-#       name: message
-#       title: message
-#       payload:
-#         type: object
 asyncapi: '2.0.0'
 
 info:
-  title: Support Chatbot WebSocket API
-  version: '1.1.0'
+  title: Customer Portal AI Chat WebSocket API
+  version: '1.0.0'
   description: >
-    Real-time streaming interface for the Support Chatbot service.
-    Connect to /ws/{accountId}:{conversationId} to send messages and
-    receive streamed AI responses.
+    Real-time proxy between the browser and the upstream AI chat agent (a
+    separate Python service — see CLAUDE.md's "The AI chat agent" section).
+    This server (internal/handler/websocket.go) forwards every message from
+    the upstream agent to the browser verbatim, so the message shapes below
+    mirror the upstream agent's own contract — with one deliberate
+    restriction: conversationId is REQUIRED on UserMessage here. This
+    connection only resumes an existing conversation (start a new one via
+    POST /projects/{id}/conversations first — see CLAUDE.md), so a
+    UserMessage with no conversationId gets an ErrorMessage back instead of
+    creating one.
 
 servers:
   local:
-    url: localhost:8001
+    url: localhost:8081
     protocol: ws
-    description: Local WebSocket server (REST runs on port 8000)
+    description: >
+      Local server. The WebSocket runs on its own listener and port (WS_PORT,
+      default 8081), separate from the REST API's PORT (8080) — mirroring
+      apps/customer-portal/backend, which serves REST on 9090 and WebSocket on
+      9091. Authentication does NOT use the x-jwt-assertion header: a browser
+      cannot set custom headers on a WebSocket handshake, so the caller's
+      user-ID token is sent as the last Sec-WebSocket-Protocol value, after the
+      "cs-customer-portal" subprotocol name. Choreo's gateway consumes the
+      leading "choreo-oauth2-token, <accessToken>" pair and forwards the rest.
+      See CLAUDE.md's "The AI chat agent" section.
 
 channels:
-  /{sessionId}:
-    parameters:
-      sessionId:
-        description: >
-          Session key in accountId:conversationId format.
-          Use any placeholder for a new conversation - the server
-          resolves and reassigns the real conversation ID internally.
-        schema:
-          type: string
-          example: account123:conv-abc-456
+  /ws:
+    bindings:
+      ws:
+        query:
+          type: object
+          properties:
+            sessionId:
+              type: string
+              format: uuid
+              description: >
+                The project ID. Named sessionId for wire compatibility with
+                existing clients, even though it doesn't carry a
+                session/conversation value itself — the upstream agent's own
+                per-conversation session key is derived server-side as
+                "{projectId}:{conversationId}".
+          required:
+            - sessionId
 
-    subscribe:
+    # AsyncAPI 2.x's publish/subscribe are named from the client's
+    # perspective: "publish" is what the client sends (this application
+    # receives), "subscribe" is what the client receives (this application
+    # sends) — the opposite of what the operationId names might suggest.
+    publish:
       operationId: SendMessage
       summary: Messages sent from client to server
       message:
@@ -75,7 +77,7 @@ channels:
           - $ref: '#/components/messages/PingMessage'
           - $ref: '#/components/messages/UserMessage'
 
-    publish:
+    subscribe:
       operationId: ReceiveMessage
       summary: Messages sent from server to client
       message:
@@ -94,7 +96,7 @@ components:
     PingMessage:
       name: PingMessage
       title: Ping
-      summary: Keepalive heartbeat. Server replies with PongMessage.
+      summary: Keepalive heartbeat, answered directly by this server (not forwarded upstream).
       payload:
         type: object
         required:
@@ -108,28 +110,28 @@ components:
     UserMessage:
       name: UserMessage
       title: User Chat Message
-      summary: Send a user chat message. Triggers a stream of server events ending in FinalMessage.
+      summary: >
+        Send a user chat message on an existing conversation. Triggers a
+        stream of server events ending in FinalMessage or ErrorMessage.
       payload:
         type: object
         required:
-          - type
-          - accountId
           - message
+          - conversationId
         properties:
-          type:
-            type: string
-            enum:
-              - user_message
-          accountId:
-            type: string
-            description: User account identifier
-          conversationId:
-            type: string
-            nullable: true
-            description: Existing conversation ID. Omit or null to start a new conversation.
           message:
             type: string
             description: The user chat message text
+          conversationId:
+            type: string
+            format: uuid
+            description: >
+              Required — the ID of an existing conversation, obtained from
+              the response of POST /projects/{id}/conversations (which
+              starts a new conversation) or GET /conversations/{id}. This
+              WebSocket connection only resumes a conversation; it never
+              mints a new conversation ID itself. Omitting conversationId
+              returns an ErrorMessage.
           envProducts:
             type: object
             nullable: true
@@ -153,13 +155,13 @@ components:
             enum:
               - pong
           ts:
-            type: number
-            description: Unix epoch timestamp
+            type: string
+            description: Unix epoch timestamp (seconds)
 
     ThinkingStartMessage:
       name: ThinkingStartMessage
       title: Thinking Start
-      summary: Emitted when the server starts processing. Show a loading indicator.
+      summary: Forwarded verbatim from the upstream agent when it starts processing. Show a loading indicator.
       payload:
         type: object
         required:
@@ -178,7 +180,7 @@ components:
     ThinkingStepMessage:
       name: ThinkingStepMessage
       title: Thinking Step
-      summary: Emitted when a tool is invoked. Use label to show progress in the UI.
+      summary: Forwarded verbatim from the upstream agent when a tool is invoked.
       payload:
         type: object
         required:
@@ -197,14 +199,13 @@ components:
               - tool_info
           label:
             type: string
-            description: Human-readable step description for the UI
           ts:
             type: number
 
     TokenMessage:
       name: TokenMessage
       title: Streaming Token
-      summary: One streamed text chunk from the LLM. Append content to the message being rendered.
+      summary: Forwarded verbatim from the upstream agent — one streamed text chunk from the LLM.
       payload:
         type: object
         required:
@@ -217,14 +218,13 @@ components:
               - token
           content:
             type: string
-            description: Text chunk to append to the current message
           ts:
             type: number
 
     ThinkingEndMessage:
       name: ThinkingEndMessage
       title: Thinking End
-      summary: Emitted after all tokens are streamed. Hide the loading indicator.
+      summary: Forwarded verbatim from the upstream agent after all tokens are streamed.
       payload:
         type: object
         required:
@@ -244,9 +244,12 @@ components:
       name: FinalMessage
       title: Final Response
       summary: >
-        Complete structured response sent once per user turn.
-        All response fields are nested inside the `payload` object.
-        (Changed in v1.1.0 — previously fields were duplicated at the top level.)
+        Forwarded verbatim from the upstream agent — the complete structured
+        response sent once per user turn. After forwarding this event, this
+        server also saves the user's own message as an entity-service
+        comment (see CLAUDE.md — the agent's own reply is NOT saved as a
+        comment, and a resolved=true here does not update the conversation's
+        state; both are pending entity-service support).
       payload:
         type: object
         required:
@@ -269,6 +272,7 @@ components:
                 description: Full AI-generated response text
               sessionId:
                 type: string
+                description: Upstream agent session key, "{projectId}:{conversationId}"
               conversationId:
                 type: string
               intent:
@@ -320,20 +324,11 @@ components:
               actions:
                 type: array
                 nullable: true
-                description: >
-                  UI action buttons. May contain multiple actions simultaneously
-                  (e.g. both createCase and solutionProposed).
                 items:
                   type: object
                   properties:
                     type:
                       type: string
-                      description: >
-                        Action type identifier. Known values:
-                        `createCase` — prompt user to create a support case;
-                        `solutionProposed` — the agent believes its response
-                        contains a concrete solution that may resolve the issue.
-                        Additional action types may be added in the future.
                     label:
                       type: string
                     style:
@@ -344,12 +339,13 @@ components:
                     payload:
                       type: object
                       additionalProperties: true
-                      description: >
-                        Data sent when the button is clicked.
-                        Empty object for solutionProposed; case details for createCase.
               resolved:
                 type: boolean
                 nullable: true
+                description: >
+                  When true, this server marks the conversation resolved in
+                  entity-service (best-effort — a failure here is logged,
+                  not surfaced to the client).
               kbReferences:
                 type: array
                 nullable: true
@@ -364,7 +360,10 @@ components:
     ErrorMessage:
       name: ErrorMessage
       title: Error
-      summary: Sent when the server cannot process the client message.
+      summary: >
+        Sent when the server or the upstream agent cannot process the
+        client message — including this server's own synthesized error when
+        a UserMessage omits conversationId.
       payload:
         type: object
         required:

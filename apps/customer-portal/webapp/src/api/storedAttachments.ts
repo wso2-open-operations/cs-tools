@@ -16,9 +16,11 @@
 
 import {
   downloadParallelism,
+  EMPTY_FILE_MESSAGE,
   entityAttachmentMaxBytes,
   formatLimit,
   inlineImageMaxBytes,
+  isEmptyFile,
 } from "@config/attachmentLimitsConfig";
 import { ApiError, parseApiResponseMessage } from "@utils/ApiError";
 import { openDiskTarget, type DiskSink } from "@api/downloadToDisk";
@@ -415,6 +417,8 @@ export async function startStoredUpload(
     signal?: AbortSignal;
   },
 ): Promise<StoredAttachmentUploadStart> {
+  // The backend refuses a size of 0; never send one, whatever the caller checked.
+  if (!(input.sizeBytes > 0)) throw new Error(EMPTY_FILE_MESSAGE);
   const response = await postJson(authFetch, "/attachments/upload", {
     type: input.type,
     ...(input.parentId ? { parentId: input.parentId } : {}),
@@ -599,6 +603,9 @@ export async function uploadStoredAttachment(
   },
 ): Promise<StoredAttachmentConfirmed> {
   const { type, parentId, projectId, file, name, onStep, signal, onProgress } = input;
+  if (isEmptyFile(file)) {
+    throw new Error(EMPTY_FILE_MESSAGE);
+  }
   // Only an early refusal: entity-service enforces its own limit, and the
   // `maxBytes` of the upload response is checked below too.
   const localMaxBytes =
@@ -683,13 +690,15 @@ export type InlineImageResult =
   | { status: "ok"; blob: Blob }
   | { status: "not-found" }
   | { status: "removed" }
+  | { status: "busy"; retryAfterMs?: number }
   | { status: "error" };
 
 /**
  * Fetches a comment's inline image through the portal backend (entity-service
  * checks access, the backend streams it). "not-found" (a 404) lets a caller fall back to the older flow;
  * "removed" (a 410, the image was deleted) does not, since there is nothing
- * older to try; any other failure is "error".
+ * older to try; a 429 is "busy" (worth retrying, with the server's Retry-After
+ * in milliseconds when it sent one); any other failure is "error".
  */
 export async function fetchInlineImageBlob(
   authFetch: AuthFetch,
@@ -701,6 +710,13 @@ export async function fetchInlineImageBlob(
   );
   if (response.status === 404) return { status: "not-found" };
   if (response.status === 410) return { status: "removed" };
+  if (response.status === 429) {
+    const seconds = Number(response.headers?.get?.("Retry-After"));
+    return {
+      status: "busy",
+      retryAfterMs: Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined,
+    };
+  }
   if (!response.ok) return { status: "error" };
   return { status: "ok", blob: await response.blob() };
 }

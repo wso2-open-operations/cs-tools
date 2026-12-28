@@ -109,6 +109,10 @@ key it would start looking healthy and fail every call. Without a key the servic
 calls off (the AI routes answer 503 `not_configured`), so a local stack needs no secrets. In Choreo both
 are set per environment in Configs & Secrets (the key as a secret).
 
+`CLAUDE_API_KEY_HEADER` (optional, default `x-api-key`) is the header the gateway reads the key from. Any
+other name must be a valid HTTP header name or `loadConfig` fails the start; the key is then sent in that
+header only, never also as `x-api-key` (`claude.NewClient` skips `option.WithAPIKey` for it, which would add both).
+
 ## Auth model
 
 - **Inbound: no authentication in the application.** The Choreo endpoint is **Organization**-visible

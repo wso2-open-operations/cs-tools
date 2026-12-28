@@ -76,10 +76,12 @@ apply_pending_migrations() {
     already="$($PSQL -d "$db" -tAc "SELECT 1 FROM schema_migrations WHERE version = '${version}'")"
     if [ "$already" != "1" ]; then
       echo "[migrate]   applying $f"
-      if grep -qiE '(CREATE|DROP) INDEX CONCURRENTLY' "$f"; then
-        # CONCURRENTLY cannot run inside a transaction block, so a migration
-        # using it (e.g. 0152_work_item_type_updated_on_index.sql) is applied
-        # without -1, then recorded separately. Such files are written
+      if grep -qiE '(CREATE|DROP) INDEX CONCURRENTLY|^[[:space:]]+COMMIT;' "$f"; then
+        # CONCURRENTLY, and a COMMIT inside a DO block (an indented COMMIT;, as
+        # in 0340_account_contact_user_id_backfill.sql), cannot run inside a
+        # transaction block, so a migration using either (e.g.
+        # 0152_work_item_type_updated_on_index.sql) is applied without -1, then
+        # recorded separately. Such files are written
         # idempotent (IF NOT EXISTS), so a failure between the two steps just
         # retries harmlessly.
         $PSQL -d "$db" -f "$f"

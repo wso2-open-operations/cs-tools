@@ -80,3 +80,33 @@ func parseAnalyticsRange(r *http.Request) (domain.AnalyticsRange, error) {
 	}
 	return rng, nil
 }
+
+// EligibleCorporateRegistrations serves POST /plg/analytics/eligible-corporate-registrations,
+// the weekly report's table. Service credential only: a row carries the owner's Cloud user id.
+func (h *PlgAnalyticsHandler) EligibleCorporateRegistrations(w http.ResponseWriter, r *http.Request) {
+	var req domain.EligibleRegistrationsRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	result, err := h.svc.EligibleCorporateRegistrations(r.Context(), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeOK(w, result)
+}
+
+// DashboardDrilldown serves POST /plg/analytics/dashboard/registrations: the
+// registrations behind one clickable chart segment.
+func (h *PlgAnalyticsHandler) DashboardDrilldown(w http.ResponseWriter, r *http.Request) {
+	var req domain.DashboardDrilldownRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	result, err := h.svc.DashboardDrilldown(r.Context(), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeOK(w, result)
+}

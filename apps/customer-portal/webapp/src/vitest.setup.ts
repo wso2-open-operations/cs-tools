@@ -49,7 +49,7 @@ export const mockAuthFetch = vi.fn().mockResolvedValue({
   json: () => Promise.resolve({}),
 });
 
-vi.mock("@api/useAuthApiClient", () => ({
+vi.mock("@/hooks/useAuthApiClient", () => ({
   useAuthApiClient: () => mockAuthFetch,
 }));
 

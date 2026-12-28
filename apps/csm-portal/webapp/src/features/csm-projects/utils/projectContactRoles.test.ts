@@ -48,7 +48,7 @@ describe("projectContactRoleLabels", () => {
         roles: ["ADMIN"],
         accountRoles: ["customer_admin", "partner_admin"],
       }),
-    ).toEqual(["Admin", "Portal User"]);
+    ).toEqual(["Admin"]);
   });
 
   it("does not show Admin when neither signal is present", () => {
@@ -67,7 +67,7 @@ describe("projectContactRoleLabels", () => {
     expect(
       projectContactRoleLabels({ roles: ["PORTAL_USER"], accountRoles: [" PARTNER_ADMIN"] }),
     ).toEqual(["Admin", "Portal User"]);
-    expect(projectContactRoleLabels({ roles: [" admin "] })).toEqual(["Admin", "Portal User"]);
+    expect(projectContactRoleLabels({ roles: [" admin "] })).toEqual(["Admin"]);
   });
 
   it("treats undefined accountRoles as no global admin", () => {
@@ -101,21 +101,33 @@ describe("projectContactRoleLabels", () => {
     ).toEqual(["Admin", "Portal User"]);
   });
 
-  it("adds the portal fallback for a project admin with no portal role", () => {
-    expect(
-      projectContactRoleLabels({
-        roles: ["ADMIN"],
-      }),
-    ).toEqual(["Admin", "Portal User"]);
+  it("shows only Admin for a project admin with no portal role", () => {
+    expect(projectContactRoleLabels({ roles: ["ADMIN"] })).toEqual(["Admin"]);
   });
 
-  it("keeps BUSINESS_CONTACT beside the portal fallback", () => {
+  it("shows only Business Contact for BUSINESS_CONTACT alone", () => {
     expect(
       projectContactRoleLabels({
         roles: ["BUSINESS_CONTACT"],
         accountRoles: ["partner", "external"],
       }),
-    ).toEqual(["Portal User", "Business Contact"]);
+    ).toEqual(["Business Contact"]);
+  });
+
+  it("shows only Portal User for PORTAL_USER alone", () => {
+    expect(projectContactRoleLabels({ roles: ["PORTAL_USER"] })).toEqual(["Portal User"]);
+  });
+
+  it("shows System User for an integration user with no roles", () => {
+    expect(projectContactRoleLabels({ roles: [], isCsIntegrationUser: true })).toEqual([
+      "System User",
+    ]);
+  });
+
+  it("shows Admin for an admin account role with no project roles", () => {
+    expect(projectContactRoleLabels({ roles: [], accountRoles: ["customer_admin"] })).toEqual([
+      "Admin",
+    ]);
   });
 
   it("shows a system user without Portal User or Security User", () => {
@@ -127,16 +139,12 @@ describe("projectContactRoleLabels", () => {
     ).toEqual(["Lead", "System User"]);
   });
 
-  it("does not invent Portal User for a confirmed unlinked row with no roles", () => {
-    expect(
-      projectContactRoleLabels({
-        roles: [],
-        customerContactPresent: false,
-      }),
-    ).toEqual([]);
+  it("shows no chips for a contact with no roles", () => {
+    expect(projectContactRoleLabels({ roles: [] })).toEqual([]);
+    expect(projectContactRoleLabels({})).toEqual([]);
   });
 
-  it("falls back to Portal User when the role is not one the customer portal shows", () => {
-    expect(projectContactRoleLabels({ roles: ["viewer"] })).toEqual(["Portal User"]);
+  it("shows no chips for a role the portal has no chip for", () => {
+    expect(projectContactRoleLabels({ roles: ["viewer"] })).toEqual([]);
   });
 });

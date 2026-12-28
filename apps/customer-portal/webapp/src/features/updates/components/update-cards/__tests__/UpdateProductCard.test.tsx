@@ -22,7 +22,8 @@ import type { RecommendedUpdateLevelItem } from "@features/updates/types/updates
 const mockItem: RecommendedUpdateLevelItem = {
   productName: "WSO2 Identity Server",
   productBaseVersion: "6.1.0",
-  startingUpdateLevel: 10,
+  // Starting level differs from endingUpdateLevel on purpose so a wrong-field read fails the test.
+  startingUpdateLevel: 9,
   recommendedUpdateLevel: 15,
   installedUpdatesCount: 5,
   installedSecurityUpdatesCount: 2,
@@ -30,7 +31,10 @@ const mockItem: RecommendedUpdateLevelItem = {
   availableSecurityUpdatesCount: 2,
   channel: "full",
   timestamp: 123456789,
-  endingUpdateLevel: 15,
+  // The card shows and scores the ending level as the current one (becffca5d);
+  // it is 10 here so the current level, the recommended level (15) and the
+  // percentage (10/15 = 67%) all differ.
+  endingUpdateLevel: 10,
 };
 
 describe("UpdateProductCard", () => {

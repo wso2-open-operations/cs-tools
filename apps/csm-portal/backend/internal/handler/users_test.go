@@ -1840,10 +1840,43 @@ func TestListSavedFilterViews(t *testing.T) {
 		if gotKey != "cases" {
 			t.Errorf("listKey = %q, want cases", gotKey)
 		}
+		if got := w.Body.String(); got != `{"views":[{"name":"Open","qs":"states=open"}]}` {
+			t.Errorf("body = %q, want the upstream body unchanged", got)
+		}
+	})
+
+	t.Run("upstream 404 (caller has no user row) returns an empty list", func(t *testing.T) {
+		entityClient := &mockEntityUserClient{
+			listSavedFilterViewsFn: func(_ context.Context, _ string) ([]byte, error) {
+				return nil, &apierror.Error{
+					StatusCode: http.StatusNotFound,
+					Body:       `{"code":404,"message":"no user found with that email"}`,
+				}
+			},
+		}
+		h := NewUsersHandler(&mockSCIMClient{}, entityClient, testDirectory(t), nil)
+		r := withUser(httptest.NewRequest(http.MethodGet, "/users/me/saved-filter-views?listKey=cases", nil))
+		w := httptest.NewRecorder()
+		h.ListSavedFilterViews(w, r)
+		assertStatus(t, w, http.StatusOK)
+		var got struct {
+			Views []json.RawMessage `json:"views"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode body %q: %v", w.Body.String(), err)
+		}
+		if got.Views == nil || len(got.Views) != 0 {
+			t.Errorf("views = %v, want a non-nil empty array (body %q)", got.Views, w.Body.String())
+		}
 	})
 
 	t.Run("upstream errors are mapped correctly", func(t *testing.T) {
 		for _, tc := range upstreamErrorsGeneric("Failed to list saved filter views.") {
+			// "apierror 404" is excluded: ListSavedFilterViews deliberately
+			// maps a 404 to an empty list (covered above).
+			if tc.name == "apierror 404" {
+				continue
+			}
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				entityClient := &mockEntityUserClient{
@@ -1946,6 +1979,81 @@ func TestReorderSavedFilterView(t *testing.T) {
 		assertStatus(t, w, http.StatusOK)
 		if string(captured) != payload {
 			t.Errorf("body = %q, want %q", captured, payload)
+		}
+	})
+}
+
+// ----- UpdateUser: active -----
+
+func TestUpdateUser_Active(t *testing.T) {
+	targetID := "11111111-1111-1111-1111-111111111111"
+	patch := func(h *UsersHandler, body string, roles ...string) *httptest.ResponseRecorder {
+		r := withUsersCaller(httptest.NewRequest(http.MethodPatch, "/users/"+targetID, strings.NewReader(body)), roles...)
+		r.SetPathValue("id", targetID)
+		w := httptest.NewRecorder()
+		h.UpdateUser(w, r)
+		return w
+	}
+	newHandler := func(entityClient *mockEntityUserClient) *UsersHandler {
+		return NewUsersHandler(&mockSCIMClient{}, entityClient, testDirectory(t), nil).
+			WithAccessGuard(NewAccessGuard(testAccessConfig()))
+	}
+
+	t.Run("rejects a non-admin caller, either value, before calling entity-service", func(t *testing.T) {
+		called := false
+		h := newHandler(&mockEntityUserClient{updateUserFn: func(context.Context, string, []byte) ([]byte, error) {
+			called = true
+			return nil, nil
+		}})
+		for _, body := range []string{`{"active":false}`, `{"active":true}`, `{"phone":"+94777654321","active":false}`} {
+			assertStatus(t, patch(h, body, "test-cs-engineer"), http.StatusForbidden)
+		}
+		if called {
+			t.Fatal("entity-service must not be reached for a non-admin caller")
+		}
+	})
+
+	t.Run("an admin deactivates a user and the response passes through", func(t *testing.T) {
+		var gotID string
+		var gotBody []byte
+		h := newHandler(&mockEntityUserClient{updateUserFn: func(_ context.Context, id string, body []byte) ([]byte, error) {
+			gotID, gotBody = id, body
+			return []byte(`{"message":"User updated successfully","user":{"id":"` + id + `","active":false}}`), nil
+		}})
+		w := patch(h, `{"active":false}`, "test-admin")
+		assertStatus(t, w, http.StatusOK)
+		if gotID != targetID || string(gotBody) != `{"active":false}` {
+			t.Fatalf("entity UpdateUser got (%q, %s), want the id and only active:false", gotID, gotBody)
+		}
+		if !strings.Contains(w.Body.String(), `"active":false`) {
+			t.Fatalf("response body = %s, want the entity-service response", w.Body.String())
+		}
+	})
+
+	t.Run("an admin activates a user, alone or with a phone", func(t *testing.T) {
+		var gotBody []byte
+		h := newHandler(&mockEntityUserClient{updateUserFn: func(_ context.Context, _ string, body []byte) ([]byte, error) {
+			gotBody = body
+			return []byte(`{}`), nil
+		}})
+		assertStatus(t, patch(h, `{"active":true}`, "test-admin"), http.StatusOK)
+		if string(gotBody) != `{"active":true}` {
+			t.Fatalf("upstream body = %s, want active:true", gotBody)
+		}
+		assertStatus(t, patch(h, `{"active":true,"phone":"+94777654321"}`, "test-admin"), http.StatusOK)
+		if !strings.Contains(string(gotBody), `"active":true`) || !strings.Contains(string(gotBody), "+94777654321") {
+			t.Fatalf("upstream body = %s, want both active and phone", gotBody)
+		}
+	})
+
+	t.Run("an entity-service refusal reaches the caller", func(t *testing.T) {
+		h := newHandler(&mockEntityUserClient{updateUserFn: func(context.Context, string, []byte) ([]byte, error) {
+			return nil, &apierror.Error{StatusCode: http.StatusBadRequest, Body: `{"message":"you cannot deactivate your own account"}`}
+		}})
+		w := patch(h, `{"active":false}`, "test-admin")
+		assertStatus(t, w, http.StatusBadRequest)
+		if !strings.Contains(w.Body.String(), "you cannot deactivate your own account") {
+			t.Fatalf("body = %s, want the entity-service reason", w.Body.String())
 		}
 	})
 }

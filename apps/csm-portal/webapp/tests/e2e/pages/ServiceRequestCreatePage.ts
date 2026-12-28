@@ -105,8 +105,7 @@ export class ServiceRequestCreatePage {
    * Catalog item) and submits. `variables` fills any required dynamic
    * catalog-variable fields by their label (pass `{}` for a catalog item with
    * no required variables). Returns once the app has navigated to the new
-   * SR's detail page (it's a case under the hood, so the URL is
-   * `/cases/:id`, not `/operations/service-requests/:id` — see
+   * SR's detail page (`/operations/service-requests/:id` — see
    * `CreateServiceRequestPage.tsx`'s `navigate` call).
    */
   async fillRequiredFieldsAndSubmit(opts: {
@@ -128,6 +127,6 @@ export class ServiceRequestCreatePage {
 
     await expect(this.createButton()).toBeEnabled();
     await this.createButton().click();
-    await expect(this.page).toHaveURL(/\/cases\/[^/]+$/, { timeout: 15_000 });
+    await expect(this.page).toHaveURL(/\/operations\/service-requests\/(?!new$)[^/]+$/, { timeout: 15_000 });
   }
 }

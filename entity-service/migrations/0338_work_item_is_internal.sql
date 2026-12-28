@@ -1,0 +1,28 @@
+-- Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+--
+-- WSO2 LLC. licenses this file to you under the Apache License,
+-- Version 2.0 (the "License"); you may not use this file except
+-- in compliance with the License.
+-- You may obtain a copy of the License at
+--
+-- http://www.apache.org/licenses/LICENSE-2.0
+--
+-- Unless required by applicable law or agreed to in writing,
+-- software distributed under the License is distributed on an
+-- "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+-- KIND, either express or implied.  See the License for the
+-- specific language governing permissions and limitations
+-- under the License.
+
+-- An internal work item is WSO2's own: customers, and staff viewing through the
+-- customer portal, never see it (row-level security, migration 100032). A
+-- service request raised from a staff-only catalog item (catalog_item.csm_only,
+-- migration 0311) is created internal (caseService.CreateCase).
+--
+-- Only TRUE means internal. The column is nullable with no default: every
+-- existing row, and any work item this flag does not decide (for example one
+-- whose type is internal-only and hidden by that type's own rule), is NULL
+-- rather than a FALSE that would contradict it. Read it with IS TRUE /
+-- IS NOT TRUE (or COALESCE), never NOT is_internal, which is NULL for those
+-- rows. Adding a nullable column is a catalog-only change, with no table rewrite.
+ALTER TABLE work_item ADD COLUMN IF NOT EXISTS is_internal BOOLEAN;

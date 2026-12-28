@@ -65,6 +65,10 @@ type scimClient interface {
 	// own doc comment for why -- two distinct roles, or two distinct groups,
 	// can share a display name).
 	GetUserByID(ctx context.Context, userID string) (scim.UserAssignments, error)
+	// LookupEmailByID maps an Asgardeo user ID to that user's email ("" when
+	// SCIM does not know it), so POST /users/search can find a user by it: the
+	// entity service does not store the Asgardeo ID.
+	LookupEmailByID(ctx context.Context, userID string) (string, error)
 	// AddRoleMembers grants a role to one or more users by email -- used by
 	// CreateUser to grant each of the caller's requested grantRoles once the
 	// new platform user exists.
@@ -112,6 +116,10 @@ type UsersHandler struct {
 	// /users/me reports. nil (every existing call site and test) reports none;
 	// cmd/server/main.go sets it with WithAccessGuard.
 	access *AccessGuard
+	// sf builds the salesforceUrl GET /users/{id} reports for a user with an
+	// sfId. The zero value (every existing call site and test) leaves it off;
+	// cmd/server/main.go turns it on with WithSalesforceBaseURL.
+	sf salesforceLinks
 	// grantableRoles is which portal roles CreateUser may grant via SCIM (see
 	// ResolveGrantableRoles), each already resolved to its real role ID.
 	// nil/empty (every existing call site and test) means no grantRoles value
@@ -134,6 +142,13 @@ func (h *UsersHandler) WithGrantableRoles(roles []GrantableRole) *UsersHandler {
 // Returns h for chaining at the construction site.
 func (h *UsersHandler) WithAccessGuard(g *AccessGuard) *UsersHandler {
 	h.access = g
+	return h
+}
+
+// WithSalesforceBaseURL turns on the salesforceUrl field on the user detail
+// response. An empty base leaves the feature off.
+func (h *UsersHandler) WithSalesforceBaseURL(base string) *UsersHandler {
+	h.sf = newSalesforceLinks(base)
 	return h
 }
 
@@ -485,6 +500,10 @@ type updateUserRequest struct {
 	// UpdateUser's own doc comment for the narrower gate this field needs
 	// on top of the route's ordinary PermWrite floor.
 	MakeInternal *bool `json:"makeInternal"`
+	// Active, when present, activates (true) or deactivates (false) the target
+	// -- admin-only like MakeInternal, and sent on to the entity service, which
+	// refuses a caller deactivating their own account.
+	Active *bool `json:"active"`
 }
 
 // UpdateUser handles PATCH /users/{id} -- restricted to cs_engineer or admin
@@ -516,6 +535,13 @@ type updateUserRequest struct {
 // POST /users/{id}/internalize was the first design, folded into this
 // existing endpoint instead once it was clear it could serve the same
 // request shape with no change to any other caller's behavior.
+//
+// active is narrowed to admin the same way, and for the same reason: it
+// decides whether a person can use the platform at all. Unlike makeInternal it
+// has no @wso2.com restriction (a customer contact can be deactivated too), so
+// there is no pre-check here; entity-service refuses an admin deactivating
+// their own account, the one case where the caller could lock themselves out
+// with no way back in the portal.
 func (h *UsersHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -540,13 +566,14 @@ func (h *UsersHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	makeInternal := payload.MakeInternal != nil && *payload.MakeInternal
-	if payload.TimeZone == nil && payload.Phone == nil && !makeInternal {
+	if payload.TimeZone == nil && payload.Phone == nil && !makeInternal && payload.Active == nil {
 		writeError(w, http.StatusBadRequest, "At least one field must be provided for update.")
 		return
 	}
 
-	if makeInternal && !(h.access != nil && h.access.Permits(PermAdmin, user.Roles)) {
-		slog.WarnContext(r.Context(), "access denied: non-admin attempted to set makeInternal", "userID", user.UserID, "targetID", id)
+	if (makeInternal || payload.Active != nil) && !(h.access != nil && h.access.Permits(PermAdmin, user.Roles)) {
+		slog.WarnContext(r.Context(), "access denied: non-admin attempted an admin-only user change", "userID", user.UserID, "targetID", id,
+			"makeInternal", makeInternal, "active", payload.Active != nil)
 		writeError(w, http.StatusForbidden, ErrMsgForbidden)
 		return
 	}
@@ -562,6 +589,9 @@ func (h *UsersHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		entityFields["phone"] = phone
+	}
+	if payload.Active != nil {
+		entityFields["active"] = *payload.Active
 	}
 	if makeInternal {
 		// Same precedent as PatchUserRoles' own isWso2Email guard: a fast,
@@ -627,11 +657,19 @@ func (h *UsersHandler) SearchUsers(w http.ResponseWriter, r *http.Request) {
 
 	// The registry lives here, so the teamIds filter is resolved here: the
 	// entity service is handed group names it can run a membership query with.
+	body, err = canonicalizeUserSearchKeys(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	body, err = h.resolveUserSearchFilters(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+
+	body = h.withAsgardeoIDMatch(r.Context(), body, user.UserID)
 
 	result, err := h.entity.SearchUsers(r.Context(), body)
 	if err != nil {
@@ -687,7 +725,7 @@ func (h *UsersHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 	// role vocabulary with the portal-role one, for an internal target only.
 	enriched = h.withPortalRoles(r.Context(), enriched, user.UserID)
 
-	writeJSON(w, http.StatusOK, enriched)
+	writeJSON(w, http.StatusOK, h.sf.annotateObject(enriched, salesforceContactObject))
 }
 
 // getUsersByIDsRequest is the request body for POST /users/by-ids.
@@ -1188,6 +1226,18 @@ func (h *UsersHandler) ListSavedFilterViews(w http.ResponseWriter, r *http.Reque
 
 	result, err := h.entity.ListSavedFilterViews(r.Context(), listKey)
 	if err != nil {
+		// The only 404 this upstream route can return is "no user found with
+		// that email": an unknown listKey is a 400, and the path itself always
+		// exists. A caller with no user row has, by definition, saved no views,
+		// so answer with the empty list the webapp already renders instead of
+		// an error. Logged at WARN so it stays observable without reading as a
+		// failure.
+		var apiErr *apierror.Error
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			slog.WarnContext(r.Context(), "entity ListSavedFilterViews: caller has no user row, returning empty list", "userID", user.UserID)
+			writeJSON(w, http.StatusOK, []byte(`{"views":[]}`))
+			return
+		}
 		slog.ErrorContext(r.Context(), "entity ListSavedFilterViews failed", "userID", user.UserID, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to list saved filter views.")
 		return

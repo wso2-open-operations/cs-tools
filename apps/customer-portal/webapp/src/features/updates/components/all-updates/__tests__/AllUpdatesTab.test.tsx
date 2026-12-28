@@ -80,7 +80,13 @@ describe("AllUpdatesTab", () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole("button", { name: /Search/i })).toBeDefined();
-    expect(screen.getByRole("button", { name: /View Report/i })).toBeDefined();
+    // The report action is "Download Report" now; it stays disabled until a
+    // search has produced report data.
+    expect(
+      (screen.getByRole("button", { name: /Download Report/i }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.queryByRole("button", { name: /View Report/i })).toBeNull();
   });
 
   it("shows placeholder text when no search has been run", () => {

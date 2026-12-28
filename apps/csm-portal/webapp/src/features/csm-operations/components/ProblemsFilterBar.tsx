@@ -40,7 +40,10 @@ import {
 } from "@features/csm-operations/utils/problemsFiltersUrl";
 import ServiceFilterMultiSelect from "@features/csm-operations/components/ServiceFilterMultiSelect";
 import SavedViewsMenu from "@features/csm-operations/components/SavedViewsMenu";
+import AsyncAssignedUserIdMultiSelect from "@features/csm-cases/components/AsyncAssignedUserIdMultiSelect";
+import { INTERNAL_USER_ROLES } from "@features/csm-users/types/csmUsers";
 import MultiSelectField from "@components/MultiSelectField";
+import { useUrlSyncedText } from "@hooks/useUrlSyncedText";
 
 interface ProblemsFilterBarProps {
   filters: ProblemFilters;
@@ -51,7 +54,7 @@ interface ProblemsFilterBarProps {
 }
 
 /**
- * Search + State + SRE Team + Service filter bar for the Problem management tab. Kept
+ * Search + State + SRE Team + Assignee + Service filter bar for the Problem management tab. Kept
  * simple by design: the backend only accepts the fields in
  * `BeProblemFieldFilterField`, so check it before adding more filter fields.
  */
@@ -62,6 +65,12 @@ export default function ProblemsFilterBar({
   isFiltersOpen,
   onFiltersToggle,
 }: ProblemsFilterBarProps): JSX.Element {
+  // The box keeps its own text: bound to the URL-backed filter it would jump
+  // the cursor while editing mid-text (see useUrlSyncedText).
+  const [searchText, changeSearchText] = useUrlSyncedText(filters.search, (search) =>
+    onChange({ ...filters, search }),
+  );
+
   const activeCount = countActiveProblemFilters(filters);
   const hasActive = activeCount > 0;
 
@@ -101,8 +110,8 @@ export default function ProblemsFilterBar({
             fullWidth
             size="small"
             placeholder="Search by number or subject…"
-            value={filters.search}
-            onChange={(e) => onChange({ ...filters, search: e.target.value })}
+            value={searchText}
+            onChange={(e) => changeSearchText(e.target.value)}
             slotProps={{
               input: {
                 startAdornment: (
@@ -181,6 +190,19 @@ export default function ProblemsFilterBar({
                 values={filters.sreTeamIds}
                 options={sreTeamOptions}
                 onChange={(next) => onChange({ ...filters, sreTeamIds: next })}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              {/* Id-valued picker (`assignedUserId` filters on the user id).
+                  Scoped to active internal staff, so customer users never
+                  appear as assignee choices. */}
+              <AsyncAssignedUserIdMultiSelect
+                id="problem-filter-assignee"
+                label="Assignee"
+                values={filters.assigneeIds}
+                onChange={(next) => onChange({ ...filters, assigneeIds: next })}
+                roleIds={INTERNAL_USER_ROLES}
+                active
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>

@@ -96,7 +96,7 @@ tests, so a requirement can be traced to both.
 |---|---|---|
 | [Change requests](change-requests.md) | `CHG` | 75 |
 | [Incidents, problems, incident tasks and conversations](incidents-and-problems.md) | `CHG` | 62 |
-| [Incident follow-up automation and paging ranks](incident-reports.md) | `CHG` | 31 |
+| [Incident follow-up automation and paging ranks](incident-reports.md) | `CHG` | 32 |
 
 ### Portal features
 
@@ -119,7 +119,7 @@ tests, so a requirement can be traced to both.
 |---|---|---|
 | [Salesforce ingest](salesforce-ingest.md) | `INT` | 76 |
 | [Event publishing](event-publishing.md) | `INT` | 26 |
-| [Data sources, mirroring and scheduled-task runs](data-sources-and-scheduled-tasks.md) | `INT` | 27 |
+| [Data source and scheduled-task runs](data-sources-and-scheduled-tasks.md) | `INT` | 15 |
 | [Platform and operations](platform-and-operations.md) | `PLT` | 59 |
 
 Related specs that already exist: [sla.md](../specs/sla.md), [team-schedule.md](../specs/team-schedule.md),

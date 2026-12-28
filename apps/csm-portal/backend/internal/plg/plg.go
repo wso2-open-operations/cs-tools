@@ -271,6 +271,9 @@ func register(
 
 	// Analytics.
 	add("GET /plg/analytics/dashboard", csmhandler.PermViewPlgOverview, h.Dashboard)
+	// The rows behind a chart segment carry names and emails, which the
+	// counts-only Overview does not: the worklist permission, not PermView.
+	add("POST /plg/analytics/dashboard/registrations", csmhandler.PermUsePlg, h.DashboardDrilldown)
 	add("GET /plg/work-queue", csmhandler.PermUsePlg, h.WorkQueue)
 }
 

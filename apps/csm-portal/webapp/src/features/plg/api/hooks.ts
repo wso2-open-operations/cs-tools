@@ -10,6 +10,8 @@ import { usePlgApi, type ApiError } from "./client";
 import type {
   CreatePlaybookRequest,
   DashboardAnalytics,
+  DashboardDrilldownRequest,
+  DashboardDrilldownResponse,
   LifecycleCatalogue,
   OrganizationDetail,
   PatchOrgPlatformRequest,
@@ -48,6 +50,7 @@ export const queryKeys = {
   playbooks: (productCode?: string) => ["playbooks", productCode ?? "all"] as const,
   playbook: (id: string) => ["playbook", id] as const,
   dashboard: (from?: string, to?: string) => ["dashboard", from ?? "", to ?? ""] as const,
+  drilldown: (req: DashboardDrilldownRequest) => ["dashboard-drilldown", req] as const,
   workQueue: (q: WorkQueueQuery) => ["work-queue", q] as const,
   company: (orgId: string) => ["plg", "company", orgId] as const,
 };
@@ -374,6 +377,19 @@ export function useDeletePlaybook() {
 // ---------------------------------------------------------------------------
 // Analytics
 // ---------------------------------------------------------------------------
+
+/** The registrations behind a chart segment; idle until a segment is picked (`req` null). */
+export function useDashboardDrilldown(
+  req: DashboardDrilldownRequest | null,
+): UseQueryResult<DashboardDrilldownResponse> {
+  const api = usePlgApi();
+  return useQuery({
+    queryKey: req ? queryKeys.drilldown(req) : ["dashboard-drilldown", "idle"],
+    queryFn: () => api.post<DashboardDrilldownResponse>("/analytics/dashboard/registrations", req),
+    enabled: req !== null,
+    placeholderData: (previous) => previous,
+  });
+}
 
 export function useDashboard(from?: string, to?: string): UseQueryResult<DashboardAnalytics> {
   const api = usePlgApi();

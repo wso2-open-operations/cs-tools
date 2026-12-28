@@ -12,8 +12,8 @@ Open-source tools built by WSO2 for customer success operations. This repository
 cs-tools/
 ├── apps/
 │   ├── csm-portal/                        # CSM Portal — Go BFF + React webapp + React microapp
-│   ├── customer-portal/                   # Customer Portal — Ballerina backend (v1, deprecated) +
-│   │                                       #   Go backend-v2 (in progress) + React webapp + React microapp
+│   ├── customer-portal/                   # Customer Portal — Go backend +
+│   │                                       #   React webapp + React microapp
 │   ├── git-internals-dashboard/           # SLA monitor for GitHub issues — Go backend + React webapp
 │   ├── knowledge-portal/                  # Public knowledge base — Go backend + React webapp
 │   ├── mttr-application/                  # MTTR analytics for ServiceNow homepage widgets — Node.js
@@ -53,14 +53,11 @@ See the [CSM Portal README](./apps/csm-portal/README.md) for full setup and usag
 
 ### Customer Portal (`apps/customer-portal/`)
 
-> **⚠️ Deprecation Notice:** The Ballerina backend (v1) for the Customer Portal is deprecated and being replaced by `backend-v2`, a Go rewrite (a backend-for-frontend over this repo's own `entity-service`). New feature development should target `backend-v2` instead.
-
 An open-source solution for customer success operations built with a modular architecture. It enables teams to manage customer-facing workflows, project visibility, and support experiences through a unified platform.
 
 | Component | Description |
 |-----------|-------------|
-| `backend` | [Ballerina](https://ballerina.io/) RESTful service providing Customer Portal APIs and integration points (deprecated — see above) |
-| `backend-v2` | Go backend-for-frontend rewrite, targeting this repo's `entity-service` (in progress — see its own [README](./apps/customer-portal/backend-v2/README.md)) |
+| `backend` | Go backend-for-frontend targeting this repo's `entity-service` (see its own [README](./apps/customer-portal/backend/README.md)) |
 | `webapp` | Publicly available browser-based customer portal (React + TypeScript) |
 | `microapp` | Microapp experience inside the [WSO2 super app](https://github.com/opensuperapp/opensuperapp/tree/v1) (React + TypeScript) |
 
@@ -250,7 +247,7 @@ When a pull request is opened, the workflow automatically:
 |---|---|
 | `apps/csm-portal/**` | `App/CSM Portal` |
 | `apps/customer-portal/**` | `App/Customer Portal` |
-| `apps/*/backend/**` or `apps/*/backend-v2/**` | `Area/Backend` |
+| `apps/*/backend/**` | `Area/Backend` |
 | `apps/*/webapp/**` | `Area/Frontend`, `Platform/Web` |
 | `apps/*/microapp/**` | `Platform/Microapp` |
 | `entity-service/**` | `Entity Service` |

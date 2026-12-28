@@ -35,7 +35,7 @@ import (
 // apart from other services sharing the instance (csm-notification-service's
 // "sla:tier:*"); "v1" is bumped whenever a cached struct's shape changes, so
 // entries written by an older build are simply never read again and age out.
-const userKeyPrefix = "entity:v1:user:"
+const userKeyPrefix = "entity:v2:user:"
 
 // opTimeout bounds one cache operation, which may be two round trips (GetMe,
 // InvalidateUser). Past it the caller treats the cache as a miss.

@@ -91,7 +91,8 @@ func TestCaseService_UpdateCase_WatchDelta_Refusals(t *testing.T) {
 }
 
 // Only a newly added user is checked against the project's contacts; a
-// removal is never refused for membership.
+// removal is never refused for membership (a customer-portal caller's removals
+// have their own rule, see case_watch_removal_customer_test.go).
 func TestCaseService_UpdateCase_WatchDelta_RejectsNonProjectMemberOnAdd(t *testing.T) {
 	const projectID = "6fa0b42d-1bfa-a694-a002-c9d3604bcb77"
 	called := false

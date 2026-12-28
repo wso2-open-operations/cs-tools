@@ -479,11 +479,11 @@ differ.
 | Variable | Required | Default | Description | Example |
 |---|---|---|---|---|
 | `CUSTOMER_ENTITY_SCOPES` | No | none | Comma list of OAuth2 scopes for the entity-service (also reused by the embedded PLG module) | `entity.read,entity.write` |
-| `CUSTOMER_ENTITY_DATA_SOURCE` | No | the legacy external-system value (see notes) | Which data source the paired entity-service runs (its own `DATA_SOURCE`): `postgres` or the legacy external-system value that `.env.example` shows. Case-insensitive; any other value is fatal | `postgres` |
 | `UPDATES_SCOPES` | No | none | Comma list of OAuth2 scopes for the updates service | `updates.read` |
 | `SCIM_SCOPES` | No | none | Comma list of OAuth2 scopes for the SCIM service. Each SCIM service resource has its own scope at the gateway, so granting a role and revoking one (both through `PATCH /users/{id}/roles`) each need theirs | `scim.read` |
 | `ENGINEERING_ENTITY_BASE_URL` | No | unset | Base URL of the engineering entity service. When set, `POST /cases/{id}/github-issues` files issues through it instead of the entity-service, and `GET /health/dependencies` checks it. Must be `https` (a path is allowed; userinfo, query and fragment are not), else startup fails | `https://engineering.example.com/v1` |
 | `ENGINEERING_ENTITY_SCOPES` | No | none | Comma list of OAuth2 scopes for it | `engineering.write` |
+| `LOG_COLLECTION_CATALOG_ITEM_ID` | No | unset | The "Component Log Request" catalog item id. When set, creating a service request from it starts the log collection pipeline (see notes). Must be a UUID, else startup fails. The pipeline's repository is the entity service's `LOG_COLLECTION_REPO` | `9d48f18f-0ae3-466b-b0ab-fdd14038864b` |
 | `CSM_NOTIFICATION_SERVICE_BASE_URL` | No | unset | Notification service, used only by `GET /health/dependencies` today. `https` base URL; unset reports `not_configured` | `https://notify.example.com` |
 | `CSM_NOTIFICATION_SERVICE_SCOPES` | No | none | Comma list of scopes | `notify.read` |
 | `CSM_INTEGRATION_SERVICE_BASE_URL` | No | unset | Integration service, used only by `GET /health/dependencies` today. `https` base URL | `https://integration.example.com` |
@@ -501,17 +501,45 @@ differ.
 
 Notes:
 
-- `CUSTOMER_ENTITY_DATA_SOURCE` defaults to the legacy external-system value (the data source
-  deployments used before PostgreSQL). It only matters for two things today: team search merges the
-  entity-service's `team` table only for `postgres`, and the combination of `postgres` with a
-  non-empty `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` is rejected at startup (the Postgres project
-  search cannot honor the exclusion). **When running against PostgreSQL, set it to `postgres`.**
 - `UPDATES_BASE_URL`, `SCIM_BASE_URL` and `CUSTOMER_ENTITY_BASE_URL` are not scheme-checked; the
   optional services above are, and must be `https`.
 - When `ENGINEERING_ENTITY_BASE_URL` is set, the issue's repository comes from the case's product via
   the entity-service's product-to-repository mapping (`GET /products/github-repo`), a request
   `repoOverride` is ignored, an unmapped product gets `400`, and a work note with the issue URL is
   added to the case best-effort.
+- When `LOG_COLLECTION_CATALOG_ITEM_ID` is set, a service request created from that item starts the
+  log collection pipeline: after the create succeeds (the response does not wait), the backend calls
+  the entity service's `POST /cases/{id}/log-collection` with the answers. The form submits answers
+  by question id, and ids may differ between environments, so the backend first reads the item's
+  questions (`GET /catalogs/{catalogId}/items/{catalogItemId}/variables`) and matches each answer to
+  its question's name.
+  Cluster, Start Time, End Time and People Who Need Access are required, and so is at least one of
+  Pod Name, Component ID or Namespace; when one is missing, nothing is sent and a work note names it.
+  The entity service adds the case and the signed-in user as the requester, and sends the
+  `request_logs` repository dispatch. A network error, timeout, `429` or `5xx` is retried, up to 3
+  attempts about 2s and 8s apart; a `4xx` is not. A work note on the case says whether the
+  collection started; it is best effort, so a failed note write is only logged. Once started, the
+  case is tagged `component-log-request`: a Postgres service request does not keep its catalog
+  item, so the tag is what marks it as a log request later.
+  Tagging is best-effort: if it fails, closing the request does not delete the logs, and they go
+  when the pipeline's retention period ends.
+- Closing a case tagged `component-log-request` (`PATCH /cases/{id}` to `closed`) calls the entity
+  service's `DELETE /cases/{id}/log-collection`, in the background and with the same retry, and the
+  entity service sends the `purge_case` repository dispatch. The pipeline deletes the logs after its
+  grace period (48 hours). A work note is added only if the call fails. Reopening does not cancel it,
+  and a case closed some other way (e.g. auto-closure) is not covered: its logs go when the
+  pipeline's retention period ends. Nor is a case whose `component-log-request` tag was removed
+  before it was closed: the tag is an ordinary case tag, so its logs also stay until the retention
+  period ends. Shutdown waits for a call still retrying, within the shutdown
+  window. Deploy the pipeline's grace period (wso2-enterprise/cloud-sre-common#687) before this:
+  an older pipeline deletes the logs as soon as the case closes.
+- Staff raise service requests, such as a Component Log Request, for CDP customers too, whose
+  products are categorised `cl`. For Cloud Support, Cloud Evaluation Support, Managed Cloud
+  Subscription and Subscription projects, `GET /projects/{id}` reports `hasSr: true`, and `GET /projects/{id}/metadata` turns on
+  service request access and adds `cl` to a non-empty `srProductCategories`
+  (`project_staff_service_requests.go`). On a project or product its own type doesn't allow service
+  requests on, the entity service offers staff only staff-only (`csm_only`) items and skips the
+  category check only for them, so no other item becomes raisable. The customer portal is unchanged.
 
 ### Feature flags
 
@@ -535,7 +563,7 @@ Both are parsed at startup and a malformed value is fatal.
 | `CSM_USER_ROLES` | No | `agent,admin,commenter,customer,customer_admin,partner,partner_admin,internal,external,timecard_approver` | Assignable-role allow-list, comma list; validates the `roleIds` user filter and is served by `POST /roles/search`. Duplicates are fatal | `agent,admin,internal,external` |
 | `ASGARDEO_ROLE_IDS` | No | none | JSON object mapping a real role name (exactly as listed in `AUTH_<ROLE>_ROLES`) to its identity-provider role id. Enables SCIM-backed features: `GET /users/time-card-approvers`, granting roles through `POST /users` (`grantRoles`) and granting and revoking them through `PATCH /users/{id}/roles` (`GET /roles/grantable` reports the same resolved set both read), and `csmPlatformRoles` on `GET /users/{id}`. A name without an entry just has those features off. The variable name is historical | `{"example-approver-role":"00000000-0000-0000-0000-000000000000"}` |
 | `ASGARDEO_ROLE_GROUP_NAMES` | No | none | JSON object mapping a **portal role key** (not a real Asgardeo role name -- see `ASGARDEO_ROLE_IDS` above) to a list of Asgardeo **group display names** (not ids -- matched case-sensitively against the name shown in the Asgardeo console). A second, independent way `csmPlatformRoles` on `GET /users/{id}` can grant a portal role: by Asgardeo group membership, instead of (or alongside) a role assignment. A portal role key without an entry simply has no group that grants it, and leaving this variable unset entirely changes nothing -- group matching is purely additive on top of `ASGARDEO_ROLE_IDS` | `{"cs_engineer":["CSM Engineers"]}` |
-| `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` | No | none | Comma list of project keys that an "all customer projects" announcement audience search always excludes (the caller cannot opt out). Requires `CUSTOMER_ENTITY_DATA_SOURCE` not to be `postgres` | `PROJA,PROJB` |
+| `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS` | No | none | Comma list of project keys that an "all customer projects" announcement audience search always excludes (the caller cannot opt out). | `PROJA,PROJB` |
 
 `CSM_TEAM_REGISTRY` has no default on purpose: team names are organisation vocabulary. `Display Name`
 is matched verbatim against the data source's group name when resolving members, so a wrong one
@@ -651,7 +679,7 @@ main service plus the `/plg/*` routes). Main areas:
 | Accounts, projects, products, deployments | `/accounts/*`, `/projects/*` (contacts, metadata), `/products/*`, `/deployments/*` and deployed products |
 | Operations | `/incidents`, `/change-requests` (including approvals), `/problems`, `/incident-tasks`, `/outages`, `/alerts`, `/smart-alerts` |
 | Time cards and updates | `/time-cards/*`, `/updates/product-update-levels`, `/updates/levels/search` |
-| Users and roles | `/users/me`, `/users/search`, `/users/{id}`, `POST /users`, `PATCH /users/{id}/roles`, `/roles/search`, `/roles/grantable`, `/teams/search` |
+| Users and roles | `/users/me`, `/users/search` (free text also matches a pasted user ID or Asgardeo ID; the Asgardeo ID is resolved through SCIM), `/users/{id}`, `POST /users`, `PATCH /users/{id}/roles`, `/roles/search`, `/roles/grantable`, `/teams/search` |
 | Team schedule | `/team-schedule/*` (assignments, absences, rotas, paging chain) |
 | Knowledge base | `/kb-articles/*`, `/knowledge-bases/*`, `/kb-manager-*` |
 | Announcements | `/announcements/*`, `/announcement-requests/*` |

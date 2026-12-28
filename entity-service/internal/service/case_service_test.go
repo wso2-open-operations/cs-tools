@@ -22,6 +22,7 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +72,7 @@ type stubCaseRepo struct {
 	addCaseWatcherIfAbsent        func(ctx context.Context, caseID, userID string) error
 	addCaseWatcherByEmailIfAbsent func(ctx context.Context, caseID, email string) error
 	searchCaseComments            func(ctx context.Context, req domain.SearchCaseCommentsRequest) ([]domain.CaseComment, int, error)
+	searchCaseActivities          func(ctx context.Context, req domain.SearchCaseActivitiesRequest) ([]domain.CaseActivity, int, error)
 	updateCase                    func(ctx context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error)
 	// updateCasePrev, when set, takes precedence over updateCase and also
 	// reports the repository's under-lock previous state.
@@ -92,6 +94,8 @@ type stubCaseRepo struct {
 	getCaseEtaSharedOn            func(ctx context.Context, caseID string) (*time.Time, error)
 	getCaseWorkaroundProvidedOn   func(ctx context.Context, caseID string) (*time.Time, error)
 	projectContactEmailsByRole    func(ctx context.Context, projectID, role string) ([]string, error)
+	announcementIsSecurity        func(ctx context.Context, caseID string) (bool, error)
+	projectHasSecurityContact     func(ctx context.Context, projectID string) (bool, error)
 	updateCaseAssignee            func(ctx context.Context, caseID string, userID *string, callerEmail string) (time.Time, bool, error)
 	acknowledgeCase               func(ctx context.Context, caseID, actorID, actorEmail string) (bool, domain.AssignedEngineerRef, string, time.Time, error)
 	updateCaseParent              func(ctx context.Context, caseID, parentID, callerEmail string) (time.Time, error)
@@ -354,6 +358,25 @@ func (s *stubCaseRepo) ProjectContactEmailsByRole(ctx context.Context, projectID
 	return nil, nil
 }
 
+// AnnouncementIsSecurity defaults to "general", like an announcement with no
+// security type or tag.
+func (s *stubCaseRepo) AnnouncementIsSecurity(ctx context.Context, caseID string) (bool, error) {
+	if s.announcementIsSecurity != nil {
+		return s.announcementIsSecurity(ctx, caseID)
+	}
+	return false, nil
+}
+
+// ProjectHasSecurityContact defaults to "none", so a security announcement with
+// no emailable security contact falls back to portal users unless a test says
+// the project does have one.
+func (s *stubCaseRepo) ProjectHasSecurityContact(ctx context.Context, projectID string) (bool, error) {
+	if s.projectHasSecurityContact != nil {
+		return s.projectHasSecurityContact(ctx, projectID)
+	}
+	return false, nil
+}
+
 func (s *stubCaseRepo) UpdateCaseAssignee(ctx context.Context, caseID string, userID *string, callerEmail string) (time.Time, bool, error) {
 	if s.updateCaseAssignee != nil {
 		return s.updateCaseAssignee(ctx, caseID, userID, callerEmail)
@@ -385,7 +408,10 @@ func (s *stubCaseRepo) MarkCaseFixIssued(ctx context.Context, caseID string) (ti
 	panic("not implemented")
 }
 
-func (s *stubCaseRepo) SearchCaseActivities(context.Context, domain.SearchCaseActivitiesRequest) ([]domain.CaseActivity, int, error) {
+func (s *stubCaseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCaseActivitiesRequest) ([]domain.CaseActivity, int, error) {
+	if s.searchCaseActivities != nil {
+		return s.searchCaseActivities(ctx, req)
+	}
 	panic("not implemented")
 }
 
@@ -413,6 +439,7 @@ type stubUserRepo struct {
 	createUser           func(ctx context.Context, req domain.CreateUserRequest, actor string) (domain.User, error)
 	updateUserProfile    func(ctx context.Context, userID string, timezone, phone *string) (domain.UserProfileUpdate, error)
 	makeUserInternal     func(ctx context.Context, userID, actor string) (domain.UserType, error)
+	setUserActive        func(ctx context.Context, userID string, active bool, actor string) (time.Time, error)
 }
 
 func (s stubUserRepo) CreateUser(ctx context.Context, req domain.CreateUserRequest, actor string) (domain.User, error) {
@@ -464,6 +491,7 @@ func (s stubUserRepo) GetUserRoles(ctx context.Context, id string) ([]string, er
 	}
 	return nil, nil
 }
+func (s stubUserRepo) OwnsAccount(context.Context, string) (bool, error) { return false, nil }
 func (s stubUserRepo) GetUserGroups(ctx context.Context, id string) ([]domain.UserGroupRef, error) {
 	if s.getUserGroups != nil {
 		return s.getUserGroups(ctx, id)
@@ -485,6 +513,15 @@ func (s stubUserRepo) MakeUserInternal(ctx context.Context, userID, actor string
 		return s.makeUserInternal(ctx, userID, actor)
 	}
 	return "", nil
+}
+
+// SetUserActive returns now rather than panicking by default, same reason as
+// MakeUserInternal above.
+func (s stubUserRepo) SetUserActive(ctx context.Context, userID string, active bool, actor string) (time.Time, error) {
+	if s.setUserActive != nil {
+		return s.setUserActive(ctx, userID, active, actor)
+	}
+	return time.Now(), nil
 }
 
 // TestCaseService_SearchCases_RejectsUnsupportedPostgresFields proves the
@@ -1392,16 +1429,17 @@ func TestCaseService_UpdateCase_M2MCallerCanSetCombinableFields(t *testing.T) {
 
 // TestCaseService_UpdateCase_M2MCallerWithRestrictedScopeStillRejected proves
 // the M2M fallback above only applies to an Unrestricted caller -- a request
-// with no token and no Unrestricted scope still gets the original 401,
-// rather than the fallback silently widening who may PATCH these fields.
+// with no token and no Unrestricted scope is still refused (now with a 403 from
+// the field rules, since the fix ETAs are internal only), rather than the
+// fallback silently widening who may PATCH these fields.
 func TestCaseService_UpdateCase_M2MCallerWithRestrictedScopeStillRejected(t *testing.T) {
 	bestCaseFixEta := "2026-10-15"
 	svc := NewCaseService(&stubCaseRepo{}, stubUserRepo{}, nil, stubAccess{scope: AccessScope{Unrestricted: false}}, nil)
 
 	_, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, BestCaseFixEta: &bestCaseFixEta})
-	var unauthorized *apierror.UnauthorizedError
-	if !errors.As(err, &unauthorized) {
-		t.Fatalf("expected UnauthorizedError, got %v", err)
+	var forbidden *apierror.ForbiddenError
+	if !errors.As(err, &forbidden) {
+		t.Fatalf("expected ForbiddenError, got %v", err)
 	}
 }
 
@@ -1746,13 +1784,52 @@ func TestCaseService_UpdateCase_PublishesStatusChanged(t *testing.T) {
 	}
 }
 
+// TestCaseService_UpdateCase_StatusChanged_InternalCaseEmailsStaffOnly: a
+// customer on an internal case's watch list, or among its account's default
+// watchers, is not emailed about it.
+func TestCaseService_UpdateCase_StatusChanged_InternalCaseEmailsStaffOnly(t *testing.T) {
+	newState := domain.CaseStateWaitingOnWSO2
+	repo := &stubCaseRepo{
+		getCaseByID: func(context.Context, string, repository.SearchScope) (domain.CaseView, error) {
+			priorState := domain.CaseStateWorkInProgress
+			return domain.CaseView{
+				ID: testDeploymentUUID, Number: "CS0001", State: &priorState, IsInternal: true,
+				ProjectDetails: &domain.EntityRef{ID: "proj-1", Name: "Project One"},
+				WatchList:      []domain.WatchListUser{{Email: "cre@wso2.com"}, {Email: "customer@example.com"}},
+			}, nil
+		},
+		updateCase: func(_ context.Context, req domain.UpdateCaseRequest) (domain.Case, *domain.CaseSeverity, error) {
+			return domain.Case{ID: req.ID, State: req.State}, nil, nil
+		},
+		accountDefaultWatcherEmails: func(context.Context, string) ([]string, error) {
+			return []string{"am@wso2.com", "owner@example.com"}, nil
+		},
+	}
+	publisher := &mockEventPublisher{}
+	svc := NewCaseService(repo, stubUserRepo{}, publisher, alwaysUnrestrictedAccess{}, nil)
+
+	if _, err := svc.UpdateCase(context.Background(), domain.UpdateCaseRequest{ID: testDeploymentUUID, State: &newState}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(publisher.calls) != 1 {
+		t.Fatalf("expected exactly 1 publish call, got %d", len(publisher.calls))
+	}
+	var payload events.StatusChangedPayload
+	if err := json.Unmarshal(publisher.calls[0].payload, &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if want := []string{"cre@wso2.com", "am@wso2.com"}; !slices.Equal(payload.Recipients, want) {
+		t.Errorf("Recipients = %v, want %v", payload.Recipients, want)
+	}
+}
+
 // TestCaseService_UpdateCase_StatusChanged_RecipientsIncludeFreshDefaultsAndDropStaleWatchers
 // covers both new behaviors at once: the account's default-watcher
 // stakeholders are unioned into Recipients fresh (resolved via
 // AccountDefaultWatcherEmails, never read from the persisted watch list --
 // see CaseRepository.AccountDefaultWatcherEmails' own doc comment), and a
-// persisted watcher who is no longer a REGISTERED project contact (and not
-// internal staff) is silently dropped by filterActiveWatchListUsers right
+// persisted watcher who is no longer a live project contact (and not
+// internal staff) is silently dropped by caseEventWatchList right
 // before the email goes out, rather than still being emailed indefinitely.
 func TestCaseService_UpdateCase_StatusChanged_RecipientsIncludeFreshDefaultsAndDropStaleWatchers(t *testing.T) {
 	const projectID = "proj-1"
@@ -3270,6 +3347,10 @@ const (
 )
 
 func newWatchListSkipExistingFixture(currentWatchers []domain.WatchListUser) *watchListSkipExistingFixture {
+	return newWatchListSkipExistingFixtureFor(currentWatchers, alwaysUnrestrictedAccess{})
+}
+
+func newWatchListSkipExistingFixtureFor(currentWatchers []domain.WatchListUser, access AccessService) *watchListSkipExistingFixture {
 	const projectID = "6fa0b42d-1bfa-a694-a002-c9d3604bcb77"
 	f := &watchListSkipExistingFixture{}
 	repo := &stubCaseRepo{
@@ -3303,7 +3384,7 @@ func newWatchListSkipExistingFixture(currentWatchers []domain.WatchListUser) *wa
 			}
 		},
 	}
-	f.svc = NewCaseService(repo, users, nil, alwaysUnrestrictedAccess{}, contactRepo)
+	f.svc = NewCaseService(repo, users, nil, access, contactRepo)
 	return f
 }
 
@@ -3744,6 +3825,20 @@ func TestResolveCaseVolumeTrendWindow(t *testing.T) {
 	}
 }
 
+// The customer portal is never told that staff can be added too.
+func TestCaseService_UpdateCase_WatchList_RejectionOnCustomerPortalOmitsInternalUsers(t *testing.T) {
+	access := stubAccessServiceWithScope{scope: AccessScope{Unrestricted: true, ViaCustomerPortal: true}}
+	f := newWatchListSkipExistingFixtureFor([]domain.WatchListUser{{ID: wlExistingExternalID}}, access)
+	err := f.update(t, []string{wlExistingExternalID, wlNewExternalID})
+	var ve *apierror.ValidationError
+	if !asValidationError(err, &ve) {
+		t.Fatalf("expected a ValidationError for a new external non-contact, got %v", err)
+	}
+	if !strings.Contains(ve.Msg, "only registered contacts of this case's project can be added") || strings.Contains(ve.Msg, "internal") {
+		t.Errorf("unexpected message: %q", ve.Msg)
+	}
+}
+
 func TestCaseService_UpdateCase_WatchList_StillRejectsNewExternalNonContact(t *testing.T) {
 	f := newWatchListSkipExistingFixture([]domain.WatchListUser{{ID: wlExistingExternalID}})
 	err := f.update(t, []string{wlExistingExternalID, wlNewExternalID})
@@ -3751,7 +3846,7 @@ func TestCaseService_UpdateCase_WatchList_StillRejectsNewExternalNonContact(t *t
 	if !asValidationError(err, &ve) {
 		t.Fatalf("expected a ValidationError for a new external non-contact, got %v", err)
 	}
-	if !strings.Contains(ve.Msg, "neither an internal user nor a registered contact") {
+	if !strings.Contains(ve.Msg, "only registered contacts of this case's project (and internal users) can be added") {
 		t.Errorf("unexpected message: %q", ve.Msg)
 	}
 	if f.written {
@@ -3888,5 +3983,41 @@ func TestCaseService_CreateCaseCommentAs_ResponseAuthor(t *testing.T) {
 				t.Errorf("response createdBy = %q, want %q", resp.Comment.CreatedBy, tt.wantAuthor)
 			}
 		})
+	}
+}
+
+// An external watcher whose project contact is still INVITED or RE-INVITED is
+// kept by the pre-send check and so is emailed; a DEACTIVATED contact is dropped.
+func TestFilterActiveWatchListUsers_KeepsInvitedContacts(t *testing.T) {
+	const projectID = "proj-1"
+	states := map[string]string{
+		"id-registered":  "REGISTERED",
+		"id-invited":     "INVITED",
+		"id-reinvited":   "RE-INVITED",
+		"id-deactivated": "DEACTIVATED",
+	}
+	contactRepo := &stubProjectContactRepo{
+		getProjectContactByUserID: func(_ context.Context, _ string, userID, _ string) (repository.ProjectContactRow, error) {
+			return repository.ProjectContactRow{RegistrationState: states[userID]}, nil
+		},
+	}
+	userRepo := stubUserRepo{getUserDetail: func(_ context.Context, id string) (domain.UserDetail, error) {
+		return domain.UserDetail{ID: id, UserType: domain.UserTypeExternal}, nil
+	}}
+	svc := NewCaseService(&stubCaseRepo{}, userRepo, &mockEventPublisher{}, alwaysUnrestrictedAccess{}, contactRepo).(*caseService)
+
+	cv := domain.CaseView{ProjectDetails: &domain.EntityRef{ID: projectID}}
+	var in []domain.WatchListUser
+	for id := range states {
+		in = append(in, domain.WatchListUser{ID: id, Email: id + "@example.com"})
+	}
+	got := map[string]bool{}
+	for _, w := range svc.caseEventWatchList(context.Background(), cv, in) {
+		got[w.ID] = true
+	}
+	for id, state := range states {
+		if want := state != "DEACTIVATED"; got[id] != want {
+			t.Errorf("watcher in state %s kept = %v, want %v", state, got[id], want)
+		}
 	}
 }

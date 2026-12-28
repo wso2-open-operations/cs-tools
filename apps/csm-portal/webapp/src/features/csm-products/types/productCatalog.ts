@@ -31,7 +31,7 @@ export interface CatalogProduct {
   id: string;
   name: string;
   code: string | null;
-  class: "software" | "service";
+  class: "software" | "service" | "internal_app";
   unit: string | null;
   businessUnit: string | null;
   manufacturer: string | null;

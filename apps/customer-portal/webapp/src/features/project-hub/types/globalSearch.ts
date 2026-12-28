@@ -19,6 +19,8 @@ export type GlobalSearchType = "projects" | "cases";
 export interface GlobalSearchFilters {
   searchQuery?: string;
   types?: GlobalSearchType[];
+  // "mine" limits results to the projects (and their cases) the user is a contact of.
+  scope?: "mine" | "all";
 }
 
 export interface GlobalSearchPagination {

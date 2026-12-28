@@ -146,7 +146,8 @@ export interface CreateTimeCardInput {
   billable: boolean;
   workLogComment: string;
   issueComplexity: IssueComplexity;
-  approver: TimeCardApprover;
+  /** One or more approvers, in selection order; any of them can decide the card. */
+  approvers: TimeCardApprover[];
 }
 
 /**
@@ -154,7 +155,7 @@ export interface CreateTimeCardInput {
  * enforces submitter-only + `submitted`-state-only server-side (matching
  * ServiceNow's own edit-in-place behavior), so this is only ever offered to
  * the card's own submitter while it's still `submitted` (see `cardActions`).
- * No `approver` field: the approver is shown read-only in the edit form
+ * No `approvers` field: the approvers are shown read-only in the edit form
  * (matching ServiceNow's own UX once a card is submitted) even though the
  * backend would technically accept a change.
  */

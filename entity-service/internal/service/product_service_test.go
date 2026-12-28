@@ -63,7 +63,7 @@ func TestProductService_SearchProducts_EmptyClassIsUnfiltered(t *testing.T) {
 // explicit, valid class value reaches the repository unchanged so it can be
 // applied as a SQL predicate.
 func TestProductService_SearchProducts_ExplicitClassForwarded(t *testing.T) {
-	for _, class := range []string{"software", "service"} {
+	for _, class := range []string{"software", "service", "internal_app"} {
 		t.Run(class, func(t *testing.T) {
 			repo := &fakeProductRepo{}
 			svc := NewProductService(repo)
@@ -95,5 +95,35 @@ func TestProductService_SearchProducts_RejectsUnknownClass(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected validation error for unknown class, got nil")
+	}
+}
+
+// TestProductService_SearchProducts_Classes checks that a set of classes is
+// forwarded to the repository, and that an unknown member is rejected.
+func TestProductService_SearchProducts_Classes(t *testing.T) {
+	repo := &fakeProductRepo{}
+	svc := NewProductService(repo)
+
+	_, err := svc.SearchProducts(context.Background(), domain.SearchProductsRequest{
+		Pagination: domain.Pagination{Limit: 20},
+		Classes:    []string{"software", "service"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(repo.gotReq.Classes) != 2 {
+		t.Fatalf("classes not forwarded: %v", repo.gotReq.Classes)
+	}
+
+	repo.gotReq = domain.SearchProductsRequest{}
+	_, err = svc.SearchProducts(context.Background(), domain.SearchProductsRequest{
+		Pagination: domain.Pagination{Limit: 20},
+		Classes:    []string{"software", "nope"},
+	})
+	if err == nil {
+		t.Fatal("expected a validation error for an unknown class")
+	}
+	if len(repo.gotReq.Classes) != 0 {
+		t.Fatal("repository must not be called for an invalid class")
 	}
 }

@@ -67,6 +67,7 @@ func seedDeletedCommentFixture(t *testing.T, pool *pgxpool.Pool) *repository.Sco
 		_, _ = pool.Exec(internal, `DELETE FROM project WHERE id = $1`, dcProjectID)
 		_, _ = pool.Exec(internal, `DELETE FROM account_contact WHERE id = $1`, dcContactID)
 		_, _ = pool.Exec(internal, `DELETE FROM account WHERE id = $1`, dcAccountID)
+		dropLinkedContactUser(func(q string, a ...any) error { _, err := pool.Exec(internal, q, a...); return err }, dcContactID)
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -87,8 +88,7 @@ func seedDeletedCommentFixture(t *testing.T, pool *pgxpool.Pool) *repository.Sco
 
 	mustPool(`INSERT INTO account (id, created_on, updated_on, created_by, updated_by, name, number, sf_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'DC Test Account', 'DC-ACC-1', 'sf-dc-acc-1')`, dcAccountID, now)
-	mustPool(`INSERT INTO account_contact (id, created_on, updated_on, created_by, updated_by, user_name, account_id)
-		VALUES ($1, $2, $2, 'test', 'test', 'DC Test Contact', $3)`, dcContactID, now, dcAccountID)
+	seedLinkedContact(t, func(q string, a ...any) error { _, err := pool.Exec(internal, q, a...); return err }, dcContactID, dcAccountID, dcMember, now)
 	mustPool(`INSERT INTO project (id, created_on, updated_on, created_by, updated_by, key, sf_id, account_id)
 		VALUES ($1, $2, $2, 'test', 'test', 'DCTEST', 'sf-dctest', $3)`, dcProjectID, now, dcAccountID)
 	mustPool(`INSERT INTO project_contact (id, created_on, updated_on, created_by, updated_by, email, account_contact_id, project_id, state)
@@ -186,7 +186,7 @@ func TestDeletedCommentVisibility_GenericSearch(t *testing.T) {
 
 	// excludeDeleted=false mimics the service's token check failing to
 	// classify the caller: the resolved identity alone must still hide the row.
-	rows, total, err := repo.SearchComments(internal, dcCaseID, domain.ReferenceTypeCase, nil, false, page)
+	rows, total, err := repo.SearchComments(internal, dcCaseID, domain.ReferenceTypeCase, nil, false, false, page)
 	if err != nil {
 		t.Fatalf("internal: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestDeletedCommentVisibility_GenericSearch(t *testing.T) {
 	}
 
 	for name, ctx := range map[string]context.Context{"customer member": member, "staff via customer portal": staffViaPortal} {
-		rows, total, err := repo.SearchComments(ctx, dcCaseID, domain.ReferenceTypeCase, nil, false, page)
+		rows, total, err := repo.SearchComments(ctx, dcCaseID, domain.ReferenceTypeCase, nil, false, false, page)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

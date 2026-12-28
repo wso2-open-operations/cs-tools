@@ -34,6 +34,11 @@ type stubPagingRepo struct {
 	members map[string]repository.PagingChainTarget
 	callers map[string]repository.PagingCaller
 	wrote   string
+	// lends are the teams a responder slot can be lent to, by team key, as
+	// LendTarget reports them for any membership; lendTeam is the team id the
+	// last SetResponderRank named ("" for the member's own team).
+	lends    map[string]repository.PagingLendTarget
+	lendTeam string
 }
 
 func (s *stubPagingRepo) ListMembers(_ context.Context, family string) ([]domain.PagingChainMember, error) {
@@ -58,9 +63,31 @@ func (s *stubPagingRepo) CallerAuthority(_ context.Context, email string) (repos
 	return s.callers[email], nil
 }
 
-func (s *stubPagingRepo) SetResponderRank(_ context.Context, _, id string, rank int) error {
+func (s *stubPagingRepo) SetResponderRank(_ context.Context, _, id string, rank int, lendTeamID string) error {
 	s.wrote = "rank"
+	s.lendTeam = lendTeamID
+	if lendTeamID == "" {
+		return nil
+	}
+	m := s.members[id]
+	m.LentTeamKey, m.LentTeamName, m.LentRank = "", "", 0
+	if rank > 0 {
+		for _, lt := range s.lends {
+			if lt.TeamID == lendTeamID {
+				m.LentTeamKey, m.LentTeamName, m.LentRank = lt.TeamKey, lt.TeamName, rank
+			}
+		}
+	}
+	s.members[id] = m
 	return nil
+}
+
+func (s *stubPagingRepo) LendTarget(_ context.Context, _, teamKey string) (repository.PagingLendTarget, error) {
+	lt, ok := s.lends[teamKey]
+	if !ok {
+		return repository.PagingLendTarget{}, &apierror.NotFoundError{Msg: "team not found"}
+	}
+	return lt, nil
 }
 
 func (s *stubPagingRepo) SetRole(_ context.Context, _, id, role string) error {

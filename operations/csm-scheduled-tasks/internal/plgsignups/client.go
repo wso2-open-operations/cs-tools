@@ -87,6 +87,9 @@ type Registration struct {
 	// ActivationTrialDays is how long after registering a product can still be
 	// activated: an activation later than that is answered "expired".
 	ActivationTrialDays int `json:"activationTrialDays,omitempty"`
+	// CountryName is where the signup came from, read from the event's request geo object; entity-service keeps it
+	// on the organisation, and an empty one leaves a stored country as it is.
+	CountryName string `json:"countryName,omitempty"`
 	// Metadata is the signup's visit context; nil when the event had none.
 	Metadata *Metadata `json:"metadata,omitempty"`
 }

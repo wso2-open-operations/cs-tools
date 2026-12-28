@@ -75,23 +75,24 @@ export function useSendRotaReminder(
 }
 
 /**
- * Who is on the CRE rota between two days (YYYY-MM-DD), leaving out people on
+ * Who is on a family's rota between two days (YYYY-MM-DD), leaving out people on
  * leave: the people a reminder for those days would reach. A query of its own,
  * so the rota page's queries are not touched by it.
  */
 export function useReminderPreview(
+  family: RotaFamily,
   from: string,
   to: string,
   enabled: boolean,
 ): UseQueryResult<ScheduleAssignmentsResponse, Error> {
   const api = useBackendApi();
   return useQuery<ScheduleAssignmentsResponse, Error>({
-    queryKey: ["team-schedule", "reminder-preview", from, to] as const,
+    queryKey: ["team-schedule", "reminder-preview", family, from, to] as const,
     queryFn: () =>
       api.post<SearchScheduleAssignmentsPayload, ScheduleAssignmentsResponse>("/team-schedule/assignments/search", {
         from,
         to,
-        family: "CRE",
+        family,
         excludeAbsent: true,
       }),
     enabled,

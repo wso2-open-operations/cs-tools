@@ -93,6 +93,22 @@ vi.mock("@components/rich-text-editor/Editor", () => ({
 // module, which reads window.config at module load and throws outside a
 // configured runtime. Mock it with a real class (so `instanceof` still
 // works), mirroring CreateChangeRequestPage.test.tsx.
+// Project contacts the watch list pre-fills from; set per test.
+let projectContacts: Array<Record<string, unknown>> = [];
+vi.mock("@features/csm-projects/api/useSearchProjectContacts", () => ({
+  useSearchProjectContacts: (projectId: string | undefined) => ({
+    data: projectId ? projectContacts : undefined,
+    isLoading: false,
+    isSuccess: !!projectId,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@api/useSearchUsersByName", () => ({
+  useSearchInternalUsersByName: () => ({ data: [], isFetching: false, isError: false }),
+}));
+
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class BackendApiError extends Error {
     status: number;
@@ -160,5 +176,21 @@ describe("CsmEngagementCreatePage description images", () => {
     expect(postCaseMutateAsyncMock).not.toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Create engagement" })).toBeEnabled();
+  });
+
+  it("pre-fills the project's eligible contacts and sends them as the watchList", async () => {
+    projectContacts = [
+      { name: "Jane", email: "jane@x.com", registrationState: "REGISTERED", roles: ["PORTAL_USER"] },
+      { name: "Sec", email: "sec@x.com", registrationState: "REGISTERED", roles: ["SECURITY_CONTACT"] },
+      { name: "Inv", email: "inv@x.com", registrationState: "INVITED", roles: ["PORTAL_USER"] },
+    ];
+    render(<CsmEngagementCreatePage />);
+    fillForm();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create engagement" }));
+
+    await vi.waitFor(() => expect(navigateMock).toHaveBeenCalled());
+    expect(postCaseMutateAsyncMock.mock.calls[0][0].watchList).toEqual(["jane@x.com"]);
+    projectContacts = [];
   });
 });

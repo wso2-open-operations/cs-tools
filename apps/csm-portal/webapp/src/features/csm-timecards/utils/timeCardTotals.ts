@@ -57,12 +57,12 @@ export interface TimeCardDraft {
   date: string;
   breakdown: ActivityBreakdown;
   workLogComment: string;
-  approverId?: string;
+  approverIds?: string[];
   /**
-   * Whether an approver must be chosen. True (the default) when creating a
-   * card. False when editing an existing one: the approver is fixed at
+   * Whether at least one approver must be chosen. True (the default) when creating a
+   * card. False when editing an existing one: the approvers are fixed at
    * submission time, shown read-only, and never sent on an edit — and a card
-   * may come back with no approver at all, which must not block the edit.
+   * may come back with no approvers at all, which must not block the edit.
    */
   requireApprover?: boolean;
 }
@@ -91,8 +91,8 @@ export function timeCardDraftErrors(draft: TimeCardDraft): TimeCardDraftErrors {
   } else if (draft.workLogComment.length > WORK_LOG_MAX) {
     errors.workLogComment = `Comment must be ${WORK_LOG_MAX} characters or fewer.`;
   }
-  if (draft.requireApprover !== false && !draft.approverId) {
-    errors.approver = "Choose an approver.";
+  if (draft.requireApprover !== false && !draft.approverIds?.length) {
+    errors.approver = "Choose at least one approver.";
   }
   return errors;
 }

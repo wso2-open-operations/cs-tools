@@ -80,6 +80,8 @@ export type SettingsUserManagementProps = {
   projectId: string;
   /** When false, hide Add User and Delete user buttons. */
   canAddOrRemoveUsers?: boolean;
+  /** project.type.label, passed on to the add and edit modals. */
+  projectTypeLabel?: string | null;
 };
 
 export type SettingsRegistryTokensProps = {
@@ -104,12 +106,16 @@ export type AddUserModalProps = {
   onClose: () => void;
   onSubmit: (data: CreateProjectContactRequest) => void;
   isSubmitting?: boolean;
+  /** project.type.label; Internal App Support limits the roles that can be given. */
+  projectTypeLabel?: string | null;
 };
 
 export type EditUserModalProps = {
   open: boolean;
   contact: ProjectContact | null;
   isSubmitting?: boolean;
+  /** project.type.label; Internal App Support limits the roles that can be given. */
+  projectTypeLabel?: string | null;
   onClose: () => void;
   onSubmit: (next: { isCsAdmin: boolean; isLead: boolean; isPortalUser: boolean; isSecurityContact: boolean }) => void;
 };

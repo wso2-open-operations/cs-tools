@@ -23,6 +23,7 @@ import {
   useContext,
   useMemo,
   useState,
+  useSyncExternalStore,
   type JSX,
   type ReactNode,
 } from "react";
@@ -30,10 +31,29 @@ import {
   configThemeKey,
   isThemeKey,
   resolveTheme,
+  themeKeyForLibraryName,
   THEME_OPTIONS,
   type ThemeKey,
 } from "@config/themeConfig";
 import { withA11yOverrides } from "@config/a11yThemeOverrides";
+import { useHost } from "@context/host/HostContext";
+
+const noSubscription = () => () => {};
+const noThemeName = () => undefined;
+
+/**
+ * The theme a host draws with, while the portal runs inside one that says (see
+ * HostShellView.themeName); undefined otherwise. Inside a host both apps set
+ * the page's theme, so they must agree, and the host's choice wins.
+ */
+function useHostThemeKey(): ThemeKey | undefined {
+  const shell = useHost()?.shell;
+  const name = useSyncExternalStore(
+    shell?.subscribe ?? noSubscription,
+    shell ? () => shell.getSnapshot().themeName : noThemeName,
+  );
+  return themeKeyForLibraryName(name);
+}
 
 const STORAGE_KEY = "csm.theme";
 
@@ -44,6 +64,11 @@ interface ThemePreferenceContextValue {
   setThemeKey: (next: ThemeKey) => void;
   /** Theme keys + labels for rendering the picker. */
   options: typeof THEME_OPTIONS;
+  /**
+   * True while a host application sets the theme (see useHostThemeKey): the
+   * portal's own choice does not apply, so the picker should not offer one.
+   */
+  hostControlsTheme: boolean;
 }
 
 const ThemePreferenceContext =
@@ -75,7 +100,9 @@ export function ThemePreferenceProvider({
 }: {
   children: ReactNode;
 }): JSX.Element {
-  const [themeKey, setThemeKeyState] = useState<ThemeKey>(() => readInitial());
+  const [ownThemeKey, setThemeKeyState] = useState<ThemeKey>(() => readInitial());
+  const hostThemeKey = useHostThemeKey();
+  const themeKey = hostThemeKey ?? ownThemeKey;
 
   // Layer the WCAG-AA accent overlay on the resolved theme (see
   // withA11yOverrides). Memoised so the theme object is stable per key.
@@ -92,9 +119,10 @@ export function ThemePreferenceProvider({
     }
   }, []);
 
+  const hostControlsTheme = hostThemeKey !== undefined;
   const value = useMemo<ThemePreferenceContextValue>(
-    () => ({ themeKey, setThemeKey, options: THEME_OPTIONS }),
-    [themeKey, setThemeKey],
+    () => ({ themeKey, setThemeKey, options: THEME_OPTIONS, hostControlsTheme }),
+    [themeKey, setThemeKey, hostControlsTheme],
   );
 
   return (

@@ -103,7 +103,7 @@ vi.mock("@components/FilteredExportMenu", () => ({
 const mockedUseSearch = vi.mocked(useSearchIncidents);
 // The picker lists every column: the original seven, shown by default, and
 // the seven optional ones.
-const INCIDENT_COLUMN_COUNT = 14;
+const INCIDENT_COLUMN_COUNT = 15;
 
 let queryClient: QueryClient;
 
@@ -128,6 +128,7 @@ const INCIDENT: BeIncident = {
   parent: { id: "inc-0", name: "INC0000000" },
   assignmentGroup: { id: "team-1", name: "Platform CRE" },
   assignedTo: { id: "user-2", name: "Jane Doe" },
+  service: { id: "svc-1", name: "Choreo" },
   createdOn: "2026-06-30T00:00:00Z",
   createdBy: "system",
   updatedOn: "2026-07-02T00:00:00Z",
@@ -197,6 +198,7 @@ describe("IncidentsTab — customise columns", () => {
       "Caller",
       "State",
       "Priority",
+      "Service",
       "Category",
       "Assignment group",
       "Assigned to",
@@ -249,6 +251,37 @@ describe("IncidentsTab — customise columns", () => {
     toggleColumn("Assigned to");
 
     expect(screen.getByText("Unassigned")).toBeInTheDocument();
+  });
+
+  it("adds the Service column, and shows a dash for an incident without a service", () => {
+    mockResult({
+      data: {
+        incidents: [INCIDENT, { ...INCIDENT, id: "inc-2", number: "INC0000002", service: null }],
+        total: 2,
+        limit: 20,
+        offset: 0,
+      },
+    });
+    render(<IncidentsTab />);
+    // Hidden until chosen, like the other optional columns.
+    expect(screen.queryByRole("columnheader", { name: "Service" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Customise incident columns" }));
+    toggleColumn("Service");
+
+    // The open picker hides the table from the accessibility tree.
+    expect(screen.getByRole("columnheader", { name: "Service", hidden: true })).toBeInTheDocument();
+    const rows = screen.getAllByRole("row", { hidden: true });
+    const cells = (number: string) =>
+      within(rows.find((r) => within(r).queryByText(number))!).getAllByRole("cell", { hidden: true });
+    const column = screen
+      .getAllByRole("columnheader", { hidden: true })
+      .findIndex((h) => h.textContent === "Service");
+    expect(cells("INC0000001")[column]).toHaveTextContent("Choreo");
+    expect(cells("INC0000002")[column]).toHaveTextContent("—");
+    // A long name is capped on the cell itself and readable in full on hover.
+    expect(cells("INC0000001")[column]).toHaveStyle({ maxWidth: "260px" });
+    expect(within(cells("INC0000001")[column]).getByText("Choreo")).toHaveAttribute("title", "Choreo");
   });
 
   it("never lets the last column be unchecked", () => {
@@ -422,6 +455,7 @@ describe("IncidentsTab — export", () => {
     toggleColumn("Caller");
     toggleColumn("Category");
     toggleColumn("Assignment group");
+    toggleColumn("Service");
 
     const { header, toRow } = exportProps.current!;
     expect(header).not.toContain("Caller");
@@ -431,6 +465,8 @@ describe("IncidentsTab — export", () => {
     expect(row).toHaveLength(header.length);
     expect(row[header.indexOf("Category")]).toBe("SERVICE_INTERRUPTION");
     expect(row[header.indexOf("Assignment group")]).toBe("Platform CRE");
+    expect(row[header.indexOf("Service")]).toBe("Choreo");
+    expect(toRow({ ...INCIDENT, service: null } as never)[header.indexOf("Service")]).toBe("");
     // An unassigned incident reads "Unassigned" in the export, as in the table.
     toggleColumn("Assigned to");
     const after = exportProps.current!;

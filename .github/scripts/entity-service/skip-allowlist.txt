@@ -1,3 +1,19 @@
+# Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
 # Tests allowed to skip in CI (PR entity-service workflow). One regular
 # expression per line, fullmatch against "<package path>/<Test>[/<subtest>]".
 # Anything that skips and is not listed here fails the job: see check-skips.py.
@@ -28,11 +44,9 @@ internal/repository/TestChangeRequestFlowIntegration_SeedCustomerGroupFixtures
 internal/repository/TestChangeRequestDeploymentRLS_InternalSessionCanUpsertWhatTheSyncWrites
 
 # Fixtures that need rows no empty database has (a case, an active internal
-# user), or a schema piece that a failing migration on an empty database did not
-# create (outage_communication.channel).
+# user).
 msg: no case in the database to record against
 msg: no active internal user to (borrow|put on a team)
-msg: outage_communication.channel does not exist in this database
 
 # Classes of skip matched by message.
 #

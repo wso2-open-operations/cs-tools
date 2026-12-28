@@ -16,6 +16,7 @@
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ERROR_BANNER_TIMEOUT_MS } from "@constants/common";
 import {
   ErrorBannerProvider,
   useErrorBanner,
@@ -111,10 +112,15 @@ describe("ErrorBannerContext", () => {
     fireEvent.click(screen.getByText("Trigger Error"));
     expect(screen.getByTestId("error-banner")).toBeInTheDocument();
 
+    // Still up just before the timeout, gone once it has elapsed.
     act(() => {
-      vi.advanceTimersByTime(2900);
+      vi.advanceTimersByTime(ERROR_BANNER_TIMEOUT_MS - 1);
     });
+    expect(screen.getByTestId("error-banner")).toBeInTheDocument();
 
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
     expect(screen.queryByTestId("error-banner")).toBeNull();
   });
 

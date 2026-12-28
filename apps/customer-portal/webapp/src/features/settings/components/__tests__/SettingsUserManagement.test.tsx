@@ -111,6 +111,20 @@ describe("SettingsUserManagement", () => {
     expect(screen.getByText("add-user-modal")).toBeInTheDocument();
   });
 
+  it("shows muted 'No project role' text, not a Portal User chip, for a contact holding no role", () => {
+    contactsState.data = [
+      { id: "1", email: "jane.doe@example.com", membershipStatus: "Active", isPortalUser: false, isSecurityContact: false },
+      { id: "2", email: "john.roe@example.com", membershipStatus: "Active", isPortalUser: true, isSecurityContact: false },
+    ];
+    render(<SettingsUserManagement projectId="p-1" />);
+    const noRoleRow = screen.getByText("jane.doe@example.com").closest("tr") as HTMLElement;
+    expect(within(noRoleRow).getByText("No project role")).toBeInTheDocument();
+    expect(within(noRoleRow).queryByText("Portal User")).not.toBeInTheDocument();
+    const portalRow = screen.getByText("john.roe@example.com").closest("tr") as HTMLElement;
+    expect(within(portalRow).getByText("Portal User")).toBeInTheDocument();
+    expect(within(portalRow).queryByText("No project role")).not.toBeInTheDocument();
+  });
+
   it("closes the dialog at once and shows the invitation as a pending row", async () => {
     mutateAsync.mockReturnValue(new Promise(() => {}));
     render(<SettingsUserManagement projectId="p-1" />);

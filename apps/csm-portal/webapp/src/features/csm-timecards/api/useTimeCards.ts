@@ -104,7 +104,7 @@ export function usePostTimeCard(): UseMutationResult<
         caseId: input.caseId,
         projectId: input.projectId,
         date: input.date,
-        approverIds: [input.approver.id],
+        approverIds: input.approvers.map((a) => a.id),
         isBillable: input.billable,
         issueComplexity: input.issueComplexity,
         workLogComment: input.workLogComment,

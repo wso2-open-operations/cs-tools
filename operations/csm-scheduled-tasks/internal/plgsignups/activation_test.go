@@ -78,7 +78,7 @@ func TestActivationsSendOneRowPerOrganisationAndProduct(t *testing.T) {
 		t.Fatalf("sync: %v", err)
 	}
 	q := fs.q
-	if q.ActionField != "action_name.raw" || q.GroupField != "metadata.platform.raw" || q.CompanyField != "company_id.raw" || len(q.Actions) != 4 {
+	if q.ActionField != "action_name.raw" || q.GroupField != "metadata.platform.raw" || q.CompanyField != "company_id.raw" || len(q.Actions) != 5 {
 		t.Errorf("query = %+v, want the configured events grouped by metadata.platform and company", q)
 	}
 	// An activation can happen any time during the trial, so the read looks back that far, not over the sync window.
@@ -96,6 +96,49 @@ func TestActivationsSendOneRowPerOrganisationAndProduct(t *testing.T) {
 		if !r.ExistingOrganizationOnly || r.UserID != "" || r.Metadata != nil || r.ActivationTrialDays != DefaultActivationTrialDays {
 			t.Errorf("%s = %+v; want existing-organisation-only, no user, no metadata, the trial length", k, r)
 		}
+	}
+}
+
+// The API Platform's admin console landing page is one of the console events, and its
+// platform is mapped to the product.
+func TestTheAPIPlatformConsoleEventActivatesItsProduct(t *testing.T) {
+	found := false
+	for _, e := range DefaultActivationEvents {
+		found = found || e == "apip.admin.landing-page-open"
+	}
+	if !found {
+		t.Fatalf("DefaultActivationEvents = %v, want apip.admin.landing-page-open", DefaultActivationEvents)
+	}
+	fs := &firstSeen{rows: []moesif.FirstSeen{seen("API Platform", "A", "2026-11-09T10:10:00Z")}}
+	ent := &fakeEntity{}
+	if err := syncWith(t, fs, activationOpts(), ent); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := sent(ent); len(got) != 1 || got["A/api-platform"].CompanyID != "A" {
+		t.Errorf("sent = %+v, want A/api-platform", got)
+	}
+}
+
+// A backfill reads further back than the trial, once; it never reads less than the trial.
+func TestActivationBackfillWidensTheReadOnly(t *testing.T) {
+	read := func(from time.Time) time.Time {
+		fs := &firstSeen{}
+		o := activationOpts()
+		o.BackfillFrom = from
+		if err := syncWith(t, fs, o, &fakeEntity{}); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+		return fs.q.From
+	}
+	early := now.AddDate(0, 0, -200)
+	if got := read(early); !got.Equal(early) {
+		t.Errorf("a backfill from %s read from %s", early, got)
+	}
+	if got, want := read(time.Time{}), now.AddDate(0, 0, -DefaultActivationTrialDays); !got.Equal(want) {
+		t.Errorf("no backfill read from %s, want %s", got, want)
+	}
+	if got, want := read(now.AddDate(0, 0, -3)), now.AddDate(0, 0, -DefaultActivationTrialDays); !got.Equal(want) {
+		t.Errorf("a backfill date inside the trial read from %s, want the trial's %s", got, want)
 	}
 }
 

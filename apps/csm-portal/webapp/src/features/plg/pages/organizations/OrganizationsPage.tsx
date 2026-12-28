@@ -4,7 +4,6 @@ import {
   Card,
   Chip,
   Grid,
-  MenuItem,
   Stack,
   Table,
   TableBody,
@@ -23,11 +22,12 @@ import { useNavigate } from "react-router";
 import { useOrganizations } from "@features/plg/api/hooks";
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader } from "@features/plg/components/common";
 import { CompanyName, MaskedEmail, RevealButton } from "@features/plg/components/CompanyIdentity";
-import { SUBSCRIPTION_TIERS, type LifecycleStage, type SubscriptionTier, type UserRef } from "@features/plg/api/types";
+import type { HealthState, LifecycleStage, SubscriptionTier, UserRef } from "@features/plg/api/types";
 import { CSUserSelect } from "@features/plg/components/CSUserSelect";
+import { HealthSelect } from "@features/plg/components/HealthSelect";
 import { StageSelect } from "@features/plg/components/StageSelect";
-import { formatDate, humanizeEnum } from "@features/plg/utils/format";
-import { selectLabelProps } from "@features/plg/components/selectLabelProps";
+import { TierSelect } from "@features/plg/components/TierSelect";
+import { formatDate } from "@features/plg/utils/format";
 
 const PAGE_SIZE = 25;
 
@@ -52,7 +52,8 @@ export default function OrganizationsPage() {
   const navigate = useNavigate();
 
   const [query, setQuery] = useState("");
-  const [tier, setTier] = useState("");
+  const [tier, setTier] = useState<SubscriptionTier | "">("");
+  const [health, setHealth] = useState<HealthState | "">("");
   const [stage, setStage] = useState<LifecycleStage | "">("");
   const [ownerId, setOwnerId] = useState("");
   const [ownerRef, setOwnerRef] = useState<UserRef | null>(null);
@@ -72,7 +73,8 @@ export default function OrganizationsPage() {
       filters: {
         query: query.trim() || undefined,
         lifecycleStages: stage ? [stage] : undefined,
-        subscriptionTiers: tier ? [tier as SubscriptionTier] : undefined,
+        subscriptionTiers: tier ? [tier] : undefined,
+        healthStates: health ? [health] : undefined,
         ownerIds: ownerId && ownerId !== "UNASSIGNED" ? [ownerId] : undefined,
         unowned: ownerId === "UNASSIGNED" ? true : undefined,
       },
@@ -80,7 +82,7 @@ export default function OrganizationsPage() {
       sortBy: "registered" as const,
       sortOrder: "desc" as const,
     }),
-    [query, stage, tier, ownerId, page],
+    [query, stage, tier, health, ownerId, page],
   );
 
   const { data, isPending, error } = useOrganizations(request);
@@ -122,22 +124,22 @@ export default function OrganizationsPage() {
             />
           </Grid>
           <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-            <TextField
-              select
-              {...selectLabelProps(tier)}
-              fullWidth
-              size="small"
-              label="Subscription tier"
+            <TierSelect
               value={tier}
-              onChange={(e) => resetTo(setTier)(e.target.value)}
-            >
-              <MenuItem value="">All tiers</MenuItem>
-              {SUBSCRIPTION_TIERS.map((t) => (
-                <MenuItem key={t} value={t}>
-                  {humanizeEnum(t)}
-                </MenuItem>
-              ))}
-            </TextField>
+              onChange={(t) => {
+                setTier(t);
+                setPage(0);
+              }}
+            />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <HealthSelect
+              value={health}
+              onChange={(h) => {
+                setHealth(h);
+                setPage(0);
+              }}
+            />
           </Grid>
           <Grid size={{ xs: 12, sm: 6, md: 2 }}>
             <CSUserSelect
@@ -162,6 +164,7 @@ export default function OrganizationsPage() {
               onClick={() => {
                 setQuery("");
                 setTier("");
+                setHealth("");
                 setStage("");
                 setOwnerId("");
                 // Without this the picker would keep offering the engineer it

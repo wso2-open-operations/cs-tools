@@ -939,6 +939,8 @@ function HealthEditor({
               value={h}
               disabled={patch.isPending}
               color={h === "AT_RISK" ? "error" : h === "HEALTHY" ? "success" : "standard"}
+              // Four states share one row: each label stays on a single line.
+              sx={{ whiteSpace: "nowrap", px: 1 }}
             >
               {HEALTH_LABEL[h]}
             </ToggleButton>

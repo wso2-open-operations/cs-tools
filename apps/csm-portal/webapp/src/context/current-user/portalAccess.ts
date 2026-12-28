@@ -74,7 +74,9 @@ export const PORTAL_ROLE = {
   // (internal/handler/access.go) -- viewing incidents specifically (not the
   // rest of Operations) and commenting on them, except on a project whose
   // subscription type the backend's PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES
-  // names. See canViewIncidents below.
+  // names. See canViewIncidents below. It also grants PermViewSmeSchedule:
+  // reading the Team Schedule of the caller's own SME teams. See
+  // isSmeScheduleOnly below.
   productTeam: "product_team",
 } as const;
 
@@ -183,6 +185,12 @@ export interface PortalAccess {
    * that route.
    */
   canMakeUserInternal: boolean;
+  /**
+   * Activating or deactivating a user (`PATCH /users/{id}`'s `active` field).
+   * `admin` only — mirrors the backend's own in-handler `PermAdmin` check on
+   * that field, so a `cs_engineer`, who reaches the route, is refused.
+   */
+  canSetUserActive: boolean;
   /**
    * Directly overriding a project's overall closure state (OPEN/READ_ONLY/
    * CLOSED/RESTRICTED/SUSPENDED) via `PATCH /projects/{id}`'s `closureState`
@@ -365,13 +373,24 @@ export interface PortalAccess {
    */
   canViewStaffSections: boolean;
   /**
-   * The Team Schedule section. `cs_engineer`/`admin` (full access), or the
-   * `comment_updater` role — an explicit allow-list, independent of whether
+   * The Team Schedule section. `cs_engineer`/`admin` (full access), the
+   * `comment_updater` role, or `product_team` (its own SME teams only, see
+   * {@link isSmeScheduleOnly}) — an explicit allow-list, independent of whether
    * the caller holds `viewer` at all (unlike {@link canViewStaffSections}):
    * reported live, a `viewer` who also held `attachment_downloader` could
    * still see Team Schedule under the old exactly-`{viewer}` check.
+   *
+   * `product_team` also needs at least one SME team (`smeMembership`). The tab
+   * stays on until membership is known to be empty, so a direct link is not
+   * bounced while the catalogue loads.
    */
   canViewTeamSchedule: boolean;
+  /**
+   * The Team Schedule narrowed to the caller's own SME teams, read-only:
+   * `product_team` without `cs_engineer`, `admin` or `comment_updater`. Mirrors the backend's
+   * `ScheduleHandler.smeLimited`; the backend narrowing is the real gate.
+   */
+  isSmeScheduleOnly: boolean;
   /**
    * The Settings section (`/admin`: user management, roles, groups, teams,
    * the dashboard builder). `cs_engineer`/`admin` only — an explicit
@@ -436,7 +455,16 @@ export interface PortalAccess {
  * so if the two ever disagree the backend wins. `undefined` roles (profile not
  * loaded, or the request failed) grant nothing, so controls fail closed.
  */
-export function getPortalAccess(roles: string[] | undefined): PortalAccess {
+export function getPortalAccess(
+  roles: string[] | undefined,
+  /**
+   * Whether the caller is on at least one SME team: `true`/`false` once the
+   * (narrowed) schedule catalogue has answered, `undefined` while it has not
+   * or when it could not be read. Only a `product_team` caller without
+   * `cs_engineer`/`admin` is ever asked; for everyone else it is ignored.
+   */
+  smeMembership?: boolean,
+): PortalAccess {
   // TEMPORARY / LOCAL DEV ONLY — see authConfig.ts's devBypassAccessCheck.
   // Grants every capability regardless of the real `roles` claim, so a local
   // account the staging backend hasn't provisioned a portal role for yet can
@@ -455,6 +483,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canAddWorkNotes: true,
       canCreateUser: true,
       canMakeUserInternal: true,
+      canSetUserActive: true,
       canUpdateProjectClosureState: true,
       canUpdateProjectSuspensionOverride: true,
       canEditProjectOnboarding: true,
@@ -475,6 +504,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
       canViewUsageMetrics: true,
       canViewStaffSections: true,
       canViewTeamSchedule: true,
+      isSmeScheduleOnly: false,
       canViewSettings: true,
       canViewSettingsSection: true,
       canViewWorkItemsStaffView: true,
@@ -501,6 +531,7 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     canAddWorkNotes: full || has(PORTAL_ROLE.worknoteCreator),
     canCreateUser: isAdmin,
     canMakeUserInternal: isAdmin,
+    canSetUserActive: isAdmin,
     canUpdateProjectClosureState: isAdmin || has(PORTAL_ROLE.projectStateManager),
     canUpdateProjectSuspensionOverride: isAdmin || has(PORTAL_ROLE.projectStateManager),
     canEditProjectOnboarding: isAdmin || has(PORTAL_ROLE.onboardingLead),
@@ -531,7 +562,11 @@ export function getPortalAccess(roles: string[] | undefined): PortalAccess {
     showCustomerHealthUnderCustomers: has(PORTAL_ROLE.viewer) && !full,
     canViewUsageMetrics: full || has(PORTAL_ROLE.usageMetricsViewer),
     canViewStaffSections: !(held.size === 1 && has(PORTAL_ROLE.viewer)),
-    canViewTeamSchedule: full || has(PORTAL_ROLE.commentUpdater),
+    canViewTeamSchedule:
+      full ||
+      has(PORTAL_ROLE.commentUpdater) ||
+      (has(PORTAL_ROLE.productTeam) && smeMembership !== false),
+    isSmeScheduleOnly: has(PORTAL_ROLE.productTeam) && !full && !has(PORTAL_ROLE.commentUpdater),
     canViewSettings: full,
     canViewSettingsSection: full || has(PORTAL_ROLE.productCatalogManager),
     canViewWorkItemsStaffView: full || has(PORTAL_ROLE.timecardApprover),

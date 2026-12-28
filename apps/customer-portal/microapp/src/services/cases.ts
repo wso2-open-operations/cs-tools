@@ -47,7 +47,6 @@ import type {
   AttachmentsDto,
   AttachmentDto,
   Pagination,
-  CreateAttachmentRequestDto,
   CaseFeedback,
   CaseFeedbackInput,
   CaseFeedbackDto,
@@ -55,7 +54,6 @@ import type {
 } from "@src/types";
 
 import {
-  ATTACHMENT_DETAIL_ENDPOINT,
   CASE_ATTACHMENTS_ENDPOINT,
   CASE_CLASSIFICATION_ENDPOINT,
   CASE_COMMENTS_ENDPOINT,
@@ -68,6 +66,12 @@ import {
   PROJECT_CASES_FILTERS_ENDPOINT,
 } from "@config/endpoints";
 import { stripStaffNameMarker } from "@utils/staffNameMarker";
+import {
+  blobToDataUrl,
+  downloadStoredAttachment,
+  fetchInlineImage,
+  uploadStoredAttachment,
+} from "@src/services/storedAttachments";
 
 export const getAllCases = async (id: string, body: GetCasesRequestDto = {}): Promise<PaginatedArray<CaseSummary>> => {
   const response = (
@@ -171,13 +175,49 @@ const getAttachments = async (id: string, body: Partial<Omit<Pagination, "totalR
   return response.attachments.map(toAttachment);
 };
 
-const getAttachment = async (id: string): Promise<{ content: string }> => {
-  const response = (await apiClient.get<{ content: string }>(ATTACHMENT_DETAIL_ENDPOINT(id))).data;
-  return response;
+/** Thrown when an inline image was removed on purpose, so the page can say so. */
+export class ImageRemovedError extends Error {
+  constructor() {
+    super("This image was removed.");
+    this.name = "ImageRemovedError";
+  }
+}
+
+/**
+ * A case attachment as a data URL for the preview: an image through the inline
+ * route, a PDF downloaded whole (the backend sends it as octet-stream, so it is
+ * retyped for the PDF viewer). Other types are not previewed.
+ */
+const getAttachmentPreview = async (attachment: Pick<Attachment, "id" | "type">): Promise<{ content: string }> => {
+  if (attachment.type === "image") {
+    const image = await fetchInlineImage(attachment.id);
+    if (image.status === "removed") throw new ImageRemovedError();
+    if (image.status !== "ok") throw new Error("This image is not available.");
+    return { content: await blobToDataUrl(image.blob) };
+  }
+  const file = await downloadStoredAttachment("work_item", attachment.id);
+  return { content: await blobToDataUrl(file, "application/pdf") };
 };
 
-const createAttachment = async (id: string, body: CreateAttachmentRequestDto): Promise<void> => {
-  await apiClient.post<CommentDto>(CASE_ATTACHMENTS_ENDPOINT(id), body);
+/**
+ * A comment's or description's inline image as a data URL, as the webapp's
+ * fetchAttachmentDataUrl: null when it cannot be shown (kept, so it is not
+ * fetched again), and ImageRemovedError when it was removed on purpose.
+ */
+const getInlineImage = async (id: string): Promise<string | null> => {
+  const image = await fetchInlineImage(id);
+  if (image.status === "removed") throw new ImageRemovedError();
+  // A failed request is an error, not a cached "not available", so the image is
+  // asked for again the next time it is shown. Only a 404 is a lasting answer.
+  if (image.status === "error") throw new Error("The inline image could not be loaded.");
+  if (image.status !== "ok") return null;
+  if (!image.blob.type.startsWith("image/")) return null;
+  return blobToDataUrl(image.blob);
+};
+
+/** Uploads a file to a case in chunks, after the case exists. */
+const createAttachment = async (caseId: string, file: File): Promise<void> => {
+  await uploadStoredAttachment({ type: "work_item", parentId: caseId, file });
 };
 
 const getFeedback = async (id: string): Promise<CaseFeedback | null> => {
@@ -280,7 +320,7 @@ export function toAttachment(dto: AttachmentDto): Attachment {
     id: dto.id,
     type: /^image\//.test(dto.type) ? "image" : dto.type === "application/pdf" ? "pdf" : "others",
     fileName: dto.name,
-    downloadUrl: dto.downloadUrl,
+    downloadUrl: dto.downloadUrl ?? "",
     createdOn: new Date(dto.createdOn.replace(" ", "T")),
     createdBy: stripStaffNameMarker(dto.createdBy),
   };
@@ -343,16 +383,26 @@ export const cases = {
   attachments: (id: string, body: Partial<Omit<Pagination, "totalRecords">> = {}) =>
     queryOptions({ queryKey: ["cases", id, "attachments"], queryFn: () => getAttachments(id, body) }),
 
-  attachment: (id: string | undefined) =>
+  attachment: (attachment: Pick<Attachment, "id" | "type"> | null | undefined) =>
     queryOptions<{ content: string }>({
-      queryKey: ["attachment", id],
-      queryFn: id ? () => getAttachment(id) : skipToken,
+      queryKey: ["attachment", attachment?.id],
+      // Only images and PDFs are previewed; any other file is not fetched.
+      queryFn: attachment && attachment.type !== "others" ? () => getAttachmentPreview(attachment) : skipToken,
       staleTime: Infinity,
+      retry: (count, error) => !(error instanceof ImageRemovedError) && count < 1,
+    }),
+
+  inlineImage: (id: string) =>
+    queryOptions<string | null>({
+      queryKey: ["inline-image", id],
+      queryFn: () => getInlineImage(id),
+      staleTime: Infinity,
+      // As the webapp's inline images (useAttachmentPreviews): no retry.
+      retry: false,
     }),
 
   createAttachment: mutationOptions({
-    mutationFn: ({ caseId, ...body }: CreateAttachmentRequestDto & { caseId: string }) =>
-      createAttachment(caseId, body),
+    mutationFn: ({ caseId, file }: { caseId: string; file: File }) => createAttachment(caseId, file),
   }),
 
   feedback: (id: string) => queryOptions({ queryKey: ["case-feedback", id], queryFn: () => getFeedback(id) }),

@@ -32,7 +32,7 @@ func TestActivationAddsAProductButNeverCreatesTheOrganisation(t *testing.T) {
 	ingest := NewIngestRepository(pool)
 	tag := runTag()
 	known, unknown := "activation-known-"+tag, "activation-unknown-"+tag
-	base := time.Now().UTC().Add(-2 * time.Hour)
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Microsecond) // what timestamptz keeps
 	at := func(m int) *domain.SourceTime {
 		return &domain.SourceTime{Time: base.Add(time.Duration(m) * time.Minute)}
 	}
@@ -88,8 +88,41 @@ func TestActivationAddsAProductButNeverCreatesTheOrganisation(t *testing.T) {
 	if again := readStamp(); !again.Equal(stamp) {
 		t.Errorf("an already marked activation rewrote the rows: %s -> %s", stamp, again)
 	}
-	if res := activate(known, "identity-platform", 60); res.Status != "unchanged" || pairings(known) != 2 {
-		t.Errorf("an activation of the entry product = %+v, pairings %d; want unchanged and still 2", res, pairings(known))
+	// The entry product has its pairing already: no pairing is added, but its console's first
+	// opening is recorded, and a later event leaves that time as it is.
+	activatedOn := func(product string) *time.Time {
+		t.Helper()
+		var at *time.Time
+		if err := pool.QueryRow(ctx, `
+			SELECT op.activated_on FROM plg_org_platform op
+			JOIN plg_organization o ON o.id = op.organization_id JOIN plg_product p ON p.id = op.product_id
+			WHERE o.moesif_company_id = $1 AND p.code = $2`, known, product).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	if activatedOn("IAM") != nil {
+		t.Errorf("the entry product is activated before any console event")
+	}
+	if res := activate(known, "identity-platform", 60); res.Status != "updated" || pairings(known) != 2 {
+		t.Errorf("an activation of the entry product = %+v, pairings %d; want updated and still 2", res, pairings(known))
+	}
+	if got := activatedOn("IAM"); got == nil || !got.Equal(at(60).Time) {
+		t.Errorf("entry product activated_on = %v, want %v", got, at(60).Time)
+	}
+	if res := activate(known, "identity-platform", 90); res.Status != "unchanged" || !activatedOn("IAM").Equal(at(60).Time) {
+		t.Errorf("a later event = %+v, activated_on %v; want unchanged, kept at the first", res, activatedOn("IAM"))
+	}
+	if res := activate(known, "identity-platform", 45); res.Status != "updated" || !activatedOn("IAM").Equal(at(45).Time) {
+		t.Errorf("an earlier event = %+v, activated_on %v; want updated, moved earlier", res, activatedOn("IAM"))
+	}
+	// A product an activation added is activated from that event.
+	if got := activatedOn("API_PLATFORM"); got == nil || !got.Equal(at(30).Time) {
+		t.Errorf("an added product's activated_on = %v, want %v", got, at(30).Time)
+	}
+	// An event before the pairing registered (clock skew) is held at the pairing's registration.
+	if res := activate(known, "identity-platform", -30); res.Status != "updated" || !activatedOn("IAM").Equal(at(0).Time) {
+		t.Errorf("an event before the registration = %+v, activated_on %v; want held at %v", res, activatedOn("IAM"), at(0).Time)
 	}
 
 	// A company this service has not seen register is left alone: nothing is created.
@@ -149,9 +182,10 @@ func TestActivationAfterTheTrialIsExpired(t *testing.T) {
 	if res := activate("api-platform", 10, 30); res.Status != "updated" || pairings() != 2 {
 		t.Errorf("an activation on day 10 = %+v, pairings %d; want the product added", res, pairings())
 	}
-	// Already marked is answered whatever the date; and no limit (0) accepts a late one.
-	if res := activate("api-platform", 35, 30); res.Status != "unchanged" {
-		t.Errorf("a marked product on day 35 = %+v, want unchanged", res)
+	// A product that is already there is not activated after the trial either; and no limit (0)
+	// accepts a late one.
+	if res := activate("api-platform", 35, 30); res.Status != "expired" {
+		t.Errorf("a marked product on day 35 = %+v, want expired", res)
 	}
 	if res := activate("agent-manager", 35, 0); res.Status != "updated" {
 		t.Errorf("with no trial limit = %+v, want the product added", res)
@@ -159,6 +193,35 @@ func TestActivationAfterTheTrialIsExpired(t *testing.T) {
 	// The last day of the trial still counts.
 	if res := activate("integration-platform", 29, 30); res.Status != "updated" {
 		t.Errorf("an activation on day 29 of a 30-day trial = %+v, want added", res)
+	}
+}
+
+// A clamp must not carry an activation past the trial: a product whose own registration is
+// already after the trial ended cannot be activated by an event inside it.
+func TestActivationOfAProductRegisteredAfterTheTrialIsExpired(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	company := "activation-late-pairing-" + runTag()
+	registered := time.Now().UTC().AddDate(0, 0, -60)
+	if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "identity-platform",
+		CreatedOn: &domain.SourceTime{Time: registered}}, nil); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	// The second product registers on day 40, after a 30-day trial.
+	if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "api-platform",
+		CreatedOn: &domain.SourceTime{Time: registered.AddDate(0, 0, 40)}}, nil); err != nil {
+		t.Fatalf("register second product: %v", err)
+	}
+	res, err := ingest.Register(ctx, domain.Registration{
+		CompanyID: company, InitiatingProduct: "api-platform", ExistingOrganizationOnly: true, ActivationTrialDays: 30,
+		CreatedOn: &domain.SourceTime{Time: registered.AddDate(0, 0, 15)},
+	}, nil)
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if res.Status != "expired" {
+		t.Errorf("an event on day 15 for a product registered on day 40 of a 30-day trial = %+v, want expired", res)
 	}
 }
 
@@ -248,5 +311,74 @@ func TestActivationBeforeRegistrationOfAnOrganisationWithNoPairing(t *testing.T)
 	}
 	if pairedOn.Before(createdOn) {
 		t.Errorf("the activated pairing is registered at %s, before the organisation (%s)", pairedOn, createdOn)
+	}
+}
+
+// The country is the signup's: a later event for the same company (a subscription event read
+// with a different IP) does not replace it, but fills it in when the first had none.
+func TestTheSignupCountryIsKept(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	company := "country-kept-" + runTag()
+	register := func(country string, product string) {
+		t.Helper()
+		if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: product, CountryName: country,
+			CreatedOn: &domain.SourceTime{Time: time.Now().UTC().Add(-time.Hour)}}, nil); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+	}
+	country := func() *string {
+		t.Helper()
+		var c *string
+		if err := pool.QueryRow(ctx, `SELECT country_name FROM plg_organization WHERE moesif_company_id = $1`, company).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	register("", "identity-platform")
+	if c := country(); c != nil {
+		t.Fatalf("country = %q before any event carried one", *c)
+	}
+	register("India", "identity-platform")
+	register("Germany", "api-platform")
+	if c := country(); c == nil || *c != "India" {
+		t.Errorf("country = %v, want the first one kept (India)", c)
+	}
+}
+
+// A named event (the adoption of a Cloud signup, and a repeat of the named upsert) keeps the
+// signup country too.
+func TestTheSignupCountryIsKeptByNamedEvents(t *testing.T) {
+	pool := requireDB(t)
+	ctx := context.Background()
+	ingest := NewIngestRepository(pool)
+	tag := runTag()
+	company, name := "country-named-"+tag, "Country Named "+tag
+	if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatingProduct: "api-platform", CountryName: "India"}, nil); err != nil {
+		t.Fatalf("cloud signup: %v", err)
+	}
+	named := func(country string) {
+		t.Helper()
+		if _, err := ingest.Register(ctx, domain.Registration{CompanyID: company, InitiatedPlatform: "IAM",
+			OrganizationName: name, RegisteredEmail: "named-" + tag + "@example.com", CountryName: country}, nil); err != nil {
+			t.Fatalf("named event: %v", err)
+		}
+	}
+	country := func() string {
+		t.Helper()
+		var c *string
+		if err := pool.QueryRow(ctx, `SELECT country_name FROM plg_organization WHERE moesif_company_id = $1`, company).Scan(&c); err != nil || c == nil {
+			t.Fatalf("country: %v %v", c, err)
+		}
+		return *c
+	}
+	named("Germany") // adopts the Cloud signup's row
+	if got := country(); got != "India" {
+		t.Errorf("after the adoption country = %q, want India", got)
+	}
+	named("France") // the named upsert on the now-named row
+	if got := country(); got != "India" {
+		t.Errorf("after a repeat named event country = %q, want India", got)
 	}
 }

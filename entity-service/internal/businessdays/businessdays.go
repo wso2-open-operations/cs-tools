@@ -45,10 +45,10 @@ import (
 	_ "time/tzdata"
 )
 
-// locationName is the IANA zone WSO2 Business days is defined against --
+// LocationName is the IANA zone WSO2 Business days is defined against --
 // deliberately America/New_York (US/Eastern with DST), confirmed by
 // explicit product decision, not "whatever the server's local zone is".
-const locationName = "America/New_York"
+const LocationName = "America/New_York"
 
 // location is loaded once at package init. A load failure (a Go runtime
 // with no tzdata at all -- shouldn't happen given this binary blank-imports
@@ -60,7 +60,7 @@ const locationName = "America/New_York"
 var location = loadLocation()
 
 func loadLocation() *time.Location {
-	loc, err := time.LoadLocation(locationName)
+	loc, err := time.LoadLocation(LocationName)
 	if err != nil {
 		slog.Error("businessdays: failed to load America/New_York, falling back to a fixed EST offset", "err", err)
 		return time.FixedZone("EST", -5*60*60)
@@ -119,6 +119,30 @@ func isBusinessDay(t time.Time) bool {
 	default:
 		return true
 	}
+}
+
+// IsBusinessDay reports whether t falls on a Monday-Friday calendar day in
+// LocationName.
+func IsBusinessDay(t time.Time) bool {
+	return isBusinessDay(t.In(location))
+}
+
+// NextBusinessDayBoundary returns the next instant after t at which
+// IsBusinessDay flips: when t is on a business day, the local midnight that
+// starts the coming Saturday; otherwise the local midnight that starts the
+// coming Monday. Built with calendar arithmetic (time.Date), never a fixed
+// 24h step, so a weekend containing a DST change still lands on local
+// midnight.
+func NextBusinessDayBoundary(t time.Time) time.Time {
+	t = t.In(location)
+	y, m, d := t.Date()
+	var days int
+	if isBusinessDay(t) {
+		days = int(time.Saturday - t.Weekday())
+	} else {
+		days = (int(time.Monday-t.Weekday()) + 7) % 7
+	}
+	return time.Date(y, m, d+days, 0, 0, 0, 0, location)
 }
 
 // Add is the exact inverse of Elapsed: it returns the instant at which d

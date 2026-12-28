@@ -125,10 +125,24 @@ func (h *UsersHandler) withPortalRoles(ctx context.Context, raw []byte, callerID
 		return raw
 	}
 
+	// The ID is already in hand, so it is reported even when the role lookups
+	// below fail: support can still copy it from the profile.
+	if encodedID, err := json.Marshal(info.ID); err == nil {
+		envelope["asgardeoUserId"] = encodedID
+	}
+	withID := func() []byte {
+		out, err := json.Marshal(envelope)
+		if err != nil {
+			slog.WarnContext(ctx, "withPortalRoles: encode user profile failed", "userID", callerID, "err", err)
+			return raw
+		}
+		return out
+	}
+
 	assignments, err := h.scim.GetUserByID(ctx, info.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "withPortalRoles: scim GetUserByID failed", "userID", callerID, "err", err)
-		return raw
+		return withID()
 	}
 
 	roleIDs := make([]string, 0, len(assignments.Roles))
@@ -147,14 +161,8 @@ func (h *UsersHandler) withPortalRoles(ctx context.Context, raw []byte, callerID
 	encoded, err := json.Marshal(h.access.RolesForIDsAndGroupNames(roleIDs, groupNames))
 	if err != nil {
 		slog.WarnContext(ctx, "withPortalRoles: encode roles failed", "userID", callerID, "err", err)
-		return raw
+		return withID()
 	}
 	envelope["csmPlatformRoles"] = encoded
-
-	out, err := json.Marshal(envelope)
-	if err != nil {
-		slog.WarnContext(ctx, "withPortalRoles: encode user profile failed", "userID", callerID, "err", err)
-		return raw
-	}
-	return out
+	return withID()
 }

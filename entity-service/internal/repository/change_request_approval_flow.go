@@ -525,7 +525,7 @@ func stageKindName(kind approvalStageKind) string {
 // operator can see that the people are there and why they do not count.
 func noInternalMembersMessage(poolDescription, label string) string {
 	return fmt.Sprintf(
-		"%s has no active internal (WSO2) members to provision as %s approvers: external/customer users and inactive users cannot approve an internal stage",
+		"%s has no active internal (Choreo Labs) members to provision as %s approvers: external/customer users and inactive users cannot approve an internal stage",
 		poolDescription, label)
 }
 
@@ -907,7 +907,7 @@ func approverDecisionBlock(ctx context.Context, q crQuerier, userID string, crea
 		}
 		if !internal[strings.ToLower(userID)] {
 			return &apierror.ForbiddenError{Code: apierror.CodeChangeRequestForbidden, Msg: fmt.Sprintf(
-				"only active internal (WSO2) users can approve or reject the %s stage of a change request; external/customer users cannot", stageKindName(kind))}
+				"only active internal (Choreo Labs) users can approve or reject the %s stage of a change request; external/customer users cannot", stageKindName(kind))}
 		}
 	}
 	return nil
