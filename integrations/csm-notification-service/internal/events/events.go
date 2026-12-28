@@ -205,6 +205,7 @@ var KnownTypes = []Type{
 	TypeSLARecalculationRequested,
 	TypeCRApprovalRequested, TypeCRPlanDateNotice,
 	TypeOutageNotificationDue, TypeOutageCommunicationDue, TypeOutageStatusPageDue,
+	TypeCloudStatusSnapshot,
 	TypeProjectContactInvited, TypeProjectContactRegistered, TypeProjectReactivated,
 	TypeSRCreated, TypeSRAcknowledged, TypeSRCommentAdded,
 	TypeCaseEscalated,

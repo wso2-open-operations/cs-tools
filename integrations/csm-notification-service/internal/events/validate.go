@@ -423,6 +423,8 @@ func Validate(entityID string, t Type, raw json.RawMessage) error {
 		if !validRecipients(p.Recipients) {
 			return fmt.Errorf("events: invalid recipients for %s", t)
 		}
+	case TypeCloudStatusSnapshot:
+		return validateCloudStatusSnapshot(raw, entityID)
 	case TypeOutageStatusPageDue:
 		var p OutageStatusPageDuePayload
 		if err := decodeStrict(raw, &p); err != nil {

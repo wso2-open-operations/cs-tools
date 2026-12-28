@@ -348,6 +348,9 @@ type Dispatcher struct {
 	// WithStatusPage (CLOUD_STATUS_WEBHOOK_URLS unset).
 	statusPage        statusPagePoster
 	statusPageReports cloudStatusDeliveryReporter
+	// snapshotPage posts cloud_status.snapshot to the pages that take
+	// snapshots (WithSnapshotStatusPage); nil until configured.
+	snapshotPage snapshotPoster
 
 	// callSendingEnabled is the same kind of killswitch (CALL_SENDING_ENABLED)
 	// for incident.created's Twilio call specifically — see
@@ -1510,6 +1513,8 @@ func (d *Dispatcher) dispatchByType(ctx context.Context, record eventbus.Record,
 		return d.handleOutageNotice(ctx, env.Type, env.Payload)
 	case events.TypeOutageStatusPageDue:
 		return d.handleStatusPageDue(ctx, env.Payload)
+	case events.TypeCloudStatusSnapshot:
+		return d.handleCloudStatusSnapshot(ctx, env.Payload)
 	case events.TypeProjectContactInvited:
 		return d.handleProjectContactInvited(ctx, record, env.Payload)
 	case events.TypeProjectContactRegistered:

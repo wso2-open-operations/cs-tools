@@ -37,6 +37,30 @@ func NewCloudStatusHandler(svc service.CloudStatusService) *CloudStatusHandler {
 	return &CloudStatusHandler{svc: svc}
 }
 
+// CloudStatusSnapshotHandler publishes cloud status snapshots on demand.
+type CloudStatusSnapshotHandler struct {
+	svc service.CloudStatusSnapshotService
+}
+
+// NewCloudStatusSnapshotHandler constructs a CloudStatusSnapshotHandler.
+func NewCloudStatusSnapshotHandler(svc service.CloudStatusSnapshotService) *CloudStatusSnapshotHandler {
+	return &CloudStatusSnapshotHandler{svc: svc}
+}
+
+// Publish handles POST /internal/cloud-status/snapshots: every registered
+// cloud's snapshot, now, as a change snapshot rather than a heartbeat. The
+// way to make a status page current on demand, and to try the path out.
+func (h *CloudStatusSnapshotHandler) Publish(w http.ResponseWriter, r *http.Request) {
+	resp, err := h.svc.PublishAll(r.Context(), false)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
 // Sweep handles POST /internal/cloud-status/sweep.
 func (h *CloudStatusHandler) Sweep(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.Sweep(r.Context())

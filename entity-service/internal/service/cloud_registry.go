@@ -53,6 +53,13 @@ func newCloudRegistry(load func(ctx context.Context) ([]domain.CloudDefinition, 
 // Catalog returns the current snapshot. When a refresh fails it keeps serving
 // the previous snapshot rather than turning a database blip into a dashboard
 // outage; with no snapshot yet, the error is returned.
+// NewCloudCatalogLoader returns a catalog loader over load, cached the way
+// the dashboard and cloud status services cache theirs, for callers that
+// only need the catalog (the snapshot publisher).
+func NewCloudCatalogLoader(load func(ctx context.Context) ([]domain.CloudDefinition, error)) func(ctx context.Context) (domain.CloudCatalog, error) {
+	return newCloudRegistry(load).Catalog
+}
+
 func (r *cloudRegistry) Catalog(ctx context.Context) (domain.CloudCatalog, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
