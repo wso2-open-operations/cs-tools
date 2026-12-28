@@ -33,7 +33,8 @@ const (
 // POST /dashboards/generate: at most perMinute in any 60 seconds and perDay
 // in any 24 hours. It keeps each user's recent call times in memory, so the
 // limits are per backend instance; that is enough to stop one user running
-// up the model bill, which is what it is for.
+// up the model bill, which is what it is for. The WSO2 Cloud tab reuses it to
+// cap each user's Directory API lookups (Wso2CloudRequestHandler.WithDirectoryRateLimit).
 type GenerateRateLimiter struct {
 	perMinute, perDay int
 	now               func() time.Time
@@ -59,6 +60,20 @@ const generateLimitSweepEvery = 1000
 // was hit (the 24-hour one, or the per-minute one). A refused call is not
 // recorded.
 func (l *GenerateRateLimiter) Allow(user string) (ok bool, retryAfter time.Duration, daily bool) {
+	return l.AllowN(user, 1)
+}
+
+// AllowN is Allow for one request that makes n calls: all n are recorded, or
+// none. An n above a limit can never go ahead, so whoever sets the limits must
+// keep them at or above the largest n.
+func (l *GenerateRateLimiter) AllowN(user string, n int) (ok bool, retryAfter time.Duration, daily bool) {
+	n = max(n, 1)
+	if n > l.perDay {
+		return false, 24 * time.Hour, true
+	}
+	if n > l.perMinute {
+		return false, time.Minute, false
+	}
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -80,16 +95,19 @@ func (l *GenerateRateLimiter) Allow(user string) (ok bool, retryAfter time.Durat
 	}
 	times = times[keep:]
 
-	if len(times) >= l.perDay {
-		return false, times[len(times)-l.perDay].Add(24 * time.Hour).Sub(now), true
+	if len(times)+n > l.perDay {
+		return false, times[len(times)+n-1-l.perDay].Add(24 * time.Hour).Sub(now), true
 	}
 	inMinute := 0
 	for i := len(times) - 1; i >= 0 && now.Sub(times[i]) < time.Minute; i-- {
 		inMinute++
 	}
-	if inMinute >= l.perMinute {
-		return false, times[len(times)-l.perMinute].Add(time.Minute).Sub(now), false
+	if inMinute+n > l.perMinute {
+		return false, times[len(times)+n-1-l.perMinute].Add(time.Minute).Sub(now), false
 	}
-	l.calls[user] = append(times, now)
+	for range n {
+		times = append(times, now)
+	}
+	l.calls[user] = times
 	return true, 0, false
 }
