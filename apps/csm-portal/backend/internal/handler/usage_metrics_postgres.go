@@ -959,6 +959,15 @@ type entityDeployedProductMetricsSummary struct {
 	MinCores       *int                           `json:"minCores"`
 	MaxCores       *int                           `json:"maxCores"`
 	AvgCores       *float64                       `json:"avgCores"`
+	InstanceCount  *entityInstanceCountStats      `json:"instanceCount"`
+}
+
+// entityInstanceCountStats is the daily instance count over the range, worked
+// out by entity-service; the portal displays it as is.
+type entityInstanceCountStats struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+	Avg int `json:"avg"`
 }
 
 type entityDeployedProductDateRange struct {
@@ -1028,6 +1037,8 @@ type entityCountTypeAggregation struct {
 	Min         float64 `json:"min"`
 	Max         float64 `json:"max"`
 	Avg         float64 `json:"avg"`
+	// Headline is the figure to display, chosen by entity-service.
+	Headline float64 `json:"headline"`
 }
 
 type entityDeployedProductUsageCountsSummary struct {

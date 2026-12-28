@@ -42,7 +42,7 @@ import { useSearchParams } from "react-router";
 import { usePortalAccess } from "@context/current-user/usePortalAccess";
 import { readUsageMetricsProject } from "@features/csm-usage-metrics/utils/usageMetricsLink";
 import { usePostApi, useParallelPostApi } from "@features/csm-usage-metrics/api/useUsageMetricsApi";
-import { type StatSummary, fmtNumber, computeStats, extractVersion } from "@features/csm-usage-metrics/utils/formatters";
+import { type StatSummary, fmtNumber, extractVersion } from "@features/csm-usage-metrics/utils/formatters";
 import { UsageProjectSelect } from "@features/csm-usage-metrics/components/UsageProjectSelect";
 import { ProductBreakdownRow, type ProductBreakdownRowProps } from "@features/csm-usage-metrics/components/ProductBreakdownRow";
 import { METRIC_CHART_CONFIG } from "@features/csm-usage-metrics/utils/usageMetricsProductClassifier";
@@ -255,13 +255,12 @@ export default function UsageMetricsPage(): JSX.Element {
       const version = dp.version?.name ?? extractVersion(undefined, productName);
 
       const metricsResp = prodMetricsStats.get(dpId);
-      const sortedChart = [...(metricsResp?.chartData ?? [])].sort((a, b) => a.date.localeCompare(b.date));
-
-      const instanceStats: StatSummary = computeStats(sortedChart.map((p) => p.instanceCount));
+      // The backend works out every summary figure; the page only displays them.
+      const instanceStats: StatSummary = { curr: 0, avg: 0, min: 0, max: 0, ...metricsResp?.summary.instanceCount };
 
       const coreStats: StatSummary = metricsResp?.summary
         ? {
-            curr: sortedChart.length > 0 ? sortedChart[sortedChart.length - 1].totalCores ?? 0 : 0,
+            curr: 0,
             avg: Math.round(metricsResp.summary.avgCores ?? 0),
             min: metricsResp.summary.minCores ?? 0,
             max: metricsResp.summary.maxCores ?? 0,
@@ -275,21 +274,10 @@ export default function UsageMetricsPage(): JSX.Element {
         ...KNOWN_METRIC_KEY_ORDER.filter((k) => availableKeys.includes(k)),
         ...availableKeys.filter((k) => !KNOWN_METRIC_KEY_ORDER.includes(k)),
       ];
-      const usageChartData = usagesResp?.chartData ?? [];
-      const summaryStats = metricKeys.map((key) => {
-        const stat = countTypes[key];
-        let value = 0;
-        if (stat) {
-          value =
-            stat.aggregation === "sum"
-              ? usageChartData.reduce((total, point) => total + (point.counts[key]?.value ?? 0), 0)
-              : (stat[stat.aggregation as "min" | "max" | "avg"] ?? stat.avg);
-        }
-        return {
-          label: METRIC_CHART_CONFIG[key]?.title ?? key,
-          value: fmtNumber(value),
-        };
-      });
+      const summaryStats = metricKeys.map((key) => ({
+        label: METRIC_CHART_CONFIG[key]?.title ?? key,
+        value: fmtNumber(countTypes[key]?.headline ?? 0),
+      }));
 
       return {
         id: dpId,

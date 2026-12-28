@@ -189,7 +189,7 @@ export function ProductBreakdownRow({
     result.push({
       title: CORE_CHART_CONFIG.title,
       stroke: CORE_CHART_CONFIG.stroke,
-      data: sortedCoreChart.map((p) => ({ name: fmtDate(p.date), value: p.totalCores ?? 0 })),
+      data: sortedCoreChart.map((p) => ({ name: fmtDate(p.date), value: p.avgCores ?? 0 })),
     });
 
     const sortedUsageChart = [...(usageCounts?.chartData ?? [])].sort((a, b) => a.date.localeCompare(b.date));

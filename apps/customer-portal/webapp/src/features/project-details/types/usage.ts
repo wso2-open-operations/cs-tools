@@ -180,6 +180,8 @@ export type ProductMetricsSummary = {
   minCores: number;
   maxCores: number;
   avgCores: number;
+  // Daily instance count over the range, worked out by the backend; null when no day has a reading.
+  instanceCount: { min: number; max: number; avg: number } | null;
 };
 
 // Response type for POST .../deployments/:deploymentId/products/:productId/metrics/search.
@@ -198,6 +200,8 @@ export type ProductUsageCountTypeSummary = {
   min: number;
   max: number;
   avg: number;
+  // The figure to display for this metric type, chosen by the backend.
+  headline: number;
 };
 
 // Aggregated usage-counts summary for a product over a date range.

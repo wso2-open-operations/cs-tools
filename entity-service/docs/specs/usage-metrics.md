@@ -101,6 +101,14 @@ one of the following has to be true at once:
   for that deployed product's own resolved nodes, across every usage type,
   the same way the generic usage history above does.
 
+- **The summary numbers are computed here, not by the portals.** Both portals
+  show what the response holds. `summary.instanceCount` (min / max / mean of the
+  daily instance count) and each count type's `headline` are the figures to
+  display. Cores are per instance per day (`summary.*Cores`, and the chart's
+  `avgCores`), so the summary and the chart share one basis. A count type's
+  `min` / `max` / `avg` are over single instance-day readings, and its
+  `headline` is `min` or `avg` when `aggregation` names one, else `max`.
+
 Resolving "this deployed product's own nodes" for either of the two
 deployed-product-scoped reads above requires the deployed product's record
 to have its product reference set, not only its deployment and

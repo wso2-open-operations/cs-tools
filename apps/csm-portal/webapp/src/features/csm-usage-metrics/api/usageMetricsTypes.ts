@@ -128,6 +128,8 @@ export interface DeployedProductMetricsSummary {
   minCores: number | null;
   maxCores: number | null;
   avgCores: number | null;
+  /** Daily instance count over the range, worked out by the backend; null when no day has a reading. */
+  instanceCount: { min: number; max: number; avg: number } | null;
 }
 
 export interface DeployedProductMetricsInstance {
@@ -157,6 +159,8 @@ export interface DeployedProductUsageCountStat {
   min: number;
   max: number;
   avg: number;
+  /** The figure to display for this count type, chosen by the backend. */
+  headline: number;
   sum?: number;
 }
 

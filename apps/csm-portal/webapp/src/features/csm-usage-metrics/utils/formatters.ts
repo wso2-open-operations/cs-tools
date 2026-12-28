@@ -55,16 +55,6 @@ export function cleanJdkVersion(raw?: string): string {
   return (raw ?? "").replace(/"/g, "").trim();
 }
 
-export function computeStats(values: number[]): StatSummary {
-  if (values.length === 0) return { curr: 0, avg: 0, min: 0, max: 0 };
-  return {
-    curr: values[values.length - 1],
-    avg: Math.round(values.reduce((a, b) => a + b, 0) / values.length),
-    min: Math.min(...values),
-    max: Math.max(...values),
-  };
-}
-
 /** Shown in UTC, the same day boundary the download filters use. */
 export function formatDownloadedOn(iso: string | null): string {
   if (!iso) return "Not downloaded";

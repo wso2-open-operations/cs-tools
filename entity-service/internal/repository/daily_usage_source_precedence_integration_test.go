@@ -127,6 +127,8 @@ func TestSearchDeployedProductUsageCounts_LiveWinsOverUploadForTheSameDay(t *tes
 	}
 	if agg := got.Summary.CountTypes["TRANSACTION_COUNT"]; agg.Max != 1000 {
 		t.Errorf("TRANSACTION_COUNT summary max = %v, want 1000", agg.Max)
+	} else if agg.Headline != agg.Max {
+		t.Errorf("TRANSACTION_COUNT headline = %v, want the max %v", agg.Headline, agg.Max)
 	}
 }
 

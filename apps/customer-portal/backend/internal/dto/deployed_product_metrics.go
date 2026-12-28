@@ -101,6 +101,14 @@ type DeployedProductMetricsSummary struct {
 	MinCores       *int                            `json:"minCores"`
 	MaxCores       *int                            `json:"maxCores"`
 	AvgCores       *float64                        `json:"avgCores"`
+	InstanceCount  *InstanceCountStats             `json:"instanceCount"`
+}
+
+// InstanceCountStats is the daily instance count over the queried range.
+type InstanceCountStats struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+	Avg int `json:"avg"`
 }
 
 // DeployedProductMetricsResponse is the portal's response for
@@ -138,6 +146,7 @@ func MapDeployedProductMetrics(r entity.DeployedProductMetricsResponse) Deployed
 			MinCores:       r.Summary.MinCores,
 			MaxCores:       r.Summary.MaxCores,
 			AvgCores:       r.Summary.AvgCores,
+			InstanceCount:  mapInstanceCountStats(r.Summary.InstanceCount),
 		},
 		ChartData: chartData,
 	}
@@ -170,6 +179,7 @@ type CountTypeAggregation struct {
 	Min         float64 `json:"min"`
 	Max         float64 `json:"max"`
 	Avg         float64 `json:"avg"`
+	Headline    float64 `json:"headline"`
 }
 
 // DeployedProductUsageCountsSummary is the summary statistics for a usage-counts query.
@@ -191,7 +201,7 @@ type DeployedProductUsageCountsResponse struct {
 func MapDeployedProductUsageCounts(r entity.DeployedProductUsageCountsResponse) DeployedProductUsageCountsResponse {
 	countTypes := make(map[string]CountTypeAggregation, len(r.Summary.CountTypes))
 	for k, v := range r.Summary.CountTypes {
-		countTypes[k] = CountTypeAggregation{Aggregation: v.Aggregation, Min: v.Min, Max: v.Max, Avg: v.Avg}
+		countTypes[k] = CountTypeAggregation{Aggregation: v.Aggregation, Min: v.Min, Max: v.Max, Avg: v.Avg, Headline: v.Headline}
 	}
 
 	chartData := make([]DeployedProductUsageCountsChartEntry, 0, len(r.ChartData))
@@ -215,4 +225,11 @@ func MapDeployedProductUsageCounts(r entity.DeployedProductUsageCountsResponse) 
 		},
 		ChartData: chartData,
 	}
+}
+
+func mapInstanceCountStats(s *entity.DeployedProductInstanceCountStats) *InstanceCountStats {
+	if s == nil {
+		return nil
+	}
+	return &InstanceCountStats{Min: s.Min, Max: s.Max, Avg: s.Avg}
 }

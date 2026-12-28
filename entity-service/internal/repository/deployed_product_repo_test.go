@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
 // TestParseUpdateDeployedProductDescription covers the three wire states
@@ -123,5 +124,39 @@ func TestLowercaseCategory(t *testing.T) {
 				t.Fatalf("got %q, want %q", *got, *tc.want)
 			}
 		})
+	}
+}
+
+func TestCountTypeHeadline(t *testing.T) {
+	// min 10, max 60, avg 30: a distinct value for each so a wrong pick shows.
+	tests := []struct {
+		aggregation string
+		want        float64
+	}{
+		{"min", 10}, {"MIN", 10},
+		{"avg", 30}, {"AVG", 30},
+		{"max", 60},
+		{"SUM", 60}, // not a stored statistic: reads as max
+		{"", 60}, {"unknown", 60},
+	}
+	for _, tt := range tests {
+		if got := countTypeHeadline(tt.aggregation, 10, 60, 30); got != tt.want {
+			t.Errorf("countTypeHeadline(%q) = %v, want %v", tt.aggregation, got, tt.want)
+		}
+	}
+}
+
+func TestInstanceCountStats(t *testing.T) {
+	if got := instanceCountStats(nil); got != nil {
+		t.Fatalf("empty chart = %+v, want nil", got)
+	}
+	day := func(n int) domain.DeployedProductMetricsChartEntry {
+		return domain.DeployedProductMetricsChartEntry{InstanceCount: n}
+	}
+	// 2+3+3 = 8 over 3 days: mean 2.67 rounds to 3.
+	got := instanceCountStats([]domain.DeployedProductMetricsChartEntry{day(2), day(3), day(3)})
+	want := domain.DeployedProductInstanceCountStats{Min: 2, Max: 3, Avg: 3}
+	if got == nil || *got != want {
+		t.Fatalf("instanceCountStats = %+v, want %+v", got, want)
 	}
 }
