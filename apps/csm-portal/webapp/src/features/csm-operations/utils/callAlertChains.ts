@@ -54,6 +54,21 @@ export function chainIsRunning(chains: CallAlertChain[] | undefined): boolean {
   return !!chains?.some((c) => c.status === "running");
 }
 
+const LADDER_ORDER: CallAlertChain["ladder"][] = ["CRE", "SRE"];
+
+/**
+ * The chain to show in full for each ladder, CRE first, and the rest. A
+ * ladder's running chain is the one shown, else its newest (chains come newest
+ * first).
+ */
+export function splitChains(chains: CallAlertChain[]): { shown: CallAlertChain[]; earlier: CallAlertChain[] } {
+  const shown = LADDER_ORDER.flatMap((ladder) => {
+    const own = chains.filter((c) => c.ladder === ladder);
+    return own.find((c) => c.status === "running") ?? own[0] ?? [];
+  });
+  return { shown, earlier: chains.filter((c) => !shown.includes(c)) };
+}
+
 const OUTCOME_LABELS: Record<CallAlertChainCall["outcome"], string> = {
   scheduled: "Scheduled",
   called: "Called",

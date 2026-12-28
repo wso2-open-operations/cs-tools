@@ -46,9 +46,11 @@ import {
 import StopCallAlertsDialog from "@features/csm-operations/components/StopCallAlertsDialog";
 import {
   callOutcomeLabel,
+  chainIsRunning,
   chainStatus,
   currentLevel,
   issueLabel,
+  splitChains,
 } from "@features/csm-operations/utils/callAlertChains";
 
 interface CallAlertsTabProps {
@@ -185,10 +187,31 @@ function LevelsTable({ chain }: { chain: CallAlertChain }): JSX.Element {
   );
 }
 
+/** One ladder's current (or latest) chain, in full. */
+function ChainCard({ chain }: { chain: CallAlertChain }): JSX.Element {
+  return (
+    <Card
+      component="section"
+      aria-label={`${chain.status === "running" ? "Current" : "Latest"} ${chain.ladder} call chain`}
+      sx={{ p: 2.5, display: "flex", flexDirection: "column", gap: 1.5 }}
+    >
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+        <StatusChip chain={chain} />
+        <Typography variant="body2" color="text.secondary">
+          {chainContext(chain)}
+        </Typography>
+      </Box>
+      <ChainTimes chain={chain} />
+      <LevelsTable chain={chain} />
+    </Card>
+  );
+}
+
 /**
- * The Call alerts tab of a case or an incident: where its call chain is (the
+ * The Call alerts tab of a case or an incident: for each ladder that called
+ * for it (an S0 case has both, CRE and SRE), where its call chain is (the
  * level now being called), who each level calls and how each call went, and
- * Stop calls while it rings. Earlier chains are kept below, folded. When no
+ * one Stop calls while any rings. Earlier chains are kept below, folded. When no
  * listed chain is running, a quieter "Stop calls anyway" stays, since a chain
  * can ring without a snapshot here. Rendered only for the people who may stop
  * calls; the backend refuses everyone else.
@@ -258,39 +281,26 @@ export default function CallAlertsTab({ targetType, targetId, noun }: CallAlerts
     );
   }
 
-  const [latest, ...earlier] = chains;
-  const running = latest.status === "running";
-  // Two ladders (CRE and SRE) can ring for one record, and a finished chain can be listed first.
-  const anyRunning = chains.some((c) => c.status === "running");
+  const { shown, earlier } = splitChains(chains);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Card
-        component="section"
-        aria-label={running ? "Current call chain" : "Latest call chain"}
-        sx={{ p: 2.5, display: "flex", flexDirection: "column", gap: 1.5 }}
-      >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-          <StatusChip chain={latest} />
-          <Typography variant="body2" color="text.secondary">
-            {chainContext(latest)}
-          </Typography>
-          <Box sx={{ flexGrow: 1 }} />
-          {anyRunning && (
-            <Button
-              variant="outlined"
-              color="error"
-              size="small"
-              startIcon={<BellOff size={14} />}
-              onClick={() => setStopOpen(true)}
-            >
-              Stop calls
-            </Button>
-          )}
-        </Box>
-        <ChainTimes chain={latest} />
-        <LevelsTable chain={latest} />
-        {!anyRunning && quietStop}
-      </Card>
+      {/* One stop for the record: it ends the calls of both ladders. */}
+      {chainIsRunning(chains) && (
+        <Button
+          variant="outlined"
+          color="error"
+          size="small"
+          startIcon={<BellOff size={14} />}
+          onClick={() => setStopOpen(true)}
+          sx={{ alignSelf: "flex-end" }}
+        >
+          Stop calls
+        </Button>
+      )}
+      {shown.map((c) => (
+        <ChainCard key={c.ladder} chain={c} />
+      ))}
+      {!chainIsRunning(chains) && quietStop}
 
       {earlier.length > 0 && (
         <Box component="section" aria-label="Earlier call chains" sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
