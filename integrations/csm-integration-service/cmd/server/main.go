@@ -145,7 +145,9 @@ func main() {
 	srv := &http.Server{
 		Handler: middleware.SecurityHeaders(
 			middleware.CorrelationID(
-				middleware.Logger(mux),
+				middleware.UserAgent(
+					middleware.Logger(mux),
+				),
 			),
 		),
 		ReadHeaderTimeout: 10 * time.Second,
