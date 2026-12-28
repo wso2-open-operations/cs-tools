@@ -24,7 +24,7 @@ import type {
 export const APPROVAL_STATUS_LABEL: Record<ApprovalStatus, string> = {
   pending: "Pending",
   approved: "Approved",
-  rejected: "Rejected",
+  rejected: "Changes requested",
   cancelled: "Cancelled",
 };
 
@@ -40,7 +40,7 @@ export function approvalChip(status: ApprovalStatus, stale: boolean): { role: Se
     case "approved":
       return { role: "success", label: APPROVAL_STATUS_LABEL.approved };
     case "rejected":
-      return { role: "error", label: APPROVAL_STATUS_LABEL.rejected };
+      return { role: "warning", label: APPROVAL_STATUS_LABEL.rejected };
     case "pending":
       return { role: "info", label: APPROVAL_STATUS_LABEL.pending };
     default:

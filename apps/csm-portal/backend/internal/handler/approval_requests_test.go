@@ -100,13 +100,13 @@ func approvalRequest(method, target, body string) *http.Request {
 func TestApproverEmailResolver(t *testing.T) {
 	roles := fakeApproverRoles{
 		members: map[string][]scim.RoleMember{
-			"role-a": {{Email: "one@example.com"}, {Email: "Agent@Example.com"}, {Email: "not an address"}, {Email: ""}},
-			"role-b": {{Email: "ONE@example.com"}, {Email: "two@example.com"}},
+			"role-a": {{Email: "one@wso2.com"}, {Email: "Agent@Wso2.com"}, {Email: "not an address"}, {Email: ""}},
+			"role-b": {{Email: "ONE@wso2.com"}, {Email: "two@wso2.com"}},
 		},
 	}
 	t.Run("merges roles, de-duplicates and leaves out the requester", func(t *testing.T) {
-		got := NewApproverEmailResolver(roles, []string{"role-a", "role-b"}).Resolve(context.Background(), "agent@example.com")
-		if len(got) != 2 || got[0] != "one@example.com" || got[1] != "two@example.com" {
+		got := NewApproverEmailResolver(roles, []string{"role-a", "role-b"}).Resolve(context.Background(), "agent@wso2.com")
+		if len(got) != 2 || got[0] != "one@wso2.com" || got[1] != "two@wso2.com" {
 			t.Fatalf("Resolve = %v, want [one two]", got)
 		}
 	})
@@ -129,7 +129,7 @@ func TestApproverEmailResolver(t *testing.T) {
 	t.Run("a cap of the entity-service limit", func(t *testing.T) {
 		var many []scim.RoleMember
 		for i := 0; i < maxApproverEmails+10; i++ {
-			many = append(many, scim.RoleMember{Email: "user" + string(rune('a'+i%26)) + string(rune('a'+i/26)) + "@example.com"})
+			many = append(many, scim.RoleMember{Email: "user" + string(rune('a'+i%26)) + string(rune('a'+i/26)) + "@wso2.com"})
 		}
 		got := NewApproverEmailResolver(fakeApproverRoles{members: map[string][]scim.RoleMember{"r": many}}, []string{"r"}).Resolve(context.Background(), "")
 		if len(got) != maxApproverEmails {
@@ -139,7 +139,7 @@ func TestApproverEmailResolver(t *testing.T) {
 }
 
 func TestCreateApprovalRequest(t *testing.T) {
-	roles := fakeApproverRoles{members: map[string][]scim.RoleMember{"r": {{Email: "approver@example.com"}, {Email: testUser.Email}}}}
+	roles := fakeApproverRoles{members: map[string][]scim.RoleMember{"r": {{Email: "approver@wso2.com"}, {Email: testUser.Email}}}}
 	newHandler := func(c *fakeApprovalClient) *ApprovalRequestHandler {
 		return NewApprovalRequestHandler(c, NewApproverEmailResolver(roles, []string{"r"}))
 	}
@@ -162,7 +162,7 @@ func TestCreateApprovalRequest(t *testing.T) {
 		if got.EntityType != "banner" || got.EntityID != testApprovalID || got.Title != "Planned maintenance" {
 			t.Errorf("forwarded %+v", got)
 		}
-		if len(got.NotifyEmails) != 1 || got.NotifyEmails[0] != "approver@example.com" {
+		if len(got.NotifyEmails) != 1 || got.NotifyEmails[0] != "approver@wso2.com" {
 			t.Errorf("notifyEmails = %v, want only the approver", got.NotifyEmails)
 		}
 	})
@@ -193,7 +193,7 @@ func TestCreateApprovalRequest(t *testing.T) {
 		"trailing data":   valid + valid,
 		"title too long":  `{"entityType":"banner","entityId":"` + testApprovalID + `","title":"` + strings.Repeat("x", 201) + `"}`,
 		"not an object":   `[]`,
-		"requester field": `{"entityType":"banner","entityId":"` + testApprovalID + `","requestedBy":"someone@example.com"}`,
+		"requester field": `{"entityType":"banner","entityId":"` + testApprovalID + `","requestedBy":"someone@wso2.com"}`,
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			c := &fakeApprovalClient{}

@@ -30,12 +30,13 @@ export interface ApprovalBannerPreview {
 export interface ApprovalAnnouncementPreview {
   subject: string;
   description: string;
-}
-
-/** The entity the request is about, returned on the detail read only. */
-export interface ApprovalEntityPreview {
-  banner?: ApprovalBannerPreview;
-  announcement?: ApprovalAnnouncementPreview;
+  /** The sample case the dry run created, when there is one. */
+  dryRunCaseId?: string;
+  /** Who it is sent to, in plain words: the criteria chosen and how many projects they resolve to. */
+  audience?: string;
+  /** For an audience of specific projects, the ones chosen; `projectsMore` counts any beyond those named. */
+  projects?: { id: string; key: string }[];
+  projectsMore?: number;
 }
 
 /** `GET /approval-requests/{id}` and the rows of the search. */
@@ -57,8 +58,9 @@ export interface ApprovalRequest {
   cancelledOn: string | null;
   /** Approved, but the content changed afterwards (a banner whose hash no longer matches). */
   stale: boolean;
-  /** Detail read only. */
-  entity?: ApprovalEntityPreview;
+  /** Detail read only: a preview of what is being approved, one of the two. */
+  banner?: ApprovalBannerPreview;
+  announcement?: ApprovalAnnouncementPreview;
 }
 
 export interface SearchApprovalRequestsResponse {

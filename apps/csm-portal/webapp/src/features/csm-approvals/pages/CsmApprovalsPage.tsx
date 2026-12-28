@@ -38,8 +38,8 @@ import QueryErrorState from "@components/QueryErrorState";
 import SemanticChip from "@components/SemanticChip";
 import { formatBackendTimestampForDisplay } from "@utils/dateTime";
 import { useSearchApprovalRequests } from "@features/csm-approvals/api/useSearchApprovalRequests";
-import type { ApprovalEntityType } from "@features/csm-approvals/types/approvalRequests";
-import { APPROVAL_ENTITY_LABEL, approvalChip } from "@features/csm-approvals/utils/approvalStatus";
+import type { ApprovalEntityType, ApprovalStatus } from "@features/csm-approvals/types/approvalRequests";
+import { APPROVAL_ENTITY_LABEL, APPROVAL_STATUS_LABEL, approvalChip } from "@features/csm-approvals/utils/approvalStatus";
 
 const ROWS_PER_PAGE_OPTIONS = [10, 20, 50];
 const DEFAULT_ROWS_PER_PAGE = 20;
@@ -52,33 +52,42 @@ export default function CsmApprovalsPage(): JSX.Element {
   const location = useLocation();
   const [tab, setTab] = useState<ApprovalTab>("pending");
   const [entityType, setEntityType] = useState<ApprovalEntityType | "">("");
+  const [status, setStatus] = useState<ApprovalStatus | "">("");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_ROWS_PER_PAGE);
   const query = useSearchApprovalRequests(
     {
-      ...(tab === "pending" ? { status: "pending" as const } : {}),
+      ...(tab === "pending" ? { status: "pending" as const } : status ? { status } : {}),
       ...(entityType ? { entityType } : {}),
     },
     page,
     rowsPerPage,
   );
   const rows = query.data?.requests ?? [];
+  // Another approver can decide the last request on this page's last page: when
+  // the total shrinks below the current page, step back to the last real one.
+  const total = query.data?.total;
+  if (total !== undefined && total > 0) {
+    const lastPage = Math.ceil(total / rowsPerPage) - 1;
+    if (page > lastPage) setPage(lastPage);
+  }
   const from = `${location.pathname}${location.search}`;
 
   return (
     <Stack spacing={2}>
       <Typography variant="h5">Approvals</Typography>
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2, flexWrap: "wrap" }}>
-        <Tabs
-          value={tab}
-          onChange={(_, next: ApprovalTab) => {
-            setTab(next);
-            setPage(0);
-          }}
-        >
-          <Tab value="pending" label="Pending" />
-          <Tab value="all" label="All" />
-        </Tabs>
+      <Tabs
+        value={tab}
+        onChange={(_, next: ApprovalTab) => {
+          setTab(next);
+          setStatus("");
+          setPage(0);
+        }}
+      >
+        <Tab value="pending" label="Pending" />
+        <Tab value="all" label="All" />
+      </Tabs>
+      <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
         <TextField
           select
           size="small"
@@ -88,12 +97,36 @@ export default function CsmApprovalsPage(): JSX.Element {
             setEntityType(event.target.value as ApprovalEntityType | "");
             setPage(0);
           }}
+          slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? APPROVAL_ENTITY_LABEL[v as ApprovalEntityType] : "All") } }}
+          InputLabelProps={{ shrink: true }}
           sx={{ minWidth: 180 }}
         >
-          <MenuItem value="">All types</MenuItem>
+          <MenuItem value="">All</MenuItem>
           <MenuItem value="banner">{APPROVAL_ENTITY_LABEL.banner}</MenuItem>
           <MenuItem value="announcement">{APPROVAL_ENTITY_LABEL.announcement}</MenuItem>
         </TextField>
+        {tab === "all" && (
+          <TextField
+            select
+            size="small"
+            label="Status"
+            value={status}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => {
+              setStatus(event.target.value as ApprovalStatus | "");
+              setPage(0);
+            }}
+            slotProps={{ select: { displayEmpty: true, renderValue: (v) => (v ? APPROVAL_STATUS_LABEL[v as ApprovalStatus] : "All") } }}
+            InputLabelProps={{ shrink: true }}
+            sx={{ minWidth: 180 }}
+          >
+            <MenuItem value="">All</MenuItem>
+            {(Object.keys(APPROVAL_STATUS_LABEL) as ApprovalStatus[]).map((st) => (
+              <MenuItem key={st} value={st}>
+                {APPROVAL_STATUS_LABEL[st]}
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
       </Box>
 
       {query.isError ? (

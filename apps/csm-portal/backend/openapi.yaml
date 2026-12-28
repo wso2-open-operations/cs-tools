@@ -4729,9 +4729,10 @@ paths:
         POST /announcements/audience/search resolution — and freezes it as
         the request's resolvedProjectIds snapshot. Rejected unless the
         request is currently a draft and a dry run has already been
-        recorded (see .../dry-run above). Takes no body — everything this
-        needs is already stored on the request itself, plus the
-        authenticated caller as actorId. Submitting also opens an approval
+        recorded (see .../dry-run above). The body is optional and may name
+        more people to email (extraRecipients); everything else this needs is
+        already stored on the request itself, plus the authenticated caller as
+        actorId. Submitting also opens an approval
         request (see /approval-requests) and the members of the approver role
         are emailed.
       operationId: submitAnnouncementRequest
@@ -4742,6 +4743,21 @@ paths:
           schema:
             type: string
             format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                extraRecipients:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                    format: email
+                  description: More people to email, beyond the approvers. Only @wso2.com and @choreolabs.com addresses.
       responses:
         "200":
           description: Ok
@@ -35840,14 +35856,58 @@ components:
         stale:
           type: boolean
           description: Approved, but the banner's content changed since, so it must be approved again.
-        entity:
+        banner:
           type: object
           nullable: true
-          description: >-
-            Only on GET /approval-requests/{id}: a preview of what is being approved.
-            A banner carries html, visibleInCustomerPortal, visibleInCsmPortal,
-            startsAt and expiresAt; an announcement carries subject and description.
-          additionalProperties: true
+          description: Only on GET /approval-requests/{id}, for a banner request, a preview of what is being approved.
+          required: [html, visibleInCustomerPortal, visibleInCsmPortal]
+          properties:
+            html:
+              type: string
+            visibleInCustomerPortal:
+              type: boolean
+            visibleInCsmPortal:
+              type: boolean
+            startsAt:
+              type: string
+              format: date-time
+              nullable: true
+            expiresAt:
+              type: string
+              format: date-time
+              nullable: true
+        announcement:
+          type: object
+          nullable: true
+          description: Only on GET /approval-requests/{id}, for an announcement request, a preview of what is being approved.
+          properties:
+            subject:
+              type: string
+            description:
+              type: string
+            isSecurityAnnouncement:
+              type: boolean
+            dryRunCaseId:
+              type: string
+              format: uuid
+              description: The sample case the dry run created, when there is one.
+            audience:
+              type: string
+              description: Who the announcement is sent to, in plain words - the criteria chosen and how many projects they resolve to.
+            projects:
+              type: array
+              description: For an audience of specific projects, the ones chosen, so each can be opened.
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  key:
+                    type: string
+            projectsMore:
+              type: integer
+              description: How many chosen projects are not listed in projects.
     ApprovalRequestList:
       type: object
       required: [requests, total, limit, offset]
@@ -35879,6 +35939,13 @@ components:
         summary:
           type: string
           maxLength: 2000
+        extraRecipients:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            format: email
+          description: More people to email, beyond the approvers. Only @wso2.com and @choreolabs.com addresses.
     ApprovalDecisionBody:
       type: object
       additionalProperties: false

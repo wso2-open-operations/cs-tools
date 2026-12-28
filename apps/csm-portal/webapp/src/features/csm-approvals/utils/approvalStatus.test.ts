@@ -39,7 +39,7 @@ describe("approvalChip", () => {
     expect(approvalChip("pending", false)).toEqual({ role: "info", label: "Pending" });
     expect(approvalChip("approved", false)).toEqual({ role: "success", label: "Approved" });
     expect(approvalChip("approved", true)).toEqual({ role: "warning", label: "Approved, changed since" });
-    expect(approvalChip("rejected", false)).toEqual({ role: "error", label: "Rejected" });
+    expect(approvalChip("rejected", false)).toEqual({ role: "warning", label: "Changes requested" });
     expect(approvalChip("cancelled", false)).toEqual({ role: "default", label: "Cancelled" });
   });
 });

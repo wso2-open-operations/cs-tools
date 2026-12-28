@@ -84,7 +84,7 @@ describe("CsmEscalationAccessPage", () => {
     mockIsAdmin = false;
     renderPage();
     expect(getMock).not.toHaveBeenCalled();
-    expect(screen.queryByText("Escalation access")).not.toBeInTheDocument();
+    expect(screen.queryByText("Escalation Access")).not.toBeInTheDocument();
   });
 
   it("adds the chosen person", async () => {

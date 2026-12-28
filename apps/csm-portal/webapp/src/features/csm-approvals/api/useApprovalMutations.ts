@@ -65,15 +65,23 @@ export function useCancelApprovalRequest(): UseMutationResult<ApprovalRequest, E
 }
 
 /** `POST /approval-requests` for a banner. The BFF resolves who to email. */
-export function useRequestBannerApproval(): UseMutationResult<ApprovalRequest, Error, { bannerId: string; title?: string }> {
+export function useRequestBannerApproval(): UseMutationResult<
+  ApprovalRequest,
+  Error,
+  { bannerId: string; title?: string; extraRecipients?: string[] }
+> {
   const api = useBackendApi();
   const queryClient = useQueryClient();
-  return useMutation<ApprovalRequest, Error, { bannerId: string; title?: string }>({
-    mutationFn: ({ bannerId, title }) =>
-      api.post<{ entityType: "banner"; entityId: string; title?: string }, ApprovalRequest>("/approval-requests", {
+  return useMutation<ApprovalRequest, Error, { bannerId: string; title?: string; extraRecipients?: string[] }>({
+    mutationFn: ({ bannerId, title, extraRecipients }) =>
+      api.post<
+        { entityType: "banner"; entityId: string; title?: string; extraRecipients?: string[] },
+        ApprovalRequest
+      >("/approval-requests", {
         entityType: "banner",
         entityId: bannerId,
         ...(title?.trim() ? { title: title.trim() } : {}),
+        ...(extraRecipients?.length ? { extraRecipients } : {}),
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["admin", "portal-banners"] });

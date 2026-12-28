@@ -49,15 +49,37 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode approval.requested payload: %w", err)
 	}
-	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients,
-		"Approval requested: "+p.Title,
-		notifications.ApprovalEmailData{
-			TypeLabel: approvalTypeLabel(p.EntityType),
-			Title:     p.Title,
-			Summary:   p.Summary,
-			Requester: firstNonBlank(p.RequestedByName, p.RequestedBy),
-			Link:      d.links.ApprovalLink(p.ApprovalID),
-		}, notifications.RenderApprovalRequestedEmail)
+	data := notifications.ApprovalEmailData{
+		TypeLabel: approvalTypeLabel(p.EntityType),
+		Title:     p.Title,
+		Requester: firstNonBlank(p.RequestedByName, p.RequestedBy),
+		Creator:   strings.TrimSpace(p.CreatedBy),
+		Link:      d.links.ApprovalLink(p.ApprovalID),
+		Audience:  strings.TrimSpace(p.Audience),
+	}
+	for _, project := range p.Projects {
+		data.Projects = append(data.Projects, notifications.ApprovalProjectLink{Key: project.Key, URL: d.links.ProjectLink(project.ID)})
+	}
+	data.ProjectsMore = p.ProjectsMore
+	// An announcement links to its sample (the dry-run case); a banner to the
+	// start page of each portal it shows on, where the approver can see it.
+	// The customer portal's link is the one that shows it as a customer will
+	// see it; without the sample's project it falls back to the CSM portal's.
+	if id := strings.TrimSpace(p.SampleCaseID); id != "" {
+		if project := strings.TrimSpace(p.SampleProjectID); project != "" {
+			data.SampleLink = d.links.CustomerLink(project, id)
+		} else {
+			data.SampleLink = d.links.CSMLink(id)
+		}
+	}
+	if p.VisibleInCustomerPortal {
+		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "Customer portal", URL: d.links.PortalHomeLink("customer")})
+	}
+	if p.VisibleInCsmPortal {
+		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "CSM portal", URL: d.links.PortalHomeLink("csm")})
+	}
+	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
+		approvalSubjectPrefix+approvalTypeLabel(p.EntityType)+" Approval Requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
 }
 
 // handleApprovalDecided emails the requester the outcome and the approver's
@@ -69,12 +91,13 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 	}
 	outcome := "Approved"
 	if p.Decision == events.ApprovalDecisionRejected {
-		outcome = "Rejected"
+		outcome = "Changes Requested"
 	}
-	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients,
-		outcome+": "+p.Title,
+	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
+		approvalSubjectPrefix+approvalTypeLabel(p.EntityType)+" "+outcome+": "+p.Title,
 		notifications.ApprovalEmailData{
 			TypeLabel: approvalTypeLabel(p.EntityType),
+			Creator:   strings.TrimSpace(p.CreatedBy),
 			Title:     p.Title,
 			Note:      p.Note,
 			Decision:  p.Decision,
@@ -83,13 +106,30 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 		}, notifications.RenderApprovalDecidedEmail)
 }
 
+// approvalSubjectPrefix marks an approval email as coming from the CSM portal.
+const approvalSubjectPrefix = "[CSM] "
+
 // sendApprovalEmail is the shared send: internal recipients only, honouring
 // EMAIL_SENDING_ENABLED and EMAIL_DEBUG_MODE. Nothing but the approval id and
 // counts is logged.
-func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalID, entityType string, recipients []string, subject string, data notifications.ApprovalEmailData, render func(notifications.ApprovalEmailData) string) error {
+func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalID, entityType string, recipients []string, createdBy, subject string, data notifications.ApprovalEmailData, render func(notifications.ApprovalEmailData) string) error {
 	logAttrs := []any{"approvalId", approvalID, "entityType", entityType}
-	to := d.internalRecipients(ctx, eventType, recipients, logAttrs)
-	if len(to) == 0 {
+	domains := approvalDomainSuffixes(d.acpInternalDomains)
+	to := d.internalRecipientsIn(ctx, eventType, recipients, domains, logAttrs)
+	// The creator is copied, once, when they are internal and not already a
+	// recipient. Never in debug mode, which exists so nothing reaches a real
+	// mailbox.
+	var cc []string
+	if c := strings.TrimSpace(createdBy); c != "" && !d.emailDebugMode {
+		if kept := d.internalRecipientsIn(ctx, eventType, []string{c}, domains, logAttrs); len(kept) == 1 && !containsFold(to, kept[0]) {
+			cc = kept
+		}
+	}
+	// In debug mode an approval request nobody was resolved for still goes to
+	// the debug recipients, who stand in as the approvers, so the flow can be
+	// tried end to end without a populated approver role.
+	standInForApprovers := len(to) == 0 && eventType == string(events.TypeApprovalRequested) && d.emailDebugMode && len(d.emailDebugRecipients) > 0
+	if len(to) == 0 && !standInForApprovers {
 		slog.WarnContext(ctx, "dispatch: "+eventType+" has no internal recipient, no email sent", logAttrs...)
 		return nil
 	}
@@ -103,11 +143,36 @@ func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalI
 			return nil
 		}
 		data.IntendedFor = strings.Join(to, ", ")
+		if standInForApprovers {
+			data.IntendedFor = "the approvers (none were resolved)"
+		}
 		to = d.emailDebugRecipients
 	}
-	if err := d.email.SendEmail(ctx, to, nil, nil, nil, subject, render(data), nil); err != nil {
+	if err := d.email.SendEmail(ctx, to, cc, nil, nil, subject, render(data), nil); err != nil {
 		return fmt.Errorf("dispatch: send %s email for %s: %w", eventType, approvalID, err)
 	}
 	slog.InfoContext(ctx, "dispatch: "+eventType+" email sent", append(logAttrs, "recipients", len(to))...)
 	return nil
+}
+
+// approvalDomainSuffixes are the address suffixes an approval email may go to:
+// the configured internal domains plus the two company domains, so a person
+// typed in as a recipient is accepted even when the lookup did not list them.
+func approvalDomainSuffixes(configured []string) []string {
+	out := internalDomainSuffixes(configured)
+	for _, extra := range []string{"@wso2.com", "@choreolabs.com"} {
+		if !hasAnySuffix(extra, out) && !containsFold(out, extra) {
+			out = append(out, extra)
+		}
+	}
+	return out
+}
+
+func containsFold(list []string, s string) bool {
+	for _, v := range list {
+		if strings.EqualFold(v, s) {
+			return true
+		}
+	}
+	return false
 }

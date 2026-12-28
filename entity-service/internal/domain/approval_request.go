@@ -51,9 +51,11 @@ const (
 
 // Limits the service applies before a request is stored.
 const (
-	MaxApprovalTitleRunes       = 200
-	MaxApprovalSummaryRunes     = 2000
-	MaxApprovalNotifyRecipients = 50
+	MaxApprovalTitleRunes   = 200
+	MaxApprovalSummaryRunes = 2000
+	// MaxApprovalNotifyRecipients covers the portal's approvers (50) plus the
+	// people a requester adds (20), so a merged list is never cut silently.
+	MaxApprovalNotifyRecipients = 70
 )
 
 // ApprovalRequest is one row of approval_request. Stale is true for an
@@ -96,6 +98,8 @@ type ApprovalBannerPreview struct {
 	VisibleInCsmPortal      bool       `json:"visibleInCsmPortal"`
 	StartsAt                *time.Time `json:"startsAt"`
 	ExpiresAt               *time.Time `json:"expiresAt"`
+	// CreatedBy is the email of whoever created the banner.
+	CreatedBy string `json:"createdBy,omitempty"`
 }
 
 // ApprovalAnnouncementPreview is the announcement as the approver is shown it.
@@ -103,6 +107,28 @@ type ApprovalAnnouncementPreview struct {
 	Subject                string `json:"subject"`
 	Description            string `json:"description"`
 	IsSecurityAnnouncement bool   `json:"isSecurityAnnouncement"`
+	// DryRunCaseID is the sample case the dry run created, the one the
+	// approver can open to see how the announcement will look. Empty when none.
+	DryRunCaseID string `json:"dryRunCaseId,omitempty"`
+	// DryRunProjectID is the project that sample case is in (the test
+	// project), which the customer portal link needs.
+	DryRunProjectID string `json:"dryRunProjectId,omitempty"`
+	// CreatedBy is the email of whoever wrote the announcement.
+	CreatedBy string `json:"createdBy,omitempty"`
+	// Audience words who it is sent to: the criteria chosen and how many projects
+	// they resolve to (see DescribeAnnouncementAudience).
+	Audience string `json:"audience,omitempty"`
+	// Projects are, for an audience of specific projects, the ones chosen (key
+	// and id, so each can be opened); ProjectsMore counts any beyond the first
+	// ones named.
+	Projects     []ApprovalProjectRef `json:"projects,omitempty"`
+	ProjectsMore int                  `json:"projectsMore,omitempty"`
+}
+
+// ApprovalProjectRef names a project by key, with the id to open it.
+type ApprovalProjectRef struct {
+	ID  string `json:"id"`
+	Key string `json:"key"`
 }
 
 // ApprovalBannerSummary is a banner's latest approval request, carried on the
@@ -153,8 +179,8 @@ type SearchApprovalRequestsResponse struct {
 // BannerContentHash fingerprints what an approver is shown for a banner: the
 // stamped HTML, both audience switches and the start and end. The order and
 // status are left out on purpose: moving a banner in the stack or publishing it
-// does not change what was approved. Times are rounded to the microsecond
-// Postgres stores, so a value read back hashes the same as the value
+// does not change what was approved. Times are truncated to the microsecond
+// the driver stores, so a value read back hashes the same as the value
 // that was written.
 func BannerContentHash(html string, customer, csm bool, startsAt, expiresAt *time.Time) string {
 	h := sha256.New()
@@ -171,7 +197,7 @@ func BannerContentHash(html string, customer, csm bool, startsAt, expiresAt *tim
 			write("-")
 			continue
 		}
-		write(t.UTC().Round(time.Microsecond).Format(time.RFC3339Nano))
+		write(t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

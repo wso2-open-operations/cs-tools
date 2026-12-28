@@ -97,13 +97,16 @@ func (s *portalBannerService) ListAdmin(ctx context.Context) (domain.PortalBanne
 			if !ok {
 				continue
 			}
-			list := []domain.ApprovalRequest{req}
-			if err := markApprovedBannersStale(ctx, s.approvals, list); err != nil {
-				return domain.PortalBannerList{}, err
+			// Stale is judged against the banner returned in this same row, not a
+			// second read that an edit could have changed in between.
+			if req.EntityType == domain.ApprovalEntityBanner && req.Status == domain.ApprovalStatusApproved {
+				b := rows[i]
+				req.Stale = req.ContentHash == nil ||
+					*req.ContentHash != domain.BannerContentHash(b.HTML, b.VisibleInCustomerPortal, b.VisibleInCsmPortal, b.StartsAt, b.ExpiresAt)
 			}
 			rows[i].Approval = &domain.ApprovalBannerSummary{
-				ID: list[0].ID, Status: list[0].Status, ApprovedBy: list[0].ApprovedBy,
-				ApprovedOn: list[0].ApprovedOn, Stale: list[0].Stale, DecisionNote: list[0].DecisionNote,
+				ID: req.ID, Status: req.Status, ApprovedBy: req.ApprovedBy,
+				ApprovedOn: req.ApprovedOn, Stale: req.Stale, DecisionNote: req.DecisionNote,
 			}
 		}
 	}

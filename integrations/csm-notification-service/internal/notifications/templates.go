@@ -92,8 +92,8 @@ var approvalDecidedTemplateRaw string
 const defaultLogoURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-navy-400px.png"
 
 // defaultLogoLightURL is the light-coloured logo for the dark header band of
-// the onboarding emails (EMAIL_LOGO_LIGHT_URL overrides it), written straight
-// into those templates' HTML.
+// the onboarding and approval emails (EMAIL_LOGO_LIGHT_URL overrides it),
+// written straight into those templates' HTML.
 const defaultLogoLightURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-light-400px.png"
 
 // bakeLogo substitutes defaultLogoURL into raw's <!-- [LOGO_SRC] --> placeholder.

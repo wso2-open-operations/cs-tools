@@ -18,6 +18,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -197,9 +198,9 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 	switch req.EntityType {
 	case domain.ApprovalEntityBanner:
 		var p domain.ApprovalBannerPreview
-		err := r.db.QueryRow(ctx, `SELECT html, visible_in_customer_portal, visible_in_csm_portal, starts_on, expires_on
+		err := r.db.QueryRow(ctx, `SELECT html, visible_in_customer_portal, visible_in_csm_portal, starts_on, expires_on, created_by
 			FROM portal_banner WHERE id = $1::uuid`, req.EntityID).
-			Scan(&p.HTML, &p.VisibleInCustomerPortal, &p.VisibleInCsmPortal, &p.StartsAt, &p.ExpiresAt)
+			Scan(&p.HTML, &p.VisibleInCustomerPortal, &p.VisibleInCsmPortal, &p.StartsAt, &p.ExpiresAt, &p.CreatedBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil
 		}
@@ -209,15 +210,33 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 		return &p, nil, nil
 	case domain.ApprovalEntityAnnouncement:
 		var p domain.ApprovalAnnouncementPreview
-		err := r.db.QueryRow(ctx, `SELECT subject, description, announcement_type::TEXT = 'SECURITY'
+		var dryRunCaseID, createdBy *string
+		var kind string
+		var definition []byte
+		var projectCount *int
+		err := r.db.QueryRow(ctx, `SELECT subject, description, announcement_type::TEXT = 'SECURITY', dry_run_case_id::TEXT, created_by_email,
+				kind::TEXT, audience_definition, resolved_project_count
 			FROM announcement_requests WHERE id = $1::uuid`, req.EntityID).
-			Scan(&p.Subject, &p.Description, &p.IsSecurityAnnouncement)
+			Scan(&p.Subject, &p.Description, &p.IsSecurityAnnouncement, &dryRunCaseID, &createdBy, &kind, &definition, &projectCount)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("approval request announcement preview: %w", err)
 		}
+		if dryRunCaseID != nil {
+			p.DryRunCaseID = *dryRunCaseID
+		}
+		if createdBy != nil {
+			p.CreatedBy = *createdBy
+		}
+		p.DryRunProjectID = r.sampleCaseProjectID(ctx, p.DryRunCaseID)
+		count := -1
+		if projectCount != nil {
+			count = *projectCount
+		}
+		p.Audience = domain.DescribeAnnouncementAudience(kind, definition, count, r.eolProductLabel(ctx, definition))
+		p.Projects, p.ProjectsMore = r.selectedProjects(ctx, definition)
 		return nil, &p, nil
 	}
 	return nil, nil, nil
@@ -322,7 +341,14 @@ func withTx(ctx context.Context, db *pgxpool.Pool, op string, fn func(tx pgx.Tx)
 	return nil
 }
 
-func sameEmail(a, b string) bool {
+// isApprovalRequester is whether the person deciding is the one who asked. A
+// request opened with no email on file stores the actor's id as its requester,
+// so the id is compared too.
+func isApprovalRequester(requestedBy string, d ApprovalDecision) bool {
+	return sameApprovalActor(requestedBy, d.ActorEmail) || sameApprovalActor(requestedBy, d.ActorID)
+}
+
+func sameApprovalActor(a, b string) bool {
 	return a != "" && strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
@@ -364,11 +390,11 @@ func decideApprovalTx(ctx context.Context, tx pgx.Tx, id string, d ApprovalDecis
 	}
 	switch d.Action {
 	case ApprovalActionCancel:
-		if !sameEmail(cur.RequestedBy, d.ActorEmail) {
+		if !isApprovalRequester(cur.RequestedBy, d) {
 			return domain.ApprovalRequest{}, &apierror.ForbiddenError{Msg: "only the person who asked can cancel the request", Code: domain.ApprovalCodeRequesterOnly}
 		}
 	case ApprovalActionApprove, ApprovalActionReject:
-		if sameEmail(cur.RequestedBy, d.ActorEmail) {
+		if isApprovalRequester(cur.RequestedBy, d) {
 			return domain.ApprovalRequest{}, &apierror.ForbiddenError{Msg: "the person who asked cannot approve or reject their own request", Code: domain.ApprovalCodeSelfDecision}
 		}
 	default:
@@ -447,8 +473,8 @@ func applyAnnouncementDecision(ctx context.Context, tx pgx.Tx, req domain.Approv
 	}
 	if d.Action == ApprovalActionApprove {
 		byID := d.ActorID != "" && (d.ActorID == createdBy || d.ActorID == submittedBy)
-		byEmail := (createdByEmail != nil && sameEmail(*createdByEmail, d.ActorEmail)) ||
-			(submittedByEmail != nil && sameEmail(*submittedByEmail, d.ActorEmail))
+		byEmail := (createdByEmail != nil && sameApprovalActor(*createdByEmail, d.ActorEmail)) ||
+			(submittedByEmail != nil && sameApprovalActor(*submittedByEmail, d.ActorEmail))
 		if byID || byEmail {
 			return &apierror.ForbiddenError{Msg: "the person who wrote or submitted an announcement cannot approve it", Code: domain.ApprovalCodeSelfDecision}
 		}
@@ -464,7 +490,7 @@ func applyAnnouncementDecision(ctx context.Context, tx pgx.Tx, req domain.Approv
 	_, err = tx.Exec(ctx, `UPDATE announcement_requests SET state = 'draft',
 			resolved_project_ids = NULL, resolved_project_count = NULL,
 			dry_run_case_id = NULL, dry_run_on = NULL, dry_run_by = NULL,
-			submitted_by = NULL, submitted_on = NULL, updated_on = NOW()
+			submitted_by = NULL, submitted_by_email = NULL, submitted_on = NULL, updated_on = NOW()
 		WHERE id = $1::uuid AND state = 'pending_approval'`, req.EntityID)
 	return err
 }
@@ -522,4 +548,22 @@ func (r *approvalRequestRepo) CurrentBannerHashes(ctx context.Context, bannerIDs
 		out[id] = domain.BannerContentHash(html, customer, csm, startsOn, expiresOn)
 	}
 	return out, rows.Err()
+}
+
+// eolProductLabel names the product version an end-of-life audience targets, or
+// "" when the audience has none or it cannot be read; the audience text then
+// falls back to a generic wording rather than failing the preview.
+func (r *approvalRequestRepo) eolProductLabel(ctx context.Context, definition []byte) string {
+	var def struct {
+		ProductVersionID string `json:"productVersionId"`
+	}
+	if json.Unmarshal(definition, &def) != nil || def.ProductVersionID == "" {
+		return ""
+	}
+	var name, version string
+	if err := r.db.QueryRow(ctx, `SELECT p.name, pv.version FROM product_version pv JOIN product p ON p.id = pv.product_id
+		WHERE pv.id = $1::uuid`, def.ProductVersionID).Scan(&name, &version); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(name + " " + version)
 }

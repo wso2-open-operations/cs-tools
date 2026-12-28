@@ -37,6 +37,26 @@ type ApprovalRequestedPayload struct {
 	RequestedOn     string `json:"requestedOn"`
 	// Recipients are the approvers to email.
 	Recipients []string `json:"recipients"`
+	// SampleCaseID is, for an announcement, the dry-run case the approver can
+	// open to see how it will look.
+	SampleCaseID string `json:"sampleCaseId,omitempty"`
+	// SampleProjectID is the project the sample case is in, for the customer
+	// portal link.
+	SampleProjectID string `json:"sampleProjectId,omitempty"`
+	// CreatedBy is the email of whoever created the banner or wrote the
+	// announcement, who is copied on the email.
+	CreatedBy string `json:"createdBy,omitempty"`
+	// Audience words, for an announcement, who it is sent to: the criteria chosen
+	// and how many projects they resolve to.
+	Audience string `json:"audience,omitempty"`
+	// Projects are, for an announcement sent to specific projects, the ones chosen
+	// (key and id, so the email can link each); ProjectsMore counts any beyond those named.
+	Projects     []ApprovalProject `json:"projects,omitempty"`
+	ProjectsMore int               `json:"projectsMore,omitempty"`
+	// VisibleInCustomerPortal and VisibleInCsmPortal are, for a banner, the
+	// portals it shows on.
+	VisibleInCustomerPortal bool `json:"visibleInCustomerPortal,omitempty"`
+	VisibleInCsmPortal      bool `json:"visibleInCsmPortal,omitempty"`
 }
 
 // ApprovalDecidedPayload is TypeApprovalDecided's payload. Recipients is the
@@ -52,4 +72,13 @@ type ApprovalDecidedPayload struct {
 	DecidedOn     string   `json:"decidedOn"`
 	Note          string   `json:"note,omitempty"`
 	Recipients    []string `json:"recipients"`
+	// CreatedBy is the email of whoever created the banner or wrote the
+	// announcement, who is copied on the email.
+	CreatedBy string `json:"createdBy,omitempty"`
+}
+
+// ApprovalProject names a project by key, with the id to link it.
+type ApprovalProject struct {
+	ID  string `json:"id"`
+	Key string `json:"key"`
 }

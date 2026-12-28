@@ -153,6 +153,9 @@ type linkResolver interface {
 	// IsCustomer classifies a single email as external (customer) vs
 	// internal — handleCommentAdded's frustration-detection gate.
 	IsCustomer(ctx context.Context, email string) (bool, error)
+	// PortalHomeLink is a portal's start page ("customer" or "csm"), where a
+	// banner is shown.
+	PortalHomeLink(audience string) string
 }
 
 // identityProvisioner abstracts scim.Client for testability — the one

@@ -31,7 +31,7 @@ interface ApprovalDecisionPanelProps {
 }
 
 /**
- * Approve / Reject for an approver (admin or the approver role) who is not the
+ * Approve / Request changes for an approver (admin or the approver role) who is not the
  * requester, and Cancel for the requester. Shown only for a pending request.
  * The backend enforces the same rules; this only keeps offering what would 403.
  */
@@ -60,7 +60,7 @@ export default function ApprovalDecisionPanel({ request }: ApprovalDecisionPanel
             size="small"
             multiline
             minRows={2}
-            label={rejecting ? "Reason for rejecting (required)" : "Note (optional)"}
+            label={rejecting ? "What needs to change (required)" : "Note (optional)"}
             value={note}
             onChange={(event) => setNote(event.target.value)}
             disabled={busy}
@@ -68,7 +68,7 @@ export default function ApprovalDecisionPanel({ request }: ApprovalDecisionPanel
           <Box sx={{ display: "flex", gap: 1 }}>
             <Button
               variant="contained"
-              color="success"
+              color="primary"
               disabled={busy}
               onClick={() => approve.mutate({ id: request.id, note })}
             >
@@ -76,7 +76,7 @@ export default function ApprovalDecisionPanel({ request }: ApprovalDecisionPanel
             </Button>
             <Button
               variant="outlined"
-              color="error"
+              color="primary"
               disabled={busy || (rejecting && !note.trim())}
               onClick={() => {
                 if (!rejecting) {
@@ -86,12 +86,12 @@ export default function ApprovalDecisionPanel({ request }: ApprovalDecisionPanel
                 reject.mutate({ id: request.id, note });
               }}
             >
-              {reject.isPending ? "Rejecting…" : "Reject"}
+              {reject.isPending ? "Sending…" : "Request changes"}
             </Button>
           </Box>
           {rejecting && !note.trim() && (
             <Typography variant="caption" color="text.secondary">
-              Say why in the note, then press Reject again.
+              Say what needs to change in the note, then press Request changes again. It goes back to the creator to edit and send for approval again.
             </Typography>
           )}
         </>

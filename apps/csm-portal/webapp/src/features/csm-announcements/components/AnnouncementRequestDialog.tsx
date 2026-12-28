@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import {
   AdapterDateFns,
@@ -157,10 +158,10 @@ export default function AnnouncementRequestDialog({
   const submit = useSubmitAnnouncementRequest();
   const approve = useApproveAnnouncementRequest();
   const publish = usePublishAnnouncementRequest(request);
-  // Publish is restricted to the request's own creator server-side (an
-  // approver's job is only to approve, not to also trigger the real send) —
-  // this mirrors that here so the button reflects reality instead of
-  // failing with a 403 only after being clicked. claims.userid is the same
+  // Anyone who may create announcements can send an approved one, so Publish
+  // and Schedule no longer depend on who created it. The creator check below
+  // is still used for approving (nobody approves their own request) and for
+  // posting an update, which stays with the creator. claims.userid is the same
   // stable per-account identifier the backend's JWT "userid" claim (and so
   // request.createdBy) is sourced from — see IdTokenClaims's own doc
   // comment for why not `sub`, which is per-session.
@@ -173,6 +174,10 @@ export default function AnnouncementRequestDialog({
   // the real creator on every open, until the token finishes decoding.
   const claimsReady = claims !== undefined;
   const isRequestCreator = !!request && !!claims?.userid && claims.userid === request.createdBy;
+  // Whoever wrote it or sent it for approval cannot approve it (the backend
+  // refuses both), so Approve is disabled for either.
+  const isRequestSubmitter = !!request && !!claims?.userid && claims.userid === request.submittedBy;
+  const cannotApproveOwn = isRequestCreator || isRequestSubmitter;
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [confirmGiveUpOpen, setConfirmGiveUpOpen] = useState(false);
   const [givingUp, setGivingUp] = useState(false);
@@ -411,6 +416,7 @@ export default function AnnouncementRequestDialog({
     });
   };
 
+  const [extraRecipients, setExtraRecipients] = useState<string[]>([]);
   const submittingForApproval = dryRun.runningDryRun || recordDryRun.isPending || submit.isPending;
 
   // "Submit for approval" runs the dry run, records it, and submits in one
@@ -424,7 +430,7 @@ export default function AnnouncementRequestDialog({
     if (!result) return;
     try {
       await recordDryRun.mutateAsync({ id: request.id, caseId: result.caseId });
-      await submit.mutateAsync({ id: request.id });
+      await submit.mutateAsync({ id: request.id, extraRecipients });
     } catch {
       /* surfaced inline via recordDryRun.isError / submit.isError below */
     }
@@ -658,6 +664,9 @@ export default function AnnouncementRequestDialog({
                   maxHeight: 220,
                   overflowY: "auto",
                   p: 1.5,
+                  // A scrollable box in this column would otherwise be squeezed to a
+                  // sliver by the longer published-state content instead of scrolling.
+                  flexShrink: 0,
                 }}
               >
                 {audiencePreview.isLoading ? (
@@ -708,7 +717,7 @@ export default function AnnouncementRequestDialog({
                   variant="contained"
                   size="small"
                   onClick={() => approve.mutate({ id: request.id })}
-                  disabled={approve.isPending || !canApproveRequests || isRequestCreator}
+                  disabled={approve.isPending || !canApproveRequests || cannotApproveOwn}
                 >
                   {approve.isPending ? "Approving…" : "Approve"}
                 </Button>
@@ -724,9 +733,9 @@ export default function AnnouncementRequestDialog({
                   <Typography variant="caption" color="text.secondary">
                     Waiting for an approver.
                   </Typography>
-                ) : isRequestCreator ? (
+                ) : cannotApproveOwn ? (
                   <Typography variant="caption" color="text.secondary">
-                    Someone else has to approve a request you created.
+                    Someone else has to approve a request you created or sent for approval.
                   </Typography>
                 ) : null}
                 {approve.isError && (
@@ -734,6 +743,12 @@ export default function AnnouncementRequestDialog({
                     {approve.error instanceof Error ? approve.error.message : "Could not approve."}
                   </Typography>
                 )}
+              </Box>
+            )}
+
+            {request.state === "draft" && (
+              <Box sx={{ maxWidth: 560 }}>
+                <ApprovalRecipientsField value={extraRecipients} onChange={setExtraRecipients} disabled={submittingForApproval} />
               </Box>
             )}
 
@@ -785,7 +800,6 @@ export default function AnnouncementRequestDialog({
                     onClick={() =>
                       !hasUnsavedChanges &&
                       claimsReady &&
-                      isRequestCreator &&
                       publish.readyToPublish &&
                       setConfirmPublishOpen(true)
                     }
@@ -793,7 +807,6 @@ export default function AnnouncementRequestDialog({
                       publish.publishing ||
                       hasUnsavedChanges ||
                       !claimsReady ||
-                      !isRequestCreator ||
                       !publish.readyToPublish ||
                       !canCreateAnnouncement
                     }
@@ -809,7 +822,6 @@ export default function AnnouncementRequestDialog({
                             : "Publish"}
                   </Button>
                   {claimsReady &&
-                    isRequestCreator &&
                     publish.readyToPublish &&
                     !publish.publishing &&
                     publish.failedProjectIds.length > 0 &&
@@ -826,24 +838,18 @@ export default function AnnouncementRequestDialog({
                       </Button>
                     )}
                 </Box>
-                {claimsReady && !isRequestCreator && (
-                  <Typography variant="caption" color="text.secondary">
-                    Only {request.createdByEmail ?? request.createdBy} can publish this request — approving it
-                    doesn't grant that.
-                  </Typography>
-                )}
-                {claimsReady && isRequestCreator && hasUnsavedChanges && (
+                {claimsReady && hasUnsavedChanges && (
                   <Typography variant="caption" color="text.secondary">
                     Save your changes first — Publish sends whatever's currently saved, not what's still
                     unsaved here.
                   </Typography>
                 )}
-                {claimsReady && isRequestCreator && !hasUnsavedChanges && publish.hydratingDeliveries && (
+                {claimsReady && !hasUnsavedChanges && publish.hydratingDeliveries && (
                   <Typography variant="caption" color="text.secondary">
                     Loading previous progress…
                   </Typography>
                 )}
-                {claimsReady && isRequestCreator && !hasUnsavedChanges && publish.hydrationFailed && (
+                {claimsReady && !hasUnsavedChanges && publish.hydrationFailed && (
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                     <Typography variant="caption" color="error">
                       Couldn't load previous progress for this request — Publish is blocked until this
@@ -897,14 +903,13 @@ export default function AnnouncementRequestDialog({
                       size="small"
                       variant="text"
                       color="error"
-                      disabled={schedule.isPending || !canCreateAnnouncement || !isRequestCreator}
+                      disabled={schedule.isPending || !canCreateAnnouncement}
                       onClick={() => schedule.mutate({ id: request.id, scheduledFor: null })}
                     >
                       Cancel schedule
                     </Button>
                   </Box>
                 ) : (
-                  isRequestCreator &&
                   canCreateAnnouncement &&
                   (schedulePickerOpen ? (
                     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -991,6 +996,7 @@ export default function AnnouncementRequestDialog({
                     border: 1,
                     borderColor: "divider",
                     borderRadius: 1,
+                    flexShrink: 0,
                   }}
                 >
                   {caseMembers.map((m) => (

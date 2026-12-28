@@ -115,6 +115,21 @@ func TestLoadAccessConfig(t *testing.T) {
 			t.Errorf("Approver = %v, want empty when unset", got)
 		}
 	})
+	t.Run("the approver role reads its own variable and is optional", func(t *testing.T) {
+		resetEnv(t)
+		t.Setenv("AUTH_APPROVER_ROLES", " test-approvers , test-leads ")
+		got := loadAccessConfig()
+		if want := []string{"test-approvers", "test-leads"}; !slices.Equal(got.Approver, want) {
+			t.Errorf("Approver = %v, want %v", got.Approver, want)
+		}
+		if len(got.Admin) != 0 {
+			t.Errorf("Admin = %v, want it untouched by this variable", got.Admin)
+		}
+		t.Setenv("AUTH_APPROVER_ROLES", "")
+		if got := loadAccessConfig().Approver; len(got) != 0 {
+			t.Errorf("Approver = %v, want empty when unset", got)
+		}
+	})
 
 	t.Run("the onboarding lead role reads its own variable and is optional", func(t *testing.T) {
 		resetEnv(t)

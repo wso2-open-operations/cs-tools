@@ -25,8 +25,9 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
 )
 
-// maxApproverEmails is how many addresses go to entity-service as notifyEmails;
-// it matches the cap entity-service applies, so nothing is dropped silently there.
+// maxApproverEmails is how many approver addresses are looked up; with
+// maxExtraRecipients added it must stay within entity-service's
+// MaxApprovalNotifyRecipients (70), so nothing is dropped silently there.
 const maxApproverEmails = 50
 
 // approverRoleReader is the one SCIM call the approver lookup needs.
@@ -60,7 +61,12 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 	}
 	requester := strings.ToLower(strings.TrimSpace(requesterEmail))
 	seen := make(map[string]struct{})
-	var emails []string
+	// Company-domain addresses fill the cap first; any other well-formed address
+	// (the notification service may accept more domains than these two) takes the
+	// places left, so it can never push a company approver out.
+	var emails, others []string
+	// Counts only, never addresses: they say where an empty list came from.
+	var roleMembers, noEmail, malformed, requesterSkipped int
 	for _, roleID := range r.roleIDs {
 		members, err := r.scim.GetRole(ctx, roleID)
 		if err != nil {
@@ -69,23 +75,53 @@ func (r *ApproverEmailResolver) Resolve(ctx context.Context, requesterEmail stri
 			continue
 		}
 		for _, m := range members {
+			roleMembers++
 			email := strings.TrimSpace(m.Email)
 			if email == "" {
+				noEmail++
 				continue
 			}
 			if _, err := mail.ParseAddress(email); err != nil {
+				malformed++
 				continue
 			}
 			key := strings.ToLower(email)
-			if _, dup := seen[key]; dup || key == requester {
+			if key == requester {
+				requesterSkipped++
+				continue
+			}
+			if _, dup := seen[key]; dup {
 				continue
 			}
 			seen[key] = struct{}{}
-			emails = append(emails, email)
-			if len(emails) == maxApproverEmails {
-				return emails
+			if hasCompanyDomain(key) {
+				emails = append(emails, email)
+				if len(emails) == maxApproverEmails {
+					return emails
+				}
+			} else {
+				others = append(others, email)
 			}
 		}
 	}
-	return emails
+	if room := maxApproverEmails - len(emails); len(others) > room {
+		others = others[:room]
+	}
+	out := append(emails, others...)
+	if len(out) == 0 {
+		slog.WarnContext(ctx, "no approver email resolved; nobody will be emailed about the approval request",
+			"roleCount", len(r.roleIDs), "roleMembers", roleMembers, "withoutEmail", noEmail, "malformed", malformed, "requesterSkipped", requesterSkipped)
+	}
+	return out
+}
+
+// hasCompanyDomain reports whether a lower-cased address is in one of the
+// domains approval emails are sent to.
+func hasCompanyDomain(lower string) bool {
+	for _, d := range companyEmailDomains {
+		if strings.HasSuffix(lower, d) {
+			return true
+		}
+	}
+	return false
 }

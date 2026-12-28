@@ -2086,12 +2086,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        "403":
-          description: The approver is the announcement's author or submitter (approval_self_decision).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: No such request.
           content:
@@ -15663,6 +15657,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: errorCode approval_required. A banner is saved as a draft first and published once an approval request for its current content is approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Unexpected error.
           content:
@@ -15752,6 +15752,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "404":
           description: No banner with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: errorCode approval_required. Publishing needs an approved approval request whose recorded content matches what is saved.
           content:
             application/json:
               schema:
@@ -36776,6 +36782,27 @@ components:
                   type: string
                 isSecurityAnnouncement:
                   type: boolean
+                dryRunCaseId:
+                  type: string
+                  format: uuid
+                  description: The sample case the dry run created, when there is one.
+                audience:
+                  type: string
+                  description: Who the announcement is sent to, in plain words - the criteria chosen and how many projects they resolve to.
+                projects:
+                  type: array
+                  description: For an audience of specific projects, the ones chosen, so each can be opened.
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      key:
+                        type: string
+                projectsMore:
+                  type: integer
+                  description: How many chosen projects are not listed in projects.
     CreateApprovalRequestRequest:
       type: object
       required: [entityType, entityId]
@@ -36796,7 +36823,7 @@ components:
           maxLength: 2000
         notifyEmails:
           type: array
-          maxItems: 50
+          maxItems: 70
           items:
             type: string
           description: Approvers to email. Malformed entries are dropped, and the requester is removed.

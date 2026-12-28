@@ -107,14 +107,12 @@ describe("CsmApprovalDetailPage", () => {
   it("shows the banner preview and the decision buttons for an approver", async () => {
     mocks.get.mockResolvedValue(
       row("r1", {
-        entity: {
-          banner: {
-            html: '<div data-banner="1">Maintenance tonight</div>',
-            visibleInCustomerPortal: true,
-            visibleInCsmPortal: false,
-            startsAt: null,
-            expiresAt: null,
-          },
+        banner: {
+          html: '<div data-banner="1">Maintenance tonight</div>',
+          visibleInCustomerPortal: true,
+          visibleInCsmPortal: false,
+          startsAt: null,
+          expiresAt: null,
         },
       }),
     );
@@ -131,7 +129,7 @@ describe("CsmApprovalDetailPage", () => {
         status: "approved",
         approvedBy: "boss@example.com",
         approvedOn: "2026-07-02T10:00:00Z",
-        entity: { announcement: { subject: "Upgrade window", description: "<p>Details</p>" } },
+        announcement: { subject: "Upgrade window", description: "<p>Details</p>" },
       }),
     );
     renderAt("/approvals/r2");
