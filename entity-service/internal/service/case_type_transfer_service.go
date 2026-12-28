@@ -235,6 +235,22 @@ func (s *caseService) transferCaseType(ctx context.Context, req domain.UpdateCas
 	// Hand the canonical type on: "default_case" means "case" to everything below.
 	req.Type = &target
 
+	// A transfer into "case" at S0 needs a project that accepts S0, the same
+	// rule as a severity change (requireProjectAcceptsS0).
+	if target == "case" && req.Severity != nil && *req.Severity == domain.CaseSeverityCatastrophic {
+		cv, err := s.GetCaseByID(ctx, req.ID)
+		if err != nil {
+			return domain.UpdateCaseResponse{}, err
+		}
+		projectID := ""
+		if cv.ProjectDetails != nil {
+			projectID = cv.ProjectDetails.ID
+		}
+		if err := s.requireProjectAcceptsS0(ctx, projectID); err != nil {
+			return domain.UpdateCaseResponse{}, err
+		}
+	}
+
 	// Resolved best-effort, like every other branch of UpdateCase that records
 	// who did something: a caller whose token cannot be resolved still transfers.
 	var actorEmail string

@@ -98,6 +98,7 @@ describe("ChangeCaseTypeDialog — step 1: pick target", () => {
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -117,6 +118,7 @@ describe("ChangeCaseTypeDialog — step 1: pick target", () => {
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -134,6 +136,7 @@ describe("ChangeCaseTypeDialog — step 1: pick target", () => {
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -153,6 +156,7 @@ describe("ChangeCaseTypeDialog — step 1: pick target", () => {
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={onClose}
@@ -171,6 +175,7 @@ describe("ChangeCaseTypeDialog — step 2: retained attributes carry over disabl
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         currentProjectName="API Manager Rollout"
         currentDeploymentName="Prod EU"
@@ -209,6 +214,7 @@ describe("ChangeCaseTypeDialog — step 2: retained attributes carry over disabl
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -231,6 +237,7 @@ describe("ChangeCaseTypeDialog — step 2: retained attributes carry over disabl
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -248,6 +255,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into engagement", () =>
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -269,6 +277,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into engagement", () =>
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -286,6 +295,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into engagement", () =>
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -312,6 +322,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into engagement", () =>
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -330,6 +341,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into engagement", () =>
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -352,6 +364,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into engagement", () =>
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -369,6 +382,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into engagement", () =>
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -394,6 +408,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into case", () => {
       <ChangeCaseTypeDialog
         currentType="engagement"
         currentSeverity="unset"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -418,6 +433,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into case", () => {
       <ChangeCaseTypeDialog
         currentType="engagement"
         currentSeverity="unset"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -437,6 +453,7 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into case", () => {
       <ChangeCaseTypeDialog
         currentType="engagement"
         currentSeverity="unset"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -458,6 +475,116 @@ describe("ChangeCaseTypeDialog — step 2 -> 3: transfer into case", () => {
   });
 });
 
+describe("ChangeCaseTypeDialog — S0 is Managed Cloud only", () => {
+  it("disables S0 with the reason on a project that is not Managed Cloud", () => {
+    render(
+      <ChangeCaseTypeDialog
+        currentType="service_request"
+        currentSeverity="unset"
+        isManagedCloud={false}
+        hasAttachments
+        isSubmitting={false}
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />,
+    );
+    pickTargetAndAdvanceToFields(/^case$/i);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /severity/i }));
+    const s0 = screen.getByRole("option", { name: /^s0/i });
+    expect(s0).toHaveAttribute("aria-disabled", "true");
+    expect(s0).toHaveTextContent(/managed cloud only/i);
+    expect(screen.getByRole("option", { name: /^s1/i })).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("offers S0 on a Managed Cloud project", () => {
+    const onSubmit = vi.fn();
+    render(
+      <ChangeCaseTypeDialog
+        currentType="engagement"
+        currentSeverity="unset"
+        isManagedCloud
+        hasAttachments
+        isSubmitting={false}
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    );
+    pickTargetAndAdvanceToFields(/^case$/i);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /severity/i }));
+    const s0 = screen.getByRole("option", { name: /^s0/i });
+    expect(s0).not.toHaveAttribute("aria-disabled", "true");
+    expect(s0).not.toHaveTextContent(/managed cloud only/i);
+    fireEvent.click(s0);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /issue type/i }));
+    fireEvent.click(screen.getByRole("option", { name: /^error$/i }));
+    advanceToReview();
+    fireEvent.click(screen.getByRole("button", { name: /transfer to case/i }));
+    expect(onSubmit).toHaveBeenCalledWith({
+      targetType: "case",
+      severity: "S0",
+      issueType: "error",
+    });
+  });
+
+  function renderCarriedOverS0(isManagedCloud: boolean, onSubmit = vi.fn()) {
+    return render(
+      <ChangeCaseTypeDialog
+        currentType="engagement"
+        currentSeverity="S0"
+        isManagedCloud={isManagedCloud}
+        hasAttachments
+        isSubmitting={false}
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    );
+  }
+
+  function pickIssueType(): void {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /issue type/i }));
+    fireEvent.click(screen.getByRole("option", { name: /^error$/i }));
+  }
+
+  it("does not carry an S0 over on a project that is not Managed Cloud", () => {
+    renderCarriedOverS0(false);
+    pickTargetAndAdvanceToFields(/^case$/i);
+    expect(screen.getByRole("combobox", { name: /^severity$/i })).not.toHaveTextContent(/s0/i);
+    // With the issue type picked, only the missing severity can block confirm.
+    pickIssueType();
+    advanceToReview();
+    expect(screen.getByRole("button", { name: /transfer to case/i })).toBeDisabled();
+  });
+
+  it("gives a carried-over S0 back once the project loads as Managed Cloud", () => {
+    const onSubmit = vi.fn();
+    const { rerender } = renderCarriedOverS0(false, onSubmit);
+    rerender(
+      <ChangeCaseTypeDialog
+        currentType="engagement"
+        currentSeverity="S0"
+        isManagedCloud
+        hasAttachments
+        isSubmitting={false}
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    );
+    pickTargetAndAdvanceToFields(/^case$/i);
+    expect(screen.getByRole("combobox", { name: /^severity$/i })).toHaveTextContent(/s0/i);
+    pickIssueType();
+    advanceToReview();
+    fireEvent.click(screen.getByRole("button", { name: /transfer to case/i }));
+    expect(onSubmit).toHaveBeenCalledWith({
+      targetType: "case",
+      severity: "S0",
+      issueType: "error",
+    });
+  });
+});
+
 describe("ChangeCaseTypeDialog — transfer into security_report_analysis", () => {
   it("submits with no companion fields", () => {
     const onSubmit = vi.fn();
@@ -465,6 +592,7 @@ describe("ChangeCaseTypeDialog — transfer into security_report_analysis", () =
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         onClose={() => {}}
@@ -483,6 +611,7 @@ describe("ChangeCaseTypeDialog — transfer into security_report_analysis", () =
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments={false}
         isSubmitting={false}
         onClose={() => {}}
@@ -514,6 +643,7 @@ describe("ChangeCaseTypeDialog — transfer into service_request", () => {
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         deployedProductId="dp-1"
@@ -553,6 +683,7 @@ describe("ChangeCaseTypeDialog — transfer into service_request", () => {
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         deployedProductId="dp-1"
@@ -583,6 +714,7 @@ describe("ChangeCaseTypeDialog — transfer into service_request", () => {
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         deployedProductId="dp-1"
@@ -615,6 +747,7 @@ describe("ChangeCaseTypeDialog — transfer into service_request", () => {
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity="S2"
+        isManagedCloud={false}
         hasAttachments
         isSubmitting={false}
         deployedProductId="dp-1"
@@ -650,6 +783,7 @@ describe("ChangeCaseTypeDialog — severity note when moving to a service reques
       <ChangeCaseTypeDialog
         currentType="case"
         currentSeverity={currentSeverity}
+        isManagedCloud
         hasAttachments
         isSubmitting={false}
         deployedProductId="dp-1"
