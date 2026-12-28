@@ -296,8 +296,9 @@ func (s *announcementRequestService) announceApproval(ctx context.Context, annou
 		s.notifier.decided(ctx, *row, approvalCreatorEmail(ctx, s.approvals, *row))
 		return
 	}
+	row.Recipients = saveApprovalRecipients(ctx, s.approvals, *row, notifyEmails)
 	banner, announcement := approvalPreviewForEmail(ctx, s.approvals, *row)
-	s.notifier.requested(ctx, *row, notifyEmails, banner, announcement)
+	s.notifier.requested(ctx, *row, row.Recipients, banner, announcement)
 }
 
 // Approve implements AnnouncementRequestService. Rejects unless the current

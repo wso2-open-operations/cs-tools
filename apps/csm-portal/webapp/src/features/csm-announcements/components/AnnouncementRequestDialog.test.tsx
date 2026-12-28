@@ -36,6 +36,10 @@ import type { AnnouncementRequest } from "@features/csm-announcements/types/anno
 
 // The recipients picker searches users, which these tests do not exercise.
 vi.mock("@features/csm-approvals/components/ApprovalRecipientsField", () => ({ default: () => null }));
+const savedRecipients = vi.hoisted(() => ({ value: [] as string[] }));
+vi.mock("@features/csm-approvals/api/useSavedApprovalRecipients", () => ({
+  useSavedApprovalRecipients: () => savedRecipients.value,
+}));
 
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class BackendApiError extends Error {},
@@ -173,6 +177,7 @@ function render(ui: ReactElement): ReturnType<typeof rtlRender> {
 }
 
 beforeEach(() => {
+  savedRecipients.value = [];
   mockCanCreateAnnouncement = true;
   mockCanApproveRequests = true;
   mockedGet.mockReset();
@@ -333,6 +338,43 @@ describe("AnnouncementRequestDialog — draft", () => {
     expect(handleRunDryRun).toHaveBeenCalled();
     await vi.waitFor(() => expect(recordDryRunMutateAsync).toHaveBeenCalledWith({ id: "req-1", caseId: "case-123" }));
     await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", extraRecipients: [] }));
+  });
+
+  it("sends the people the last request was emailed to when the requester adds no one", async () => {
+    savedRecipients.value = ["saved@wso2.com"];
+    mockGet({ state: "draft" });
+    const handleRunDryRun = vi.fn().mockResolvedValue({ caseId: "case-123", displayId: "WSO2-1" });
+    mockedDryRun.mockReturnValue({
+      runningDryRun: false,
+      dryRunResult: null,
+      canRunDryRun: true,
+      handleRunDryRun,
+    });
+    const recordDryRunMutateAsync = vi.fn().mockResolvedValue({});
+    mockedRecordDryRun.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: recordDryRunMutateAsync,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRecordAnnouncementRequestDryRun>);
+    const submitMutateAsync = vi.fn().mockResolvedValue({});
+    mockedSubmit.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: submitMutateAsync,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useSubmitAnnouncementRequest>);
+
+    render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
+    const submitBtn = screen.getByRole("button", { name: /submit for approval/i });
+    expect(submitBtn).not.toBeDisabled();
+    fireEvent.click(submitBtn);
+
+    expect(handleRunDryRun).toHaveBeenCalled();
+    await vi.waitFor(() => expect(recordDryRunMutateAsync).toHaveBeenCalledWith({ id: "req-1", caseId: "case-123" }));
+    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", extraRecipients: ["saved@wso2.com"] }));
   });
 
   it("does not record or submit anything when the dry run itself fails", async () => {

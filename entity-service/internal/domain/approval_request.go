@@ -78,6 +78,9 @@ type ApprovalRequest struct {
 	DecisionNote    *string    `json:"decisionNote"`
 	CancelledOn     *time.Time `json:"cancelledOn"`
 	Stale           bool       `json:"stale"`
+	// Recipients is everyone emailed when the request was opened: the approvers
+	// as they were then and anyone the requester added, never the requester.
+	Recipients []string `json:"recipients"`
 	// ContentHash is internal: it is never put on the wire.
 	ContentHash *string `json:"-"`
 }

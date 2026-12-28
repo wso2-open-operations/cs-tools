@@ -107,8 +107,9 @@ func (s *approvalRequestService) Create(ctx context.Context, req domain.CreateAp
 	if err != nil {
 		return domain.ApprovalRequest{}, err
 	}
+	row.Recipients = saveApprovalRecipients(ctx, s.repo, row, req.NotifyEmails)
 	banner, announcement := approvalPreviewForEmail(ctx, s.repo, row)
-	s.notifier.requested(ctx, row, req.NotifyEmails, banner, announcement)
+	s.notifier.requested(ctx, row, row.Recipients, banner, announcement)
 	return row, nil
 }
 
@@ -311,6 +312,21 @@ func approvalPreviewForEmail(ctx context.Context, repo repository.ApprovalReques
 	return banner, announcement
 }
 
+// saveApprovalRecipients records who is emailed about the request (the cleaned
+// list: well-formed, once each, never the requester) and returns it. A failed
+// write only means the decision email and a later request lose the list; it
+// never fails the request or stops the notice.
+func saveApprovalRecipients(ctx context.Context, repo repository.ApprovalRequestRepository, row domain.ApprovalRequest, notifyEmails []string) []string {
+	recipients := cleanApprovalRecipients(notifyEmails, row.RequestedBy)
+	if repo == nil {
+		return recipients
+	}
+	if err := repo.SetRecipients(ctx, row.ID, recipients); err != nil {
+		slog.ErrorContext(ctx, "approval request: could not save the recipients", "approvalId", row.ID)
+	}
+	return recipients
+}
+
 func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalRequest, notifyEmails []string, banner *domain.ApprovalBannerPreview, announcement *domain.ApprovalAnnouncementPreview) {
 	if n == nil || n.publisher == nil {
 		return
@@ -370,7 +386,9 @@ func (n *approvalNotifier) decided(ctx context.Context, row domain.ApprovalReque
 	n.publish(ctx, events.TypeApprovalDecided, row.ID, events.ApprovalDecidedPayload{
 		ApprovalID: row.ID, EntityType: row.EntityType, EntityID: row.EntityID, Title: row.Title,
 		Decision: decision, DecidedBy: by, DecidedOn: decidedOn, Note: deref(row.DecisionNote),
-		Recipients: cleanApprovalRecipients([]string{row.RequestedBy}, ""),
+		// The requester first, then everyone the request was emailed to, so the
+		// decision reaches the same people and sits in the same thread.
+		Recipients: cleanApprovalRecipients(append([]string{row.RequestedBy}, row.Recipients...), ""),
 		CreatedBy:  strings.TrimSpace(createdBy),
 	})
 }

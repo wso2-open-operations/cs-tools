@@ -36751,6 +36751,12 @@ components:
         stale:
           type: boolean
           description: An approved banner request whose banner changed since (or is gone); it no longer lets the banner publish.
+        recipients:
+          type: array
+          items:
+            type: string
+            format: email
+          description: Everyone emailed when the request was opened - the approvers as they were then and anyone the requester added, never the requester. The decision email goes to the same people, and a banner or announcement sent for approval again starts from this list.
     ApprovalRequestDetail:
       allOf:
         - $ref: '#/components/schemas/ApprovalRequest'

@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { useSavedApprovalRecipients } from "@features/csm-approvals/api/useSavedApprovalRecipients";
 import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
 import {
   Accordion,
@@ -401,7 +402,11 @@ export default function CsmBannersPage(): JSX.Element {
   const location = useLocation();
   const requestApproval = useRequestBannerApproval();
   const [approvalFor, setApprovalFor] = useState<Banner | null>(null);
-  const [approvalRecipients, setApprovalRecipients] = useState<string[]>([]);
+  // The dialog starts from the people the banner's last request was emailed to,
+  // until the requester edits the list.
+  const savedApprovalRecipients = useSavedApprovalRecipients("banner", approvalFor?.id, approvalFor !== null);
+  const [editedApprovalRecipients, setApprovalRecipients] = useState<string[] | null>(null);
+  const approvalRecipients = editedApprovalRecipients ?? savedApprovalRecipients;
   const [approvalError, setApprovalError] = useState("");
   const [approvalNotice, setApprovalNotice] = useState("");
   const banners = useMemo(() => (bannersQuery.data ?? []).map(toPageBanner), [bannersQuery.data]);
@@ -696,7 +701,7 @@ export default function CsmBannersPage(): JSX.Element {
                   variant="outlined"
                   onClick={() => {
                     setApprovalError("");
-                    setApprovalRecipients([]);
+                    setApprovalRecipients(null);
                     setApprovalFor(banner);
                   }}
                 >

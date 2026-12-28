@@ -685,7 +685,7 @@ webapp shows the state and offers only what would not be refused.
   `GET /users/me` returns). `approver` also grants portal entry on its own (it is in `ROLES_THAT_GRANT_ACCESS`), because the backend lets an approver who holds
   nothing else read the approval requests (`PermViewApprovals`); every other flag stays off for them. The requester never decides their own request: `ApprovalDecisionPanel` compares the token's
   email to `requestedBy` ignoring case (`sameEmail`) and shows Cancel request instead of Approve/Reject; entity-service refuses it
-  too (403 `approval_self_decision`). Reject needs a note.
+  too (403 `approval_self_decision`). Reject needs a note. **Sending again starts from the saved people**: `useSavedApprovalRecipients` reads the entity's latest request (`GET /approval-requests?entityType=&entityId=&limit=1`) and fills "Also notify" with its `recipients` (company addresses only) until the requester edits the list; the banner dialog and the announcement draft dialog both use it, and the decision email goes to the same people with the same subject.
 - **Pages.** `/approvals` (tabs Pending | All, a type filter; `GET /approval-requests?status=&entityType=&limit=&offset=`) and
   `/approvals/:id` (`GET /approval-requests/{id}`, which also returns a `banner` or `announcement` preview at the top level: the banner HTML, sanitised and drawn
   like the Banners preview, or the announcement subject and description). The nav entry has no `requires` (the list is a plain

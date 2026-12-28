@@ -56,6 +56,9 @@ type fakeApprovalRepo struct {
 
 	hashes map[string]string
 	latest map[string]domain.ApprovalRequest
+	// saved is what SetRecipients was last given, savedID the request it named.
+	saved   []string
+	savedID string
 	// noPreview makes Preview answer that the banner is gone.
 	noPreview bool
 }
@@ -90,6 +93,10 @@ func (f *fakeApprovalRepo) LatestForEntity(_ context.Context, entityType, entity
 }
 func (f *fakeApprovalRepo) LatestForEntityType(context.Context, string) (map[string]domain.ApprovalRequest, error) {
 	return f.latest, nil
+}
+func (f *fakeApprovalRepo) SetRecipients(_ context.Context, id string, recipients []string) error {
+	f.savedID, f.saved = id, recipients
+	return nil
 }
 func (f *fakeApprovalRepo) CurrentBannerHashes(context.Context, []string) (map[string]string, error) {
 	return f.hashes, nil
@@ -203,6 +210,9 @@ func TestApprovalRequestCreateValidatesAndPublishesRequested(t *testing.T) {
 	if got.ApprovalID != approvalRequestID || got.EntityType != "banner" || got.RequestedBy != approvalRequester {
 		t.Fatalf("payload = %+v", got)
 	}
+	if repo.savedID != approvalRequestID || len(repo.saved) != 2 || repo.saved[0] != want[0] || repo.saved[1] != want[1] {
+		t.Fatalf("saved %v for %q, want %v for the request", repo.saved, repo.savedID, want)
+	}
 }
 
 func TestApprovalRequestCreateWorksWithNoPublisherAndSurvivesAFailedPublish(t *testing.T) {
@@ -254,6 +264,26 @@ func TestApprovalRequestDecisions(t *testing.T) {
 		if got.Decision != events.ApprovalDecisionApproved || got.DecidedBy != approvalApprover ||
 			len(got.Recipients) != 1 || got.Recipients[0] != approvalRequester {
 			t.Fatalf("payload = %+v", got)
+		}
+	})
+
+	t.Run("the decision goes to the requester and everyone the request was emailed to", func(t *testing.T) {
+		withList := approved
+		withList.Recipients = []string{approvalApprover, "second@example.test", "APPROVER@example.test", approvalRequester}
+		pub := &approvalFakePublisher{}
+		if _, err := newApprovalTestService(&fakeApprovalRepo{decideRes: withList}, pub).Approve(approvalPersonCtx(approvalApprover), approvalRequestID, ""); err != nil {
+			t.Fatal(err)
+		}
+		var got events.ApprovalDecidedPayload
+		_ = json.Unmarshal(pub.payloads[0], &got)
+		want := []string{approvalRequester, approvalApprover, "second@example.test"}
+		if len(got.Recipients) != len(want) {
+			t.Fatalf("recipients = %v, want %v", got.Recipients, want)
+		}
+		for i := range want {
+			if got.Recipients[i] != want[i] {
+				t.Fatalf("recipients = %v, want %v", got.Recipients, want)
+			}
 		}
 	})
 
@@ -441,6 +471,9 @@ func TestAnnouncementSubmitAndApprovePublishApprovalEvents(t *testing.T) {
 	_ = json.Unmarshal(pub.payloads[0], &requested)
 	if requested.EntityType != "announcement" || len(requested.Recipients) != 1 || requested.Recipients[0] != approvalApprover {
 		t.Fatalf("requested = %+v", requested)
+	}
+	if approvals.savedID != approvalRequestID || len(approvals.saved) != 1 || approvals.saved[0] != approvalApprover {
+		t.Fatalf("saved %v for %q", approvals.saved, approvals.savedID)
 	}
 
 	approved := pending

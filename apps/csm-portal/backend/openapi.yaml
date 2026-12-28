@@ -4753,7 +4753,7 @@ paths:
               properties:
                 extraRecipients:
                   type: array
-                  maxItems: 20
+                  maxItems: 70
                   items:
                     type: string
                     format: email
@@ -35856,6 +35856,12 @@ components:
         stale:
           type: boolean
           description: Approved, but the banner's content changed since, so it must be approved again.
+        recipients:
+          type: array
+          items:
+            type: string
+            format: email
+          description: Everyone emailed when the request was opened - the approvers as they were then and anyone the requester added, never the requester. The decision email goes to the same people, and a banner or announcement sent for approval again starts from this list.
         banner:
           type: object
           nullable: true
@@ -35941,7 +35947,7 @@ components:
           maxLength: 2000
         extraRecipients:
           type: array
-          maxItems: 20
+          maxItems: 70
           items:
             type: string
             format: email

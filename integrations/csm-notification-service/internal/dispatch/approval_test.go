@@ -52,7 +52,7 @@ func TestDispatcher_ApprovalRequested_EmailsTheApprovers(t *testing.T) {
 		t.Fatalf("emails sent = %d, want 1", len(email.calls))
 	}
 	got := email.calls[0]
-	if got.subject != "[CSM] Banner Approval Requested: Planned maintenance" {
+	if got.subject != "[CSM] Banner Approval: Planned maintenance" {
 		t.Errorf("subject = %q", got.subject)
 	}
 	if !reflect.DeepEqual(got.to, []string{"a1@example.com"}) {
@@ -69,7 +69,7 @@ func TestDispatcher_ApprovalRequested_EmailsTheApprovers(t *testing.T) {
 }
 
 func TestDispatcher_ApprovalDecided_EmailsTheRequester(t *testing.T) {
-	for decision, subject := range map[string]string{"approved": "[CSM] Announcement Approved: Version end of life", "rejected": "[CSM] Announcement Changes Requested: Version end of life"} {
+	for decision, subject := range map[string]string{"approved": "[CSM] Announcement Approval: Version end of life", "rejected": "[CSM] Announcement Approval: Version end of life"} {
 		email := &mockEmailSender{}
 		d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
 		if err := d.Handle(context.Background(), approvalDecidedRecord(decision, "Looks good")); err != nil {
@@ -291,5 +291,17 @@ func TestDispatcher_ApprovalRequested_LinksTheSelectedProjects(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("body does not contain %q", want)
 		}
+	}
+}
+
+// The ask and the decision must read as one conversation: the email service
+// sets no threading headers, so only an identical subject groups them. The
+// subject names the type and the title and never the outcome.
+func TestApprovalSubject_NamesTheTypeAndTitleNotTheOutcome(t *testing.T) {
+	if got, want := approvalSubject("banner", "Planned maintenance"), "[CSM] Banner Approval: Planned maintenance"; got != want {
+		t.Errorf("subject = %q, want %q", got, want)
+	}
+	if got, want := approvalSubject("announcement", "Version end of life"), "[CSM] Announcement Approval: Version end of life"; got != want {
+		t.Errorf("subject = %q, want %q", got, want)
 	}
 }

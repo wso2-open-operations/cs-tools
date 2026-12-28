@@ -17,8 +17,12 @@
 /** The only domains an added recipient may have, as the backend checks them. */
 export const COMPANY_EMAIL_DOMAINS = ["@wso2.com", "@choreolabs.com"] as const;
 
-/** At most this many people can be added beyond the approvers. */
-export const MAX_EXTRA_RECIPIENTS = 20;
+/**
+ * At most this many people can be added beyond the approvers; a request sent
+ * again starts from the whole saved list, approvers included, so this is the
+ * backend's whole-list limit.
+ */
+export const MAX_EXTRA_RECIPIENTS = 70;
 
 // Dots only separate non-empty parts of the local part, as the backend parser
 // (Go net/mail) requires: no leading, trailing or doubled dot.

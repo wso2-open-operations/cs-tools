@@ -79,7 +79,7 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "CSM portal", URL: d.links.PortalHomeLink("csm")})
 	}
 	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
-		approvalSubjectPrefix+approvalTypeLabel(p.EntityType)+" Approval Requested: "+p.Title, data, notifications.RenderApprovalRequestedEmail)
+		approvalSubject(p.EntityType, p.Title), data, notifications.RenderApprovalRequestedEmail)
 }
 
 // handleApprovalDecided emails the requester the outcome and the approver's
@@ -89,12 +89,8 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode approval.decided payload: %w", err)
 	}
-	outcome := "Approved"
-	if p.Decision == events.ApprovalDecisionRejected {
-		outcome = "Changes Requested"
-	}
 	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
-		approvalSubjectPrefix+approvalTypeLabel(p.EntityType)+" "+outcome+": "+p.Title,
+		approvalSubject(p.EntityType, p.Title),
 		notifications.ApprovalEmailData{
 			TypeLabel: approvalTypeLabel(p.EntityType),
 			Creator:   strings.TrimSpace(p.CreatedBy),
@@ -104,6 +100,14 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 			DecidedBy: firstNonBlank(p.DecidedByName, p.DecidedBy),
 			Link:      d.links.ApprovalLink(p.ApprovalID),
 		}, notifications.RenderApprovalDecidedEmail)
+}
+
+// approvalSubject is the subject of every email about one request, the ask and
+// the decision alike: the email service sets no threading headers, so mail
+// clients group a conversation by an identical subject. The outcome is in the
+// email's headline, not here.
+func approvalSubject(entityType, title string) string {
+	return approvalSubjectPrefix + approvalTypeLabel(entityType) + " Approval: " + title
 }
 
 // approvalSubjectPrefix marks an approval email as coming from the CSM portal.

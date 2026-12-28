@@ -64,9 +64,10 @@ announcement back to draft, so the dry run and the audience are done again. See
 [announcements](announcements.md), COL-205.
 
 **APR-107** Asking for approval shall publish `approval.requested` with the approvers to email
-(`notifyEmails`, passed by the portal backend: at most 70, the 50 approvers plus the 20 people the requester adds, well-formed plain addresses, once
-each, the requester left out). Approving or rejecting shall publish `approval.decided` to the
-requester. A publish that fails, or no publisher at all, never fails the call.
+(`notifyEmails`, passed by the portal backend: at most 70, the approvers first and then the people the requester adds, well-formed plain addresses, once
+each, the requester left out). That list shall be saved on the request (`recipients`) and returned with it. Approving or rejecting shall publish `approval.decided` to the
+requester and to the saved list, so the decision reaches the same people. A publish that fails, or no publisher at all, never fails the call.
+The portal starts a request for the same banner or announcement from the last saved list.
 
 **APR-108** Requests shall be listed newest first, with the filters entity type, entity,
 status and requester, in pages of 20 (at most 50). One request is read with a preview of what is

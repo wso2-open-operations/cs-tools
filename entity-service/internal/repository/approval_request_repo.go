@@ -99,6 +99,8 @@ type ApprovalRequestRepository interface {
 	// LatestForEntityType returns the newest request of each entity of the type,
 	// keyed by entity id.
 	LatestForEntityType(ctx context.Context, entityType string) (map[string]domain.ApprovalRequest, error)
+	// SetRecipients records who was emailed about the request.
+	SetRecipients(ctx context.Context, id string, recipients []string) error
 }
 
 type approvalRequestRepo struct {
@@ -112,13 +114,16 @@ func NewApprovalRequestRepository(db *pgxpool.Pool) ApprovalRequestRepository {
 
 const approvalRequestColumns = `id::text, entity_type, entity_id::text, title, summary, status, content_hash,
 	requested_by, requested_by_name, requested_on, approved_by, approved_on, rejected_by, rejected_on,
-	decision_note, cancelled_on`
+	decision_note, cancelled_on, recipients`
 
 func scanApprovalRequest(row pgx.Row) (domain.ApprovalRequest, error) {
 	var a domain.ApprovalRequest
 	err := row.Scan(&a.ID, &a.EntityType, &a.EntityID, &a.Title, &a.Summary, &a.Status, &a.ContentHash,
 		&a.RequestedBy, &a.RequestedByName, &a.RequestedOn, &a.ApprovedBy, &a.ApprovedOn, &a.RejectedBy, &a.RejectedOn,
-		&a.DecisionNote, &a.CancelledOn)
+		&a.DecisionNote, &a.CancelledOn, &a.Recipients)
+	if a.Recipients == nil {
+		a.Recipients = []string{}
+	}
 	return a, err
 }
 
@@ -566,4 +571,12 @@ func (r *approvalRequestRepo) eolProductLabel(ctx context.Context, definition []
 		return ""
 	}
 	return strings.TrimSpace(name + " " + version)
+}
+
+func (r *approvalRequestRepo) SetRecipients(ctx context.Context, id string, recipients []string) error {
+	if recipients == nil {
+		recipients = []string{}
+	}
+	_, err := r.db.Exec(ctx, `UPDATE approval_request SET recipients = $2 WHERE id = $1::uuid`, id, recipients)
+	return err
 }

@@ -58,6 +58,8 @@ export interface ApprovalRequest {
   cancelledOn: string | null;
   /** Approved, but the content changed afterwards (a banner whose hash no longer matches). */
   stale: boolean;
+  /** Everyone emailed when the request was opened: the approvers then and anyone the requester added. */
+  recipients?: string[];
   /** Detail read only: a preview of what is being approved, one of the two. */
   banner?: ApprovalBannerPreview;
   announcement?: ApprovalAnnouncementPreview;

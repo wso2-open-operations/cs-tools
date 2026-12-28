@@ -25,9 +25,9 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/scim"
 )
 
-// maxApproverEmails is how many approver addresses are looked up; with
-// maxExtraRecipients added it must stay within entity-service's
-// MaxApprovalNotifyRecipients (70), so nothing is dropped silently there.
+// maxApproverEmails is how many approver addresses are looked up. The merged
+// list with the extra recipients is cut at entity-service's
+// MaxApprovalNotifyRecipients (70), approvers first.
 const maxApproverEmails = 50
 
 // approverRoleReader is the one SCIM call the approver lookup needs.

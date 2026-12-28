@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { useSavedApprovalRecipients } from "@features/csm-approvals/api/useSavedApprovalRecipients";
 import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import {
@@ -416,7 +417,11 @@ export default function AnnouncementRequestDialog({
     });
   };
 
-  const [extraRecipients, setExtraRecipients] = useState<string[]>([]);
+  // Starts from the people the last request for this announcement was emailed
+  // to (it comes back to Drafted when changes are requested), until edited.
+  const savedRecipients = useSavedApprovalRecipients("announcement", request?.id, request?.state === "draft");
+  const [editedRecipients, setExtraRecipients] = useState<string[] | null>(null);
+  const extraRecipients = editedRecipients ?? savedRecipients;
   const submittingForApproval = dryRun.runningDryRun || recordDryRun.isPending || submit.isPending;
 
   // "Submit for approval" runs the dry run, records it, and submits in one

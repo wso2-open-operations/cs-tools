@@ -300,7 +300,10 @@ func (h *ApprovalRequestHandler) callerAndID(w http.ResponseWriter, r *http.Requ
 }
 
 // maxExtraRecipients bounds the people a requester can add beyond the approvers.
-const maxExtraRecipients = 20
+// A request sent again starts from the list saved on the last one, approvers
+// included, so the bound is entity-service's whole-list limit; it cuts the
+// merged list there, approvers first.
+const maxExtraRecipients = 70
 
 // companyEmailDomains are the only domains an added recipient may have.
 var companyEmailDomains = []string{"@wso2.com", "@choreolabs.com"}

@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   put: vi.fn(async (_path: string, body: Record<string, unknown>) => body),
 }));
 
+vi.mock("@features/csm-approvals/api/useSavedApprovalRecipients", () => ({ useSavedApprovalRecipients: () => [] }));
 vi.mock("@api/backend/client", () => ({
   useBackendApi: () => ({
     get: async () => ({ banners: api.banners }),
