@@ -290,6 +290,7 @@ backend/
 │   ├── middleware/
 │   │   ├── auth.go              # JWT validation; injects UserInfo into context
 │   │   ├── correlation.go       # X-CSM-Correlation-ID propagation + slog enrichment
+│   │   ├── useragent.go         # sanitized User-Agent: slog field + X-CSM-User-Agent to entity-service
 │   │   ├── logger.go            # Per-request access log
 │   │   └── security_headers.go  # X-Content-Type-Options, CSP, HSTS on every response
 │   └── handler/

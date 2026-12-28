@@ -2456,16 +2456,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	return middleware.CorrelationID(
-		middleware.Recovery(
-			middleware.Logger(
-				middleware.UserIDToken(
-					auth.Middleware(tokenValidator)(
-						// Timeout wraps the identity lookup too: for an external caller
-						// with no cached identity, ResolveScope runs two database
-						// queries on the request context, and they must share the
-						// same deadline as the handler instead of running unbounded.
-						middleware.Timeout(cfg.RequestTimeout)(
-							callerIdentityMiddleware(accessSvc)(mux),
+		middleware.UserAgent(
+			middleware.Recovery(
+				middleware.Logger(
+					middleware.UserIDToken(
+						auth.Middleware(tokenValidator)(
+							// Timeout wraps the identity lookup too: for an external caller
+							// with no cached identity, ResolveScope runs two database
+							// queries on the request context, and they must share the
+							// same deadline as the handler instead of running unbounded.
+							middleware.Timeout(cfg.RequestTimeout)(
+								callerIdentityMiddleware(accessSvc)(mux),
+							),
 						),
 					),
 				),

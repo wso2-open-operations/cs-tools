@@ -101,6 +101,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if id := correlationIDFromContext(ctx); id != "" {
 		req.Header.Set(correlationIDHeader, id)
 	}
+	if ua := userAgentFromContext(ctx); ua != "" {
+		req.Header.Set(userAgentHeader, ua)
+	}
 	// Forward the caller's id token so entity-service can attribute the request
 	// to a person. Absent it, its own request log records callerId=- for every
 	// PLG call, because all it can see is this backend's service credentials.

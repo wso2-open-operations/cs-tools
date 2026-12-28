@@ -466,7 +466,7 @@ responses are fanned out into eight differently-shaped, purpose-built views rath
 
 ## Middleware chain
 
-`CORS → SecurityHeaders → CorrelationID → Auth → Logger → NormalizeSysIDs → Mux`
+`CORS → SecurityHeaders → CorrelationID → UserAgent → Auth → Logger → NormalizeSysIDs → Mux`
 
 `NormalizeSysIDs` (`internal/middleware/normalize_ids.go`) sits directly in front of both muxes
 (REST and WebSocket). Ids used to reach this API without hyphens, so a client holding one from before
@@ -494,7 +494,7 @@ Apart from `CORS`, identical to `apps/csm-portal/backend`'s chain — see that b
 the rationale of each layer. `middleware.ConfigureLogger()` must be called at startup.
 
 **This chain covers the REST listener (`PORT`, 8080) only.** The WebSocket listener (`WS_PORT`,
-8081) runs a shorter chain — `SecurityHeaders → CorrelationID → Logger → NormalizeSysIDs → Mux` — with **no `Auth`
+8081) runs a shorter chain — `SecurityHeaders → CorrelationID → UserAgent → Logger → NormalizeSysIDs → Mux` — with **no `Auth`
 and no `CORS`**: `Auth` is impossible there (a browser cannot send `x-jwt-assertion` on a WebSocket
 handshake, so `WebSocketHandler` authenticates the token itself), and `CORS` is irrelevant since a
 WebSocket handshake is not subject to preflight. See "The AI chat agent" above.
@@ -511,6 +511,15 @@ with 401 before the browser ever received a CORS header — which the browser th
 "blocked by CORS policy", masking the real cause. `main.go` currently calls `middleware.CORS(nil)`
 (allow any origin, no env var) — `middleware.CORS` accepts an allow-list parameter if this ever
 needs to be restricted, but nothing in this backend currently sets one.
+
+**`UserAgent` records the browser's User-Agent like the correlation id.** `internal/middleware/useragent.go` sanitizes
+`User-Agent` (`SanitizeUserAgent`: printable ASCII only, anything else becomes `?`; cut at 256 characters with a trailing
+`...`), stores it in the context, adds it to every slog record as `userAgent` (`ctxHandler`), and `entity.WithUserAgent` makes
+the entity client send it to entity-service as `X-CSM-User-Agent`, whose access log then shows the user's browser instead of
+this backend's HTTP client. It is a header any client can set to anything, so only the sanitized value is ever logged or
+forwarded; the slog text handler quotes it, so quotes and `key=value` text stay inside the field. It goes to entity-service
+only, never to SCIM, the updates service or the chat agent. A new outgoing entity-service request builder must set it beside
+`X-CSM-Correlation-ID` (`userAgentFromContext`, `userAgentHeader`).
 
 ## Permissions: who may answer a change request
 

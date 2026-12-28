@@ -94,6 +94,9 @@ failure class turns up during review that isn't on this list, add it here in the
 
 ## Logging
 
+- [ ] A request header (or any other value a caller chose) written to a log goes through a sanitizer first and is
+      quoted by the log call: the `User-Agent` is reduced to printable ASCII and capped (`SanitizeUserAgent`), so a CR/LF
+      or ANSI escape cannot forge a line and `status=200`-style text cannot pose as a field.
 - [ ] A new log call uses `summarizeErr(err)`, not a raw error interpolation — an unrecognized
       error's string form can include the full request URL with query params.
 - [ ] In `openapi.yaml`, a new `description`/`enum` is indented under the field it describes, not

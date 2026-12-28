@@ -54,6 +54,13 @@ type ctxKey string
 
 const userIDTokenKey ctxKey = "x-user-id-token"        // #nosec G101 -- context map key, not a credential
 const correlationIDKey ctxKey = "x-csm-correlation-id" // #nosec G101 -- context map key, not a credential
+
+// userAgentHeader carries the end user's sanitized User-Agent to entity-service.
+const userAgentHeader = "X-CSM-User-Agent"
+
+// userAgentKey keys the end user's sanitized User-Agent in a context. It is
+// forwarded to entity-service as X-CSM-User-Agent, never to another service.
+const userAgentKey ctxKey = "x-csm-user-agent"
 const scopeToMembershipsKey ctxKey = "x-scope-to-memberships"
 const viewAllReadOnlyKey ctxKey = "x-view-all-read-only"
 
@@ -122,6 +129,19 @@ func WithCorrelationID(ctx context.Context, id string) context.Context {
 
 func correlationIDFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(correlationIDKey).(string)
+	return v
+}
+
+// WithUserAgent returns a copy of ctx carrying the end user's sanitized
+// User-Agent to be forwarded as X-CSM-User-Agent on every outgoing
+// entity-service request. This backend's own requests carry a Go HTTP client
+// User-Agent, so without it entity-service could not tell what the user used.
+func WithUserAgent(ctx context.Context, ua string) context.Context {
+	return context.WithValue(ctx, userAgentKey, ua)
+}
+
+func userAgentFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(userAgentKey).(string)
 	return v
 }
 
@@ -220,6 +240,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	}
 	if id := correlationIDFromContext(ctx); id != "" {
 		req.Header.Set("X-CSM-Correlation-ID", id)
+	}
+	if ua := userAgentFromContext(ctx); ua != "" {
+		req.Header.Set(userAgentHeader, ua)
 	}
 	if scopeToMembershipsFromContext(ctx) {
 		req.Header.Set(scopeToMembershipsHeader, "true")
