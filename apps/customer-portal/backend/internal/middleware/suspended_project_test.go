@@ -68,21 +68,21 @@ func guardRequest(g *SuspendedMemberGuard, userID string) (*httptest.ResponseRec
 
 func TestSuspendedMemberGuard_BlocksAMemberOfASuspendedProject(t *testing.T) {
 	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
-	rec, reached := guardRequest(NewSuspendedMemberGuard(s), "u1")
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s)), "u1")
 	if rec.Code != http.StatusForbidden || *reached {
 		t.Fatalf("status = %d, reached = %v; want 403 and the handler not run", rec.Code, *reached)
 	}
 	if !strings.Contains(rec.Body.String(), "suspended") {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
-	if s.last.ClosureStatus != "Suspended" || s.last.Pagination.Limit != 1 {
-		t.Fatalf("search = %+v, want only the suspended projects, one is enough", s.last)
+	if s.last.ClosureStatus != "Suspended" {
+		t.Fatalf("search = %+v, want only the suspended projects", s.last)
 	}
 }
 
 func TestSuspendedMemberGuard_LetsAnOrdinaryCallerThrough(t *testing.T) {
 	s := &fakeSearcher{}
-	rec, reached := guardRequest(NewSuspendedMemberGuard(s), "u1")
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s)), "u1")
 	if rec.Code != http.StatusOK || !*reached {
 		t.Fatalf("status = %d, reached = %v; want it let through", rec.Code, *reached)
 	}
@@ -91,7 +91,7 @@ func TestSuspendedMemberGuard_LetsAnOrdinaryCallerThrough(t *testing.T) {
 // An outage must not open what a suspension closed.
 func TestSuspendedMemberGuard_FailsClosedAndDoesNotCacheTheFailure(t *testing.T) {
 	s := &fakeSearcher{err: errors.New("upstream down")}
-	g := NewSuspendedMemberGuard(s)
+	g := NewSuspendedMemberGuard(NewSuspendedProjectIndex(s))
 	rec, reached := guardRequest(g, "u1")
 	if rec.Code != http.StatusServiceUnavailable || *reached {
 		t.Fatalf("status = %d, reached = %v; want 503 and the handler not run", rec.Code, *reached)
@@ -108,9 +108,10 @@ func TestSuspendedMemberGuard_FailsClosedAndDoesNotCacheTheFailure(t *testing.T)
 
 func TestSuspendedMemberGuard_CachesPerUserUntilTheTTLEnds(t *testing.T) {
 	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1}}
-	g := NewSuspendedMemberGuard(s)
+	idx := NewSuspendedProjectIndex(s)
+	g := NewSuspendedMemberGuard(idx)
 	now := time.Now()
-	g.now = func() time.Time { return now }
+	idx.now = func() time.Time { return now }
 
 	guardRequest(g, "u1")
 	guardRequest(g, "u1")
@@ -126,7 +127,7 @@ func TestSuspendedMemberGuard_CachesPerUserUntilTheTTLEnds(t *testing.T) {
 	s.mu.Lock()
 	s.resp = entity.SearchProjectsResponse{}
 	s.mu.Unlock()
-	now = now.Add(suspendedMemberTTL + time.Second)
+	now = now.Add(suspendedProjectsTTL + time.Second)
 	rec, reached := guardRequest(g, "u1")
 	if rec.Code != http.StatusOK || !*reached {
 		t.Fatalf("after the TTL: status = %d, reached = %v", rec.Code, *reached)
@@ -135,7 +136,7 @@ func TestSuspendedMemberGuard_CachesPerUserUntilTheTTLEnds(t *testing.T) {
 
 func TestSuspendedMemberGuard_NoUserPassesThroughToTheHandler(t *testing.T) {
 	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1}}
-	rec, reached := guardRequest(NewSuspendedMemberGuard(s), "")
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s)), "")
 	if !*reached || rec.Code != http.StatusOK || s.callCount() != 0 {
 		t.Fatalf("a request with no user is the handler's to refuse (401): status = %d reached = %v searches = %d", rec.Code, *reached, s.callCount())
 	}
@@ -160,7 +161,7 @@ func TestSuspendedMemberGuard_AsksEntityServiceTheRightQuestion(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c := entity.NewClient(entity.Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "c", ClientSecret: "s"})
 
-	rec, reached := guardRequest(NewSuspendedMemberGuard(c), "u1")
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(c)), "u1")
 	if rec.Code != http.StatusOK || !*reached {
 		t.Fatalf("status = %d", rec.Code)
 	}

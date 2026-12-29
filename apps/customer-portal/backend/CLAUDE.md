@@ -527,7 +527,13 @@ project-scoped read or write (cases, deployments, conversations, instances, cont
 `GetProject`) answers 404. Only the reads the suspended-project page itself makes are wrapped in `middleware.AllowSuspendedProjects` in `main.go`:
 `GET /users/me`, `POST /projects/search`, `GET /projects/{id}` and its `/filters` and `/features`; `CreateCase` also asks with
 `entity.WithSuspendedProjectsVisible` so it can still answer 403 "Cannot create cases for a suspended project". A new route is closed by default;
-wrap it only if the suspended-project page needs it. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`) cannot be tied to
+wrap it only if the suspended-project page needs it. entity-service answers 404 for what it hides (a project out of scope looks like one that does
+not exist), so `middleware.SuspendedStatusGuard` (inside `NormalizeSysIDs`, in front of the mux) turns that into 403 "This project is suspended."
+for the caller's own suspended projects: any path under `/projects/{id}` except the three page reads, and a 404 from a route addressed by a case,
+conversation, change request or deployment id whose resource belongs to a suspended project (looked up with `WithSuspendedProjectsVisible`). It only
+changes the status of what entity-service already refused, costs nothing for a caller with no suspended project, and leaves a failed lookup as the
+404. A route addressed by another id (a deployed product, a registry token, an attachment) still answers 404. Both guards share one cached
+`SuspendedProjectIndex`. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`) cannot be tied to
 one project, so `middleware.SuspendedMemberGuard` refuses them (403) for a caller who is a registered contact of any suspended project (a search of the
 caller's own memberships, cached 30 s per user, failing closed with 503). Suspending or reopening a project therefore takes up to 30 s to reach those
 routes.

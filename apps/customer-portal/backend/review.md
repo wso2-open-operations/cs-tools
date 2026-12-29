@@ -94,6 +94,7 @@ failure class turns up during review that isn't on this list, add it here in the
 
 ## Suspended projects
 
+- [ ] A new route addressed by a resource's own id (not a project id in the path) is added to `addressedByResourceID` / `ownerOf` in `suspended_status.go`, or it answers 404 instead of 403 for a suspended project.
 - [ ] A new route that a suspended project's page must call is wrapped in `middleware.AllowSuspendedProjects`; every other new route is closed for a suspended project by default, and a route with no project in it that serves project content is wrapped in `SuspendedMemberGuard`.
 
 ## Logging

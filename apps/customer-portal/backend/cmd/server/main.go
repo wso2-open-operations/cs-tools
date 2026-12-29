@@ -262,7 +262,9 @@ func main() {
 	// middleware.SuspendedMemberGuard. Every project-scoped route is closed by
 	// entity-service instead (middleware.AllowSuspendedProjects lists the few
 	// reads that stay open so the suspended-project page can render).
-	suspendedMembers := middleware.NewSuspendedMemberGuard(entityClient)
+	suspendedIndex := middleware.NewSuspendedProjectIndex(entityClient)
+	suspendedMembers := middleware.NewSuspendedMemberGuard(suspendedIndex)
+	suspendedStatus := middleware.NewSuspendedStatusGuard(suspendedIndex, entityClient)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -431,7 +433,7 @@ func main() {
 					middleware.UserAgent(
 						middleware.AuthWithValidator(tokenValidator)(
 							middleware.ScopeInternalNonStaff(roleResolver)(
-								middleware.Logger(middleware.NormalizeSysIDs(mux)),
+								middleware.Logger(middleware.NormalizeSysIDs(suspendedStatus.Wrap(mux))),
 							),
 						),
 					),

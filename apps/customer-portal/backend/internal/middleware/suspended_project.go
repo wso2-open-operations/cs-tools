@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,38 +41,101 @@ func AllowSuspendedProjects(next http.Handler) http.Handler {
 	})
 }
 
-// suspendedMemberTTL is how long a caller's "is a member of a suspended project"
-// answer is reused. A project that was just suspended (or reopened) takes at most
-// this long to start (or stop) blocking these routes.
-const suspendedMemberTTL = 30 * time.Second
+// suspendedProjectsTTL is how long a caller's list of suspended projects is
+// reused. A project that was just suspended (or reopened) takes at most this long
+// to start (or stop) being answered with 403 here.
+const suspendedProjectsTTL = 30 * time.Second
 
-// SuspendedMemberGuard blocks the routes that have no project in them at all
-// (product updates, security vulnerabilities) for a caller who is a registered
-// contact of a suspended project. Those routes cannot be tied to one project, so
-// the caller is what decides; the per-project routes are blocked by entity-service
-// (see AllowSuspendedProjects).
-type SuspendedMemberGuard struct {
+// suspendedProjectsPageSize and maxSuspendedProjectsPages bound the lookup. A
+// caller is a contact of a handful of projects, so a list this long is never
+// reached in practice.
+const (
+	suspendedProjectsPageSize = 100
+	maxSuspendedProjectsPages = 5
+)
+
+// SuspendedProjectIndex answers which of the caller's own projects are suspended.
+// It is shared by SuspendedMemberGuard and SuspendedStatusGuard so one caller costs
+// one lookup per TTL however many routes they use.
+type SuspendedProjectIndex struct {
 	projects ProjectSearcher
 	ttl      time.Duration
 	now      func() time.Time
 
 	mu    sync.Mutex
-	cache map[string]suspendedMemberEntry
+	cache map[string]suspendedProjectsEntry
 }
 
-type suspendedMemberEntry struct {
-	blocked   bool
+type suspendedProjectsEntry struct {
+	ids       map[string]bool
 	expiresAt time.Time
 }
 
-// NewSuspendedMemberGuard builds the guard. projects is the entity client.
-func NewSuspendedMemberGuard(projects ProjectSearcher) *SuspendedMemberGuard {
-	return &SuspendedMemberGuard{projects: projects, ttl: suspendedMemberTTL, now: time.Now, cache: map[string]suspendedMemberEntry{}}
+// NewSuspendedProjectIndex builds the index. projects is the entity client.
+func NewSuspendedProjectIndex(projects ProjectSearcher) *SuspendedProjectIndex {
+	return &SuspendedProjectIndex{projects: projects, ttl: suspendedProjectsTTL, now: time.Now, cache: map[string]suspendedProjectsEntry{}}
+}
+
+// IDs returns the lower-cased ids of the projects the caller is a registered
+// contact of whose closure state is Suspended. The search is scoped to the
+// caller's own memberships, so staff (who see every project) are asked about
+// their own projects only, and it asks with suspended projects visible, or the
+// answer would always be "none". A failed lookup is returned, never cached.
+func (x *SuspendedProjectIndex) IDs(ctx context.Context, userID string) (map[string]bool, error) {
+	now := x.now()
+	x.mu.Lock()
+	if e, ok := x.cache[userID]; ok && now.Before(e.expiresAt) {
+		x.mu.Unlock()
+		return e.ids, nil
+	}
+	x.mu.Unlock()
+
+	scoped := entity.WithScopeToMemberships(entity.WithSuspendedProjectsVisible(ctx))
+	ids := map[string]bool{}
+	for page := 0; page < maxSuspendedProjectsPages; page++ {
+		resp, err := x.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
+			Pagination:    entity.Pagination{Limit: suspendedProjectsPageSize, Offset: page * suspendedProjectsPageSize},
+			ClosureStatus: "Suspended",
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range resp.Projects {
+			ids[strings.ToLower(p.ID)] = true
+		}
+		if len(resp.Projects) < suspendedProjectsPageSize {
+			break
+		}
+	}
+
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for uid, e := range x.cache {
+		if now.After(e.expiresAt) {
+			delete(x.cache, uid)
+		}
+	}
+	x.cache[userID] = suspendedProjectsEntry{ids: ids, expiresAt: now.Add(x.ttl)}
+	return ids, nil
+}
+
+// SuspendedMemberGuard blocks the routes that have no project in them at all
+// (product updates, security vulnerabilities) for a caller who is a registered
+// contact of a suspended project. Those routes cannot be tied to one project, so
+// the caller is what decides; the per-project routes are blocked by entity-service
+// (see AllowSuspendedProjects) and answered with 403 by SuspendedStatusGuard.
+type SuspendedMemberGuard struct {
+	index *SuspendedProjectIndex
+}
+
+// NewSuspendedMemberGuard builds the guard on a shared index.
+func NewSuspendedMemberGuard(index *SuspendedProjectIndex) *SuspendedMemberGuard {
+	return &SuspendedMemberGuard{index: index}
 }
 
 // Block wraps next so it runs only for a caller with no suspended project. When
 // the lookup fails the request is refused (503), never let through: an outage
-// must not open what a suspension closed. A failed lookup is not cached.
+// must not open what a suspension closed.
 func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := UserInfoFromContext(r.Context())
@@ -79,52 +143,19 @@ func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		blocked, err := g.isMember(r.Context(), user.UserID)
+		ids, err := g.index.IDs(r.Context(), user.UserID)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "could not check whether the caller is a member of a suspended project", "userID", user.UserID, "err", summarizeRoleErr(err))
 			writeSuspendedBlock(w, http.StatusServiceUnavailable, "Unable to verify project status. Please try again shortly.")
 			return
 		}
-		if blocked {
+		if len(ids) > 0 {
 			slog.WarnContext(r.Context(), "request blocked: caller is a member of a suspended project", "userID", user.UserID, "path", r.URL.Path)
 			writeSuspendedBlock(w, http.StatusForbidden, "This is not available while one of your projects is suspended.")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// isMember reports whether the caller is a registered contact of a suspended
-// project. The search runs scoped to the caller's own memberships, so staff (who
-// see every project) are asked about their own projects only.
-func (g *SuspendedMemberGuard) isMember(ctx context.Context, userID string) (bool, error) {
-	now := g.now()
-	g.mu.Lock()
-	if e, ok := g.cache[userID]; ok && now.Before(e.expiresAt) {
-		g.mu.Unlock()
-		return e.blocked, nil
-	}
-	g.mu.Unlock()
-
-	scoped := entity.WithScopeToMemberships(entity.WithSuspendedProjectsVisible(ctx))
-	resp, err := g.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
-		Pagination:    entity.Pagination{Limit: 1},
-		ClosureStatus: "Suspended",
-	})
-	if err != nil {
-		return false, err
-	}
-	blocked := resp.Total > 0 || len(resp.Projects) > 0
-
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for uid, e := range g.cache {
-		if now.After(e.expiresAt) {
-			delete(g.cache, uid)
-		}
-	}
-	g.cache[userID] = suspendedMemberEntry{blocked: blocked, expiresAt: now.Add(g.ttl)}
-	return blocked, nil
 }
 
 func writeSuspendedBlock(w http.ResponseWriter, status int, message string) {
