@@ -1051,3 +1051,55 @@ func TestHandleWebSocket_AFailedProjectCheckRefusesTheTurn(t *testing.T) {
 		t.Fatalf("event = %+v, StreamChat calls = %d; want an error and no agent call", evt, ai.getCalls())
 	}
 }
+
+// A chat turn writes, and a restricted project can be read but not changed, so a
+// turn on a restricted project is refused before the AI agent is called; a ping
+// still works. A restricted project can still be connected to.
+func TestHandleWebSocket_ARestrictedProjectRefusesTurns(t *testing.T) {
+	const projectID = "11111111-1111-1111-1111-111111111111"
+	restricted := "Restricted"
+	v := &stubValidator{accept: "good-token"}
+	e := &stubEntity{project: entity.ProjectDetailsView{ID: projectID, Account: entity.ProjectAccountRef{ID: "acc-1"}}}
+	e.project.ClosureState = &restricted
+	ai := &stubStreamer{}
+	h := NewWebSocketHandler(ai, e, v, nil)
+	s := httptest.NewServer(http.HandlerFunc(h.HandleWebSocket))
+	defer s.Close()
+
+	dialer := websocket.Dialer{Subprotocols: []string{"cs-customer-portal", "good-token"}}
+	conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(s.URL, "http")+"/ws?sessionId="+projectID, nil)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	defer func() { _ = conn.Close() }()
+
+	read := func() wsEvent {
+		t.Helper()
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read failed: %v", err)
+		}
+		var evt wsEvent
+		_ = json.Unmarshal(data, &evt)
+		return evt
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, []byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	if evt := read(); evt.Type != "pong" {
+		t.Fatalf("ping answered with %+v, want pong", evt)
+	}
+	b, _ := json.Marshal(map[string]any{"type": "user_message", "conversationId": "", "message": "hi"})
+	if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+		t.Fatal(err)
+	}
+	if evt := read(); evt.Type != "error" || !strings.Contains(evt.Message, "restricted") {
+		t.Fatalf("event = %+v, want an error saying the project is restricted", evt)
+	}
+	if ai.getCalls() != 0 {
+		t.Fatalf("StreamChat calls = %d; the agent must not be reached for a restricted project", ai.getCalls())
+	}
+}

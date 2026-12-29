@@ -85,6 +85,11 @@ type Identity struct {
 	// and only narrows a scope that lists projects (it changes nothing for staff
 	// whose scope is unrestricted).
 	ExcludeSuspendedProjects bool
+	// ExcludeRestrictedProjects is set by the server, never read from a header: a
+	// write request that carried ExcludeSuspendedProjectsHeader also leaves the
+	// RESTRICTED projects out of the caller's scope, so a restricted project can be
+	// read but not changed. See server.callerIdentityMiddleware.
+	ExcludeRestrictedProjects bool
 }
 
 type ctxKey struct{}

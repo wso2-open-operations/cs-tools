@@ -54,9 +54,26 @@ const (
 	maxSuspendedProjectsPages = 5
 )
 
-// SuspendedProjectIndex answers which of the caller's own projects are suspended.
-// The cache is per process and has no cross-pod invalidation, which is why it is
-// only a hint.
+// Closure states (the project's overall state, as the project search spells them)
+// the guards act on.
+const (
+	closureSuspended  = "Suspended"
+	closureRestricted = "Restricted"
+)
+
+// ClosedProjects are the caller's own projects in a closed state, by lower-cased
+// id: SUSPENDED projects are closed to everything, RESTRICTED ones to writes.
+type ClosedProjects struct {
+	Suspended  map[string]bool
+	Restricted map[string]bool
+}
+
+// Any reports whether the caller has a suspended or a restricted project.
+func (c ClosedProjects) Any() bool { return len(c.Suspended) > 0 || len(c.Restricted) > 0 }
+
+// SuspendedProjectIndex answers which of the caller's own projects are suspended
+// or restricted. The cache is per process and has no cross-pod invalidation, which
+// is why it is only a hint.
 type SuspendedProjectIndex struct {
 	projects ProjectSearcher
 	ttl      time.Duration
@@ -67,7 +84,7 @@ type SuspendedProjectIndex struct {
 }
 
 type suspendedProjectsEntry struct {
-	ids       map[string]bool
+	closed    ClosedProjects
 	expiresAt time.Time
 }
 
@@ -76,47 +93,58 @@ func NewSuspendedProjectIndex(projects ProjectSearcher) *SuspendedProjectIndex {
 	return &SuspendedProjectIndex{projects: projects, ttl: suspendedProjectsTTL, now: time.Now, cache: map[string]suspendedProjectsEntry{}}
 }
 
-// IDs returns the lower-cased ids of the projects the caller is a registered
-// contact of whose closure state is Suspended, from a cache that lives for the TTL
-// in this process only. Treat it as a HINT: it can be up to the TTL stale, and
-// every pod has its own copy, so a decision that blocks a request must be
-// confirmed with Fresh. The hint is what keeps a caller with no suspended project
-// (nearly everyone) from costing any extra call.
-func (x *SuspendedProjectIndex) IDs(ctx context.Context, userID string) (map[string]bool, error) {
+// IDs returns the caller's suspended and restricted projects from a cache that
+// lives for the TTL in this process only. Treat it as a HINT: it can be up to the
+// TTL stale, and every pod has its own copy, so a decision that blocks a request
+// must be confirmed with Fresh. The hint is what keeps a caller with no closed
+// project (nearly everyone) from costing any extra call.
+func (x *SuspendedProjectIndex) IDs(ctx context.Context, userID string) (ClosedProjects, error) {
 	now := x.now()
 	x.mu.Lock()
 	if e, ok := x.cache[userID]; ok && now.Before(e.expiresAt) {
 		x.mu.Unlock()
-		return e.ids, nil
+		return e.closed, nil
 	}
 	x.mu.Unlock()
 	return x.Fresh(ctx, userID)
 }
 
 // Fresh asks entity-service now, ignoring the cache, and refreshes the cache with
-// the answer. The search is scoped to the caller's own memberships, so staff (who
-// see every project) are asked about their own projects only, and it asks with
-// suspended projects visible, or the answer would always be "none". A failed
+// the answer. The searches are scoped to the caller's own memberships, so staff
+// (who see every project) are asked about their own projects only, and they ask
+// with suspended projects visible, or the answer would always be "none". A failed
 // lookup is returned, never cached.
-func (x *SuspendedProjectIndex) Fresh(ctx context.Context, userID string) (map[string]bool, error) {
+func (x *SuspendedProjectIndex) Fresh(ctx context.Context, userID string) (ClosedProjects, error) {
 	now := x.now()
 	scoped := entity.WithScopeToMemberships(entity.WithSuspendedProjectsVisible(ctx))
-	ids := map[string]bool{}
-	for page := 0; page < maxSuspendedProjectsPages; page++ {
-		resp, err := x.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
-			Pagination:    entity.Pagination{Limit: suspendedProjectsPageSize, Offset: page * suspendedProjectsPageSize},
-			ClosureStatus: "Suspended",
-		})
-		if err != nil {
-			return nil, err
+	list := func(status string) (map[string]bool, error) {
+		ids := map[string]bool{}
+		for page := 0; page < maxSuspendedProjectsPages; page++ {
+			resp, err := x.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
+				Pagination:    entity.Pagination{Limit: suspendedProjectsPageSize, Offset: page * suspendedProjectsPageSize},
+				ClosureStatus: status,
+			})
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range resp.Projects {
+				ids[strings.ToLower(p.ID)] = true
+			}
+			if len(resp.Projects) < suspendedProjectsPageSize {
+				break
+			}
 		}
-		for _, p := range resp.Projects {
-			ids[strings.ToLower(p.ID)] = true
-		}
-		if len(resp.Projects) < suspendedProjectsPageSize {
-			break
-		}
+		return ids, nil
 	}
+	suspended, err := list(closureSuspended)
+	if err != nil {
+		return ClosedProjects{}, err
+	}
+	restricted, err := list(closureRestricted)
+	if err != nil {
+		return ClosedProjects{}, err
+	}
+	closed := ClosedProjects{Suspended: suspended, Restricted: restricted}
 
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -125,36 +153,44 @@ func (x *SuspendedProjectIndex) Fresh(ctx context.Context, userID string) (map[s
 			delete(x.cache, uid)
 		}
 	}
-	x.cache[userID] = suspendedProjectsEntry{ids: ids, expiresAt: now.Add(x.ttl)}
-	return ids, nil
+	x.cache[userID] = suspendedProjectsEntry{closed: closed, expiresAt: now.Add(x.ttl)}
+	return closed, nil
 }
 
-// Counts returns how many of the caller's projects are suspended and how many
-// they are a registered contact of in all, read live (nothing is cached). Both are
-// the totals entity-service reports for a one-row search, so they stay exact
-// however many projects the caller has: the list Fresh returns is capped, and a
-// decision must not compare a full count with a truncated list. The second search
-// runs only when the first finds a suspended project.
-func (x *SuspendedProjectIndex) Counts(ctx context.Context) (suspended, all int, err error) {
+// Counts returns how many of the caller's projects are suspended or restricted and
+// how many they are a registered contact of in all, read live (nothing is cached).
+// All are the totals entity-service reports for a one-row search, so they stay
+// exact however many projects the caller has: the lists Fresh returns are capped,
+// and a decision must not compare a full count with a truncated list. The count of
+// all projects is read only when there is a closed one.
+func (x *SuspendedProjectIndex) Counts(ctx context.Context) (closed, all int, err error) {
 	scoped := entity.WithScopeToMemberships(entity.WithSuspendedProjectsVisible(ctx))
-	count := func(req entity.SearchProjectsRequest) (int, error) {
-		resp, err := x.projects.SearchProjects(scoped, req)
+	count := func(status string) (int, error) {
+		resp, err := x.projects.SearchProjects(scoped, entity.SearchProjectsRequest{Pagination: entity.Pagination{Limit: 1}, ClosureStatus: status})
 		if err != nil {
 			return 0, err
 		}
 		return max(resp.Total, len(resp.Projects)), nil
 	}
-	suspended, err = count(entity.SearchProjectsRequest{Pagination: entity.Pagination{Limit: 1}, ClosureStatus: "Suspended"})
-	if err != nil || suspended == 0 {
-		return suspended, 0, err
+	suspended, err := count(closureSuspended)
+	if err != nil {
+		return 0, 0, err
 	}
-	all, err = count(entity.SearchProjectsRequest{Pagination: entity.Pagination{Limit: 1}})
-	return suspended, all, err
+	restricted, err := count(closureRestricted)
+	if err != nil {
+		return 0, 0, err
+	}
+	closed = suspended + restricted
+	if closed == 0 {
+		return 0, 0, nil
+	}
+	all, err = count("")
+	return closed, all, err
 }
 
 // SuspendedMemberGuard blocks the routes that have no project in them at all
 // (product updates, security vulnerabilities) for a caller whose projects are ALL
-// suspended. Those routes cannot be tied to one project, so the caller decides: a
+// suspended or restricted. Those routes cannot be tied to one project, so the caller decides: a
 // caller with at least one project that is not suspended keeps them (the request
 // cannot say which project it is for), a caller whose every project is suspended
 // has nothing they may use them for. The per-project routes are blocked by
@@ -201,22 +237,22 @@ func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		suspended, all, err := g.index.Counts(r.Context())
+		closed, all, err := g.index.Counts(r.Context())
 		if err != nil {
 			slog.ErrorContext(r.Context(), "could not check whether the caller's projects are suspended", "userID", user.UserID, "err", summarizeRoleErr(err))
 			writeSuspendedBlock(w, http.StatusServiceUnavailable, "Unable to verify project status. Please try again shortly.")
 			return
 		}
-		if suspended == 0 || all > suspended {
-			// No suspended project, or at least one that is not suspended: let the
-			// request through.
+		if closed == 0 || all > closed {
+			// No suspended or restricted project, or at least one that is neither:
+			// let the request through.
 			next.ServeHTTP(w, r)
 			return
 		}
 		// The request is not tied to one project, so the log carries the counts.
-		slog.WarnContext(r.Context(), "request blocked: project is suspended (all of the caller's projects are suspended)",
-			"userID", user.UserID, "suspendedProjects", suspended, "totalProjects", all, "method", r.Method, "path", r.URL.Path)
-		writeSuspendedBlock(w, http.StatusForbidden, "This is not available while all of your projects are suspended.")
+		slog.WarnContext(r.Context(), "request blocked: project is suspended or restricted (all of the caller's projects are)",
+			"userID", user.UserID, "closedProjects", closed, "totalProjects", all, "method", r.Method, "path", r.URL.Path)
+		writeSuspendedBlock(w, http.StatusForbidden, "This is not available while all of your projects are suspended or restricted.")
 	})
 }
 

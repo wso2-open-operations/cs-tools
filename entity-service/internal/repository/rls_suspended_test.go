@@ -1,53 +1,48 @@
-// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
-//
-// WSO2 LLC. licenses this file to you under the Apache License,
-// Version 2.0 (the "License"); you may not use this file except
-// in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
-
 package repository
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
 
-// The viewer project list row level security reads must leave suspended projects
-// out exactly when the scope says it already did, and not otherwise.
-func TestViewerProjectIDsStatement_SuspendedExclusion(t *testing.T) {
+// The viewer project list row level security reads must leave closed projects out
+// exactly when the scope says it already did, and not otherwise.
+func TestViewerProjectIDsStatement_ClosureStateExclusion(t *testing.T) {
 	customer := SearchScope{ViewerEmail: "jane@example.com", ProjectIDs: []string{"p1"}}
 
 	plain, args := viewerProjectIDsStatement(customer)
-	if strings.Contains(plain, "SUSPENDED") || len(args) != 1 {
+	if strings.Contains(plain, "wso2_closure_state") || len(args) != 1 {
 		t.Fatalf("a plain customer scope must not exclude anything: %q %v", plain, args)
 	}
 
-	customer.ExcludeSuspendedProjects = true
-	excl, args := viewerProjectIDsStatement(customer)
-	if !strings.Contains(excl, "wso2_closure_state::TEXT IS DISTINCT FROM 'SUSPENDED'") || len(args) != 1 || args[0] != "jane@example.com" {
-		t.Fatalf("the excluding statement is wrong: %q %v", excl, args)
-	}
-	if !strings.HasPrefix(excl, "SELECT set_config('app.viewer_project_ids'") {
-		t.Fatalf("it must still set the same setting: %q", excl)
-	}
-	// The one difference between the two is the exclusion.
-	if strings.Replace(excl, suspendedProjectExclusion, "", 1) != plain {
-		t.Fatalf("the two statements differ by more than the exclusion:\n%q\n%q", plain, excl)
+	for _, states := range [][]string{{ClosureStateSuspended}, {ClosureStateSuspended, ClosureStateRestricted}} {
+		customer.ExcludedClosureStates = states
+		excl, args := viewerProjectIDsStatement(customer)
+		if !strings.Contains(excl, "p.wso2_closure_state::TEXT <> ALL($2::text[])") || len(args) != 2 || args[0] != "jane@example.com" {
+			t.Fatalf("the excluding statement is wrong: %q %v", excl, args)
+		}
+		if got, _ := args[1].([]string); !slices.Equal(got, states) {
+			t.Fatalf("the states are bound as a parameter, got %v want %v", args[1], states)
+		}
+		if strings.Contains(excl, "SUSPENDED") || strings.Contains(excl, "RESTRICTED") {
+			t.Fatalf("a state name must never be written into the statement: %q", excl)
+		}
+		if !strings.HasPrefix(excl, "SELECT set_config('app.viewer_project_ids'") {
+			t.Fatalf("it must still set the same setting: %q", excl)
+		}
+		if strings.Replace(excl, excludedClosureStatesPredicate("$2"), "", 1) != plain {
+			t.Fatalf("the two statements differ by more than the exclusion:\n%q\n%q", plain, excl)
+		}
 	}
 
 	// An unrestricted scope has no list to narrow, whatever the flag says.
-	for _, sc := range []SearchScope{{Unrestricted: true, ExcludeSuspendedProjects: true}, {Unrestricted: true, ReadOnly: true, ExcludeSuspendedProjects: true}} {
+	for _, sc := range []SearchScope{
+		{Unrestricted: true, ExcludedClosureStates: []string{ClosureStateSuspended}},
+		{Unrestricted: true, ReadOnly: true, ExcludedClosureStates: []string{ClosureStateSuspended}},
+	} {
 		sql, _ := viewerProjectIDsStatement(sc)
-		if strings.Contains(sql, "SUSPENDED") {
+		if strings.Contains(sql, "wso2_closure_state") {
 			t.Fatalf("an unrestricted scope must not be narrowed: %q", sql)
 		}
 	}

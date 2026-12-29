@@ -310,3 +310,129 @@ func TestSuspendedStatusGuard_UppercaseIDsAreTheSameProject(t *testing.T) {
 		t.Errorf("uppercase id on a page read: status = %d ran = %v, want it open", rec.Code, ran)
 	}
 }
+
+func projectViews(ids ...string) entity.SearchProjectsResponse {
+	var ps []entity.ProjectView
+	for _, id := range ids {
+		ps = append(ps, entity.ProjectView{ID: id})
+	}
+	return entity.SearchProjectsResponse{Total: len(ps), Projects: ps}
+}
+
+// statusGuardWith builds a guard for a caller with the given suspended and
+// restricted projects.
+func statusGuardWith(suspended, restricted []string, owners *fakeOwners) (*SuspendedStatusGuard, *fakeSearcher) {
+	s := &fakeSearcher{resp: projectViews(suspended...), restrictedResp: projectViews(restricted...)}
+	return NewSuspendedStatusGuard(NewSuspendedProjectIndex(s), owners, nil), s
+}
+
+// A restricted project can be read but not changed: every write under it is 403,
+// every read passes untouched.
+func TestSuspendedStatusGuard_RestrictedProjectsCanBeReadButNotChanged(t *testing.T) {
+	g, _ := statusGuardWith(nil, []string{suspendedID}, &fakeOwners{})
+	p := "/projects/" + suspendedID
+
+	for _, tc := range []struct{ method, path string }{
+		{"POST", p + "/deployments"},
+		{"PATCH", p},
+		{"DELETE", p + "/contacts/someone"},
+		{"POST", p + "/contacts"},
+		{"POST", p + "/registry-tokens"},
+		{"POST", p + "/conversations"},
+		{"POST", p + "/deployments/" + resourceID + "/license"},
+		{"PUT", p + "/anything"},
+	} {
+		rec, ran := serveStatus(t, g, tc.method, tc.path, http.StatusOK)
+		if rec.Code != http.StatusForbidden || ran || !strings.Contains(rec.Body.String(), "restricted") {
+			t.Errorf("%s %s: status = %d ran = %v body = %s; want 403 naming the restricted project", tc.method, tc.path, rec.Code, ran, rec.Body.String())
+		}
+	}
+	for _, tc := range []struct{ method, path string }{
+		{"GET", p},
+		{"GET", p + "/filters"},
+		{"GET", p + "/stats"},
+		{"GET", p + "/contacts"},
+		{"POST", p + "/cases/search"},
+		{"POST", p + "/instances/metrics/search"},
+		{"POST", p + "/deployments/search"},
+		{"POST", p + "/cases/time-cards/search"},
+	} {
+		rec, ran := serveStatus(t, g, tc.method, tc.path, http.StatusOK)
+		if rec.Code != http.StatusOK || !ran {
+			t.Errorf("%s %s: status = %d ran = %v; a restricted project can still be read", tc.method, tc.path, rec.Code, ran)
+		}
+	}
+}
+
+// A write to a restricted project's case, conversation, change request or
+// deployment, which entity-service refused as a 404, becomes a 403; a read is
+// not touched.
+func TestSuspendedStatusGuard_ARefusedWriteToARestrictedProjectsResourceIs403(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{"PATCH", "/cases/" + resourceID},
+		{"POST", "/cases/" + resourceID + "/comments"},
+		{"PATCH", "/conversations/" + resourceID},
+		{"PATCH", "/change-requests/" + resourceID},
+		{"PATCH", "/deployments/" + resourceID + "/products/x"},
+	} {
+		g, _ := statusGuardWith(nil, []string{suspendedID}, &fakeOwners{project: suspendedID})
+		rec, _ := serveStatus(t, g, tc.method, tc.path, http.StatusNotFound)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "restricted") || strings.Contains(rec.Body.String(), "downstream") {
+			t.Errorf("%s %s: status = %d body = %s; want the 404 replaced by the restricted 403", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// A read of the same resource that entity-service answered 404 stays a 404.
+	g, _ := statusGuardWith(nil, []string{suspendedID}, &fakeOwners{project: suspendedID})
+	if rec, _ := serveStatus(t, g, "GET", "/cases/"+resourceID, http.StatusNotFound); rec.Code != http.StatusNotFound {
+		t.Errorf("a read: status = %d, want the original 404", rec.Code)
+	}
+}
+
+// A suspended project is still closed to everything, and says so, even when the
+// caller also has a restricted one.
+func TestSuspendedStatusGuard_SuspendedWinsOverRestricted(t *testing.T) {
+	g, _ := statusGuardWith([]string{suspendedID}, []string{activeID}, &fakeOwners{})
+	rec, _ := serveStatus(t, g, "POST", "/projects/"+suspendedID+"/cases/search", http.StatusOK)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "suspended") {
+		t.Fatalf("suspended project: status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	rec, ran := serveStatus(t, g, "POST", "/projects/"+activeID+"/cases/search", http.StatusOK)
+	if rec.Code != http.StatusOK || !ran {
+		t.Fatalf("a read of the restricted project: status = %d ran = %v", rec.Code, ran)
+	}
+}
+
+// A stale hint for a restricted project (reopened since) never blocks a write.
+func TestSuspendedStatusGuard_AStaleRestrictedHintNeverBlocksAWrite(t *testing.T) {
+	g, s := statusGuardWith(nil, []string{suspendedID}, &fakeOwners{})
+	if rec, _ := serveStatus(t, g, "PATCH", "/projects/"+suspendedID, http.StatusOK); rec.Code != http.StatusForbidden {
+		t.Fatalf("restricted: status = %d, want 403", rec.Code)
+	}
+	s.mu.Lock()
+	s.restrictedResp = entity.SearchProjectsResponse{}
+	s.mu.Unlock()
+	if rec, ran := serveStatus(t, g, "PATCH", "/projects/"+suspendedID, http.StatusOK); rec.Code != http.StatusOK || !ran {
+		t.Fatalf("reopened: status = %d ran = %v; a stale cache entry must not block it", rec.Code, ran)
+	}
+}
+
+func TestIsWriteRequest(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		write        bool
+	}{
+		{"GET", "/cases/1", false}, {"HEAD", "/cases/1", false}, {"OPTIONS", "/cases", false},
+		{"POST", "/cases/search", false}, {"POST", "/projects/1/cases/time-cards/search", false},
+		{"POST", "/projects/1/instances/metrics/search", false}, {"POST", "/cases/aggregate", false},
+		{"POST", "/attachments/locate", false},
+		{"POST", "/cases", true}, {"POST", "/cases/1/comments", true}, {"PATCH", "/cases/1", true},
+		{"PUT", "/x", true}, {"DELETE", "/registry-tokens/1", true}, {"POST", "/projects/1/contacts/validate", true},
+		{"POST", "/projects/1/deployments/2/license", true}, {"POST", "/attachments/upload", true},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if got := isWriteRequest(req); got != tc.write {
+			t.Errorf("%s %s: isWriteRequest = %v, want %v", tc.method, tc.path, got, tc.write)
+		}
+	}
+}

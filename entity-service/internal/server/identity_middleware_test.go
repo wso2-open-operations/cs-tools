@@ -188,3 +188,33 @@ func (s identityEchoAccess) ResolveScope(ctx context.Context) (service.AccessSco
 	*s.got = auth.IdentityFromContext(ctx)
 	return service.AccessScope{}, nil
 }
+
+// A restricted project can be read but not changed: a write that already leaves
+// suspended projects out leaves restricted ones out too, and a read never does.
+func TestCallerIdentityMiddleware_RestrictedProjectsAreLeftOutOnlyOfWrites(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		header       bool
+		want         bool
+	}{
+		{http.MethodGet, "/cases/1", true, false},
+		{http.MethodPost, "/cases/search", true, false},
+		{http.MethodPost, "/projects/1/instances/metrics/search", true, false},
+		{http.MethodPatch, "/cases/1", true, true},
+		{http.MethodPost, "/cases", true, true},
+		{http.MethodPost, "/cases/1/comments", true, true},
+		{http.MethodDelete, "/registry-tokens/1", true, true},
+		// Without the header nothing is asked for, and nothing is added.
+		{http.MethodPatch, "/cases/1", false, false},
+		{http.MethodPost, "/cases", false, false},
+	} {
+		var got auth.Identity
+		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req = req.WithContext(auth.WithIdentity(req.Context(), auth.Identity{ExcludeSuspendedProjects: tc.header}))
+		callerIdentityMiddleware(identityEchoAccess{got: &got})(next).ServeHTTP(httptest.NewRecorder(), req)
+		if got.ExcludeRestrictedProjects != tc.want {
+			t.Errorf("%s %s (header=%v): ExcludeRestrictedProjects = %v, want %v", tc.method, tc.path, tc.header, got.ExcludeRestrictedProjects, tc.want)
+		}
+	}
+}

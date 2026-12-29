@@ -34,6 +34,8 @@ type fakeSearcher struct {
 	calls int
 	last  entity.SearchProjectsRequest
 	resp  entity.SearchProjectsResponse // the suspended projects (ClosureStatus "Suspended")
+	// restrictedResp are the restricted projects (ClosureStatus "Restricted").
+	restrictedResp entity.SearchProjectsResponse
 	// allTotal is the number of projects the caller belongs to (a search with no
 	// closure filter).
 	allTotal int
@@ -47,6 +49,9 @@ func (f *fakeSearcher) SearchProjects(_ context.Context, req entity.SearchProjec
 	defer f.mu.Unlock()
 	f.calls++
 	f.last = req
+	if req.ClosureStatus == "Restricted" {
+		return f.restrictedResp, f.err
+	}
 	if req.ClosureStatus == "" {
 		if f.failTotal {
 			return entity.SearchProjectsResponse{}, errors.New("count failed")
@@ -151,8 +156,10 @@ func TestSuspendedMemberGuard_FailsClosedAndDoesNotCacheTheFailure(t *testing.T)
 	if rec.Code != http.StatusOK || !*reached {
 		t.Fatalf("after recovery: status = %d, reached = %v; the failure must not have been cached", rec.Code, *reached)
 	}
-	if s.callCount() != 2 {
-		t.Fatalf("searches = %d, want 2", s.callCount())
+	// The failed request stopped at its first search; the recovered one made the
+	// two counts (suspended, restricted) and found nothing closed.
+	if s.callCount() != 3 {
+		t.Fatalf("searches = %d, want 3", s.callCount())
 	}
 }
 
@@ -180,9 +187,9 @@ func TestSuspendedMemberGuard_AlwaysReadsLive(t *testing.T) {
 	if rec, reached := guardRequest(g, "u1"); rec.Code != http.StatusForbidden || *reached {
 		t.Fatalf("suspended again: status = %d reached = %v; it must block at once", rec.Code, *reached)
 	}
-	// Two reads while blocked (suspended list, count), one while open (suspended
-	// list only), two again while blocked: every request is read live.
-	if s.callCount() != 5 {
+	// Three reads while blocked (suspended, restricted, all), two while open (nothing
+	// closed), three again while blocked: every request is read live.
+	if s.callCount() != 8 {
 		t.Fatalf("searches = %d, want live reads on every request", s.callCount())
 	}
 }
@@ -198,21 +205,21 @@ func TestSuspendedProjectIndex_CacheIsAHintPerUser(t *testing.T) {
 
 	ids, _ := idx.IDs(ctx, "u1")
 	idx.IDs(ctx, "u1")
-	if s.callCount() != 1 || !ids["p1"] {
-		t.Fatalf("searches = %d ids = %v; want one search, ids lower-cased", s.callCount(), ids)
+	if s.callCount() != 2 || !ids.Suspended["p1"] {
+		t.Fatalf("searches = %d ids = %v; want one lookup (a suspended and a restricted search), ids lower-cased", s.callCount(), ids)
 	}
 	idx.IDs(ctx, "u2")
-	if s.callCount() != 2 {
-		t.Fatalf("searches = %d, want one per user", s.callCount())
+	if s.callCount() != 4 {
+		t.Fatalf("searches = %d, want one lookup per user", s.callCount())
 	}
 	idx.Fresh(ctx, "u1")
-	if s.callCount() != 3 {
+	if s.callCount() != 6 {
 		t.Fatalf("Fresh must always search, searches = %d", s.callCount())
 	}
 	now = now.Add(suspendedProjectsTTL + time.Second)
 	idx.IDs(ctx, "u1")
-	if s.callCount() != 4 {
-		t.Fatalf("searches = %d, want a new search once the TTL has passed", s.callCount())
+	if s.callCount() != 8 {
+		t.Fatalf("searches = %d, want a new lookup once the TTL has passed", s.callCount())
 	}
 }
 
@@ -278,5 +285,27 @@ func TestAllowSuspendedProjects_ControlsTheEntityHeader(t *testing.T) {
 
 	if len(got) != 2 || got[0] != "true" || got[1] != "" {
 		t.Fatalf("headers sent = %q, want the exclusion on by default and off only behind AllowSuspendedProjects", got)
+	}
+}
+
+// The no-project routes (updates, security) treat a restricted project like a
+// suspended one: they are refused only when every project of the caller is closed.
+func TestSuspendedMemberGuard_RestrictedCountsAsClosed(t *testing.T) {
+	one := func(id string) entity.SearchProjectsResponse {
+		return entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: id}}}
+	}
+	for name, tc := range map[string]struct {
+		s       *fakeSearcher
+		blocked bool
+	}{
+		"only a restricted project":                 {&fakeSearcher{allTotal: 1, restrictedResp: one("r1")}, true},
+		"one suspended and one restricted, no more": {&fakeSearcher{allTotal: 2, resp: one("s1"), restrictedResp: one("r1")}, true},
+		"a restricted project and an open one":      {&fakeSearcher{allTotal: 2, restrictedResp: one("r1")}, false},
+		"a suspended, a restricted and an open":     {&fakeSearcher{allTotal: 3, resp: one("s1"), restrictedResp: one("r1")}, false},
+	} {
+		rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(tc.s), nil), "u1")
+		if (rec.Code == http.StatusForbidden) != tc.blocked || *reached == tc.blocked {
+			t.Errorf("%s: status = %d reached = %v, want blocked = %v", name, rec.Code, *reached, tc.blocked)
+		}
 	}
 }

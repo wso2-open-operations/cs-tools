@@ -36,7 +36,10 @@ type ProjectOwnerLookup interface {
 	SearchDeployments(ctx context.Context, req entity.SearchDeploymentsRequest) (entity.SearchDeploymentsResponse, error)
 }
 
-const suspendedProjectMessage = "This project is suspended."
+const (
+	suspendedProjectMessage  = "This project is suspended."
+	restrictedProjectMessage = "This project is restricted."
+)
 
 // uuidSegmentRe matches a dashed UUID in either case: the handlers accept both, and
 // NormalizeSysIDs leaves an already dashed UUID as it was sent. Callers lower-case
@@ -44,7 +47,9 @@ const suspendedProjectMessage = "This project is suspended."
 var uuidSegmentRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // SuspendedStatusGuard makes the answer for a suspended project 403 "This project
-// is suspended." instead of entity-service's 404. entity-service already refuses
+// is suspended." instead of entity-service's 404, and the answer for a WRITE to a
+// restricted project 403 "This project is restricted." (a restricted project can
+// be read, so a read passes untouched). entity-service already refuses
 // the request (a project out of the caller's scope looks the same as one that does
 // not exist), which is right for another tenant's data but wrong here: the caller
 // is a contact of the project and knows it exists. It never lets anything through
@@ -82,25 +87,41 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// The cached list is only a hint that this caller may have a suspended
+		// The cached lists are only a hint that this caller may have a closed
 		// project. Every decision below that blocks is confirmed with a live lookup,
 		// so a stale entry (this pod's cache, up to the TTL old, and the other pods
 		// have their own) can never block a project that was reopened.
 		hint, err := g.index.IDs(r.Context(), user.UserID)
-		if err != nil || len(hint) == 0 {
+		if err != nil || !hint.Any() {
 			next.ServeHTTP(w, r)
 			return
 		}
-		suspendedNow := func(project string) bool {
+		write := isWriteRequest(r)
+		// closedNow is the message for a project that is closed to this request right
+		// now, or "" when it is not.
+		closedNow := func(project string) string {
+			project = strings.ToLower(project)
+			suspendedHint, restrictedHint := hint.Suspended[project], hint.Restricted[project]
+			if !suspendedHint && !(restrictedHint && write) {
+				return ""
+			}
 			live, err := g.index.Fresh(r.Context(), user.UserID)
-			return err == nil && live[strings.ToLower(project)]
+			switch {
+			case err != nil:
+				return ""
+			case live.Suspended[project] && suspendedHint:
+				return suspendedProjectMessage
+			case live.Restricted[project] && restrictedHint && write:
+				return restrictedProjectMessage
+			}
+			return ""
 		}
 
 		segs := strings.Split(strings.ToLower(strings.Trim(r.URL.Path, "/")), "/")
 		if len(segs) >= 2 && segs[0] == "projects" && uuidSegmentRe.MatchString(segs[1]) {
-			if hint[segs[1]] && !suspendedPageRead(r.Method, segs) && suspendedNow(segs[1]) {
-				logSuspendedBlock(r, user.UserID, segs[1])
-				writeSuspendedBlock(w, http.StatusForbidden, suspendedProjectMessage)
+			if msg := closedNow(segs[1]); msg != "" && !(msg == suspendedProjectMessage && suspendedPageRead(r.Method, segs)) {
+				logSuspendedBlock(r, user.UserID, segs[1], msg)
+				writeSuspendedBlock(w, http.StatusForbidden, msg)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -113,21 +134,50 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 
 		sw := &holdNotFoundWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r)
-		sw.finish(func() bool {
+		sw.finish(func() (string, bool) {
 			project, ok := g.ownerOf(entity.WithSuspendedProjectsVisible(r.Context()), segs)
-			if !ok || !hint[strings.ToLower(project)] || !suspendedNow(project) {
-				return false
+			if !ok {
+				return "", false
 			}
-			logSuspendedBlock(r, user.UserID, project)
-			return true
+			msg := closedNow(project)
+			if msg == "" {
+				return "", false
+			}
+			logSuspendedBlock(r, user.UserID, project, msg)
+			return msg, true
 		})
 	})
 }
 
+// isWriteRequest reports whether r can change something, mirroring entity-service's
+// isReadRequest: a GET, HEAD or OPTIONS is a read, and so is a POST to a
+// search-style route (the filter is in the body). Anything else is a write, so a
+// new write route is covered by default.
+func isWriteRequest(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	case http.MethodPost:
+		if r.URL.Path == "/attachments/locate" {
+			return false
+		}
+		for _, suffix := range []string{"/search", "/search-all", "/aggregate", "/volume-trend"} {
+			if strings.HasSuffix(r.URL.Path, suffix) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // logSuspendedBlock records why a request was answered 403, so a support engineer
 // reading the log sees the reason and not a bare status. Ids only, no personal data.
-func logSuspendedBlock(r *http.Request, userID, projectID string) {
-	slog.WarnContext(r.Context(), "request blocked: project is suspended",
+func logSuspendedBlock(r *http.Request, userID, projectID, message string) {
+	reason := "project is suspended"
+	if message == restrictedProjectMessage {
+		reason = "project is restricted"
+	}
+	slog.WarnContext(r.Context(), "request blocked: "+reason,
 		"userID", userID, "projectID", projectID, "method", r.Method, "path", r.URL.Path)
 }
 
@@ -223,15 +273,15 @@ func (h *holdNotFoundWriter) Flush() {
 // Unwrap lets http.NewResponseController reach the real writer.
 func (h *holdNotFoundWriter) Unwrap() http.ResponseWriter { return h.ResponseWriter }
 
-// finish writes what was held: a 403 when replace says the resource belongs to a
-// suspended project, the original 404 otherwise.
-func (h *holdNotFoundWriter) finish(replace func() bool) {
+// finish writes what was held: a 403 with the message replace returns when the
+// resource belongs to a project closed to this request, the original 404 otherwise.
+func (h *holdNotFoundWriter) finish(replace func() (string, bool)) {
 	if !h.held {
 		return
 	}
-	if replace() {
+	if msg, ok := replace(); ok {
 		h.ResponseWriter.Header().Del("Content-Length")
-		writeSuspendedBlock(h.ResponseWriter, http.StatusForbidden, suspendedProjectMessage)
+		writeSuspendedBlock(h.ResponseWriter, http.StatusForbidden, msg)
 		return
 	}
 	h.ResponseWriter.WriteHeader(http.StatusNotFound)

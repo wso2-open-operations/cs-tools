@@ -265,8 +265,14 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isProjectSuspended(project) {
-		slog.WarnContext(r.Context(), "attempted to create case for suspended project", "userID", user.UserID, "projectID", req.ProjectID)
+		slog.WarnContext(r.Context(), "request blocked: project is suspended", "userID", user.UserID, "projectID", req.ProjectID, "method", r.Method, "path", r.URL.Path)
 		writeError(w, http.StatusForbidden, "Cannot create cases for a suspended project.")
+		return
+	}
+	// A restricted project can be read but not changed, and a new case is a change.
+	if isProjectRestricted(project) {
+		slog.WarnContext(r.Context(), "request blocked: project is restricted", "userID", user.UserID, "projectID", req.ProjectID, "method", r.Method, "path", r.URL.Path)
+		writeError(w, http.StatusForbidden, "Cannot create cases for a restricted project.")
 		return
 	}
 
@@ -706,8 +712,16 @@ func (h *CaseHandler) SearchCaseEscalations(w http.ResponseWriter, r *http.Reque
 // A passed end date deliberately does not count. Contract expiry used to be
 // treated as suspension here, which refused case creation the moment a contract
 // lapsed; per customer request an expired project keeps working and only an
-// explicit suspended closure state restricts it.
+// explicit suspended (or restricted, see isProjectRestricted) closure state
+// restricts it.
 func isProjectSuspended(project entity.ProjectDetailsView) bool {
 	return project.ClosureState != nil &&
 		strings.EqualFold(strings.TrimSpace(*project.ClosureState), "suspended")
+}
+
+// isProjectRestricted reports whether the project is in the Restricted closure
+// state: it can be read, but nothing in it may be changed.
+func isProjectRestricted(project entity.ProjectDetailsView) bool {
+	return project.ClosureState != nil &&
+		strings.EqualFold(strings.TrimSpace(*project.ClosureState), "restricted")
 }

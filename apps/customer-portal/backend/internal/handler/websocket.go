@@ -554,8 +554,8 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 	}
 }
 
-// projectOpen reports whether the connection's project is still open. A
-// suspended project, or a lookup that fails, refuses the message (fail closed) with
+// projectOpen reports whether the connection's project still accepts messages. A
+// suspended or restricted project, or a lookup that fails, refuses the message (fail closed) with
 // an error event, and the AI agent is never called. The read is live: the socket
 // can outlive the suspension by hours.
 func (h *WebSocketHandler) projectOpen(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID string) bool {
@@ -569,6 +569,13 @@ func (h *WebSocketHandler) projectOpen(ctx context.Context, conn *websocket.Conn
 	if isProjectSuspended(project) {
 		slog.WarnContext(ctx, "request blocked: project is suspended", "userID", user.UserID, "projectID", projectID, "path", "/ws")
 		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "This project is suspended."})
+		return false
+	}
+	// A chat turn writes (a conversation and its comments), and a restricted
+	// project can be read but not changed.
+	if isProjectRestricted(project) {
+		slog.WarnContext(ctx, "request blocked: project is restricted", "userID", user.UserID, "projectID", projectID, "path", "/ws")
+		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "This project is restricted."})
 		return false
 	}
 	return true

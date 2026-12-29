@@ -102,11 +102,12 @@ type SearchScope struct {
 	// account owner's "owned" view. ProjectIDs then holds the owned projects,
 	// and they are what row-level security shows (see viewerProjectIDsStatement).
 	ReadOnly bool
-	// ExcludeSuspendedProjects marks a scope whose ProjectIDs already leave out the
-	// projects in the SUSPENDED closure state (the customer portal backend asks for
-	// it on everything except the few reads that show a project is suspended). Row
-	// level security must then leave them out too: see viewerProjectIDsStatement.
-	ExcludeSuspendedProjects bool
+	// ExcludedClosureStates are the overall closure states (project.
+	// wso2_closure_state) whose projects ProjectIDs already leaves out: SUSPENDED
+	// whenever the customer portal backend asks for it (everything except the few
+	// reads that show a project is suspended), plus RESTRICTED on a write. Row level
+	// security must then leave them out too: see viewerProjectIDsStatement.
+	ExcludedClosureStates []string
 }
 
 // scopePredicate is the single place the "row belongs to one of the caller's

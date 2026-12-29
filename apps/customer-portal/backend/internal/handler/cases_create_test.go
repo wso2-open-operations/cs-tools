@@ -75,10 +75,30 @@ func TestCreateCase_SuspendedProject_Forbidden(t *testing.T) {
 	}
 }
 
+func TestCreateCase_RestrictedProject_Forbidden(t *testing.T) {
+	restricted := "Restricted"
+	mock := &mockCreateCaseClient{
+		project: entity.ProjectDetailsView{
+			ID:                   "11111111-1111-1111-1111-111111111111",
+			ProjectClosureFields: entity.ProjectClosureFields{ClosureState: &restricted},
+		},
+	}
+	h := NewCaseHandler(mock)
+
+	req := authedRequest(http.MethodPost, "/cases", `{"projectId":"11111111-1111-1111-1111-111111111111","title":"Test Case","description":"Details"}`)
+	rec := httptest.NewRecorder()
+	h.CreateCase(rec, req)
+
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "restricted") {
+		t.Fatalf("expected 403 naming the restricted project, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // A lapsed contract used to be refused here, which stopped a customer raising a
 // case the moment their contract expired. Per customer request an expired
-// project creates cases exactly like an active one; only an explicit suspended
-// closure state refuses (see TestCreateCase_SuspendedProject_Forbidden).
+// project creates cases exactly like an active one; only an explicit suspended or
+// restricted closure state refuses (see TestCreateCase_SuspendedProject_Forbidden
+// and TestCreateCase_RestrictedProject_Forbidden).
 func TestCreateCase_ExpiredProject_Success(t *testing.T) {
 	pastDate := time.Date(2026, 4, 26, 0, 0, 0, 0, time.UTC)
 	mock := &mockCreateCaseClient{
