@@ -4,14 +4,15 @@ Go HTTP server (`net/http`, Go 1.26+) that acts as a backend-for-frontend (BFF) 
 
 ## Middleware chain
 
-`SecurityHeaders → CorrelationID → Auth → Logger → Mux`
+`SecurityHeaders → CorrelationID → UserAgent → Auth → Logger → Mux`
 
 - `SecurityHeaders` (`internal/middleware/security_headers.go`): sets `X-Content-Type-Options: nosniff`, `Content-Security-Policy: upgrade-insecure-requests`, and `Strict-Transport-Security: max-age=31536000; includeSubDomains` on every response; outermost so headers are present even on auth failures
 - `CorrelationID` (`internal/middleware/correlation.go`): reads `X-CSM-Correlation-ID` from the incoming request or generates a UUID v4; stores the ID in context for the slog handler and for the entity client to forward; echoes the ID in the response header
+- `UserAgent` (`internal/middleware/useragent.go`): sanitizes the request's `User-Agent` (`SanitizeUserAgent`: printable ASCII only, anything else becomes `?`; cut at 256 characters with a trailing `...`), stores it in the context for the slog handler (every record carries `userAgent`) and for the entity clients, which send it to entity-service as `X-CSM-User-Agent` so its access log shows the user's browser rather than this backend's HTTP client. It is a client-controlled header, so only the sanitized value is logged or forwarded, and only to entity-service (not csm-ai, the engineering entity or any other upstream). The PLG sub-client has its own context key, so `plgmw.ForwardUserAgent` copies the value across, as `ForwardCorrelationID` does; a new outgoing entity-service request builder must set the header beside `X-CSM-Correlation-ID`
 - `Auth` (`internal/middleware/auth.go`): validates the `x-jwt-assertion` JWT and sets `UserInfo` in context. When `TokenValidatorEnabled` is true, the JWKS fetch runs through `x5cStrippingTransport`, which strips the `x5c` field from every key before `MicahParks/jwkset` parses the response — some IdPs (Asgardeo included) publish JWKS certs with a negative serial number, which Go's `crypto/x509` rejects since Go 1.23 and would otherwise make the whole JWK Set fail to load, even though verification only needs `n`/`e`. In Choreo deployments `TokenValidatorEnabled` is false (the gateway validates the JWT upstream), so this path only runs in local dev.
 - `Logger` (`internal/middleware/logger.go`): logs every completed request (method, path, status, elapsed) via slog; runs after Auth so both `correlationID` and `userID` are present in every record
 
-`middleware.ConfigureLogger()` must be called at startup — it wraps the default slog handler so that every `slog.*Context(r.Context(), …)` call anywhere in the codebase automatically includes `correlationID=<id>` when the context carries one.
+`middleware.ConfigureLogger()` must be called at startup — it wraps the default slog handler so that every `slog.*Context(r.Context(), …)` call anywhere in the codebase automatically includes `correlationID=<id>` (and `userAgent=<value>`) when the context carries one.
 
 ## Access control (roles)
 

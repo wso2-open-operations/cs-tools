@@ -140,7 +140,9 @@ The handler chain is assembled in `cmd/server/main.go`, outermost first:
 2. **CORS** answers preflights and sets `Access-Control-Allow-Origin` only for origins listed in
    `CORS_ALLOWED_ORIGINS`. It runs before Auth because a preflight carries no token.
 3. **CorrelationID** reads `X-CSM-Correlation-ID` or generates one, echoes it on the response, adds
-   it to every log line, and stores it for forwarding to upstreams.
+   it to every log line, and stores it for forwarding to upstreams. **UserAgent** then sanitizes the
+   `User-Agent` (printable ASCII, at most 256 characters), adds it to every log line as `userAgent`
+   and forwards it to entity-service as `X-CSM-User-Agent`.
 4. **Auth** validates the `x-jwt-assertion` token (signature through the JWKS endpoint, issuer,
    expiry, audience), requires `email` and `userid` claims, and puts a `UserInfo` (email, user id,
    names, roles) in the context. `GET /health` and `GET /health/dependencies` skip it. It also
