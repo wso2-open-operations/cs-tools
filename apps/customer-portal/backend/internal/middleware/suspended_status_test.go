@@ -17,8 +17,10 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -174,5 +176,39 @@ func TestSuspendedStatusGuard_NoSuspendedProjectOrFailedLookupDoesNothing(t *tes
 	g = NewSuspendedStatusGuard(NewSuspendedProjectIndex(failing), owners)
 	if rec, ran := serveStatus(t, g, "POST", "/projects/"+suspendedID+"/cases/search", http.StatusOK); rec.Code != http.StatusOK || !ran {
 		t.Errorf("a failed lookup must leave the request to entity-service: status = %d ran = %v", rec.Code, ran)
+	}
+}
+
+// Every 403 says why in the log, and a request that is not blocked logs nothing.
+// Not parallel: it swaps the process-wide default logger.
+func TestSuspendedGuards_LogTheReason(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	g := statusGuard([]string{suspendedID}, &fakeOwners{project: suspendedID})
+	serveStatus(t, g, "POST", "/projects/"+suspendedID+"/cases/search", http.StatusOK)
+	serveStatus(t, g, "GET", "/cases/"+resourceID, http.StatusNotFound)
+	if got := strings.Count(buf.String(), "project is suspended"); got != 2 {
+		t.Fatalf("reason logged %d times, want once per blocked request:\n%s", got, buf.String())
+	}
+	if !strings.Contains(buf.String(), "projectID="+suspendedID) || !strings.Contains(buf.String(), "level=WARN") {
+		t.Fatalf("the log line should name the project at WARN:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	other := statusGuard([]string{suspendedID}, &fakeOwners{project: activeID})
+	serveStatus(t, other, "GET", "/cases/"+resourceID, http.StatusNotFound)
+	serveStatus(t, other, "POST", "/projects/"+activeID+"/cases/search", http.StatusOK)
+	if buf.Len() != 0 {
+		t.Fatalf("a request that was not blocked must not log a block:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: suspendedID}}}}
+	guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s)), "u1")
+	if !strings.Contains(buf.String(), "project is suspended") {
+		t.Fatalf("the member guard's 403 should log the reason too:\n%s", buf.String())
 	}
 }

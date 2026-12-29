@@ -533,7 +533,8 @@ for the caller's own suspended projects: any path under `/projects/{id}` except 
 conversation, change request or deployment id whose resource belongs to a suspended project (looked up with `WithSuspendedProjectsVisible`). It only
 changes the status of what entity-service already refused, costs nothing for a caller with no suspended project, and leaves a failed lookup as the
 404. A route addressed by another id (a deployed product, a registry token, an attachment) still answers 404. Both guards share one cached
-`SuspendedProjectIndex`. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`) cannot be tied to
+`SuspendedProjectIndex`. Every 403 they send is logged at WARN as "request blocked: project is suspended" with the user id, project id, method and
+path, so the reason is in the log and not only the status. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`) cannot be tied to
 one project, so `middleware.SuspendedMemberGuard` refuses them (403) for a caller who is a registered contact of any suspended project (a search of the
 caller's own memberships, cached 30 s per user, failing closed with 503). Suspending or reopening a project therefore takes up to 30 s to reach those
 routes.

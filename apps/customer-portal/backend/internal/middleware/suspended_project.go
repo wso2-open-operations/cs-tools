@@ -150,7 +150,8 @@ func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 			return
 		}
 		if len(ids) > 0 {
-			slog.WarnContext(r.Context(), "request blocked: caller is a member of a suspended project", "userID", user.UserID, "path", r.URL.Path)
+			slog.WarnContext(r.Context(), "request blocked: project is suspended (the caller is a contact of a suspended project)",
+				"userID", user.UserID, "suspendedProjects", len(ids), "method", r.Method, "path", r.URL.Path)
 			writeSuspendedBlock(w, http.StatusForbidden, "This is not available while one of your projects is suspended.")
 			return
 		}

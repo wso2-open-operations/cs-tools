@@ -83,6 +83,7 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 		segs := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		if len(segs) >= 2 && segs[0] == "projects" && uuidSegmentRe.MatchString(segs[1]) {
 			if ids[segs[1]] && !suspendedPageRead(r.Method, segs) {
+				logSuspendedBlock(r, user.UserID, segs[1])
 				writeSuspendedBlock(w, http.StatusForbidden, suspendedProjectMessage)
 				return
 			}
@@ -98,13 +99,20 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 		next.ServeHTTP(sw, r)
 		sw.finish(func() bool {
 			project, ok := g.ownerOf(entity.WithSuspendedProjectsVisible(r.Context()), segs)
-			if !ok {
+			if !ok || !ids[strings.ToLower(project)] {
 				return false
 			}
-			slog.WarnContext(r.Context(), "request blocked: the resource belongs to a suspended project", "userID", user.UserID, "path", r.URL.Path)
-			return ids[strings.ToLower(project)]
+			logSuspendedBlock(r, user.UserID, project)
+			return true
 		})
 	})
+}
+
+// logSuspendedBlock records why a request was answered 403, so a support engineer
+// reading the log sees the reason and not a bare status. Ids only, no personal data.
+func logSuspendedBlock(r *http.Request, userID, projectID string) {
+	slog.WarnContext(r.Context(), "request blocked: project is suspended",
+		"userID", userID, "projectID", projectID, "method", r.Method, "path", r.URL.Path)
 }
 
 // suspendedPageRead is true for the project reads the suspended-project page makes.
