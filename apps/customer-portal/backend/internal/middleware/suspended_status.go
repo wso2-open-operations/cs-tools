@@ -55,7 +55,11 @@ var uuidSegmentRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 //     suspended projects (looked up with suspended projects visible).
 //
 // It does nothing for a caller with no suspended project, so the usual request
-// costs no extra call. A failed lookup leaves the answer as it was (404).
+// costs no extra call. The per-process cache only says "this caller may have a
+// suspended project"; a 403 is sent only after a live lookup confirms the project
+// is suspended right now, so with several pods a reopened project is never
+// blocked by a stale entry. A failed lookup leaves the answer as it was (404, or
+// whatever entity-service decided).
 type SuspendedStatusGuard struct {
 	index  *SuspendedProjectIndex
 	owners ProjectOwnerLookup
@@ -74,15 +78,23 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ids, err := g.index.IDs(r.Context(), user.UserID)
-		if err != nil || len(ids) == 0 {
+		// The cached list is only a hint that this caller may have a suspended
+		// project. Every decision below that blocks is confirmed with a live lookup,
+		// so a stale entry (this pod's cache, up to the TTL old, and the other pods
+		// have their own) can never block a project that was reopened.
+		hint, err := g.index.IDs(r.Context(), user.UserID)
+		if err != nil || len(hint) == 0 {
 			next.ServeHTTP(w, r)
 			return
+		}
+		suspendedNow := func(project string) bool {
+			live, err := g.index.Fresh(r.Context(), user.UserID)
+			return err == nil && live[strings.ToLower(project)]
 		}
 
 		segs := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		if len(segs) >= 2 && segs[0] == "projects" && uuidSegmentRe.MatchString(segs[1]) {
-			if ids[segs[1]] && !suspendedPageRead(r.Method, segs) {
+			if hint[segs[1]] && !suspendedPageRead(r.Method, segs) && suspendedNow(segs[1]) {
 				logSuspendedBlock(r, user.UserID, segs[1])
 				writeSuspendedBlock(w, http.StatusForbidden, suspendedProjectMessage)
 				return
@@ -99,7 +111,7 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 		next.ServeHTTP(sw, r)
 		sw.finish(func() bool {
 			project, ok := g.ownerOf(entity.WithSuspendedProjectsVisible(r.Context()), segs)
-			if !ok || !ids[strings.ToLower(project)] {
+			if !ok || !hint[strings.ToLower(project)] || !suspendedNow(project) {
 				return false
 			}
 			logSuspendedBlock(r, user.UserID, project)

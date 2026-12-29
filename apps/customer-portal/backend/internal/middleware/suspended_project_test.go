@@ -106,31 +106,61 @@ func TestSuspendedMemberGuard_FailsClosedAndDoesNotCacheTheFailure(t *testing.T)
 	}
 }
 
-func TestSuspendedMemberGuard_CachesPerUserUntilTheTTLEnds(t *testing.T) {
-	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1}}
-	idx := NewSuspendedProjectIndex(s)
-	g := NewSuspendedMemberGuard(idx)
-	now := time.Now()
-	idx.now = func() time.Time { return now }
+// The member guard has no other check behind it, so it never trusts a cached
+// answer: a reopened project unblocks at once (on every pod, whatever its cache
+// holds) and a newly suspended one blocks at once.
+func TestSuspendedMemberGuard_AlwaysReadsLive(t *testing.T) {
+	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
+	g := NewSuspendedMemberGuard(NewSuspendedProjectIndex(s))
 
-	guardRequest(g, "u1")
-	guardRequest(g, "u1")
-	if s.callCount() != 1 {
-		t.Fatalf("searches = %d, want the second request served from the cache", s.callCount())
-	}
-	guardRequest(g, "u2")
-	if s.callCount() != 2 {
-		t.Fatalf("searches = %d, want one per user", s.callCount())
+	if rec, reached := guardRequest(g, "u1"); rec.Code != http.StatusForbidden || *reached {
+		t.Fatalf("suspended: status = %d reached = %v", rec.Code, *reached)
 	}
 
-	// The project is reopened; once the TTL passes the caller is let through.
 	s.mu.Lock()
 	s.resp = entity.SearchProjectsResponse{}
 	s.mu.Unlock()
+	if rec, reached := guardRequest(g, "u1"); rec.Code != http.StatusOK || !*reached {
+		t.Fatalf("reopened: status = %d reached = %v; the next request must be let through, with no TTL to wait out", rec.Code, *reached)
+	}
+
+	s.mu.Lock()
+	s.resp = entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p2"}}}
+	s.mu.Unlock()
+	if rec, reached := guardRequest(g, "u1"); rec.Code != http.StatusForbidden || *reached {
+		t.Fatalf("suspended again: status = %d reached = %v; it must block at once", rec.Code, *reached)
+	}
+	if s.callCount() != 3 {
+		t.Fatalf("searches = %d, want one live read per request", s.callCount())
+	}
+}
+
+// The cached list is a hint for the status guard: one entry per user, reused until
+// the TTL ends, and only Fresh bypasses it.
+func TestSuspendedProjectIndex_CacheIsAHintPerUser(t *testing.T) {
+	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "P1"}}}}
+	idx := NewSuspendedProjectIndex(s)
+	now := time.Now()
+	idx.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	ids, _ := idx.IDs(ctx, "u1")
+	idx.IDs(ctx, "u1")
+	if s.callCount() != 1 || !ids["p1"] {
+		t.Fatalf("searches = %d ids = %v; want one search, ids lower-cased", s.callCount(), ids)
+	}
+	idx.IDs(ctx, "u2")
+	if s.callCount() != 2 {
+		t.Fatalf("searches = %d, want one per user", s.callCount())
+	}
+	idx.Fresh(ctx, "u1")
+	if s.callCount() != 3 {
+		t.Fatalf("Fresh must always search, searches = %d", s.callCount())
+	}
 	now = now.Add(suspendedProjectsTTL + time.Second)
-	rec, reached := guardRequest(g, "u1")
-	if rec.Code != http.StatusOK || !*reached {
-		t.Fatalf("after the TTL: status = %d, reached = %v", rec.Code, *reached)
+	idx.IDs(ctx, "u1")
+	if s.callCount() != 4 {
+		t.Fatalf("searches = %d, want a new search once the TTL has passed", s.callCount())
 	}
 }
 

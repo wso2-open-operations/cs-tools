@@ -212,3 +212,38 @@ func TestSuspendedGuards_LogTheReason(t *testing.T) {
 		t.Fatalf("the member guard's 403 should log the reason too:\n%s", buf.String())
 	}
 }
+
+// The scenario with several pods: this pod's cache still lists a project that was
+// reopened. A stale hint must never block it; the live lookup decides.
+func TestSuspendedStatusGuard_AStaleCacheNeverBlocksAReopenedProject(t *testing.T) {
+	searcher := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: suspendedID}}}}
+	owners := &fakeOwners{project: suspendedID}
+	g := NewSuspendedStatusGuard(NewSuspendedProjectIndex(searcher), owners)
+
+	// A first request fills this pod's cache while the project is suspended.
+	if rec, _ := serveStatus(t, g, "POST", "/projects/"+suspendedID+"/cases/search", http.StatusOK); rec.Code != http.StatusForbidden {
+		t.Fatalf("suspended: status = %d, want 403", rec.Code)
+	}
+
+	// The project is reopened (possibly through another pod); this pod's cache is stale.
+	searcher.mu.Lock()
+	searcher.resp = entity.SearchProjectsResponse{}
+	searcher.mu.Unlock()
+
+	rec, ran := serveStatus(t, g, "POST", "/projects/"+suspendedID+"/cases/search", http.StatusOK)
+	if rec.Code != http.StatusOK || !ran {
+		t.Fatalf("reopened: status = %d ran = %v; a stale cache entry must not block it", rec.Code, ran)
+	}
+
+	// A genuine 404 on the reopened project's resource stays a 404 too.
+	searcher.mu.Lock()
+	searcher.resp = entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: suspendedID}}}
+	searcher.mu.Unlock()
+	serveStatus(t, g, "GET", "/cases/"+resourceID, http.StatusNotFound) // refreshes the cache: suspended
+	searcher.mu.Lock()
+	searcher.resp = entity.SearchProjectsResponse{}
+	searcher.mu.Unlock()
+	if rec, _ := serveStatus(t, g, "GET", "/cases/"+resourceID, http.StatusNotFound); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "downstream") {
+		t.Fatalf("reopened resource: status = %d body = %s; want the original 404", rec.Code, rec.Body.String())
+	}
+}

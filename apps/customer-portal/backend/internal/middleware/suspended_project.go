@@ -42,8 +42,8 @@ func AllowSuspendedProjects(next http.Handler) http.Handler {
 }
 
 // suspendedProjectsTTL is how long a caller's list of suspended projects is
-// reused. A project that was just suspended (or reopened) takes at most this long
-// to start (or stop) being answered with 403 here.
+// reused as a hint (see SuspendedProjectIndex.IDs). Nothing that blocks a request
+// relies on it alone, so a reopened project is never blocked because of it.
 const suspendedProjectsTTL = 30 * time.Second
 
 // suspendedProjectsPageSize and maxSuspendedProjectsPages bound the lookup. A
@@ -55,8 +55,8 @@ const (
 )
 
 // SuspendedProjectIndex answers which of the caller's own projects are suspended.
-// It is shared by SuspendedMemberGuard and SuspendedStatusGuard so one caller costs
-// one lookup per TTL however many routes they use.
+// The cache is per process and has no cross-pod invalidation, which is why it is
+// only a hint.
 type SuspendedProjectIndex struct {
 	projects ProjectSearcher
 	ttl      time.Duration
@@ -77,10 +77,11 @@ func NewSuspendedProjectIndex(projects ProjectSearcher) *SuspendedProjectIndex {
 }
 
 // IDs returns the lower-cased ids of the projects the caller is a registered
-// contact of whose closure state is Suspended. The search is scoped to the
-// caller's own memberships, so staff (who see every project) are asked about
-// their own projects only, and it asks with suspended projects visible, or the
-// answer would always be "none". A failed lookup is returned, never cached.
+// contact of whose closure state is Suspended, from a cache that lives for the TTL
+// in this process only. Treat it as a HINT: it can be up to the TTL stale, and
+// every pod has its own copy, so a decision that blocks a request must be
+// confirmed with Fresh. The hint is what keeps a caller with no suspended project
+// (nearly everyone) from costing any extra call.
 func (x *SuspendedProjectIndex) IDs(ctx context.Context, userID string) (map[string]bool, error) {
 	now := x.now()
 	x.mu.Lock()
@@ -89,7 +90,16 @@ func (x *SuspendedProjectIndex) IDs(ctx context.Context, userID string) (map[str
 		return e.ids, nil
 	}
 	x.mu.Unlock()
+	return x.Fresh(ctx, userID)
+}
 
+// Fresh asks entity-service now, ignoring the cache, and refreshes the cache with
+// the answer. The search is scoped to the caller's own memberships, so staff (who
+// see every project) are asked about their own projects only, and it asks with
+// suspended projects visible, or the answer would always be "none". A failed
+// lookup is returned, never cached.
+func (x *SuspendedProjectIndex) Fresh(ctx context.Context, userID string) (map[string]bool, error) {
+	now := x.now()
 	scoped := entity.WithScopeToMemberships(entity.WithSuspendedProjectsVisible(ctx))
 	ids := map[string]bool{}
 	for page := 0; page < maxSuspendedProjectsPages; page++ {
@@ -133,9 +143,12 @@ func NewSuspendedMemberGuard(index *SuspendedProjectIndex) *SuspendedMemberGuard
 	return &SuspendedMemberGuard{index: index}
 }
 
-// Block wraps next so it runs only for a caller with no suspended project. When
-// the lookup fails the request is refused (503), never let through: an outage
-// must not open what a suspension closed.
+// Block wraps next so it runs only for a caller with no suspended project. The
+// answer is always read live (SuspendedProjectIndex.Fresh): these routes are rare
+// and have no other check behind them, so a reopened project must unblock at once
+// on every pod, and a newly suspended one must block at once. When the lookup
+// fails the request is refused (503), never let through: an outage must not open
+// what a suspension closed.
 func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := UserInfoFromContext(r.Context())
@@ -143,7 +156,7 @@ func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ids, err := g.index.IDs(r.Context(), user.UserID)
+		ids, err := g.index.Fresh(r.Context(), user.UserID)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "could not check whether the caller is a member of a suspended project", "userID", user.UserID, "err", summarizeRoleErr(err))
 			writeSuspendedBlock(w, http.StatusServiceUnavailable, "Unable to verify project status. Please try again shortly.")

@@ -532,12 +532,13 @@ not exist), so `middleware.SuspendedStatusGuard` (inside `NormalizeSysIDs`, in f
 for the caller's own suspended projects: any path under `/projects/{id}` except the three page reads, and a 404 from a route addressed by a case,
 conversation, change request or deployment id whose resource belongs to a suspended project (looked up with `WithSuspendedProjectsVisible`). It only
 changes the status of what entity-service already refused, costs nothing for a caller with no suspended project, and leaves a failed lookup as the
-404. A route addressed by another id (a deployed product, a registry token, an attachment) still answers 404. Both guards share one cached
+404. Its per-process 30 s cache (`SuspendedProjectIndex.IDs`) is only a hint that the caller may have a suspended project: a 403 is sent only after a
+live lookup (`Fresh`) confirms the project is suspended now, because the cache is per pod with no cross-pod invalidation and a stale entry must never
+block a reopened project. A route addressed by another id (a deployed product, a registry token, an attachment) still answers 404. Both guards share one
 `SuspendedProjectIndex`. Every 403 they send is logged at WARN as "request blocked: project is suspended" with the user id, project id, method and
 path, so the reason is in the log and not only the status. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`) cannot be tied to
 one project, so `middleware.SuspendedMemberGuard` refuses them (403) for a caller who is a registered contact of any suspended project (a search of the
-caller's own memberships, cached 30 s per user, failing closed with 503). Suspending or reopening a project therefore takes up to 30 s to reach those
-routes.
+caller's own memberships, read live on every request, failing closed with 503).
 
 ## Permissions: who may answer a change request
 
