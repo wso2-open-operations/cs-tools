@@ -539,7 +539,9 @@ block a reopened project. A route addressed by another id (a deployed product, a
 A **restricted** project (the end-date track has lapsed) can be read but not changed. Entity-service leaves it out of the scope of any write (see its
 CLAUDE.md), and the status guard answers 403 "This project is restricted." for a write under `/projects/{id}`, or a refused write to a case, conversation,
 change request or deployment of a restricted project, after the same live confirmation (`isWriteRequest` mirrors entity-service's `isReadRequest`: a GET, and
-a POST to a `/search`-style route, are reads; everything else is a write). **A write under `/projects/{id}` is checked live, never from the hint**: it costs
+a POST to a `/search`-style route, are reads; everything else is a write). **A write under `/projects/{id}` is checked live, never from the hint**, and it fails closed: if the
+project read fails (transport error, 5xx, timeout) the write is refused with 503 and the handler does not run, because the handler's own project read is a GET,
+which a restricted project still allows; only a 400, 401, 403 or 404 (the caller cannot see the project) is left to the handler. It costs
 one project read and no list lookup, and it must not depend on this pod's cache, because some writes go to a service entity-service does not guard (the
 deployment license call, registry tokens), so a project restricted a moment ago must not slip through while the hint is still empty. A token addressed by its
 own id (`DELETE /registry-tokens/{id}`, `POST /registry-tokens/{id}/regenerate`) is refused in `authorizeTokenAction` once the token's project is known (live,

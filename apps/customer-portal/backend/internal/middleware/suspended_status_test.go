@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 )
 
@@ -458,11 +459,35 @@ func TestSuspendedStatusGuard_ALiveWriteCheckCostsOneProjectReadAndNoListLookup(
 	}
 }
 
-// A failed project read leaves the decision to the handler and to entity-service.
-func TestSuspendedStatusGuard_AFailedLiveWriteCheckLeavesTheRequestToTheHandler(t *testing.T) {
-	g, _ := statusGuardWith(nil, nil, &fakeOwners{getProjectErr: errors.New("down")})
-	if rec, ran := serveStatus(t, g, "PATCH", "/projects/"+suspendedID, http.StatusOK); rec.Code != http.StatusOK || !ran {
-		t.Fatalf("status = %d ran = %v; the handler and entity-service still refuse what they must", rec.Code, ran)
+// A write whose project state cannot be confirmed fails closed: the handler's own
+// project read is a GET, which a restricted project still allows, so it would not
+// catch what the guard could not. A transient failure refuses the write (503) and
+// the handler never runs; the caller can retry.
+func TestSuspendedStatusGuard_AFailedLiveWriteCheckFailsClosed(t *testing.T) {
+	for name, err := range map[string]error{
+		"a transport failure": errors.New("connection reset"),
+		"an upstream 500":     apierror.NewUpstreamError(http.StatusInternalServerError, nil),
+		"an upstream 503":     apierror.NewUpstreamError(http.StatusServiceUnavailable, nil),
+		"a gateway timeout":   apierror.NewUpstreamError(http.StatusGatewayTimeout, nil),
+		"a deadline exceeded": context.DeadlineExceeded,
+	} {
+		g, _ := statusGuardWith(nil, nil, &fakeOwners{getProjectErr: err})
+		rec, ran := serveStatus(t, g, "POST", "/projects/"+suspendedID+"/deployments/"+resourceID+"/license", http.StatusOK)
+		if rec.Code != http.StatusServiceUnavailable || ran {
+			t.Errorf("%s: status = %d ran = %v; want 503 and the handler not run", name, rec.Code, ran)
+		}
+	}
+}
+
+// When entity-service says the caller cannot see the project, the project is not
+// theirs to write to and the handler's own refusal must reach them as before.
+func TestSuspendedStatusGuard_AProjectTheCallerCannotSeeIsLeftToTheHandler(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusUnauthorized, http.StatusBadRequest} {
+		g, _ := statusGuardWith(nil, nil, &fakeOwners{getProjectErr: apierror.NewUpstreamError(status, nil)})
+		rec, ran := serveStatus(t, g, "PATCH", "/projects/"+suspendedID, http.StatusNotFound)
+		if !ran || rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "downstream") {
+			t.Errorf("upstream %d: status = %d ran = %v; want the handler to answer", status, rec.Code, ran)
+		}
 	}
 }
 

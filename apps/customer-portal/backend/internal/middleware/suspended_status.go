@@ -19,11 +19,13 @@ package middleware
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
 
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 )
 
@@ -97,7 +99,17 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 		// not slip through while this pod's hint is still empty. The cost is one
 		// project read per write, and only writes pay it.
 		if underProject && isWriteRequest(r) {
-			if msg := g.closedForWrites(r.Context(), segs[1]); msg != "" {
+			msg, err := g.closedForWrites(r.Context(), segs[1])
+			if err != nil {
+				// Fail closed: the handler's own project read does not enforce the
+				// restriction (it is a GET), so a write whose state could not be
+				// confirmed must not reach a service entity-service does not guard.
+				slog.ErrorContext(r.Context(), "could not confirm the project is open for writes; request refused",
+					"userID", user.UserID, "projectID", segs[1], "method", r.Method, "path", r.URL.Path, "err", summarizeRoleErr(err))
+				writeSuspendedBlock(w, http.StatusServiceUnavailable, "Unable to verify project status. Please try again shortly.")
+				return
+			}
+			if msg != "" {
 				logSuspendedBlock(r, user.UserID, segs[1], msg)
 				writeSuspendedBlock(w, http.StatusForbidden, msg)
 				return
@@ -169,20 +181,32 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 
 // closedForWrites is the message for a project that is closed to a write right now
 // (suspended or restricted), read live from entity-service with suspended projects
-// visible, or "" when it is open or the read fails: a failed read leaves the
-// decision to the handler and to entity-service, which refuse what they must.
-func (g *SuspendedStatusGuard) closedForWrites(ctx context.Context, projectID string) string {
+// visible, or "" when it is open. A read that fails is returned as an error, except
+// when entity-service says the caller cannot see the project (400, 401, 403, 404):
+// then the project is not theirs to write to, entity-service and the handler refuse
+// the write themselves, and that refusal must reach the caller as it always did.
+func (g *SuspendedStatusGuard) closedForWrites(ctx context.Context, projectID string) (string, error) {
 	project, err := g.owners.GetProject(entity.WithSuspendedProjectsVisible(ctx), projectID)
-	if err != nil || project.ClosureState == nil {
-		return ""
+	if err != nil {
+		var apiErr *apierror.Error
+		if errors.As(err, &apiErr) {
+			switch apiErr.StatusCode {
+			case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+				return "", nil
+			}
+		}
+		return "", err
+	}
+	if project.ClosureState == nil {
+		return "", nil
 	}
 	switch strings.ToLower(strings.TrimSpace(*project.ClosureState)) {
 	case "suspended":
-		return suspendedProjectMessage
+		return suspendedProjectMessage, nil
 	case "restricted":
-		return restrictedProjectMessage
+		return restrictedProjectMessage, nil
 	}
-	return ""
+	return "", nil
 }
 
 // isWriteRequest reports whether r can change something, mirroring entity-service's
