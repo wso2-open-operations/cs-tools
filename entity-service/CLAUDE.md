@@ -10073,8 +10073,9 @@ can send `x-exclude-suspended-projects: true`, and it only narrows. `AccessServi
 projects through `RegisteredProjectIDsExcluding`, leaving out those whose `project.wso2_closure_state` is `SUSPENDED`, and records the states in
 `SearchScope.ExcludedClosureStates`, which makes `viewerProjectIDsStatement` use `setViewerProjectIDsExcludingSQL` so row level security leaves the
 projects' rows out as well (the states are a bound `text[]` parameter, `excludedClosureStatesPredicate`). Every read or write behind `scope.ProjectIDs` or
-`app.viewer_project_ids` (cases, comments, attachments, deployments, deployed products, conversations, change requests, time cards, search) then answers
-404 for that project. **A restricted project can be read but not changed:** `callerIdentityMiddleware` sets `Identity.ExcludeRestrictedProjects` for any
+`app.viewer_project_ids` (cases, comments, attachments, deployments, deployed products, conversations, change requests, time cards) then leaves that
+project out. A by-id read or a write (`GET /projects/{id}`, `GET /cases/{id}`, a `PATCH`) answers 404 for it; a search (`POST /cases/search`,
+`POST /projects/search`, global search) answers 200 with that project's rows left out, so a client must not read an empty search result as "not found". **A restricted project can be read but not changed:** `callerIdentityMiddleware` sets `Identity.ExcludeRestrictedProjects` for any
 request that is not a plain read (`isReadRequest`: GET, HEAD, OPTIONS, and a POST to a search-style route; anything else is a write, so a new write route
 is covered by default) and that carried the header, and `RESTRICTED` is then left out of the scope too. A read keeps a restricted project. An unrestricted
 scope (staff, M2M, the CSM portal backend) ignores both. The portal backend omits the header only on the few reads that must show a project is suspended

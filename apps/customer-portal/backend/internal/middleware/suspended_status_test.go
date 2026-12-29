@@ -41,6 +41,23 @@ type fakeOwners struct {
 	project string // the project every resource belongs to
 	err     error
 	calls   int
+	// projectState is the closure state GetProject reports (live), "" for none.
+	projectState  string
+	getProjectErr error
+	projectReads  int
+}
+
+func (f *fakeOwners) GetProject(_ context.Context, id string) (entity.ProjectDetailsView, error) {
+	f.projectReads++
+	if f.getProjectErr != nil {
+		return entity.ProjectDetailsView{}, f.getProjectErr
+	}
+	p := entity.ProjectDetailsView{ID: id}
+	if f.projectState != "" {
+		state := f.projectState
+		p.ClosureState = &state
+	}
+	return p, nil
 }
 
 func (f *fakeOwners) GetCase(context.Context, string) (entity.CaseView, error) {
@@ -94,7 +111,7 @@ func statusGuard(suspended []string, owners *fakeOwners) *SuspendedStatusGuard {
 }
 
 func TestSuspendedStatusGuard_ProjectPathsAre403BeforeAnythingRuns(t *testing.T) {
-	g := statusGuard([]string{suspendedID}, &fakeOwners{})
+	g := statusGuard([]string{suspendedID}, &fakeOwners{projectState: "Suspended"})
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/projects/" + suspendedID + "/cases/search"},
 		{"GET", "/projects/" + suspendedID + "/contacts"},
@@ -208,7 +225,7 @@ func TestSuspendedGuards_LogTheReason(t *testing.T) {
 	}
 
 	buf.Reset()
-	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: suspendedID}}}}
+	s := &fakeSearcher{allProjects: []entity.ProjectView{closedAs(suspendedID, "Suspended")}}
 	guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
 	if !strings.Contains(buf.String(), "project is suspended") {
 		t.Fatalf("the member guard's 403 should log the reason too:\n%s", buf.String())
@@ -329,7 +346,7 @@ func statusGuardWith(suspended, restricted []string, owners *fakeOwners) (*Suspe
 // A restricted project can be read but not changed: every write under it is 403,
 // every read passes untouched.
 func TestSuspendedStatusGuard_RestrictedProjectsCanBeReadButNotChanged(t *testing.T) {
-	g, _ := statusGuardWith(nil, []string{suspendedID}, &fakeOwners{})
+	g, _ := statusGuardWith(nil, []string{suspendedID}, &fakeOwners{projectState: "Restricted"})
 	p := "/projects/" + suspendedID
 
 	for _, tc := range []struct{ method, path string }{
@@ -403,15 +420,60 @@ func TestSuspendedStatusGuard_SuspendedWinsOverRestricted(t *testing.T) {
 	}
 }
 
-// A stale hint for a restricted project (reopened since) never blocks a write.
-func TestSuspendedStatusGuard_AStaleRestrictedHintNeverBlocksAWrite(t *testing.T) {
-	g, s := statusGuardWith(nil, []string{suspendedID}, &fakeOwners{})
+// A write under a project is checked live, never from the hint: this pod's hint is
+// still empty for a project that was restricted a moment ago, and a write can reach
+// a service entity-service does not guard (the license and registry token calls).
+func TestSuspendedStatusGuard_AWriteIsCheckedLiveEvenWithAnEmptyHint(t *testing.T) {
+	owners := &fakeOwners{projectState: "Restricted"}
+	g, s := statusGuardWith(nil, nil, owners) // no closed project in the hint
+	p := "/projects/" + suspendedID
+
+	for _, tc := range []struct{ method, path string }{
+		{"PATCH", p},
+		{"POST", p + "/deployments/" + resourceID + "/license"},
+		{"POST", p + "/registry-tokens"},
+		{"POST", p + "/conversations/" + resourceID + "/messages"},
+	} {
+		rec, ran := serveStatus(t, g, tc.method, tc.path, http.StatusOK)
+		if rec.Code != http.StatusForbidden || ran || !strings.Contains(rec.Body.String(), "restricted") {
+			t.Errorf("%s %s: status = %d ran = %v; want 403 even though the hint is empty", tc.method, tc.path, rec.Code, ran)
+		}
+	}
+	// A read is not affected, and a restricted project can still be read.
+	if rec, ran := serveStatus(t, g, "GET", p+"/contacts", http.StatusOK); rec.Code != http.StatusOK || !ran {
+		t.Errorf("a read: status = %d ran = %v", rec.Code, ran)
+	}
+	_ = s
+}
+
+func TestSuspendedStatusGuard_ALiveWriteCheckCostsOneProjectReadAndNoListLookup(t *testing.T) {
+	owners := &fakeOwners{} // an open project
+	g, s := statusGuardWith(nil, nil, owners)
+	rec, ran := serveStatus(t, g, "PATCH", "/projects/"+suspendedID, http.StatusOK)
+	if rec.Code != http.StatusOK || !ran {
+		t.Fatalf("an open project: status = %d ran = %v", rec.Code, ran)
+	}
+	if owners.projectReads != 1 || s.callCount() != 0 {
+		t.Fatalf("project reads = %d list searches = %d; want one project read and no list lookup", owners.projectReads, s.callCount())
+	}
+}
+
+// A failed project read leaves the decision to the handler and to entity-service.
+func TestSuspendedStatusGuard_AFailedLiveWriteCheckLeavesTheRequestToTheHandler(t *testing.T) {
+	g, _ := statusGuardWith(nil, nil, &fakeOwners{getProjectErr: errors.New("down")})
+	if rec, ran := serveStatus(t, g, "PATCH", "/projects/"+suspendedID, http.StatusOK); rec.Code != http.StatusOK || !ran {
+		t.Fatalf("status = %d ran = %v; the handler and entity-service still refuse what they must", rec.Code, ran)
+	}
+}
+
+// A project that was reopened is never blocked: the write check reads its state now.
+func TestSuspendedStatusGuard_AReopenedProjectIsNotBlockedForWrites(t *testing.T) {
+	owners := &fakeOwners{projectState: "Restricted"}
+	g, _ := statusGuardWith(nil, []string{suspendedID}, owners)
 	if rec, _ := serveStatus(t, g, "PATCH", "/projects/"+suspendedID, http.StatusOK); rec.Code != http.StatusForbidden {
 		t.Fatalf("restricted: status = %d, want 403", rec.Code)
 	}
-	s.mu.Lock()
-	s.restrictedResp = entity.SearchProjectsResponse{}
-	s.mu.Unlock()
+	owners.projectState = "" // reopened
 	if rec, ran := serveStatus(t, g, "PATCH", "/projects/"+suspendedID, http.StatusOK); rec.Code != http.StatusOK || !ran {
 		t.Fatalf("reopened: status = %d ran = %v; a stale cache entry must not block it", rec.Code, ran)
 	}
@@ -433,6 +495,75 @@ func TestIsWriteRequest(t *testing.T) {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		if got := isWriteRequest(req); got != tc.write {
 			t.Errorf("%s %s: isWriteRequest = %v, want %v", tc.method, tc.path, got, tc.write)
+		}
+	}
+}
+
+// Nothing here may change what an OPEN project does. Whatever the caller's other
+// projects are, every method and route under an open project (or one with no
+// state, or a state the guards do not act on) reaches its handler exactly as it
+// would without the guards, and a resource in it keeps whatever status it had.
+func TestOpenProjectsAreNeverAffected(t *testing.T) {
+	routes := []struct{ method, path string }{
+		{"GET", "/projects/" + activeID},
+		{"GET", "/projects/" + activeID + "/contacts"},
+		{"POST", "/projects/" + activeID + "/cases/search"},
+		{"POST", "/projects/" + activeID + "/deployments"},
+		{"PATCH", "/projects/" + activeID},
+		{"DELETE", "/projects/" + activeID + "/contacts/someone"},
+		{"POST", "/projects/" + activeID + "/registry-tokens"},
+		{"POST", "/projects/" + activeID + "/deployments/" + resourceID + "/license"},
+		{"POST", "/projects/" + activeID + "/conversations/" + resourceID + "/messages"},
+	}
+	// The caller's OTHER projects: none, or one suspended and one restricted.
+	others := map[string]struct{ suspended, restricted []string }{
+		"no other closed project":      {nil, nil},
+		"a suspended and a restricted": {[]string{suspendedID}, []string{"eeeeeeee-1111-4111-8111-aaaaaaaaaaaa"}},
+	}
+	for _, state := range []string{"Open", "OPEN", "", "Read Only", "Closed"} {
+		for name, o := range others {
+			owners := &fakeOwners{projectState: state, project: activeID}
+			g, _ := statusGuardWith(o.suspended, o.restricted, owners)
+			for _, rt := range routes {
+				for _, downstream := range []int{http.StatusOK, http.StatusCreated, http.StatusNoContent, http.StatusBadRequest, http.StatusNotFound} {
+					rec, ran := serveStatus(t, g, rt.method, rt.path, downstream)
+					if rec.Code != downstream || !ran || !strings.Contains(rec.Body.String(), "downstream") {
+						t.Errorf("state %q, %s: %s %s answered %d (ran=%v); want the handler's own %d untouched", state, name, rt.method, rt.path, rec.Code, ran, downstream)
+					}
+				}
+			}
+			// A resource in the open project keeps its own status, including a 404.
+			for _, downstream := range []int{http.StatusOK, http.StatusNotFound} {
+				for _, rt := range []struct{ method, path string }{
+					{"GET", "/cases/" + resourceID}, {"PATCH", "/cases/" + resourceID}, {"POST", "/cases/" + resourceID + "/comments"},
+					{"GET", "/conversations/" + resourceID}, {"PATCH", "/change-requests/" + resourceID},
+					{"PATCH", "/deployments/" + resourceID + "/products/x"},
+				} {
+					rec, _ := serveStatus(t, g, rt.method, rt.path, downstream)
+					if rec.Code != downstream || !strings.Contains(rec.Body.String(), "downstream") {
+						t.Errorf("state %q, %s: %s %s answered %d; want its own %d untouched", state, name, rt.method, rt.path, rec.Code, downstream)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A caller whose projects are all open (or open plus closed ones) keeps the routes
+// with no project in them.
+func TestOpenProjectsKeepTheRoutesWithNoProject(t *testing.T) {
+	for name, projects := range map[string][]entity.ProjectView{
+		"all open":                  {{ID: "a"}, {ID: "b"}},
+		"no state":                  {{ID: "a"}},
+		"read only and closed":      {closedAs("a", "Read Only"), closedAs("b", "Closed")},
+		"open and a suspended one":  {{ID: "a"}, closedAs("b", "Suspended")},
+		"open and a restricted one": {{ID: "a"}, closedAs("b", "Restricted")},
+		"no project at all":         {},
+	} {
+		s := &fakeSearcher{allProjects: projects}
+		rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
+		if rec.Code != http.StatusOK || !*reached {
+			t.Errorf("%s: status = %d reached = %v; want it let through", name, rec.Code, *reached)
 		}
 	}
 }

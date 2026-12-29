@@ -539,7 +539,11 @@ block a reopened project. A route addressed by another id (a deployed product, a
 A **restricted** project (the end-date track has lapsed) can be read but not changed. Entity-service leaves it out of the scope of any write (see its
 CLAUDE.md), and the status guard answers 403 "This project is restricted." for a write under `/projects/{id}`, or a refused write to a case, conversation,
 change request or deployment of a restricted project, after the same live confirmation (`isWriteRequest` mirrors entity-service's `isReadRequest`: a GET, and
-a POST to a `/search`-style route, are reads; everything else is a write). `CreateCase` and every chat WebSocket message (a chat turn writes) refuse a
+a POST to a `/search`-style route, are reads; everything else is a write). **A write under `/projects/{id}` is checked live, never from the hint**: it costs
+one project read and no list lookup, and it must not depend on this pod's cache, because some writes go to a service entity-service does not guard (the
+deployment license call, registry tokens), so a project restricted a moment ago must not slip through while the hint is still empty. A token addressed by its
+own id (`DELETE /registry-tokens/{id}`, `POST /registry-tokens/{id}/regenerate`) is refused in `authorizeTokenAction` once the token's project is known (live,
+staff exempt), for the same reason. `CreateCase` and every chat WebSocket message (a chat turn writes) refuse a
 restricted project too. The routes with no project in them treat it like a suspended one: refused only when every project of the caller is suspended or
 restricted. A restricted project can still be opened and read in the web UI, which already hides its action buttons (`isProjectRestricted`). Both guards share one
 `SuspendedProjectIndex`. Every 403 they send is logged at WARN as "request blocked: project is suspended" with the user id, method and path, so the reason is in the
@@ -547,8 +551,8 @@ log and not only the status. The status guard and the WebSocket add the project 
 the number of suspended projects and the caller's total instead. Its decision uses those two exact totals, never the capped list the status guard reads. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`, `POST /cases/classify`,
 `POST /conversations/recommendations/search`, `POST /deployment-usages`) cannot be tied to one project (the request does not say which project it is
 for), so `middleware.SuspendedMemberGuard` refuses them (403) only for a caller whose EVERY project is suspended or restricted: a caller with at least one
-project that is neither keeps them. It reads live searches of the caller's own memberships (the suspended and restricted totals, then the total) on every
-request, the total only when one is closed, and fails closed with 503. WSO2 staff are exempt from both guards (`StaffChecker`, `CachedRoleResolver.IsStaff`, the
+project that is neither keeps them. It reads one live listing of the caller's own memberships (each project carries its own state, so none is counted twice) on every request, and a
+caller with more projects than one listing holds is judged on the exact totals instead; it fails closed with 503. WSO2 staff are exempt from both guards (`StaffChecker`, `CachedRoleResolver.IsStaff`, the
 complement of `IsInternalNonStaff` among internal users), as entity-service leaves them unrestricted. The chat WebSocket checks the project at connect
 (403) and again on every message after a ping (a chat turn or a side channel), so a project suspended while a socket is open refuses the next
 message before the AI agent is called (`projectOpen`, fail closed). The guards lower-case the path, since the handlers accept an uppercase UUID.

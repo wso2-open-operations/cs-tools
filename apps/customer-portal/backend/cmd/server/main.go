@@ -219,12 +219,17 @@ func main() {
 	}
 
 	userHandler := handler.NewUserHandler(entityClient, scimClient, csmMigrationFirstAccess)
+	// Built before the handlers that need it: the staff checker they take is this
+	// resolver (staff are exempt from the restricted-project refusal).
+	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
+		WithInternalWriteGroups(internalWriteGroups).
+		WithProjectSearcher(entityClient)
 	projectHandler := handler.NewProjectHandler(entityClient)
 	projectStatsHandler := handler.NewProjectStatsHandler(entityClient)
 	// With the agent attached: a case raised from a Novera chat is reported
 	// back to it, so its effectiveness reporting can see escalations it did
 	// not drive itself.
-	caseHandler := handler.NewCaseHandlerWithAgent(entityClient, aiChatAgentWsClient)
+	caseHandler := handler.NewCaseHandlerWithAgent(entityClient, aiChatAgentWsClient).WithStaffChecker(roleResolver)
 	deploymentHandler := handler.NewDeploymentHandler(entityClient)
 	deployedProductHandler := handler.NewDeployedProductHandler(entityClient)
 	productHandler := handler.NewProductHandler(entityClient)
@@ -235,16 +240,13 @@ func main() {
 	catalogHandler := handler.NewCatalogHandler(entityClient)
 	timeCardHandler := handler.NewTimeCardHandler(entityClient)
 	aiChatHandler := handler.NewAIChatHandler(aiChatAgentClient, entityClient)
-	webSocketHandler := handler.NewWebSocketHandler(aiChatAgentWsClient, entityClient, tokenValidator, nil)
+	webSocketHandler := handler.NewWebSocketHandler(aiChatAgentWsClient, entityClient, tokenValidator, nil).WithStaffChecker(roleResolver)
 	productConsumptionHandler := handler.NewProductConsumptionHandler(productConsumptionClient, entityClient).WithUsageImportMode(usageImportMode)
 	globalHandler := handler.NewGlobalHandler(entityClient)
 	pendingVerificationHandler := handler.NewPendingVerificationHandler(entityClient)
 	instanceHandler := handler.NewInstanceHandler(entityClient)
-	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole)
+	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole).WithStaffChecker(roleResolver)
 	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts).WithIdentityLookup(scimClient)
-	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
-		WithInternalWriteGroups(internalWriteGroups).
-		WithProjectSearcher(entityClient)
 	userHandler.WithContactProjects(roleResolver)
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(entityClient,
 		func(w http.ResponseWriter, r *http.Request, m middleware.Module, a middleware.Action) bool {

@@ -115,6 +115,15 @@ type WebSocketHandler struct {
 	entity  entityCommentCreator
 	auth    wsTokenValidator
 	upgrade websocket.Upgrader
+	// staff exempts WSO2 staff from the restricted-project refusal, as entity-service
+	// leaves them unrestricted. nil treats every caller as a customer.
+	staff middleware.StaffChecker
+}
+
+// WithStaffChecker returns h with the staff exemption set.
+func (h *WebSocketHandler) WithStaffChecker(c middleware.StaffChecker) *WebSocketHandler {
+	h.staff = c
+	return h
 }
 
 // NewWebSocketHandler creates a WebSocketHandler backed by the given AI chat
@@ -573,7 +582,7 @@ func (h *WebSocketHandler) projectOpen(ctx context.Context, conn *websocket.Conn
 	}
 	// A chat turn writes (a conversation and its comments), and a restricted
 	// project can be read but not changed.
-	if isProjectRestricted(project) {
+	if isProjectRestricted(project) && !middleware.CallerIsStaff(ctx, h.staff) {
 		slog.WarnContext(ctx, "request blocked: project is restricted", "userID", user.UserID, "projectID", projectID, "path", "/ws")
 		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "This project is restricted."})
 		return false

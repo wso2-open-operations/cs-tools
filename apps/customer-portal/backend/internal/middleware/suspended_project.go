@@ -159,12 +159,41 @@ func (x *SuspendedProjectIndex) Fresh(ctx context.Context, userID string) (Close
 
 // Counts returns how many of the caller's projects are suspended or restricted and
 // how many they are a registered contact of in all, read live (nothing is cached).
-// All are the totals entity-service reports for a one-row search, so they stay
-// exact however many projects the caller has: the lists Fresh returns are capped,
-// and a decision must not compare a full count with a truncated list. The count of
-// all projects is read only when there is a closed one.
+// It counts both closed states from ONE listing of the caller's projects (each
+// project carries its own state, so none is counted twice and a state change
+// between two calls cannot skew the result). A caller with more projects than the
+// listing holds falls back to the exact totals entity-service reports for one-row
+// searches: a decision must not compare a full count with a truncated list.
 func (x *SuspendedProjectIndex) Counts(ctx context.Context) (closed, all int, err error) {
 	scoped := entity.WithScopeToMemberships(entity.WithSuspendedProjectsVisible(ctx))
+	listed, total := 0, 0
+	for page := 0; page < maxSuspendedProjectsPages; page++ {
+		resp, err := x.projects.SearchProjects(scoped, entity.SearchProjectsRequest{
+			Pagination: entity.Pagination{Limit: suspendedProjectsPageSize, Offset: page * suspendedProjectsPageSize},
+		})
+		if err != nil {
+			return 0, 0, err
+		}
+		total = resp.Total
+		for _, p := range resp.Projects {
+			listed++
+			if isClosedState(p.ClosureState) {
+				closed++
+			}
+		}
+		if len(resp.Projects) < suspendedProjectsPageSize {
+			break
+		}
+	}
+	if listed >= total {
+		return closed, listed, nil
+	}
+	return x.exactCounts(scoped)
+}
+
+// exactCounts reads the three totals separately, for a caller with more projects
+// than one listing holds. The count of all projects is read only when one is closed.
+func (x *SuspendedProjectIndex) exactCounts(scoped context.Context) (closed, all int, err error) {
 	count := func(status string) (int, error) {
 		resp, err := x.projects.SearchProjects(scoped, entity.SearchProjectsRequest{Pagination: entity.Pagination{Limit: 1}, ClosureStatus: status})
 		if err != nil {
@@ -188,6 +217,16 @@ func (x *SuspendedProjectIndex) Counts(ctx context.Context) (closed, all int, er
 	return closed, all, err
 }
 
+// isClosedState reports whether a project's overall closure state is Suspended or
+// Restricted.
+func isClosedState(state *string) bool {
+	if state == nil {
+		return false
+	}
+	s := strings.TrimSpace(*state)
+	return strings.EqualFold(s, closureSuspended) || strings.EqualFold(s, closureRestricted)
+}
+
 // SuspendedMemberGuard blocks the routes that have no project in them at all
 // (product updates, security vulnerabilities) for a caller whose projects are ALL
 // suspended or restricted. Those routes cannot be tied to one project, so the caller decides: a
@@ -209,9 +248,9 @@ type StaffChecker interface {
 	IsStaff(ctx context.Context) (bool, error)
 }
 
-// isStaff is false when no checker is set or the check fails: an unknown caller is
-// treated as a customer, so a failed check can only narrow access.
-func isStaff(ctx context.Context, c StaffChecker) bool {
+// CallerIsStaff is false when no checker is set or the check fails: an unknown
+// caller is treated as a customer, so a failed check can only narrow access.
+func CallerIsStaff(ctx context.Context, c StaffChecker) bool {
 	if c == nil {
 		return false
 	}
@@ -233,7 +272,7 @@ func NewSuspendedMemberGuard(index *SuspendedProjectIndex, staff StaffChecker) *
 func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := UserInfoFromContext(r.Context())
-		if user == nil || isStaff(r.Context(), g.staff) {
+		if user == nil || CallerIsStaff(r.Context(), g.staff) {
 			next.ServeHTTP(w, r)
 			return
 		}

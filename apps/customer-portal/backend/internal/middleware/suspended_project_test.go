@@ -36,6 +36,9 @@ type fakeSearcher struct {
 	resp  entity.SearchProjectsResponse // the suspended projects (ClosureStatus "Suspended")
 	// restrictedResp are the restricted projects (ClosureStatus "Restricted").
 	restrictedResp entity.SearchProjectsResponse
+	// allProjects, when set, is what an unfiltered search lists (each project with
+	// its own closure state), as the real search does.
+	allProjects []entity.ProjectView
 	// allTotal is the number of projects the caller belongs to (a search with no
 	// closure filter).
 	allTotal int
@@ -51,6 +54,9 @@ func (f *fakeSearcher) SearchProjects(_ context.Context, req entity.SearchProjec
 	f.last = req
 	if req.ClosureStatus == "Restricted" {
 		return f.restrictedResp, f.err
+	}
+	if req.ClosureStatus == "" && f.allProjects != nil {
+		return entity.SearchProjectsResponse{Total: len(f.allProjects), Projects: f.allProjects}, f.err
 	}
 	if req.ClosureStatus == "" {
 		if f.failTotal {
@@ -156,10 +162,10 @@ func TestSuspendedMemberGuard_FailsClosedAndDoesNotCacheTheFailure(t *testing.T)
 	if rec.Code != http.StatusOK || !*reached {
 		t.Fatalf("after recovery: status = %d, reached = %v; the failure must not have been cached", rec.Code, *reached)
 	}
-	// The failed request stopped at its first search; the recovered one made the
-	// two counts (suspended, restricted) and found nothing closed.
-	if s.callCount() != 3 {
-		t.Fatalf("searches = %d, want 3", s.callCount())
+	// The failed request stopped at its first search; the recovered one listed the
+	// caller's projects (none) and found nothing closed.
+	if s.callCount() != 2 {
+		t.Fatalf("searches = %d, want 2", s.callCount())
 	}
 }
 
@@ -187,9 +193,10 @@ func TestSuspendedMemberGuard_AlwaysReadsLive(t *testing.T) {
 	if rec, reached := guardRequest(g, "u1"); rec.Code != http.StatusForbidden || *reached {
 		t.Fatalf("suspended again: status = %d reached = %v; it must block at once", rec.Code, *reached)
 	}
-	// Three reads while blocked (suspended, restricted, all), two while open (nothing
-	// closed), three again while blocked: every request is read live.
-	if s.callCount() != 8 {
+	// Four reads while blocked (the listing, then the three exact counts it falls
+	// back to because this fake's listing is empty), three while open (nothing
+	// closed), four again while blocked: every request is read live.
+	if s.callCount() != 11 {
 		t.Fatalf("searches = %d, want live reads on every request", s.callCount())
 	}
 }
@@ -307,5 +314,48 @@ func TestSuspendedMemberGuard_RestrictedCountsAsClosed(t *testing.T) {
 		if (rec.Code == http.StatusForbidden) != tc.blocked || *reached == tc.blocked {
 			t.Errorf("%s: status = %d reached = %v, want blocked = %v", name, rec.Code, *reached, tc.blocked)
 		}
+	}
+}
+
+func closedAs(id, state string) entity.ProjectView {
+	v := entity.ProjectView{ID: id}
+	v.ClosureState = &state
+	return v
+}
+
+// The counts come from ONE listing of the caller's projects, each with its own
+// state, so a project is counted once and a state change between two calls cannot
+// skew them.
+func TestSuspendedProjectIndex_CountsFromOneListing(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		projects    []entity.ProjectView
+		closed, all int
+	}{
+		"none closed":              {[]entity.ProjectView{{ID: "a"}, {ID: "b"}}, 0, 2},
+		"one suspended":            {[]entity.ProjectView{closedAs("a", "Suspended"), {ID: "b"}}, 1, 2},
+		"suspended and restricted": {[]entity.ProjectView{closedAs("a", "SUSPENDED"), closedAs("b", " restricted "), {ID: "c"}}, 2, 3},
+		"all closed":               {[]entity.ProjectView{closedAs("a", "Suspended"), closedAs("b", "Restricted")}, 2, 2},
+		"other states are open":    {[]entity.ProjectView{closedAs("a", "Read Only"), closedAs("b", "Closed")}, 0, 2},
+	} {
+		s := &fakeSearcher{allProjects: tc.projects}
+		closed, all, err := NewSuspendedProjectIndex(s).Counts(ctx)
+		if err != nil || closed != tc.closed || all != tc.all || s.callCount() != 1 {
+			t.Errorf("%s: closed = %d all = %d err = %v searches = %d; want %d/%d from one search", name, closed, all, err, s.callCount(), tc.closed, tc.all)
+		}
+	}
+}
+
+// A caller with more projects than one listing holds is judged on the exact totals.
+func TestSuspendedProjectIndex_CountsFallBackToExactTotalsWhenTheListingIsCut(t *testing.T) {
+	over := suspendedProjectsPageSize*maxSuspendedProjectsPages + 1
+	s := &fakeSearcher{
+		allTotal:       over,
+		resp:           entity.SearchProjectsResponse{Total: over},
+		restrictedResp: entity.SearchProjectsResponse{},
+	}
+	closed, all, err := NewSuspendedProjectIndex(s).Counts(context.Background())
+	if err != nil || closed != over || all != over {
+		t.Fatalf("closed = %d all = %d err = %v; want the exact totals %d/%d", closed, all, err, over, over)
 	}
 }

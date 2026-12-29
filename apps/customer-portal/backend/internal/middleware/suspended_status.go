@@ -30,6 +30,7 @@ import (
 // ProjectOwnerLookup resolves a resource id to the project that owns it, for the
 // resources a caller addresses by their own id.
 type ProjectOwnerLookup interface {
+	GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error)
 	GetCase(ctx context.Context, id string) (entity.CaseView, error)
 	GetConversation(ctx context.Context, id string) (entity.ConversationDetails, error)
 	GetChangeRequest(ctx context.Context, id string) (entity.ChangeRequest, error)
@@ -83,10 +84,28 @@ func NewSuspendedStatusGuard(index *SuspendedProjectIndex, owners ProjectOwnerLo
 func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := UserInfoFromContext(r.Context())
-		if user == nil || isStaff(r.Context(), g.staff) {
+		if user == nil || CallerIsStaff(r.Context(), g.staff) {
 			next.ServeHTTP(w, r)
 			return
 		}
+		segs := strings.Split(strings.ToLower(strings.Trim(r.URL.Path, "/")), "/")
+		underProject := len(segs) >= 2 && segs[0] == "projects" && uuidSegmentRe.MatchString(segs[1])
+
+		// A write under a project is checked live, never from the hint below: some
+		// writes go to a service entity-service does not guard (the license and
+		// registry token calls), so a project that was restricted a moment ago must
+		// not slip through while this pod's hint is still empty. The cost is one
+		// project read per write, and only writes pay it.
+		if underProject && isWriteRequest(r) {
+			if msg := g.closedForWrites(r.Context(), segs[1]); msg != "" {
+				logSuspendedBlock(r, user.UserID, segs[1], msg)
+				writeSuspendedBlock(w, http.StatusForbidden, msg)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		// The cached lists are only a hint that this caller may have a closed
 		// project. Every decision below that blocks is confirmed with a live lookup,
 		// so a stale entry (this pod's cache, up to the TTL old, and the other pods
@@ -117,8 +136,7 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 			return ""
 		}
 
-		segs := strings.Split(strings.ToLower(strings.Trim(r.URL.Path, "/")), "/")
-		if len(segs) >= 2 && segs[0] == "projects" && uuidSegmentRe.MatchString(segs[1]) {
+		if underProject {
 			if msg := closedNow(segs[1]); msg != "" && !(msg == suspendedProjectMessage && suspendedPageRead(r.Method, segs)) {
 				logSuspendedBlock(r, user.UserID, segs[1], msg)
 				writeSuspendedBlock(w, http.StatusForbidden, msg)
@@ -147,6 +165,24 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 			return msg, true
 		})
 	})
+}
+
+// closedForWrites is the message for a project that is closed to a write right now
+// (suspended or restricted), read live from entity-service with suspended projects
+// visible, or "" when it is open or the read fails: a failed read leaves the
+// decision to the handler and to entity-service, which refuse what they must.
+func (g *SuspendedStatusGuard) closedForWrites(ctx context.Context, projectID string) string {
+	project, err := g.owners.GetProject(entity.WithSuspendedProjectsVisible(ctx), projectID)
+	if err != nil || project.ClosureState == nil {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(*project.ClosureState)) {
+	case "suspended":
+		return suspendedProjectMessage
+	case "restricted":
+		return restrictedProjectMessage
+	}
+	return ""
 }
 
 // isWriteRequest reports whether r can change something, mirroring entity-service's
