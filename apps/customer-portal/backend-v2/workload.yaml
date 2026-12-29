@@ -1,0 +1,20 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: customer-portal-backend-v2
+endpoints:
+- name: customer-portal-api
+  displayName: Customer Portal API
+  port: 8080
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml
+- name: customer-portal-websocket
+  displayName: Customer Portal Websocket
+  port: 8081
+  type: Websocket
+  basePath: /
+  visibility:
+  - external
+  schemaFile: asyncapi.yaml

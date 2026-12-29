@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: til-backend
+endpoints:
+- name: til-backend-api
+  displayName: Today I Learned API
+  port: 9090
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml
