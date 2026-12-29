@@ -92,6 +92,10 @@ failure class turns up during review that isn't on this list, add it here in the
       the internal-write-group gate entirely, and several routes already do this unintentionally
       (see the "Known gap" list in this app's `CLAUDE.md`); don't add a new one to that list.
 
+## Suspended projects
+
+- [ ] A new route that a suspended project's page must call is wrapped in `middleware.AllowSuspendedProjects`; every other new route is closed for a suspended project by default, and a route with no project in it that serves project content is wrapped in `SuspendedMemberGuard`.
+
 ## Logging
 
 - [ ] A request header (or any other value a caller chose) written to a log goes through a sanitizer first and is

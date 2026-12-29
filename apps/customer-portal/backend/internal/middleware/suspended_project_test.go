@@ -1,0 +1,199 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package middleware
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
+)
+
+type fakeSearcher struct {
+	mu    sync.Mutex
+	calls int
+	last  entity.SearchProjectsRequest
+	resp  entity.SearchProjectsResponse
+	err   error
+}
+
+func (f *fakeSearcher) SearchProjects(_ context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.last = req
+	return f.resp, f.err
+}
+
+func (f *fakeSearcher) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+func guardRequest(g *SuspendedMemberGuard, userID string) (*httptest.ResponseRecorder, *bool) {
+	reached := false
+	h := g.Block(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/updates/product-update-levels", nil)
+	if userID != "" {
+		req = req.WithContext(WithUserInfo(req.Context(), &UserInfo{UserID: userID}))
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec, &reached
+}
+
+func TestSuspendedMemberGuard_BlocksAMemberOfASuspendedProject(t *testing.T) {
+	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
+	rec, reached := guardRequest(NewSuspendedMemberGuard(s), "u1")
+	if rec.Code != http.StatusForbidden || *reached {
+		t.Fatalf("status = %d, reached = %v; want 403 and the handler not run", rec.Code, *reached)
+	}
+	if !strings.Contains(rec.Body.String(), "suspended") {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+	if s.last.ClosureStatus != "Suspended" || s.last.Pagination.Limit != 1 {
+		t.Fatalf("search = %+v, want only the suspended projects, one is enough", s.last)
+	}
+}
+
+func TestSuspendedMemberGuard_LetsAnOrdinaryCallerThrough(t *testing.T) {
+	s := &fakeSearcher{}
+	rec, reached := guardRequest(NewSuspendedMemberGuard(s), "u1")
+	if rec.Code != http.StatusOK || !*reached {
+		t.Fatalf("status = %d, reached = %v; want it let through", rec.Code, *reached)
+	}
+}
+
+// An outage must not open what a suspension closed.
+func TestSuspendedMemberGuard_FailsClosedAndDoesNotCacheTheFailure(t *testing.T) {
+	s := &fakeSearcher{err: errors.New("upstream down")}
+	g := NewSuspendedMemberGuard(s)
+	rec, reached := guardRequest(g, "u1")
+	if rec.Code != http.StatusServiceUnavailable || *reached {
+		t.Fatalf("status = %d, reached = %v; want 503 and the handler not run", rec.Code, *reached)
+	}
+	s.err = nil
+	rec, reached = guardRequest(g, "u1")
+	if rec.Code != http.StatusOK || !*reached {
+		t.Fatalf("after recovery: status = %d, reached = %v; the failure must not have been cached", rec.Code, *reached)
+	}
+	if s.callCount() != 2 {
+		t.Fatalf("searches = %d, want 2", s.callCount())
+	}
+}
+
+func TestSuspendedMemberGuard_CachesPerUserUntilTheTTLEnds(t *testing.T) {
+	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1}}
+	g := NewSuspendedMemberGuard(s)
+	now := time.Now()
+	g.now = func() time.Time { return now }
+
+	guardRequest(g, "u1")
+	guardRequest(g, "u1")
+	if s.callCount() != 1 {
+		t.Fatalf("searches = %d, want the second request served from the cache", s.callCount())
+	}
+	guardRequest(g, "u2")
+	if s.callCount() != 2 {
+		t.Fatalf("searches = %d, want one per user", s.callCount())
+	}
+
+	// The project is reopened; once the TTL passes the caller is let through.
+	s.mu.Lock()
+	s.resp = entity.SearchProjectsResponse{}
+	s.mu.Unlock()
+	now = now.Add(suspendedMemberTTL + time.Second)
+	rec, reached := guardRequest(g, "u1")
+	if rec.Code != http.StatusOK || !*reached {
+		t.Fatalf("after the TTL: status = %d, reached = %v", rec.Code, *reached)
+	}
+}
+
+func TestSuspendedMemberGuard_NoUserPassesThroughToTheHandler(t *testing.T) {
+	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1}}
+	rec, reached := guardRequest(NewSuspendedMemberGuard(s), "")
+	if !*reached || rec.Code != http.StatusOK || s.callCount() != 0 {
+		t.Fatalf("a request with no user is the handler's to refuse (401): status = %d reached = %v searches = %d", rec.Code, *reached, s.callCount())
+	}
+}
+
+// What the guard asks entity-service is part of its contract: scoped to the
+// caller's own memberships (so staff are asked about their own projects only) and
+// with suspended projects visible (or the answer would always be "none").
+func TestSuspendedMemberGuard_AsksEntityServiceTheRightQuestion(t *testing.T) {
+	var gotScope, gotExclude, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+			return
+		}
+		gotPath = r.URL.Path
+		gotScope = r.Header.Get("x-scope-to-memberships")
+		gotExclude = r.Header.Get("x-exclude-suspended-projects")
+		_, _ = w.Write([]byte(`{"projects":[],"total":0}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := entity.NewClient(entity.Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "c", ClientSecret: "s"})
+
+	rec, reached := guardRequest(NewSuspendedMemberGuard(c), "u1")
+	if rec.Code != http.StatusOK || !*reached {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if gotPath != "/projects/search" || gotScope != "true" || gotExclude != "" {
+		t.Fatalf("entity-service saw path=%q scope-to-memberships=%q exclude-suspended=%q", gotPath, gotScope, gotExclude)
+	}
+}
+
+// Every request asks entity-service to leave suspended projects out, except one
+// the route marked AllowSuspendedProjects.
+func TestAllowSuspendedProjects_ControlsTheEntityHeader(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+			return
+		}
+		got = append(got, r.Header.Get("x-exclude-suspended-projects"))
+		_, _ = w.Write([]byte(`{"projects":[],"total":0}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := entity.NewClient(entity.Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "c", ClientSecret: "s"})
+
+	call := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = c.SearchProjects(r.Context(), entity.SearchProjectsRequest{})
+	})
+	req := func() *http.Request { return httptest.NewRequest(http.MethodPost, "/projects/search", nil) }
+
+	call.ServeHTTP(httptest.NewRecorder(), req())
+	AllowSuspendedProjects(call).ServeHTTP(httptest.NewRecorder(), req())
+
+	if len(got) != 2 || got[0] != "true" || got[1] != "" {
+		t.Fatalf("headers sent = %q, want the exclusion on by default and off only behind AllowSuspendedProjects", got)
+	}
+}

@@ -10068,6 +10068,16 @@ not one shared allow-list -- see `AccessClientConfig`'s own doc comment:
   CustomerPortalBackendClientID` outright at startup (an unambiguous
   copy-paste mistake no ordering can resolve).
 
+**Suspended projects (`x-exclude-suspended-projects`).** Like `x-scope-to-memberships`, the customer portal backend's client id alone can send
+`x-exclude-suspended-projects: true`, and it only narrows. `AccessService.ResolveScope` then lists a customer's (or an internal user's contact)
+projects through `RegisteredProjectIDsNotSuspended` (the `project.wso2_closure_state` of the project is not `SUSPENDED`) and sets
+`SearchScope.ExcludeSuspendedProjects`, which makes `viewerProjectIDsStatement` use `setViewerProjectIDsNotSuspendedSQL` so row level security leaves
+the project's rows out as well. Every read or write behind `scope.ProjectIDs` or `app.viewer_project_ids` (cases, comments, attachments, deployments,
+deployed products, conversations, change requests, time cards, search) then answers 404 for that project. An unrestricted scope (staff, M2M, the CSM
+portal backend) ignores the header. The portal backend omits it only on the few reads that must show a project is suspended (the profile, the project
+and its filters and features, the project list). `suspendedProjectExclusion` is the one predicate; a new place that lists a caller's projects must use it
+when the scope asks for the exclusion.
+
 ### Where this is actually enforced
 
 `AccessService` is wired into, and enforced by:

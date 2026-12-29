@@ -87,6 +87,30 @@ func viewAllReadOnlyFromContext(ctx context.Context) bool {
 	return v
 }
 
+// excludeSuspendedProjectsHeader asks entity-service to leave the projects in the
+// SUSPENDED closure state out of the caller's scope, so a suspended project's
+// cases, deployments, conversations and every other row behind that scope can be
+// neither read nor changed. Every request carries it unless its context was
+// marked with WithSuspendedProjectsVisible. entity-service honours it only from
+// this backend's own client id and it can only narrow.
+const excludeSuspendedProjectsHeader = "x-exclude-suspended-projects"
+
+const suspendedProjectsVisibleKey ctxKey = "suspended-projects-visible"
+
+// WithSuspendedProjectsVisible returns a copy of ctx whose entity-service
+// requests do not ask for suspended projects to be left out. It is for the few
+// reads that must still see a suspended project, to tell the person it is
+// suspended: the project itself, its filters and features, the project list and
+// the profile. Everything else keeps the default.
+func WithSuspendedProjectsVisible(ctx context.Context) context.Context {
+	return context.WithValue(ctx, suspendedProjectsVisibleKey, true)
+}
+
+func suspendedProjectsVisibleFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(suspendedProjectsVisibleKey).(bool)
+	return v
+}
+
 // scopeToMembershipsHeader asks entity-service to scope an INTERNAL user to
 // the projects they are a registered contact of, exactly like it already
 // scopes an external user. entity-service honours it only from this
@@ -249,6 +273,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	}
 	if viewAllReadOnlyFromContext(ctx) {
 		req.Header.Set(viewAllReadOnlyHeader, "true")
+	}
+	if !suspendedProjectsVisibleFromContext(ctx) {
+		req.Header.Set(excludeSuspendedProjectsHeader, "true")
 	}
 
 	resp, err := c.http.Do(req)

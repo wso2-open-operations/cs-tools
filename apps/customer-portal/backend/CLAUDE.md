@@ -521,6 +521,17 @@ forwarded; the slog text handler quotes it, so quotes and `key=value` text stay 
 only, never to SCIM, the updates service or the chat agent. A new outgoing entity-service request builder must set it beside
 `X-CSM-Correlation-ID` (`userAgentFromContext`, `userAgentHeader`).
 
+**A suspended project is closed to the API.** `entity.Client` sends `x-exclude-suspended-projects: true` on every
+entity-service request, and entity-service then leaves suspended projects out of the caller's scope (its CLAUDE.md, "Suspended projects"), so every
+project-scoped read or write (cases, deployments, conversations, instances, contacts, stats, attachments, the global search, anything that gates on
+`GetProject`) answers 404. Only the reads the suspended-project page itself makes are wrapped in `middleware.AllowSuspendedProjects` in `main.go`:
+`GET /users/me`, `POST /projects/search`, `GET /projects/{id}` and its `/filters` and `/features`; `CreateCase` also asks with
+`entity.WithSuspendedProjectsVisible` so it can still answer 403 "Cannot create cases for a suspended project". A new route is closed by default;
+wrap it only if the suspended-project page needs it. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`) cannot be tied to
+one project, so `middleware.SuspendedMemberGuard` refuses them (403) for a caller who is a registered contact of any suspended project (a search of the
+caller's own memberships, cached 30 s per user, failing closed with 503). Suspending or reopening a project therefore takes up to 30 s to reach those
+routes.
+
 ## Permissions: who may answer a change request
 
 Route access comes from one matrix, `permissionMatrix` in `internal/middleware/rbac.go`

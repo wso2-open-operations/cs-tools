@@ -257,20 +257,27 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Routes with no project in them (product updates, security vulnerabilities) are
+	// closed to a caller who is a contact of a suspended project; see
+	// middleware.SuspendedMemberGuard. Every project-scoped route is closed by
+	// entity-service instead (middleware.AllowSuspendedProjects lists the few
+	// reads that stay open so the suspended-project page can render).
+	suspendedMembers := middleware.NewSuspendedMemberGuard(entityClient)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("GET /banners", handler.NewBannerHandler(entityClient).ListBanners)
 
-	mux.HandleFunc("GET /users/me", userHandler.GetMe)
+	mux.Handle("GET /users/me", middleware.AllowSuspendedProjects(http.HandlerFunc(userHandler.GetMe)))
 	mux.HandleFunc("PATCH /users/me", userHandler.PatchMe)
 
-	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
-	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
+	mux.Handle("POST /projects/search", middleware.AllowSuspendedProjects(http.HandlerFunc(projectHandler.SearchProjects)))
+	mux.Handle("GET /projects/{id}", middleware.AllowSuspendedProjects(http.HandlerFunc(projectHandler.GetProject)))
 	mux.Handle("PATCH /projects/{id}", middleware.RequirePermissionOrDefer(roleResolver, middleware.ModuleProjects, middleware.ActionUpdate)(http.HandlerFunc(projectHandler.PatchProject)))
-	mux.HandleFunc("GET /projects/{id}/filters", projectStatsHandler.GetProjectFilters)
-	mux.HandleFunc("GET /projects/{id}/features", projectStatsHandler.GetProjectFeatures)
+	mux.Handle("GET /projects/{id}/filters", middleware.AllowSuspendedProjects(http.HandlerFunc(projectStatsHandler.GetProjectFilters)))
+	mux.Handle("GET /projects/{id}/features", middleware.AllowSuspendedProjects(http.HandlerFunc(projectStatsHandler.GetProjectFeatures)))
 	mux.HandleFunc("GET /projects/{id}/stats", projectStatsHandler.GetProjectDashboardStats)
 	mux.HandleFunc("GET /projects/{id}/stats/cases", projectStatsHandler.GetProjectCaseStats)
 	mux.HandleFunc("GET /projects/{id}/stats/conversations", projectStatsHandler.GetProjectConversationStats)
@@ -364,9 +371,9 @@ func main() {
 	// to every user. Restored to the pre-RBAC registration. Who should hold
 	// Security Admin is a product decision; until it has one, there is no
 	// persona to gate on.
-	mux.HandleFunc("POST /products/vulnerabilities/search", productVulnerabilityHandler.SearchProductVulnerabilities)
-	mux.HandleFunc("GET /products/vulnerabilities/{id}", productVulnerabilityHandler.GetProductVulnerability)
-	mux.HandleFunc("GET /products/vulnerabilities/meta", globalHandler.GetVulnerabilityMeta)
+	mux.Handle("POST /products/vulnerabilities/search", suspendedMembers.Block(http.HandlerFunc(productVulnerabilityHandler.SearchProductVulnerabilities)))
+	mux.Handle("GET /products/vulnerabilities/{id}", suspendedMembers.Block(http.HandlerFunc(productVulnerabilityHandler.GetProductVulnerability)))
+	mux.Handle("GET /products/vulnerabilities/meta", suspendedMembers.Block(http.HandlerFunc(globalHandler.GetVulnerabilityMeta)))
 
 	mux.HandleFunc("GET /metadata", globalHandler.GetMetadata)
 	mux.HandleFunc("POST /search", globalHandler.GlobalSearch)
@@ -402,8 +409,8 @@ func main() {
 	mux.HandleFunc("POST /projects/{projectId}/deployments/{deploymentId}/license", productConsumptionHandler.GetDeploymentLicense)
 	mux.HandleFunc("POST /deployment-usages", productConsumptionHandler.ImportDeploymentUsage)
 
-	mux.HandleFunc("GET /updates/product-update-levels", updatesHandler.GetProductUpdateLevels)
-	mux.HandleFunc("POST /updates/levels/search", updatesHandler.SearchUpdatesBetweenUpdateLevels)
+	mux.Handle("GET /updates/product-update-levels", suspendedMembers.Block(http.HandlerFunc(updatesHandler.GetProductUpdateLevels)))
+	mux.Handle("POST /updates/levels/search", suspendedMembers.Block(http.HandlerFunc(updatesHandler.SearchUpdatesBetweenUpdateLevels)))
 
 	addr := ":" + mustPort("PORT", "8080")
 

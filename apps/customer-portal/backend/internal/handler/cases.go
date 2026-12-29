@@ -255,7 +255,9 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	project, err := h.entity.GetProject(r.Context(), req.ProjectID)
+	// Asked with suspended projects visible: every other call leaves them out, so
+	// this is the one place that can answer "suspended" instead of "not found".
+	project, err := h.entity.GetProject(entity.WithSuspendedProjectsVisible(r.Context()), req.ProjectID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed during CreateCase", "userID", user.UserID, "projectID", req.ProjectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to retrieve project details.")

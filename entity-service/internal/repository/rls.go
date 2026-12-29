@@ -35,13 +35,29 @@ import (
 // A membership counts only when it names the caller (linkedMemberUserExists):
 // its address matches AND its account_contact is linked to an active user with
 // that same address.
-var setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALESCE((
+var setViewerProjectIDsSQL = viewerProjectIDsSQL("")
+
+// setViewerProjectIDsNotSuspendedSQL is setViewerProjectIDsSQL for a request
+// that asked for suspended projects to be left out (SearchScope.
+// ExcludeSuspendedProjects): the same membership rule plus the project's overall
+// closure state not being SUSPENDED, so row level security hides a suspended
+// project's rows exactly as the project list in the scope does.
+var setViewerProjectIDsNotSuspendedSQL = viewerProjectIDsSQL(suspendedProjectExclusion)
+
+// suspendedProjectExclusion is the one predicate that says a project is out of a
+// customer's reach because it is suspended. It reads the same column the portal's
+// "suspended" notice and the closure process do.
+const suspendedProjectExclusion = ` AND p.wso2_closure_state::TEXT IS DISTINCT FROM 'SUSPENDED'`
+
+func viewerProjectIDsSQL(extra string) string {
+	return `SELECT set_config('app.viewer_project_ids', COALESCE((
 	SELECT array_agg(pc.project_id)::text FROM project_contact pc
 	JOIN project p ON p.id = pc.project_id AND p.is_active IS DISTINCT FROM FALSE
 	LEFT JOIN account a ON a.id = p.account_id
 	WHERE LOWER(pc.email) = LOWER(NULLIF($1, '')) AND pc.state = 'REGISTERED' AND a.deleted_on IS NULL
-	  AND ` + linkedMemberUserExists(`NULLIF($1, '')`) + `
+	  AND ` + linkedMemberUserExists(`NULLIF($1, '')`) + extra + `
 ), '{}'), true)`
+}
 
 // viewerProjectIDsStatement returns the statement that sets
 // app.viewer_project_ids for scope. Shared by setCallerIdentity and
@@ -61,6 +77,8 @@ func viewerProjectIDsStatement(scope SearchScope) (string, []any) {
 		// the policies say, with no extra round trip and no policy to maintain.
 		return "SELECT set_config('app.viewer_project_ids', $1, true), set_config('transaction_read_only', 'on', true)",
 			[]any{"{" + strings.Join(scope.ProjectIDs, ",") + "}"}
+	case scope.ExcludeSuspendedProjects:
+		return setViewerProjectIDsNotSuspendedSQL, []any{scope.ViewerEmail}
 	default:
 		return setViewerProjectIDsSQL, []any{scope.ViewerEmail}
 	}

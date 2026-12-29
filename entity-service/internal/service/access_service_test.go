@@ -30,12 +30,16 @@ import (
 type fakeAccessRepo struct {
 	users    []repository.AccessUser
 	projects []string
-	owner    bool
-	ownerErr error
+	// suspended are the ids in projects whose closure state is SUSPENDED;
+	// RegisteredProjectIDsNotSuspended leaves them out.
+	suspended []string
+	owner     bool
+	ownerErr  error
 	// userLookups/projectCalls count calls, so tests can prove the internal
 	// path never touches the database at all.
-	userLookups  int
-	projectCalls int
+	userLookups       int
+	projectCalls      int
+	notSuspendedCalls int
 }
 
 func (f *fakeAccessRepo) UsersByEmail(context.Context, string) ([]repository.AccessUser, error) {
@@ -45,6 +49,17 @@ func (f *fakeAccessRepo) UsersByEmail(context.Context, string) ([]repository.Acc
 func (f *fakeAccessRepo) RegisteredProjectIDs(context.Context, string) ([]string, error) {
 	f.projectCalls++
 	return f.projects, nil
+}
+
+func (f *fakeAccessRepo) RegisteredProjectIDsNotSuspended(context.Context, string) ([]string, error) {
+	f.notSuspendedCalls++
+	out := []string{}
+	for _, id := range f.projects {
+		if !slices.Contains(f.suspended, id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeAccessRepo) OwnsAccount(context.Context, string) (bool, error) {
