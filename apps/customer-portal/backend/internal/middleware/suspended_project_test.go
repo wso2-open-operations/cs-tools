@@ -94,6 +94,25 @@ func TestSuspendedMemberGuard_BlocksACallerWhoseEveryProjectIsSuspended(t *testi
 
 // One suspended project among open ones: the request cannot say which project it
 // is for, and the caller has an open project to use these for, so it goes through.
+// The decision uses the exact totals, not the capped list of suspended ids: a
+// caller with more projects than the list holds must still be judged correctly.
+func TestSuspendedMemberGuard_UsesExactCountsAbovePaginationLimit(t *testing.T) {
+	over := suspendedProjectsPageSize*maxSuspendedProjectsPages + 1 // one more than the list can hold
+	for name, tc := range map[string]struct {
+		all     int
+		blocked bool
+	}{
+		"every project suspended":      {over, true},
+		"one project is not suspended": {over + 1, false},
+	} {
+		s := &fakeSearcher{allTotal: tc.all, resp: entity.SearchProjectsResponse{Total: over, Projects: []entity.ProjectView{{ID: "p1"}}}}
+		rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
+		if (rec.Code == http.StatusForbidden) != tc.blocked || *reached == tc.blocked {
+			t.Errorf("%s: status = %d reached = %v, want blocked = %v", name, rec.Code, *reached, tc.blocked)
+		}
+	}
+}
+
 func TestSuspendedMemberGuard_LetsThroughACallerWithAnOpenProject(t *testing.T) {
 	s := &fakeSearcher{allTotal: 2, resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
 	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")

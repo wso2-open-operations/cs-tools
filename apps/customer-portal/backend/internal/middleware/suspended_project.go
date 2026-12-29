@@ -129,17 +129,27 @@ func (x *SuspendedProjectIndex) Fresh(ctx context.Context, userID string) (map[s
 	return ids, nil
 }
 
-// TotalProjects returns how many projects the caller is a registered contact of,
-// suspended or not, read live (nothing is cached). It is asked only after Fresh
-// found a suspended project, to tell "some of my projects are suspended" from
-// "all of them are".
-func (x *SuspendedProjectIndex) TotalProjects(ctx context.Context) (int, error) {
+// Counts returns how many of the caller's projects are suspended and how many
+// they are a registered contact of in all, read live (nothing is cached). Both are
+// the totals entity-service reports for a one-row search, so they stay exact
+// however many projects the caller has: the list Fresh returns is capped, and a
+// decision must not compare a full count with a truncated list. The second search
+// runs only when the first finds a suspended project.
+func (x *SuspendedProjectIndex) Counts(ctx context.Context) (suspended, all int, err error) {
 	scoped := entity.WithScopeToMemberships(entity.WithSuspendedProjectsVisible(ctx))
-	resp, err := x.projects.SearchProjects(scoped, entity.SearchProjectsRequest{Pagination: entity.Pagination{Limit: 1}})
-	if err != nil {
-		return 0, err
+	count := func(req entity.SearchProjectsRequest) (int, error) {
+		resp, err := x.projects.SearchProjects(scoped, req)
+		if err != nil {
+			return 0, err
+		}
+		return max(resp.Total, len(resp.Projects)), nil
 	}
-	return resp.Total, nil
+	suspended, err = count(entity.SearchProjectsRequest{Pagination: entity.Pagination{Limit: 1}, ClosureStatus: "Suspended"})
+	if err != nil || suspended == 0 {
+		return suspended, 0, err
+	}
+	all, err = count(entity.SearchProjectsRequest{Pagination: entity.Pagination{Limit: 1}})
+	return suspended, all, err
 }
 
 // SuspendedMemberGuard blocks the routes that have no project in them at all
@@ -179,7 +189,7 @@ func NewSuspendedMemberGuard(index *SuspendedProjectIndex, staff StaffChecker) *
 }
 
 // Block wraps next so it runs unless every one of the caller's projects is
-// suspended. The answer is always read live (SuspendedProjectIndex.Fresh): these routes are rare
+// suspended. The answer is always read live (SuspendedProjectIndex.Counts): these routes are rare
 // and have no other check behind them, so a reopened project must unblock at once
 // on every pod, and a newly suspended one must block at once. When the lookup
 // fails the request is refused (503), never let through: an outage must not open
@@ -191,29 +201,21 @@ func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ids, err := g.index.Fresh(r.Context(), user.UserID)
+		suspended, all, err := g.index.Counts(r.Context())
 		if err != nil {
-			slog.ErrorContext(r.Context(), "could not check whether the caller is a member of a suspended project", "userID", user.UserID, "err", summarizeRoleErr(err))
+			slog.ErrorContext(r.Context(), "could not check whether the caller's projects are suspended", "userID", user.UserID, "err", summarizeRoleErr(err))
 			writeSuspendedBlock(w, http.StatusServiceUnavailable, "Unable to verify project status. Please try again shortly.")
 			return
 		}
-		if len(ids) == 0 {
+		if suspended == 0 || all > suspended {
+			// No suspended project, or at least one that is not suspended: let the
+			// request through.
 			next.ServeHTTP(w, r)
 			return
 		}
-		total, err := g.index.TotalProjects(r.Context())
-		if err != nil {
-			slog.ErrorContext(r.Context(), "could not count the caller's projects", "userID", user.UserID, "err", summarizeRoleErr(err))
-			writeSuspendedBlock(w, http.StatusServiceUnavailable, "Unable to verify project status. Please try again shortly.")
-			return
-		}
-		if total > len(ids) {
-			// At least one project is not suspended: let the request through.
-			next.ServeHTTP(w, r)
-			return
-		}
+		// The request is not tied to one project, so the log carries the counts.
 		slog.WarnContext(r.Context(), "request blocked: project is suspended (all of the caller's projects are suspended)",
-			"userID", user.UserID, "suspendedProjects", len(ids), "method", r.Method, "path", r.URL.Path)
+			"userID", user.UserID, "suspendedProjects", suspended, "totalProjects", all, "method", r.Method, "path", r.URL.Path)
 		writeSuspendedBlock(w, http.StatusForbidden, "This is not available while all of your projects are suspended.")
 	})
 }

@@ -30,9 +30,11 @@ import (
 )
 
 const (
-	suspendedID = "11111111-1111-1111-1111-111111111111"
-	activeID    = "22222222-2222-2222-2222-222222222222"
-	resourceID  = "33333333-3333-3333-3333-333333333333"
+	// Ids with hexadecimal letters, so their upper-case forms differ from the
+	// lower-case ones the guard indexes by.
+	suspendedID = "abcdef12-3456-7890-abcd-ef1234567890"
+	activeID    = "bbbbbbbb-2222-4222-8222-ccccccccccdd"
+	resourceID  = "dddddddd-eeee-4fff-aaaa-bbbbbbbbbbbb"
 )
 
 type fakeOwners struct {
@@ -295,6 +297,9 @@ func TestSuspendedGuards_StaffAreExempt(t *testing.T) {
 func TestSuspendedStatusGuard_UppercaseIDsAreTheSameProject(t *testing.T) {
 	g := statusGuard([]string{suspendedID}, &fakeOwners{project: strings.ToUpper(suspendedID)})
 	upper := strings.ToUpper(suspendedID)
+	if upper == suspendedID || strings.ToUpper(resourceID) == resourceID {
+		t.Fatal("the ids must contain hexadecimal letters, or this test cannot tell upper case from lower case")
+	}
 	if rec, ran := serveStatus(t, g, "POST", "/projects/"+upper+"/cases/search", http.StatusOK); rec.Code != http.StatusForbidden || ran {
 		t.Errorf("uppercase project id: status = %d ran = %v, want 403", rec.Code, ran)
 	}

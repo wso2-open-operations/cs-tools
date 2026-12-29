@@ -535,8 +535,9 @@ changes the status of what entity-service already refused, costs nothing for a c
 404. Its per-process 30 s cache (`SuspendedProjectIndex.IDs`) is only a hint that the caller may have a suspended project: a 403 is sent only after a
 live lookup (`Fresh`) confirms the project is suspended now, because the cache is per pod with no cross-pod invalidation and a stale entry must never
 block a reopened project. A route addressed by another id (a deployed product, a registry token, an attachment) still answers 404. Both guards share one
-`SuspendedProjectIndex`. Every 403 they send is logged at WARN as "request blocked: project is suspended" with the user id, project id, method and
-path, so the reason is in the log and not only the status. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`, `POST /cases/classify`,
+`SuspendedProjectIndex`. Every 403 they send is logged at WARN as "request blocked: project is suspended" with the user id, method and path, so the reason is in the
+log and not only the status. The status guard and the WebSocket add the project id; the member guard, whose routes are not tied to one project, logs
+the number of suspended projects and the caller's total instead. Its decision uses those two exact totals, never the capped list the status guard reads. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`, `POST /cases/classify`,
 `POST /conversations/recommendations/search`, `POST /deployment-usages`) cannot be tied to one project (the request does not say which project it is
 for), so `middleware.SuspendedMemberGuard` refuses them (403) only for a caller whose EVERY project is suspended: a caller with at least one project that
 is not suspended keeps them. It reads two live searches of the caller's own memberships (the suspended ones, then the total) on every request, only
