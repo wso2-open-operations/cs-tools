@@ -263,8 +263,8 @@ func main() {
 	// entity-service instead (middleware.AllowSuspendedProjects lists the few
 	// reads that stay open so the suspended-project page can render).
 	suspendedIndex := middleware.NewSuspendedProjectIndex(entityClient)
-	suspendedMembers := middleware.NewSuspendedMemberGuard(suspendedIndex)
-	suspendedStatus := middleware.NewSuspendedStatusGuard(suspendedIndex, entityClient)
+	suspendedMembers := middleware.NewSuspendedMemberGuard(suspendedIndex, roleResolver)
+	suspendedStatus := middleware.NewSuspendedStatusGuard(suspendedIndex, entityClient, roleResolver)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -396,8 +396,8 @@ func main() {
 	// mix the AI agent with entity-service's conversation/comment routes.
 	// See handler.AIChatHandler and handler.WebSocketHandler's doc comments
 	// for the comment createdBy override gap this works around.
-	mux.HandleFunc("POST /cases/classify", aiChatHandler.ClassifyCase)
-	mux.HandleFunc("POST /conversations/recommendations/search", aiChatHandler.SearchRecommendations)
+	mux.Handle("POST /cases/classify", suspendedMembers.Block(http.HandlerFunc(aiChatHandler.ClassifyCase)))
+	mux.Handle("POST /conversations/recommendations/search", suspendedMembers.Block(http.HandlerFunc(aiChatHandler.SearchRecommendations)))
 	mux.HandleFunc("POST /projects/{id}/conversations/search", aiChatHandler.SearchConversations)
 	mux.HandleFunc("POST /projects/{id}/conversations", aiChatHandler.CreateConversation)
 	mux.HandleFunc("GET /conversations/{id}", aiChatHandler.GetConversation)
@@ -409,7 +409,7 @@ func main() {
 	// The product-consumption service is a separate service (not
 	// entity-service) — see internal/productconsumption's package doc comment.
 	mux.HandleFunc("POST /projects/{projectId}/deployments/{deploymentId}/license", productConsumptionHandler.GetDeploymentLicense)
-	mux.HandleFunc("POST /deployment-usages", productConsumptionHandler.ImportDeploymentUsage)
+	mux.Handle("POST /deployment-usages", suspendedMembers.Block(http.HandlerFunc(productConsumptionHandler.ImportDeploymentUsage)))
 
 	mux.Handle("GET /updates/product-update-levels", suspendedMembers.Block(http.HandlerFunc(updatesHandler.GetProductUpdateLevels)))
 	mux.Handle("POST /updates/levels/search", suspendedMembers.Block(http.HandlerFunc(updatesHandler.SearchUpdatesBetweenUpdateLevels)))

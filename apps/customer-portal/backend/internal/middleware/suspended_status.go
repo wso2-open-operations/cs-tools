@@ -38,7 +38,10 @@ type ProjectOwnerLookup interface {
 
 const suspendedProjectMessage = "This project is suspended."
 
-var uuidSegmentRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+// uuidSegmentRe matches a dashed UUID in either case: the handlers accept both, and
+// NormalizeSysIDs leaves an already dashed UUID as it was sent. Callers lower-case
+// the path before matching so one lookup key serves both.
+var uuidSegmentRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // SuspendedStatusGuard makes the answer for a suspended project 403 "This project
 // is suspended." instead of entity-service's 404. entity-service already refuses
@@ -63,18 +66,19 @@ var uuidSegmentRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 type SuspendedStatusGuard struct {
 	index  *SuspendedProjectIndex
 	owners ProjectOwnerLookup
+	staff  StaffChecker
 }
 
-// NewSuspendedStatusGuard builds the guard on a shared index.
-func NewSuspendedStatusGuard(index *SuspendedProjectIndex, owners ProjectOwnerLookup) *SuspendedStatusGuard {
-	return &SuspendedStatusGuard{index: index, owners: owners}
+// NewSuspendedStatusGuard builds the guard on a shared index. staff may be nil.
+func NewSuspendedStatusGuard(index *SuspendedProjectIndex, owners ProjectOwnerLookup, staff StaffChecker) *SuspendedStatusGuard {
+	return &SuspendedStatusGuard{index: index, owners: owners, staff: staff}
 }
 
 // Wrap puts the guard in front of next.
 func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := UserInfoFromContext(r.Context())
-		if user == nil {
+		if user == nil || isStaff(r.Context(), g.staff) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -92,7 +96,7 @@ func (g *SuspendedStatusGuard) Wrap(next http.Handler) http.Handler {
 			return err == nil && live[strings.ToLower(project)]
 		}
 
-		segs := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		segs := strings.Split(strings.ToLower(strings.Trim(r.URL.Path, "/")), "/")
 		if len(segs) >= 2 && segs[0] == "projects" && uuidSegmentRe.MatchString(segs[1]) {
 			if hint[segs[1]] && !suspendedPageRead(r.Method, segs) && suspendedNow(segs[1]) {
 				logSuspendedBlock(r, user.UserID, segs[1])

@@ -536,9 +536,14 @@ changes the status of what entity-service already refused, costs nothing for a c
 live lookup (`Fresh`) confirms the project is suspended now, because the cache is per pod with no cross-pod invalidation and a stale entry must never
 block a reopened project. A route addressed by another id (a deployed product, a registry token, an attachment) still answers 404. Both guards share one
 `SuspendedProjectIndex`. Every 403 they send is logged at WARN as "request blocked: project is suspended" with the user id, project id, method and
-path, so the reason is in the log and not only the status. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`) cannot be tied to
-one project, so `middleware.SuspendedMemberGuard` refuses them (403) for a caller who is a registered contact of any suspended project (a search of the
-caller's own memberships, read live on every request, failing closed with 503).
+path, so the reason is in the log and not only the status. The routes with no project in them (`/updates/*`, `/products/vulnerabilities/*`, `POST /cases/classify`,
+`POST /conversations/recommendations/search`, `POST /deployment-usages`) cannot be tied to one project (the request does not say which project it is
+for), so `middleware.SuspendedMemberGuard` refuses them (403) only for a caller whose EVERY project is suspended: a caller with at least one project that
+is not suspended keeps them. It reads two live searches of the caller's own memberships (the suspended ones, then the total) on every request, only
+when the first finds one, and fails closed with 503. WSO2 staff are exempt from both guards (`StaffChecker`, `CachedRoleResolver.IsStaff`, the
+complement of `IsInternalNonStaff` among internal users), as entity-service leaves them unrestricted. The chat WebSocket checks the project at connect
+(403) and again on every message after a ping (a chat turn or a side channel), so a project suspended while a socket is open refuses the next
+message before the AI agent is called (`projectOpen`, fail closed). The guards lower-case the path, since the handlers accept an uppercase UUID.
 
 ## Permissions: who may answer a change request
 

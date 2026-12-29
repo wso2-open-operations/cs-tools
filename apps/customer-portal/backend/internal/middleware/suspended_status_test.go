@@ -88,7 +88,7 @@ func statusGuard(suspended []string, owners *fakeOwners) *SuspendedStatusGuard {
 		projects = append(projects, entity.ProjectView{ID: id})
 	}
 	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: len(projects), Projects: projects}}
-	return NewSuspendedStatusGuard(NewSuspendedProjectIndex(s), owners)
+	return NewSuspendedStatusGuard(NewSuspendedProjectIndex(s), owners, nil)
 }
 
 func TestSuspendedStatusGuard_ProjectPathsAre403BeforeAnythingRuns(t *testing.T) {
@@ -173,7 +173,7 @@ func TestSuspendedStatusGuard_NoSuspendedProjectOrFailedLookupDoesNothing(t *tes
 	}
 
 	failing := &fakeSearcher{err: errors.New("down")}
-	g = NewSuspendedStatusGuard(NewSuspendedProjectIndex(failing), owners)
+	g = NewSuspendedStatusGuard(NewSuspendedProjectIndex(failing), owners, nil)
 	if rec, ran := serveStatus(t, g, "POST", "/projects/"+suspendedID+"/cases/search", http.StatusOK); rec.Code != http.StatusOK || !ran {
 		t.Errorf("a failed lookup must leave the request to entity-service: status = %d ran = %v", rec.Code, ran)
 	}
@@ -207,7 +207,7 @@ func TestSuspendedGuards_LogTheReason(t *testing.T) {
 
 	buf.Reset()
 	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: suspendedID}}}}
-	guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s)), "u1")
+	guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
 	if !strings.Contains(buf.String(), "project is suspended") {
 		t.Fatalf("the member guard's 403 should log the reason too:\n%s", buf.String())
 	}
@@ -218,7 +218,7 @@ func TestSuspendedGuards_LogTheReason(t *testing.T) {
 func TestSuspendedStatusGuard_AStaleCacheNeverBlocksAReopenedProject(t *testing.T) {
 	searcher := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: suspendedID}}}}
 	owners := &fakeOwners{project: suspendedID}
-	g := NewSuspendedStatusGuard(NewSuspendedProjectIndex(searcher), owners)
+	g := NewSuspendedStatusGuard(NewSuspendedProjectIndex(searcher), owners, nil)
 
 	// A first request fills this pod's cache while the project is suspended.
 	if rec, _ := serveStatus(t, g, "POST", "/projects/"+suspendedID+"/cases/search", http.StatusOK); rec.Code != http.StatusForbidden {
@@ -245,5 +245,63 @@ func TestSuspendedStatusGuard_AStaleCacheNeverBlocksAReopenedProject(t *testing.
 	searcher.mu.Unlock()
 	if rec, _ := serveStatus(t, g, "GET", "/cases/"+resourceID, http.StatusNotFound); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "downstream") {
 		t.Fatalf("reopened resource: status = %d body = %s; want the original 404", rec.Code, rec.Body.String())
+	}
+}
+
+type fakeStaff struct {
+	staff bool
+	err   error
+}
+
+func (f fakeStaff) IsStaff(context.Context) (bool, error) { return f.staff, f.err }
+
+// Entity-service leaves staff unrestricted, so the guards do too: a staff user who
+// is also a contact of a suspended project is not blocked. Anything but a clear
+// "staff" (a customer, a failed check) is treated as a customer.
+func TestSuspendedGuards_StaffAreExempt(t *testing.T) {
+	suspended := entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: suspendedID}}}
+	newStatus := func(staff StaffChecker) *SuspendedStatusGuard {
+		s := &fakeSearcher{allTotal: 1, resp: suspended}
+		return NewSuspendedStatusGuard(NewSuspendedProjectIndex(s), &fakeOwners{project: suspendedID}, staff)
+	}
+	newMember := func(staff StaffChecker) *SuspendedMemberGuard {
+		s := &fakeSearcher{allTotal: 1, resp: suspended}
+		return NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), staff)
+	}
+
+	for name, tc := range map[string]struct {
+		staff   StaffChecker
+		blocked bool
+	}{
+		"staff":              {fakeStaff{staff: true}, false},
+		"a customer":         {fakeStaff{staff: false}, true},
+		"no checker":         {nil, true},
+		"a failed check":     {fakeStaff{err: errors.New("down")}, true},
+		"staff, check fails": {fakeStaff{staff: true, err: errors.New("down")}, true},
+	} {
+		rec, ran := serveStatus(t, newStatus(tc.staff), "POST", "/projects/"+suspendedID+"/cases/search", http.StatusOK)
+		if (rec.Code == http.StatusForbidden) != tc.blocked || ran == tc.blocked {
+			t.Errorf("status guard, %s: status = %d ran = %v, want blocked = %v", name, rec.Code, ran, tc.blocked)
+		}
+		mrec, reached := guardRequest(newMember(tc.staff), "u1")
+		if (mrec.Code == http.StatusForbidden) != tc.blocked || *reached == tc.blocked {
+			t.Errorf("member guard, %s: status = %d reached = %v, want blocked = %v", name, mrec.Code, *reached, tc.blocked)
+		}
+	}
+}
+
+// The handlers accept an uppercase dashed UUID and NormalizeSysIDs leaves it as
+// sent, so the guard must treat it as the same project.
+func TestSuspendedStatusGuard_UppercaseIDsAreTheSameProject(t *testing.T) {
+	g := statusGuard([]string{suspendedID}, &fakeOwners{project: strings.ToUpper(suspendedID)})
+	upper := strings.ToUpper(suspendedID)
+	if rec, ran := serveStatus(t, g, "POST", "/projects/"+upper+"/cases/search", http.StatusOK); rec.Code != http.StatusForbidden || ran {
+		t.Errorf("uppercase project id: status = %d ran = %v, want 403", rec.Code, ran)
+	}
+	if rec, _ := serveStatus(t, g, "GET", "/cases/"+strings.ToUpper(resourceID), http.StatusNotFound); rec.Code != http.StatusForbidden {
+		t.Errorf("uppercase resource id: status = %d, want the 404 replaced by 403", rec.Code)
+	}
+	if rec, ran := serveStatus(t, g, "GET", "/projects/"+upper+"/filters", http.StatusOK); rec.Code != http.StatusOK || !ran {
+		t.Errorf("uppercase id on a page read: status = %d ran = %v, want it open", rec.Code, ran)
 	}
 }

@@ -33,8 +33,13 @@ type fakeSearcher struct {
 	mu    sync.Mutex
 	calls int
 	last  entity.SearchProjectsRequest
-	resp  entity.SearchProjectsResponse
-	err   error
+	resp  entity.SearchProjectsResponse // the suspended projects (ClosureStatus "Suspended")
+	// allTotal is the number of projects the caller belongs to (a search with no
+	// closure filter).
+	allTotal int
+	err      error
+	// failTotal makes only the count of all the caller's projects fail.
+	failTotal bool
 }
 
 func (f *fakeSearcher) SearchProjects(_ context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error) {
@@ -42,6 +47,12 @@ func (f *fakeSearcher) SearchProjects(_ context.Context, req entity.SearchProjec
 	defer f.mu.Unlock()
 	f.calls++
 	f.last = req
+	if req.ClosureStatus == "" {
+		if f.failTotal {
+			return entity.SearchProjectsResponse{}, errors.New("count failed")
+		}
+		return entity.SearchProjectsResponse{Total: f.allTotal}, f.err
+	}
 	return f.resp, f.err
 }
 
@@ -66,23 +77,43 @@ func guardRequest(g *SuspendedMemberGuard, userID string) (*httptest.ResponseRec
 	return rec, &reached
 }
 
-func TestSuspendedMemberGuard_BlocksAMemberOfASuspendedProject(t *testing.T) {
-	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
-	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s)), "u1")
-	if rec.Code != http.StatusForbidden || *reached {
-		t.Fatalf("status = %d, reached = %v; want 403 and the handler not run", rec.Code, *reached)
+// The caller's only project is suspended: there is nothing they may use these
+// routes for.
+func TestSuspendedMemberGuard_BlocksACallerWhoseEveryProjectIsSuspended(t *testing.T) {
+	for _, total := range []int{1} {
+		s := &fakeSearcher{allTotal: total, resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
+		rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
+		if rec.Code != http.StatusForbidden || *reached {
+			t.Fatalf("status = %d, reached = %v; want 403 and the handler not run", rec.Code, *reached)
+		}
+		if !strings.Contains(rec.Body.String(), "suspended") {
+			t.Fatalf("body = %s", rec.Body.String())
+		}
 	}
-	if !strings.Contains(rec.Body.String(), "suspended") {
-		t.Fatalf("body = %s", rec.Body.String())
+}
+
+// One suspended project among open ones: the request cannot say which project it
+// is for, and the caller has an open project to use these for, so it goes through.
+func TestSuspendedMemberGuard_LetsThroughACallerWithAnOpenProject(t *testing.T) {
+	s := &fakeSearcher{allTotal: 2, resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
+	if rec.Code != http.StatusOK || !*reached {
+		t.Fatalf("status = %d, reached = %v; want it let through", rec.Code, *reached)
 	}
-	if s.last.ClosureStatus != "Suspended" {
-		t.Fatalf("search = %+v, want only the suspended projects", s.last)
+}
+
+// An outage on either lookup must not open what a suspension closed.
+func TestSuspendedMemberGuard_FailsClosedWhenTheCountFails(t *testing.T) {
+	s := &fakeSearcher{failTotal: true, resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
+	if rec.Code != http.StatusServiceUnavailable || *reached {
+		t.Fatalf("status = %d, reached = %v; want 503 and the handler not run", rec.Code, *reached)
 	}
 }
 
 func TestSuspendedMemberGuard_LetsAnOrdinaryCallerThrough(t *testing.T) {
 	s := &fakeSearcher{}
-	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s)), "u1")
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
 	if rec.Code != http.StatusOK || !*reached {
 		t.Fatalf("status = %d, reached = %v; want it let through", rec.Code, *reached)
 	}
@@ -91,7 +122,7 @@ func TestSuspendedMemberGuard_LetsAnOrdinaryCallerThrough(t *testing.T) {
 // An outage must not open what a suspension closed.
 func TestSuspendedMemberGuard_FailsClosedAndDoesNotCacheTheFailure(t *testing.T) {
 	s := &fakeSearcher{err: errors.New("upstream down")}
-	g := NewSuspendedMemberGuard(NewSuspendedProjectIndex(s))
+	g := NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil)
 	rec, reached := guardRequest(g, "u1")
 	if rec.Code != http.StatusServiceUnavailable || *reached {
 		t.Fatalf("status = %d, reached = %v; want 503 and the handler not run", rec.Code, *reached)
@@ -110,8 +141,8 @@ func TestSuspendedMemberGuard_FailsClosedAndDoesNotCacheTheFailure(t *testing.T)
 // answer: a reopened project unblocks at once (on every pod, whatever its cache
 // holds) and a newly suspended one blocks at once.
 func TestSuspendedMemberGuard_AlwaysReadsLive(t *testing.T) {
-	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
-	g := NewSuspendedMemberGuard(NewSuspendedProjectIndex(s))
+	s := &fakeSearcher{allTotal: 1, resp: entity.SearchProjectsResponse{Total: 1, Projects: []entity.ProjectView{{ID: "p1"}}}}
+	g := NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil)
 
 	if rec, reached := guardRequest(g, "u1"); rec.Code != http.StatusForbidden || *reached {
 		t.Fatalf("suspended: status = %d reached = %v", rec.Code, *reached)
@@ -130,8 +161,10 @@ func TestSuspendedMemberGuard_AlwaysReadsLive(t *testing.T) {
 	if rec, reached := guardRequest(g, "u1"); rec.Code != http.StatusForbidden || *reached {
 		t.Fatalf("suspended again: status = %d reached = %v; it must block at once", rec.Code, *reached)
 	}
-	if s.callCount() != 3 {
-		t.Fatalf("searches = %d, want one live read per request", s.callCount())
+	// Two reads while blocked (suspended list, count), one while open (suspended
+	// list only), two again while blocked: every request is read live.
+	if s.callCount() != 5 {
+		t.Fatalf("searches = %d, want live reads on every request", s.callCount())
 	}
 }
 
@@ -166,7 +199,7 @@ func TestSuspendedProjectIndex_CacheIsAHintPerUser(t *testing.T) {
 
 func TestSuspendedMemberGuard_NoUserPassesThroughToTheHandler(t *testing.T) {
 	s := &fakeSearcher{resp: entity.SearchProjectsResponse{Total: 1}}
-	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s)), "")
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "")
 	if !*reached || rec.Code != http.StatusOK || s.callCount() != 0 {
 		t.Fatalf("a request with no user is the handler's to refuse (401): status = %d reached = %v searches = %d", rec.Code, *reached, s.callCount())
 	}
@@ -191,7 +224,7 @@ func TestSuspendedMemberGuard_AsksEntityServiceTheRightQuestion(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c := entity.NewClient(entity.Config{BaseURL: srv.URL, TokenURL: srv.URL + "/token", ClientID: "c", ClientSecret: "s"})
 
-	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(c)), "u1")
+	rec, reached := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(c), nil), "u1")
 	if rec.Code != http.StatusOK || !*reached {
 		t.Fatalf("status = %d", rec.Code)
 	}

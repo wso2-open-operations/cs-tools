@@ -129,22 +129,57 @@ func (x *SuspendedProjectIndex) Fresh(ctx context.Context, userID string) (map[s
 	return ids, nil
 }
 
+// TotalProjects returns how many projects the caller is a registered contact of,
+// suspended or not, read live (nothing is cached). It is asked only after Fresh
+// found a suspended project, to tell "some of my projects are suspended" from
+// "all of them are".
+func (x *SuspendedProjectIndex) TotalProjects(ctx context.Context) (int, error) {
+	scoped := entity.WithScopeToMemberships(entity.WithSuspendedProjectsVisible(ctx))
+	resp, err := x.projects.SearchProjects(scoped, entity.SearchProjectsRequest{Pagination: entity.Pagination{Limit: 1}})
+	if err != nil {
+		return 0, err
+	}
+	return resp.Total, nil
+}
+
 // SuspendedMemberGuard blocks the routes that have no project in them at all
-// (product updates, security vulnerabilities) for a caller who is a registered
-// contact of a suspended project. Those routes cannot be tied to one project, so
-// the caller is what decides; the per-project routes are blocked by entity-service
-// (see AllowSuspendedProjects) and answered with 403 by SuspendedStatusGuard.
+// (product updates, security vulnerabilities) for a caller whose projects are ALL
+// suspended. Those routes cannot be tied to one project, so the caller decides: a
+// caller with at least one project that is not suspended keeps them (the request
+// cannot say which project it is for), a caller whose every project is suspended
+// has nothing they may use them for. The per-project routes are blocked by
+// entity-service (see AllowSuspendedProjects) and answered with 403 by
+// SuspendedStatusGuard.
 type SuspendedMemberGuard struct {
 	index *SuspendedProjectIndex
+	staff StaffChecker
 }
 
-// NewSuspendedMemberGuard builds the guard on a shared index.
-func NewSuspendedMemberGuard(index *SuspendedProjectIndex) *SuspendedMemberGuard {
-	return &SuspendedMemberGuard{index: index}
+// StaffChecker tells WSO2 staff, whom entity-service leaves unrestricted, from
+// customers. The suspended-project guards exempt staff, as entity-service does:
+// a staff user who is also a contact of a suspended project is not a customer of
+// it for this purpose.
+type StaffChecker interface {
+	IsStaff(ctx context.Context) (bool, error)
 }
 
-// Block wraps next so it runs only for a caller with no suspended project. The
-// answer is always read live (SuspendedProjectIndex.Fresh): these routes are rare
+// isStaff is false when no checker is set or the check fails: an unknown caller is
+// treated as a customer, so a failed check can only narrow access.
+func isStaff(ctx context.Context, c StaffChecker) bool {
+	if c == nil {
+		return false
+	}
+	ok, err := c.IsStaff(ctx)
+	return err == nil && ok
+}
+
+// NewSuspendedMemberGuard builds the guard on a shared index. staff may be nil.
+func NewSuspendedMemberGuard(index *SuspendedProjectIndex, staff StaffChecker) *SuspendedMemberGuard {
+	return &SuspendedMemberGuard{index: index, staff: staff}
+}
+
+// Block wraps next so it runs unless every one of the caller's projects is
+// suspended. The answer is always read live (SuspendedProjectIndex.Fresh): these routes are rare
 // and have no other check behind them, so a reopened project must unblock at once
 // on every pod, and a newly suspended one must block at once. When the lookup
 // fails the request is refused (503), never let through: an outage must not open
@@ -152,7 +187,7 @@ func NewSuspendedMemberGuard(index *SuspendedProjectIndex) *SuspendedMemberGuard
 func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := UserInfoFromContext(r.Context())
-		if user == nil {
+		if user == nil || isStaff(r.Context(), g.staff) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -162,13 +197,24 @@ func (g *SuspendedMemberGuard) Block(next http.Handler) http.Handler {
 			writeSuspendedBlock(w, http.StatusServiceUnavailable, "Unable to verify project status. Please try again shortly.")
 			return
 		}
-		if len(ids) > 0 {
-			slog.WarnContext(r.Context(), "request blocked: project is suspended (the caller is a contact of a suspended project)",
-				"userID", user.UserID, "suspendedProjects", len(ids), "method", r.Method, "path", r.URL.Path)
-			writeSuspendedBlock(w, http.StatusForbidden, "This is not available while one of your projects is suspended.")
+		if len(ids) == 0 {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+		total, err := g.index.TotalProjects(r.Context())
+		if err != nil {
+			slog.ErrorContext(r.Context(), "could not count the caller's projects", "userID", user.UserID, "err", summarizeRoleErr(err))
+			writeSuspendedBlock(w, http.StatusServiceUnavailable, "Unable to verify project status. Please try again shortly.")
+			return
+		}
+		if total > len(ids) {
+			// At least one project is not suspended: let the request through.
+			next.ServeHTTP(w, r)
+			return
+		}
+		slog.WarnContext(r.Context(), "request blocked: project is suspended (all of the caller's projects are suspended)",
+			"userID", user.UserID, "suspendedProjects", len(ids), "method", r.Method, "path", r.URL.Path)
+		writeSuspendedBlock(w, http.StatusForbidden, "This is not available while all of your projects are suspended.")
 	})
 }
 
