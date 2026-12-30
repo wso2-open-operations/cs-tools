@@ -17,8 +17,10 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -246,6 +248,34 @@ func TestHandleEvent_AccountIngestDisabledIgnoresAccountEvents(t *testing.T) {
 	}
 	if se.calls != 0 {
 		t.Errorf("GetCustomer calls = %d, want 0", se.calls)
+	}
+}
+
+// The account event line must name the record even when the lookup that
+// follows fails, and when the event type is rejected.
+func TestHandleEvent_LogsAccountEvents(t *testing.T) {
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	se := &stubSalesEntityClient{err: errors.New("upstream unavailable")}
+	svc := NewSalesforceEventService(&stubSalesforceAccountRepo{}, se, SalesforceIngestSupport{})
+
+	for _, eventType := range []string{domain.SalesforceEventUpdated, domain.SalesforceEventUndefined} {
+		t.Run(eventType, func(t *testing.T) {
+			buf.Reset()
+			err := svc.HandleEvent(context.Background(), domain.SalesforceEventRequest{
+				EventType: eventType, Entity: "Account", ReferenceID: "001xx0000001",
+			})
+			if err == nil {
+				t.Fatal("HandleEvent: want an error")
+			}
+			want := `msg="salesforce: account event" eventType=` + eventType + ` entity=Account referenceId=001xx0000001`
+			if !strings.Contains(buf.String(), want) {
+				t.Errorf("log = %q, want it to contain %q", buf.String(), want)
+			}
+		})
 	}
 }
 

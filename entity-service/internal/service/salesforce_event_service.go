@@ -299,6 +299,7 @@ func (s *salesforceEventService) HandleEvent(ctx context.Context, req domain.Sal
 			"eventType", req.EventType, "referenceId", req.ReferenceID)
 		return nil
 	}
+	slog.InfoContext(ctx, "salesforce: account event", "eventType", req.EventType, "entity", req.Entity, "referenceId", req.ReferenceID)
 	if req.EventType == domain.SalesforceEventUndefined {
 		return &apierror.ValidationError{Msg: "eventType UNDEFINED is not supported"}
 	}
