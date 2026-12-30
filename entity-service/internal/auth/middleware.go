@@ -41,6 +41,12 @@ const (
 	// (the data decides that, not the header). It never widens anything for
 	// anyone else, and ScopeToMembershipsHeader wins when both are sent.
 	ViewAllReadOnlyHeader = "x-view-all-read-only"
+
+	// ExcludeSuspendedProjectsHeader asks for the projects whose overall closure
+	// state is SUSPENDED to be left out of a customer's scope, so nothing in them
+	// can be read or changed. It only ever narrows, and the access service honors
+	// it for the customer portal backend's client id alone.
+	ExcludeSuspendedProjectsHeader = "x-exclude-suspended-projects"
 )
 
 // Identity is the caller identity established for a request.
@@ -73,6 +79,17 @@ type Identity struct {
 	// with the exact value "true". Like ScopeToMemberships it is acted on only
 	// for the customer portal backend's client id.
 	ViewAllReadOnly bool
+	// ExcludeSuspendedProjects is true when the request carried
+	// ExcludeSuspendedProjectsHeader with the exact value "true". Like the two
+	// flags above it is acted on only for the customer portal backend's client id,
+	// and only narrows a scope that lists projects (it changes nothing for staff
+	// whose scope is unrestricted).
+	ExcludeSuspendedProjects bool
+	// ExcludeRestrictedProjects is set by the server, never read from a header: a
+	// write request that carried ExcludeSuspendedProjectsHeader also leaves the
+	// RESTRICTED projects out of the caller's scope, so a restricted project can be
+	// read but not changed. See server.callerIdentityMiddleware.
+	ExcludeRestrictedProjects bool
 }
 
 type ctxKey struct{}
@@ -157,6 +174,8 @@ func Middleware(v *Validator) func(http.Handler) http.Handler {
 				Validated:          true,
 				ScopeToMemberships: r.Header.Get(ScopeToMembershipsHeader) == "true",
 				ViewAllReadOnly:    r.Header.Get(ViewAllReadOnlyHeader) == "true",
+
+				ExcludeSuspendedProjects: r.Header.Get(ExcludeSuspendedProjectsHeader) == "true",
 			}
 
 			if raw := strings.TrimSpace(r.Header.Get(clientAssertionHeader)); raw != "" {
