@@ -19,7 +19,6 @@ import { useMemo, type JSX } from "react";
 import OperationsAdvancedFilters from "@features/csm-operations/components/OperationsAdvancedFilters";
 import { projectAdvancedFields } from "@features/csm-projects/utils/projectAdvancedFields";
 import { buildProjectFilterChips, type ProjectFilters } from "@features/csm-projects/utils/projectFilters";
-import { useProductOptions, useProductVersionOptions } from "@features/csm-projects/api/useProductVersionOptions";
 import { useUserNamesById } from "@features/csm-users/api/useUserNamesById";
 
 interface ProjectsAdvancedFiltersProps {
@@ -33,10 +32,7 @@ export default function ProjectsAdvancedFilters({
   filters,
   onChange,
 }: ProjectsAdvancedFiltersProps): JSX.Element {
-  // The version row offers the chosen products' versions, so the fields follow them.
-  const productKey = filters.productIds.join(",");
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- productKey is the list's value
-  const fields = useMemo(() => projectAdvancedFields(filters.productIds), [productKey]);
+  const fields = useMemo(() => projectAdvancedFields(), []);
   return (
     <OperationsAdvancedFilters idPrefix="projects" fields={fields} filters={filters} onChange={onChange} />
   );
@@ -58,16 +54,7 @@ export function ProjectFilterChips({
   // Only looked up while the chips are shown: with the panel open the owner
   // row's own picker names them.
   const ownerNames = useUserNamesById(panelOpen ? [] : filters.onboardingOwnerIds);
-  // Product and version chips name what is chosen; read only while chips show them.
-  const showsProducts = !panelOpen && filters.productIds.length > 0;
-  const { data: products } = useProductOptions(showsProducts);
-  const { data: versions } = useProductVersionOptions(showsProducts ? filters.productIds : []);
-  const productName = new Map((products ?? []).map((p) => [p.id, p.name]));
-  const versionLabel = new Map(versions.map((v) => [v.id, v.version]));
-  const chips = buildProjectFilterChips(filters, !panelOpen, (id) => ownerNames.get(id), {
-    product: (id) => productName.get(id),
-    version: (id) => versionLabel.get(id),
-  });
+  const chips = buildProjectFilterChips(filters, !panelOpen, (id) => ownerNames.get(id));
   if (chips.length === 0) return null;
   return (
     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>

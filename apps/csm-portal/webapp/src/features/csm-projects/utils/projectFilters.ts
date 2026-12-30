@@ -15,7 +15,6 @@
 // under the License.
 
 import type { SearchProjectsRequest } from "@features/csm-projects/types/csmProjects";
-import { deploymentTypeLabel } from "@features/csm-projects/utils/deployments";
 
 /** The onboarding status labels `PATCH /projects/{id}` accepts; the search
  *  endpoint matches the same set ignoring case and `-`/`_`/space separators. */
@@ -326,18 +325,6 @@ export interface ProjectFilterChip {
   onRemove: (f: ProjectFilters) => ProjectFilters;
 }
 
-/** Names for the ids the product and version chips would otherwise count. */
-export interface DeploymentFilterLabels {
-  product?: (id: string) => string | undefined;
-  version?: (id: string) => string | undefined;
-}
-
-/** "Label: A, B" when every id is named, else "Label: N selected". */
-function namedLabel(label: string, ids: string[], name?: (id: string) => string | undefined): string {
-  const names = ids.map((id) => name?.(id));
-  return names.every(Boolean) ? `${label}: ${names.join(", ")}` : `${label}: ${ids.length} selected`;
-}
-
 function dateRangeLabel(label: string, from: string, to: string): string {
   if (from && to) return `${label}: ${from} to ${to}`;
   return from ? `${label}: from ${from}` : `${label}: until ${to}`;
@@ -345,13 +332,13 @@ function dateRangeLabel(label: string, from: string, to: string): string {
 
 /** One removable chip per active filter. `withBuilderRows` false
  *  limits it to the filters the builder has no row for, since with the
- *  builder open a chip would duplicate its row. `ownerName` names an
+ *  builder open a chip would duplicate its row. Product, version, deployment
+ *  type and project state have no chip: their pickers are always visible. `ownerName` names an
  *  onboarding owner by id when it is known (else the chip counts them). */
 export function buildProjectFilterChips(
   filters: ProjectFilters,
   withBuilderRows: boolean,
   ownerName?: (id: string) => string | undefined,
-  labels?: DeploymentFilterLabels,
 ): ProjectFilterChip[] {
   const chips: ProjectFilterChip[] = [];
   if (filters.onboardingOwnerEmails.length > 0) {
@@ -398,35 +385,6 @@ export function buildProjectFilterChips(
         ? `Onboarding owner: ${names.join(", ")}`
         : `Onboarding owner: ${filters.onboardingOwnerIds.length} selected`,
       onRemove: (f) => ({ ...f, onboardingOwnerIds: [] }),
-    });
-  }
-  if (filters.closureStates.length > 0) {
-    chips.push({
-      key: "closureStates",
-      label: `Project state: ${filters.closureStates.join(", ")}`,
-      onRemove: (f) => ({ ...f, closureStates: [] }),
-    });
-  }
-  if (filters.productIds.length > 0) {
-    chips.push({
-      key: "productIds",
-      label: namedLabel("Product", filters.productIds, labels?.product),
-      // The versions belong to the products, so they go with them.
-      onRemove: (f) => ({ ...f, productIds: [], productVersionIds: [] }),
-    });
-  }
-  if (filters.productVersionIds.length > 0) {
-    chips.push({
-      key: "productVersionIds",
-      label: namedLabel("Product version", filters.productVersionIds, labels?.version),
-      onRemove: (f) => ({ ...f, productVersionIds: [] }),
-    });
-  }
-  if (filters.deploymentTypes.length > 0) {
-    chips.push({
-      key: "deploymentTypes",
-      label: `Deployment type: ${filters.deploymentTypes.map(deploymentTypeLabel).join(", ")}`,
-      onRemove: (f) => ({ ...f, deploymentTypes: [] }),
     });
   }
   for (const k of PROJECT_DATE_FILTER_KEYS) {

@@ -24,11 +24,13 @@ interface ProjectProductMultiSelectProps {
   /** Selected product ids. */
   values: string[];
   onChange: (next: string[]) => void;
+  /** The field's label; "Value(s)" inside the Advanced builder's row. */
+  label?: string;
 }
 
 /** The projects list's Product value picker: pick one or more products, by name.
  *  Choosing products is what unlocks the Product version row. */
-export default function ProjectProductMultiSelect({ id, values, onChange }: ProjectProductMultiSelectProps): JSX.Element {
+export default function ProjectProductMultiSelect({ id, values, onChange, label }: ProjectProductMultiSelectProps): JSX.Element {
   const { data, isLoading, isError, refetch } = useProductOptions(true);
   const options = useMemo(() => (data ?? []).map((p) => ({ id: p.id, label: p.name })), [data]);
   return (
@@ -41,6 +43,7 @@ export default function ProjectProductMultiSelect({ id, values, onChange }: Proj
       error={isError}
       onRetry={refetch}
       errorLabel="Products"
+      label={label}
       placeholder="Pick a product…"
       noOptionsText="No products found"
     />

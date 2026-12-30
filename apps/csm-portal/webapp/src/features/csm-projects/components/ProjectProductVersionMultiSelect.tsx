@@ -26,6 +26,8 @@ interface ProjectProductVersionMultiSelectProps {
   /** Selected product version ids. */
   values: string[];
   onChange: (next: string[]) => void;
+  /** The field's label; defaults to a hint that follows the product choice. */
+  label?: string;
 }
 
 /**
@@ -40,6 +42,7 @@ export default function ProjectProductVersionMultiSelect({
   productIds,
   values,
   onChange,
+  label,
 }: ProjectProductVersionMultiSelectProps): JSX.Element {
   const noProduct = productIds.length === 0;
   const { data: versions, isLoading, isError, refetch } = useProductVersionOptions(productIds);
@@ -75,7 +78,7 @@ export default function ProjectProductVersionMultiSelect({
       error={!noProduct && isError}
       onRetry={refetch}
       errorLabel="Versions"
-      label={noProduct ? "Select a product first" : "Value(s)"}
+      label={label ?? (noProduct ? "Select a product first" : "Value(s)")}
       placeholder="Pick a version…"
       noOptionsText="No versions found"
       disabled={noProduct}
