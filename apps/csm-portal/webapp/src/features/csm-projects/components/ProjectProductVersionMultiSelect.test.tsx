@@ -23,6 +23,7 @@ import ProjectProductVersionMultiSelect from "@features/csm-projects/components/
 const versions = {
   data: [] as { id: string; productId: string; version: string }[],
   isLoading: false,
+  isPending: false,
   isError: false,
   refetch: vi.fn(),
 };
@@ -51,6 +52,7 @@ describe("ProjectProductVersionMultiSelect", () => {
   beforeEach(() => {
     versions.data = [];
     versions.isLoading = false;
+    versions.isPending = false;
     versions.isError = false;
     versions.refetch.mockReset();
     products.data = [
@@ -100,6 +102,16 @@ describe("ProjectProductVersionMultiSelect", () => {
   it("keeps the selection while the versions are still loading", () => {
     versions.data = [];
     versions.isLoading = true;
+    versions.isPending = true;
+    const onChange = vi.fn();
+    render(<ProjectProductVersionMultiSelect id="v" productIds={["p-is"]} values={["v-is-52"]} onChange={onChange} />);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selection while the versions request is paused offline", () => {
+    versions.data = [];
+    versions.isLoading = false;
+    versions.isPending = true;
     const onChange = vi.fn();
     render(<ProjectProductVersionMultiSelect id="v" productIds={["p-is"]} values={["v-is-52"]} onChange={onChange} />);
     expect(onChange).not.toHaveBeenCalled();
