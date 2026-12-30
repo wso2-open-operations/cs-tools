@@ -292,6 +292,8 @@ func (s *salesforceEventService) HandleEvent(ctx context.Context, req domain.Sal
 	default:
 		// Other Salesforce objects are acknowledged and ignored: a 400 would
 		// make ASB retry the envelope forever.
+		slog.WarnContext(ctx, "salesforce: unrecognised entity, ignoring event",
+			"eventType", req.EventType, "entity", req.Entity, "referenceId", req.ReferenceID)
 		return nil
 	}
 	if s.repo == nil {
