@@ -45,6 +45,10 @@ export const PROJECT_DEPLOYMENT_TYPES = [
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The most values the search takes in each of the product, product version and
+ *  deployment type lists; more is a 400. The pickers stop at it and a URL is cut to it. */
+export const MAX_PROJECT_DEPLOYMENT_FILTER_VALUES = 100;
+
 /** The date columns the list filters by, each as an inclusive `From`/`To`
  *  pair of `yyyy-MM-dd` request keys (`<key>From`, `<key>To`). */
 export const PROJECT_DATE_FILTER_KEYS = [
@@ -182,10 +186,15 @@ function parseClosureStates(raw: string | null): string[] {
   return parseCsv(raw).filter((s) => (PROJECT_CLOSURE_STATES as readonly string[]).includes(s));
 }
 
-/** Only well-formed ids: the search answers 400 for anything else, so a stale or
- *  hand-edited value is dropped rather than sent. */
+/** Only well-formed ids, lower-cased (the API's own spelling, which is what the
+ *  pickers compare against, so an upper-case id from a shared link still matches):
+ *  the search answers 400 for anything else, so a stale or hand-edited value is
+ *  dropped rather than sent. Cut to the search's limit. */
 function parseIds(raw: string | null): string[] {
-  return parseCsv(raw).filter((s) => UUID_RE.test(s));
+  return parseCsv(raw)
+    .filter((s) => UUID_RE.test(s))
+    .map((s) => s.toLowerCase())
+    .slice(0, MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
 }
 
 /** Only the known deployment types, in lower case. */
@@ -193,7 +202,8 @@ function parseDeploymentTypes(raw: string | null): string[] {
   const known = PROJECT_DEPLOYMENT_TYPES as readonly string[];
   return parseCsv(raw)
     .map((s) => s.toLowerCase())
-    .filter((s) => known.includes(s));
+    .filter((s) => known.includes(s))
+    .slice(0, MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
 }
 
 /** Case, hyphen, underscore and space are ignored by the search endpoint's

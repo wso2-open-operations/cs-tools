@@ -26496,6 +26496,41 @@ components:
             Only projects whose closure state is any of the given values (the
             include-side counterpart of excludeClosureStates; a project with no
             recorded closure state matches none).
+        productIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+          description: >-
+            Only projects with an active deployment running an active deployed
+            product of any of these products. Together with productVersionIds and
+            deploymentTypes it must hold for the SAME deployment, so "IS 5.2.0 in
+            QA" does not match "IS 5.2.0 in a primary production deployment". At
+            most 100 values; a value that is not a UUID is a 400.
+        productVersionIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+          description: >-
+            Only projects with an active deployment running an active deployed
+            product of any of these product versions. Same-deployment rule and
+            limits as productIds.
+        deploymentTypes:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            enum: [primary_production, staging, qa, stress, uat, development]
+          description: >-
+            Only projects with an active deployment of any of these types (matched
+            ignoring case; an unknown type is a 400). On its own it does not need a
+            product, so a project with a production deployment that runs nothing
+            still matches; with productIds or productVersionIds it applies to the
+            same deployment. A deactivated deployment or deployed product never
+            counts.
         suspensionProcessOverridden:
           type: boolean
           description: >-

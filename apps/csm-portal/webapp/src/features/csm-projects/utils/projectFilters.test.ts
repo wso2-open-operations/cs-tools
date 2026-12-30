@@ -19,6 +19,7 @@ import {
   buildProjectFilterChips,
   countActiveProjectFilters,
   EMPTY_PROJECT_FILTERS,
+  MAX_PROJECT_DEPLOYMENT_FILTER_VALUES,
   projectFiltersToRequest,
   readProjectFilters,
   writeProjectFilters,
@@ -151,13 +152,22 @@ describe("writeProjectFilters / projectFiltersToRequest round trip", () => {
 
 describe("product, version and deployment type filters", () => {
   it("reads well-formed ids and known deployment types, dropping anything else", () => {
-    expect(read(`productIds=${PRODUCT_A},not-a-uuid,${PRODUCT_B.toUpperCase()}`).productIds).toEqual([PRODUCT_A, PRODUCT_B.toUpperCase()]);
+    // An upper-case id from a shared link is lower-cased, the API's spelling, so the
+    // version picker (which compares exactly) does not mistake it for a stale one.
+    expect(read(`productIds=${PRODUCT_A},not-a-uuid,${PRODUCT_B.toUpperCase()}`).productIds).toEqual([PRODUCT_A, PRODUCT_B]);
+    expect(read(`productVersionIds=${VERSION_A.toUpperCase()}`).productVersionIds).toEqual([VERSION_A]);
     expect(read("productVersionIds=5.2.0").productVersionIds).toEqual([]);
     expect(read("deploymentTypes=QA,Primary_Production,production,uat").deploymentTypes).toEqual([
       "qa",
       "primary_production",
       "uat",
     ]);
+  });
+
+  it("cuts a list from the URL to the search's limit, which would answer 400 for more", () => {
+    const ids = Array.from({ length: MAX_PROJECT_DEPLOYMENT_FILTER_VALUES + 5 }, (_, i) => `aaaaaaaa-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    expect(read(`productIds=${ids.join(",")}`).productIds).toHaveLength(MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
+    expect(read(`productVersionIds=${ids.join(",")}`).productVersionIds).toHaveLength(MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
   });
 
   it("sends them to the search under the request's own names, omitting empty lists", () => {

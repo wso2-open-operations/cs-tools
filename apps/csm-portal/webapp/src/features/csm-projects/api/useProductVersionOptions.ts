@@ -80,8 +80,8 @@ export function useProductOptions(enabled: boolean): {
 
 /**
  * The versions of each of these products (`POST /products/{id}/versions/search`,
- * one cached query per product, shared with the dialogs that read the same
- * list), flattened and ordered newest-looking first within a product. Nothing is
+ * one cached query per product, under a key of its own: the dialogs cache the
+ * full records under the shared prefix), flattened and ordered newest-looking first within a product. Nothing is
  * read for an empty list, which is what makes the Product version filter depend
  * on the Product filter.
  */
@@ -94,7 +94,11 @@ export function useProductVersionOptions(productIds: string[]): {
   const api = useBackendApi();
   const results = useQueries({
     queries: productIds.map((productId) => ({
-      queryKey: [ApiQueryKeys.PRODUCT_VERSIONS_SEARCH, productId],
+      // Not the key useSearchProductVersions uses: that one caches the full
+      // BeProductVersion records (EOL dates and all) for the dialogs, and this one
+      // caches only what the picker needs. The prefix is kept, so an invalidation of
+      // a product's versions still reaches this query too.
+      queryKey: [ApiQueryKeys.PRODUCT_VERSIONS_SEARCH, productId, "filter-options"],
       queryFn: async (): Promise<ProductVersionOption[]> => {
         const all: ProductVersionOption[] = [];
         for (let offset = 0; ; offset += PAGE_LIMIT) {

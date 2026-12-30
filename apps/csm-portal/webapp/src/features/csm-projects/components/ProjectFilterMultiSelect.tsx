@@ -18,6 +18,7 @@
 import { Autocomplete, Box, Checkbox, Link, ListItemText, ListSubheader, TextField, Tooltip } from "@wso2/oxygen-ui";
 import type * as React from "react";
 import type { JSX, ReactNode } from "react";
+import { MAX_PROJECT_DEPLOYMENT_FILTER_VALUES } from "@features/csm-projects/utils/projectFilters";
 
 /**
  * The Select-based value controls in the Advanced builder rows (Project state,
@@ -57,6 +58,10 @@ interface ProjectFilterMultiSelectProps {
   disabled?: boolean;
   /** Explains a disabled field on hover, like MultiSelectField's. */
   disabledTooltip?: string;
+  /** The most that can be selected; the search refuses more (400). Once it is
+   *  reached the unselected options are disabled and the field says so, while
+   *  deselecting stays possible. */
+  maxSelected?: number;
 }
 
 /**
@@ -81,6 +86,7 @@ export default function ProjectFilterMultiSelect({
   noOptionsText = "No matches",
   disabled,
   disabledTooltip,
+  maxSelected = MAX_PROJECT_DEPLOYMENT_FILTER_VALUES,
 }: ProjectFilterMultiSelectProps): JSX.Element {
   const known = new Map(options.map((o) => [o.id, o]));
   const all: FilterOption[] = [...options];
@@ -88,6 +94,7 @@ export default function ProjectFilterMultiSelect({
   const byId = new Map(all.map((o) => [o.id, o]));
   const selected = values.map((v) => byId.get(v) as FilterOption);
   const grouped = all.some((o) => o.group);
+  const atLimit = values.length >= maxSelected;
 
   const field = (
     <Autocomplete<FilterOption, true, false, false>
@@ -113,7 +120,9 @@ export default function ProjectFilterMultiSelect({
       )}
       getOptionLabel={(o) => o.label}
       isOptionEqualToValue={(a, b) => a.id === b.id}
-      onChange={(_event, next) => onChange(next.map((o) => o.id))}
+      getOptionDisabled={(o) => atLimit && !values.includes(o.id)}
+      // Never more than the search takes, whatever else calls this.
+      onChange={(_event, next) => onChange(next.map((o) => o.id).slice(0, maxSelected))}
       noOptionsText={error ? `${errorLabel} couldn't be loaded.` : noOptionsText}
       renderTags={(value) => {
         const displayText = value.map((o) => o.label).join(", ");
@@ -142,7 +151,7 @@ export default function ProjectFilterMultiSelect({
           label={label}
           placeholder={values.length ? undefined : placeholder}
           error={error}
-          helperText={helper(error, errorLabel, onRetry)}
+          helperText={helper(error, errorLabel, onRetry) ?? (atLimit ? `You can choose up to ${maxSelected}.` : undefined)}
         />
       )}
     />
