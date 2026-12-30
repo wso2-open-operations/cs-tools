@@ -15,6 +15,7 @@
 // under the License.
 
 import type { SearchProjectsRequest } from "@features/csm-projects/types/csmProjects";
+import { deploymentTypeLabel } from "@features/csm-projects/utils/deployments";
 
 /** The onboarding status labels `PATCH /projects/{id}` accepts; the search
  *  endpoint matches the same set ignoring case and `-`/`_`/space separators. */
@@ -30,6 +31,23 @@ export const PROJECT_ONBOARDING_STATUSES = [
 
 /** The overall closure states `POST /projects/search` filters on. */
 export const PROJECT_CLOSURE_STATES = ["Open", "Suspended", "Restricted"] as const;
+
+/** The deployment types the list filters on, in the order the picker shows them
+ *  (the API's lower-case values; the picker labels them). */
+export const PROJECT_DEPLOYMENT_TYPES = [
+  "primary_production",
+  "staging",
+  "qa",
+  "stress",
+  "uat",
+  "development",
+] as const;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The most values the search takes in each of the product, product version and
+ *  deployment type lists; more is a 400. The pickers stop at it and a URL is cut to it. */
+export const MAX_PROJECT_DEPLOYMENT_FILTER_VALUES = 100;
 
 /** The date columns the list filters by, each as an inclusive `From`/`To`
  *  pair of `yyyy-MM-dd` request keys (`<key>From`, `<key>To`). */
@@ -76,6 +94,12 @@ export interface ProjectFilters extends DateRangeFilters {
   regions: string[];
   /** The onboarding owner, any of these platform user ids. */
   onboardingOwnerIds: string[];
+  /** Projects running any of these products (ids) in an active deployment. */
+  productIds: string[];
+  /** ...and any of these product versions (ids); chosen from the versions of `productIds`. */
+  productVersionIds: string[];
+  /** ...in a deployment of any of these types (see {@link PROJECT_DEPLOYMENT_TYPES}). */
+  deploymentTypes: string[];
   /** The onboarding owner, any of these emails; only arrives from a widget click-through. */
   onboardingOwnerEmails: string[];
 }
@@ -87,6 +111,9 @@ export const EMPTY_PROJECT_FILTERS: ProjectFilters = {
   excludeClosureStates: [],
   regions: [],
   onboardingOwnerIds: [],
+  productIds: [],
+  productVersionIds: [],
+  deploymentTypes: [],
   onboardingOwnerEmails: [],
   endDateFrom: "",
   endDateTo: "",
@@ -116,6 +143,9 @@ export const PROJECT_FILTER_PARAM_KEYS: readonly string[] = [
   "regions",
   "onboardingOwnerIds",
   "onboardingOwnerEmails",
+  "productIds",
+  "productVersionIds",
+  "deploymentTypes",
   ...DATE_BOUND_KEYS,
 ];
 
@@ -123,6 +153,10 @@ export const PROJECT_FILTER_PARAM_KEYS: readonly string[] = [
  *  comma-separated lists with each value's own `%` and `,` escaped (so a
  *  region holding a comma stays one value), and sent as they are. */
 const FREE_LIST_KEYS = ["regions", "onboardingOwnerIds", "onboardingOwnerEmails"] as const;
+
+/** The product, version and deployment type lists: ids and fixed values with no
+ *  comma in them, so they are written as plain comma-separated lists. */
+const DEPLOYMENT_FILTER_KEYS = ["productIds", "productVersionIds", "deploymentTypes"] as const;
 
 /** Escapes the list separator and the escape character inside one value. */
 const encodeListValue = (v: string): string => v.replace(/%/g, "%25").replace(/,/g, "%2C");
@@ -150,6 +184,26 @@ function parseCsv(raw: string | null): string[] {
  *  rather than sent to be rejected. */
 function parseClosureStates(raw: string | null): string[] {
   return parseCsv(raw).filter((s) => (PROJECT_CLOSURE_STATES as readonly string[]).includes(s));
+}
+
+/** Only well-formed ids, lower-cased (the API's own spelling, which is what the
+ *  pickers compare against, so an upper-case id from a shared link still matches):
+ *  the search answers 400 for anything else, so a stale or hand-edited value is
+ *  dropped rather than sent. Cut to the search's limit. */
+function parseIds(raw: string | null): string[] {
+  return parseCsv(raw)
+    .filter((s) => UUID_RE.test(s))
+    .map((s) => s.toLowerCase())
+    .slice(0, MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
+}
+
+/** Only the known deployment types, in lower case. */
+function parseDeploymentTypes(raw: string | null): string[] {
+  const known = PROJECT_DEPLOYMENT_TYPES as readonly string[];
+  return parseCsv(raw)
+    .map((s) => s.toLowerCase())
+    .filter((s) => known.includes(s))
+    .slice(0, MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
 }
 
 /** Case, hyphen, underscore and space are ignored by the search endpoint's
@@ -183,6 +237,9 @@ export function readProjectFilters(params: URLSearchParams): ProjectFilters {
     onboardingStatus: parseOnboardingStatuses(params.get("onboardingStatus")),
     closureStates: parseClosureStates(params.get("closureStates")),
     excludeClosureStates: parseClosureStates(params.get("excludeClosureStates")),
+    productIds: parseIds(params.get("productIds")),
+    productVersionIds: parseIds(params.get("productVersionIds")),
+    deploymentTypes: parseDeploymentTypes(params.get("deploymentTypes")),
   };
   for (const k of FREE_LIST_KEYS) out[k] = parseFreeList(params.get(k));
   const single = parseClosureStates(params.get("closureStatus"));
@@ -213,6 +270,9 @@ export function writeProjectFilters(
   for (const k of FREE_LIST_KEYS) {
     if (filters[k].length > 0) next.set(k, filters[k].map(encodeListValue).join(","));
   }
+  for (const k of DEPLOYMENT_FILTER_KEYS) {
+    if (filters[k].length > 0) next.set(k, filters[k].join(","));
+  }
   for (const k of DATE_BOUND_KEYS) {
     if (filters[k]) next.set(k, filters[k]);
   }
@@ -229,6 +289,9 @@ export function projectFiltersToRequest(
   if (filters.closureStatus) out.closureStatus = filters.closureStatus;
   if (filters.excludeClosureStates.length > 0) out.excludeClosureStates = filters.excludeClosureStates;
   for (const k of FREE_LIST_KEYS) {
+    if (filters[k].length > 0) out[k] = filters[k];
+  }
+  for (const k of DEPLOYMENT_FILTER_KEYS) {
     if (filters[k].length > 0) out[k] = filters[k];
   }
   for (const k of DATE_BOUND_KEYS) {
@@ -248,6 +311,9 @@ export function countActiveProjectFilters(filters: ProjectFilters): number {
   for (const k of FREE_LIST_KEYS) {
     if (filters[k].length > 0) n++;
   }
+  for (const k of DEPLOYMENT_FILTER_KEYS) {
+    if (filters[k].length > 0) n++;
+  }
   for (const k of PROJECT_DATE_FILTER_KEYS) {
     if (filters[`${k}From`] || filters[`${k}To`]) n++;
   }
@@ -258,6 +324,18 @@ export interface ProjectFilterChip {
   key: string;
   label: string;
   onRemove: (f: ProjectFilters) => ProjectFilters;
+}
+
+/** Names for the ids the product and version chips would otherwise count. */
+export interface DeploymentFilterLabels {
+  product?: (id: string) => string | undefined;
+  version?: (id: string) => string | undefined;
+}
+
+/** "Label: A, B" when every id is named, else "Label: N selected". */
+function namedLabel(label: string, ids: string[], name?: (id: string) => string | undefined): string {
+  const names = ids.map((id) => name?.(id));
+  return names.every(Boolean) ? `${label}: ${names.join(", ")}` : `${label}: ${ids.length} selected`;
 }
 
 function dateRangeLabel(label: string, from: string, to: string): string {
@@ -273,6 +351,7 @@ export function buildProjectFilterChips(
   filters: ProjectFilters,
   withBuilderRows: boolean,
   ownerName?: (id: string) => string | undefined,
+  labels?: DeploymentFilterLabels,
 ): ProjectFilterChip[] {
   const chips: ProjectFilterChip[] = [];
   if (filters.onboardingOwnerEmails.length > 0) {
@@ -326,6 +405,28 @@ export function buildProjectFilterChips(
       key: "closureStates",
       label: `Project state: ${filters.closureStates.join(", ")}`,
       onRemove: (f) => ({ ...f, closureStates: [] }),
+    });
+  }
+  if (filters.productIds.length > 0) {
+    chips.push({
+      key: "productIds",
+      label: namedLabel("Product", filters.productIds, labels?.product),
+      // The versions belong to the products, so they go with them.
+      onRemove: (f) => ({ ...f, productIds: [], productVersionIds: [] }),
+    });
+  }
+  if (filters.productVersionIds.length > 0) {
+    chips.push({
+      key: "productVersionIds",
+      label: namedLabel("Product version", filters.productVersionIds, labels?.version),
+      onRemove: (f) => ({ ...f, productVersionIds: [] }),
+    });
+  }
+  if (filters.deploymentTypes.length > 0) {
+    chips.push({
+      key: "deploymentTypes",
+      label: `Deployment type: ${filters.deploymentTypes.map(deploymentTypeLabel).join(", ")}`,
+      onRemove: (f) => ({ ...f, deploymentTypes: [] }),
     });
   }
   for (const k of PROJECT_DATE_FILTER_KEYS) {

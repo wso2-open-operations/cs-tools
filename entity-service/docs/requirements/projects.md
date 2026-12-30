@@ -92,6 +92,18 @@ the allowed choices. A date range whose start is after its end shall be refused.
 *Check:* filter by closure state "Closed"; refused, because only Open, Restricted and
 Suspended can be filtered. **Confirm**, see 12.3.
 
+**PRJ-033a** The search shall also filter by what a project runs: products, product versions
+and deployment types (primary production, staging, QA, stress, UAT, development, any case).
+A project matches when it has an **active** deployment running an **active** deployed product
+that satisfies every list that is set, on the **same** deployment, so "IS 5.2.0 in primary
+production" does not match a project with IS 5.2.0 only in QA. Within one list any value
+matches. With only deployment types set, an active deployment of that type is enough, with or
+without a product. A deactivated deployment or deployed product never counts. Product and
+version ids must be UUIDs, a deployment type must be a known one, and each list holds at most
+100 values; anything else shall be refused.
+*Check:* filter by product "Identity Server", versions 5.2.0 and 5.3.0, and type primary
+production; only projects with such a deployment in production are returned.
+
 **PRJ-034** A project with no project type shall never be removed by the "exclude
 subscription types" filter. A project with no closure state shall never be removed by the
 "exclude closure states" filter.

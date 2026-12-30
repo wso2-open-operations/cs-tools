@@ -239,6 +239,9 @@ func validateProjectSearchFilters(req domain.SearchProjectsRequest) error {
 	if err := validateProjectConsumptionFilters(req); err != nil {
 		return err
 	}
+	if err := validateProjectDeploymentFilters(req); err != nil {
+		return err
+	}
 	// The repository binds these as uuid[], so a non-UUID would be a 500.
 	if err := validateUUIDs("onboardingOwnerIds", req.OnboardingOwnerIDs); err != nil {
 		return err
@@ -252,6 +255,38 @@ func validateProjectSearchFilters(req domain.SearchProjectsRequest) error {
 		}
 		if strings.ContainsRune(e, 0) {
 			return &apierror.ValidationError{Msg: "onboardingOwnerEmails must not contain NUL characters"}
+		}
+	}
+	return nil
+}
+
+// maxProjectDeploymentFilterValues bounds each product / version / deployment type
+// list of a project search: a longer one is a mistake, and every value is bound.
+const maxProjectDeploymentFilterValues = 100
+
+// validateProjectDeploymentFilters checks the product, product version and
+// deployment type filters of a project search. The ids are bound as uuid[], so a
+// non-UUID would be a 500; a deployment type must be a known one (the match is
+// case-insensitive), or it would silently match nothing.
+func validateProjectDeploymentFilters(req domain.SearchProjectsRequest) error {
+	for field, values := range map[string][]string{
+		"productIds":        req.ProductIDs,
+		"productVersionIds": req.ProductVersionIDs,
+		"deploymentTypes":   req.DeploymentTypes,
+	} {
+		if len(values) > maxProjectDeploymentFilterValues {
+			return &apierror.ValidationError{Msg: fmt.Sprintf("%s must not contain more than %d values", field, maxProjectDeploymentFilterValues)}
+		}
+	}
+	if err := validateUUIDs("productIds", req.ProductIDs); err != nil {
+		return err
+	}
+	if err := validateUUIDs("productVersionIds", req.ProductVersionIDs); err != nil {
+		return err
+	}
+	for _, t := range req.DeploymentTypes {
+		if _, ok := validDeploymentTypes[domain.DeploymentType(strings.ToLower(strings.TrimSpace(t)))]; !ok {
+			return &apierror.ValidationError{Msg: fmt.Sprintf("deploymentTypes contains an unknown type %q", t)}
 		}
 	}
 	return nil

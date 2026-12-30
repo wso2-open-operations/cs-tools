@@ -19,6 +19,7 @@ import { Autocomplete, Box, Checkbox, Link, ListItemText, TextField, Tooltip } f
 import { useMemo, type JSX } from "react";
 import type * as React from "react";
 import { useAccountRegions } from "@features/csm-projects/api/useAccountRegions";
+import { BUILDER_VALUE_CONTROL_HEIGHT } from "@features/csm-projects/components/ProjectFilterMultiSelect";
 
 interface ProjectRegionMultiSelectProps {
   id: string;
@@ -71,6 +72,7 @@ export default function ProjectRegionMultiSelect({
       value={values}
       loading={isLoading}
       disableCloseOnSelect
+      sx={{ "& .MuiAutocomplete-inputRoot": { flexWrap: "nowrap", minHeight: BUILDER_VALUE_CONTROL_HEIGHT } }}
       isOptionEqualToValue={(opt, val) => sameRegion(opt, val)}
       onChange={(_event, next) => add(next)}
       noOptionsText={isError ? "Regions couldn't be loaded. Type a region." : "No regions found. Type a region."}
