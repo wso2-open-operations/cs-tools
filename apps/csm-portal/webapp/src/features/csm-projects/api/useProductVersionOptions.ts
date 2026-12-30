@@ -88,6 +88,8 @@ export function useProductOptions(enabled: boolean): {
 export function useProductVersionOptions(productIds: string[]): {
   data: ProductVersionOption[];
   isLoading: boolean;
+  /** No result yet, which includes a request paused while offline (that is not `isLoading`). */
+  isPending: boolean;
   isError: boolean;
   refetch: () => void;
 } {
@@ -124,6 +126,7 @@ export function useProductVersionOptions(productIds: string[]): {
   return {
     data,
     isLoading: results.some((r) => r.isLoading),
+    isPending: results.some((r) => r.isPending),
     isError: results.some((r) => r.isError),
     refetch: () => results.forEach((r) => void r.refetch()),
   };

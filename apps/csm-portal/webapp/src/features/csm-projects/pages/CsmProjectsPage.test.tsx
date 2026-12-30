@@ -537,10 +537,10 @@ describe("CsmProjectsPage — advanced filters", () => {
   it("shows the active filters as removable chips and a count on the Filters button", async () => {
     mockResult({ data: EMPTY });
     renderWithProbe(
-      "/customers/projects?closureStates=Open&goLiveDateFrom=2026-01-01&goLiveDateTo=2026-01-31",
+      "/customers/projects?onboardingStatus=Completed&goLiveDateFrom=2026-01-01&goLiveDateTo=2026-01-31",
     );
 
-    expect(await screen.findByText("Project state: Open")).toBeInTheDocument();
+    expect(await screen.findByText("Onboarding status: Completed")).toBeInTheDocument();
     expect(screen.getByText("Go-live date: 2026-01-01 to 2026-01-31")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Filters (2)" })).toBeInTheDocument();
   });
@@ -583,20 +583,26 @@ describe("CsmProjectsPage — advanced filters", () => {
     );
   });
 
-  it("the Advanced builder writes a Project state choice to the URL and the request", async () => {
+  it("the always-visible Project state picker writes a choice to the URL and the request", async () => {
     mockResult({ data: EMPTY });
     renderWithProbe("/customers/projects");
 
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
-    // The first row defaults to Project state; its value is a multi-select.
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: /value\(s\)/i }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /project state/i }));
     fireEvent.click(screen.getByRole("option", { name: "Suspended" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("location-probe")).toHaveTextContent("?closureStates=Suspended");
     });
     expect(lastRequest()).toMatchObject({ closureStates: ["Suspended"] });
+  });
+
+  it("shows the product, version, deployment type and state pickers without opening Advanced", () => {
+    mockResult({ data: EMPTY });
+    renderWithProbe("/customers/projects");
+
+    for (const name of [/^product$/i, /product version|select a product first/i, /deployment type/i, /project state/i]) {
+      expect(screen.getByRole("combobox", { name })).toBeInTheDocument();
+    }
   });
 
   it("the Advanced builder offers all the requested fields", async () => {
@@ -608,10 +614,6 @@ describe("CsmProjectsPage — advanced filters", () => {
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Field" }));
     const options = screen.getAllByRole("option").map((o) => o.textContent);
     expect(options).toEqual([
-      "Project state",
-      "Product",
-      "Product version",
-      "Deployment type",
       "Onboarding status",
       "Onboarding owner",
       "Region",

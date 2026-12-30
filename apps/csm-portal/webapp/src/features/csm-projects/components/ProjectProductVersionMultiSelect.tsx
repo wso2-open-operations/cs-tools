@@ -26,6 +26,8 @@ interface ProjectProductVersionMultiSelectProps {
   /** Selected product version ids. */
   values: string[];
   onChange: (next: string[]) => void;
+  /** The field's label; defaults to a hint that follows the product choice. */
+  label?: string;
 }
 
 /**
@@ -40,9 +42,10 @@ export default function ProjectProductVersionMultiSelect({
   productIds,
   values,
   onChange,
+  label,
 }: ProjectProductVersionMultiSelectProps): JSX.Element {
   const noProduct = productIds.length === 0;
-  const { data: versions, isLoading, isError, refetch } = useProductVersionOptions(productIds);
+  const { data: versions, isLoading, isPending, isError, refetch } = useProductVersionOptions(productIds);
   const { data: products } = useProductOptions(productIds.length > 1);
   const productName = useMemo(() => new Map((products ?? []).map((p) => [p.id, p.name])), [products]);
 
@@ -57,13 +60,14 @@ export default function ProjectProductVersionMultiSelect({
   );
 
   // Drop a selected version that no longer belongs to a chosen product, once the
-  // versions are known (while loading, an empty list would wrongly clear them all).
+  // versions are known (while loading, or paused offline, an empty list would
+  // wrongly clear them all).
   useEffect(() => {
-    if (isLoading || isError || values.length === 0) return;
+    if (isPending || isError || values.length === 0) return;
     const valid = new Set(versions.map((v) => v.id));
     const kept = values.filter((v) => valid.has(v));
     if (kept.length !== values.length) onChange(kept);
-  }, [isLoading, isError, versions, values, onChange]);
+  }, [isPending, isError, versions, values, onChange]);
 
   return (
     <ProjectFilterMultiSelect
@@ -75,7 +79,7 @@ export default function ProjectProductVersionMultiSelect({
       error={!noProduct && isError}
       onRetry={refetch}
       errorLabel="Versions"
-      label={noProduct ? "Select a product first" : "Value(s)"}
+      label={label ?? (noProduct ? "Select a product first" : "Value(s)")}
       placeholder="Pick a version…"
       noOptionsText="No versions found"
       disabled={noProduct}

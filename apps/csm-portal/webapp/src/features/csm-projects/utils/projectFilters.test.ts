@@ -186,39 +186,17 @@ describe("product, version and deployment type filters", () => {
     expect(countActiveProjectFilters(f)).toBe(3);
   });
 
-  it("chips them with their names, and a removed product takes its versions along", () => {
+  it("has no chip for them: their pickers are always visible", () => {
     const f: ProjectFilters = {
       ...EMPTY_PROJECT_FILTERS,
       productIds: [PRODUCT_A],
       productVersionIds: [VERSION_A],
-      deploymentTypes: ["primary_production", "qa"],
+      deploymentTypes: ["qa"],
+      closureStates: ["Open"],
     };
-    const chips = buildProjectFilterChips(f, true, undefined, {
-      product: (id) => (id === PRODUCT_A ? "WSO2 Identity Server" : undefined),
-      version: (id) => (id === VERSION_A ? "5.2.0" : undefined),
-    });
-    expect(chips.map((c) => c.label)).toEqual([
-      "Product: WSO2 Identity Server",
-      "Product version: 5.2.0",
-      "Deployment type: Primary Production, QA",
-    ]);
-    expect(chips[0].onRemove(f)).toMatchObject({ productIds: [], productVersionIds: [] });
-    expect(chips[1].onRemove(f)).toMatchObject({ productIds: [PRODUCT_A], productVersionIds: [] });
-    expect(chips[2].onRemove(f).deploymentTypes).toEqual([]);
+    expect(buildProjectFilterChips(f, true)).toEqual([]);
   });
 
-  it("counts the products and versions while their names are unknown", () => {
-    const f: ProjectFilters = { ...EMPTY_PROJECT_FILTERS, productIds: [PRODUCT_A, PRODUCT_B], productVersionIds: [VERSION_A] };
-    expect(buildProjectFilterChips(f, true).map((c) => c.label)).toEqual([
-      "Product: 2 selected",
-      "Product version: 1 selected",
-    ]);
-  });
-
-  it("leaves all three to the builder rows when the builder is open", () => {
-    const f: ProjectFilters = { ...EMPTY_PROJECT_FILTERS, productIds: [PRODUCT_A], deploymentTypes: ["qa"] };
-    expect(buildProjectFilterChips(f, false)).toEqual([]);
-  });
 });
 
 describe("countActiveProjectFilters", () => {
