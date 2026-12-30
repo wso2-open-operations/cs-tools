@@ -609,6 +609,9 @@ describe("CsmProjectsPage — advanced filters", () => {
     const options = screen.getAllByRole("option").map((o) => o.textContent);
     expect(options).toEqual([
       "Project state",
+      "Product",
+      "Product version",
+      "Deployment type",
       "Onboarding status",
       "Onboarding owner",
       "Region",

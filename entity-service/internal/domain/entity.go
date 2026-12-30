@@ -2012,6 +2012,19 @@ type SearchProjectsRequest struct {
 	// UsageSourceAPICall (reported live) or UsageSourceFileUpload (an uploaded
 	// offline report).
 	UsageSource string `json:"usageSource,omitempty"`
+	// ProductIDs, ProductVersionIDs and DeploymentTypes keep the projects that
+	// have an active deployment running an active deployed product that matches
+	// ALL the lists that are set, on the SAME deployment (so "IS 5.2.0 in a
+	// primary production deployment" does not match a project that has IS 5.2.0 in
+	// QA and some other product in production). Within one list any value matches.
+	// ProductIDs are product ids, ProductVersionIDs product version ids, and
+	// DeploymentTypes the lower-case deployment types (DeploymentType*), matched
+	// ignoring case. With only DeploymentTypes set, a project matches when it has
+	// an active deployment of that type, whether or not it runs a product. A
+	// deactivated deployment or deployed product never counts. Postgres only.
+	ProductIDs        []string `json:"productIds,omitempty"`
+	ProductVersionIDs []string `json:"productVersionIds,omitempty"`
+	DeploymentTypes   []string `json:"deploymentTypes,omitempty"`
 }
 
 // Values of SearchProjectsRequest.UsageSource, the daily_usage_summary

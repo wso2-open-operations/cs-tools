@@ -272,6 +272,42 @@ func buildProjectSearchWhere(req domain.SearchProjectsRequest, scope SearchScope
 		argIdx++
 	}
 
+	// productIds / productVersionIds / deploymentTypes: ONE correlated EXISTS, so
+	// every list that is set holds for the same deployment (a project running IS
+	// 5.2.0 in QA only does not match "IS 5.2.0 in production"). Only active
+	// deployments and active deployed products count. With no product or version
+	// the deployed_product join is left out, so "has a production deployment"
+	// does not need a product. The ids are bound as uuid[] (the service checked
+	// them) and the types as text, upper-cased to the enum's labels.
+	if len(req.ProductIDs) > 0 || len(req.ProductVersionIDs) > 0 || len(req.DeploymentTypes) > 0 {
+		inner := "SELECT 1 FROM deployment d"
+		conds := []string{"d.project_id = p.id", "COALESCE(d.is_active, TRUE)"}
+		if len(req.ProductIDs) > 0 || len(req.ProductVersionIDs) > 0 {
+			inner += " JOIN deployed_product dp ON dp.deployment_id = d.id"
+			conds = append(conds, "COALESCE(dp.active, TRUE)")
+		}
+		if len(req.ProductIDs) > 0 {
+			conds = append(conds, fmt.Sprintf("dp.product_id = ANY($%d::uuid[])", argIdx))
+			filterArgs = append(filterArgs, req.ProductIDs)
+			argIdx++
+		}
+		if len(req.ProductVersionIDs) > 0 {
+			conds = append(conds, fmt.Sprintf("dp.version_id = ANY($%d::uuid[])", argIdx))
+			filterArgs = append(filterArgs, req.ProductVersionIDs)
+			argIdx++
+		}
+		if len(req.DeploymentTypes) > 0 {
+			upper := make([]string, len(req.DeploymentTypes))
+			for i, t := range req.DeploymentTypes {
+				upper[i] = strings.ToUpper(strings.TrimSpace(t))
+			}
+			conds = append(conds, fmt.Sprintf("d.type::text = ANY($%d::text[])", argIdx))
+			filterArgs = append(filterArgs, upper)
+			argIdx++
+		}
+		where += " AND EXISTS (" + inner + " WHERE " + strings.Join(conds, " AND ") + ")"
+	}
+
 	// suspensionProcessOverridden: the column is NOT NULL, so true and false
 	// partition the projects; nil applies no filter.
 	if req.SuspensionProcessOverridden != nil {

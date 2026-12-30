@@ -27378,6 +27378,38 @@ components:
             Only projects whose overall closure state is any of these values (the
             include-side counterpart of excludeClosureStates; a project with no
             recorded closure state matches none). Postgres data sources only.
+        productIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+          description: >
+            Only projects with an active deployment running an active deployed
+            product of any of these products. Together with productVersionIds and
+            deploymentTypes it must hold for the same deployment (IS 5.2.0 in QA
+            does not match "IS 5.2.0 in a primary production deployment").
+            Postgres data sources only.
+        productVersionIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+          description: >
+            Only projects with an active deployment running an active deployed
+            product of any of these product versions. Same-deployment rule as
+            productIds.
+        deploymentTypes:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            enum: [primary_production, staging, qa, stress, uat, development]
+          description: >
+            Only projects with an active deployment of any of these types (matched
+            ignoring case). On its own it does not need a product; with productIds
+            or productVersionIds it applies to the same deployment.
         regions:
           type: array
           items:
