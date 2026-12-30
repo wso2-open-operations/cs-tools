@@ -17,9 +17,11 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/middleware"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/service"
 )
 
@@ -41,6 +43,13 @@ func (h *SalesforceEventHandler) HandleEvent(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err := h.svc.HandleEvent(r.Context(), req); err != nil {
+		// writeServiceError does not name the record, and omits the cause for some
+		// errors, so both are logged here.
+		slog.WarnContext(r.Context(), "salesforce: event failed",
+			"eventType", sanitizeLog(req.EventType), "entity", sanitizeLog(req.Entity),
+			"referenceId", sanitizeLog(req.ReferenceID),
+			"error", sanitizeLog(err.Error()),
+			"correlationId", middleware.CorrelationIDFromContext(r.Context()))
 		writeServiceError(w, r, err)
 		return
 	}
