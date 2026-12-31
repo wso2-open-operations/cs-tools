@@ -3826,7 +3826,7 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 		if err := rows.Scan(&id, &userName, &name, &email, &locked, &isInternal, &isContact); err != nil {
 			return nil, fmt.Errorf("scan case watcher: %w", err)
 		}
-		user := domain.NewUserReference("", stringOrEmpty(email), name)
+		user := domain.NewUserReference(id, stringOrEmpty(email), name)
 		if user != nil {
 			user.IsInternal = isInternal
 		}
@@ -3837,11 +3837,9 @@ func fetchCaseWatchers(ctx context.Context, q rowsQuerier, caseID string) ([]dom
 			Email:            stringOrEmpty(email),
 			Locked:           locked,
 			IsProjectContact: isContact,
-			// User.ID is always null by contract -- see WatchListUser.User's
-			// own doc comment ("its id is always null: a watch-list entry is
-			// not guaranteed to point at a user record"). Pass "" rather
-			// than id so NewUserReference omits it, even though this
-			// particular row is known to resolve to a real user.
+			// Every row above is a "user" row (the query joins it), so id is a user's
+			// id and the reference carries it: the portal links the name from it
+			// without looking the person up by email.
 			User: user,
 		})
 	}

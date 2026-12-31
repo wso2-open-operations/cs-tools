@@ -4359,11 +4359,9 @@ type WatchListUser struct {
 	// appears once, as the Locked copy.
 	Locked bool `json:"locked"`
 	// User is the canonical user reference for this watcher, a sibling of the
-	// flat id/userName/name/email fields. Its id is always null: a watch-list
-	// entry is not guaranteed to point at a user record (the list collapses
-	// several upstream lists, which may also name groups), so emitting the
-	// entry's own id here could hand a consumer an id that is not a user's.
-	// See UserReference.
+	// flat id/userName/name/email fields. Its id is the watcher's user id (the
+	// same value as the entry's own id): every entry is read from the user table,
+	// so a consumer needs no email lookup to link the person. See UserReference.
 	User *UserReference `json:"user"`
 }
 
