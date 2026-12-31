@@ -32,8 +32,8 @@ import (
 // files writes a rule out as a matrix a reader can check by eye, and guards it
 // against the production enum growing without the matrix.
 
-// scenarioEnumValues returns the string value of every constant declared with
-// the named type in the domain package, read from its source so that a newly
+// scenarioEnumValues returns the string value of every constant of the named
+// type in the domain package (Name Type = "value" or Name = Type("value")), read from its source so that a newly
 // added constant is seen even when no validation map lists it yet.
 func scenarioEnumValues(t *testing.T, typeName string) []string {
 	t.Helper()
@@ -62,10 +62,19 @@ func scenarioEnumValues(t *testing.T, typeName string) []string {
 			}
 			for _, spec := range gen.Specs {
 				vs := spec.(*ast.ValueSpec)
-				if ident, ok := vs.Type.(*ast.Ident); !ok || ident.Name != typeName {
-					continue
-				}
+				ident, _ := vs.Type.(*ast.Ident)
+				declared := ident != nil && ident.Name == typeName
 				for _, v := range vs.Values {
+					// Name = Type("value") has the type too, from its initializer.
+					converted := false
+					if call, ok := v.(*ast.CallExpr); ok && len(call.Args) == 1 {
+						if fun, ok := call.Fun.(*ast.Ident); ok && fun.Name == typeName {
+							v, converted = call.Args[0], true
+						}
+					}
+					if !declared && !converted {
+						continue
+					}
 					lit, ok := v.(*ast.BasicLit)
 					if !ok || lit.Kind != token.STRING {
 						t.Fatalf("scenario guard: domain.%s has a constant that is not a string literal", typeName)

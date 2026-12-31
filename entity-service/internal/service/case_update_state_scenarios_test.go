@@ -231,6 +231,18 @@ func caseUpdateScenarioRequest(caller caseUpdateCaller, to domain.CaseState) dom
 	return req
 }
 
+// How each state reads in the activity trail, written out here so that a
+// change of the production labels shows up as a failure.
+var caseScenarioStateLabels = map[string]string{
+	"open":              "Open",
+	"work_in_progress":  "Work In Progress",
+	"waiting_on_wso2":   "Waiting on WSO2",
+	"awaiting_info":     "Awaiting Info",
+	"solution_proposed": "Solution Proposed",
+	"reopened":          "Reopened",
+	"closed":            "Closed",
+}
+
 func TestUpdateCase_StateChange_EveryPairForEveryCaller(t *testing.T) {
 	requireScenarioCoverage(t, "case update", "CaseState", caseScenarioStates)
 
@@ -255,7 +267,8 @@ func TestUpdateCase_StateChange_EveryPairForEveryCaller(t *testing.T) {
 							NewCaseService(f.repo, f.userRepo, nil, stubAccess{scope: caller.scope}, nil), scenarioPortalBackendClient)
 
 						_, err := svc.UpdateCase(caller.ctx(t), caseUpdateScenarioRequest(caller, domain.CaseState(to)))
-						writes, entries := len(f.movesTo()), len(f.activities())
+						moves, activities := f.movesTo(), f.activities()
+						writes, entries := len(moves), len(activities)
 
 						var ve *apierror.ValidationError
 						var fe *apierror.ForbiddenError
@@ -269,7 +282,18 @@ func TestUpdateCase_StateChange_EveryPairForEveryCaller(t *testing.T) {
 								wantEntries = 0
 							}
 							if writes != 1 || entries != wantEntries {
-								t.Errorf("writes = %d, activity entries = %d; want 1 and %d", writes, entries, wantEntries)
+								t.Fatalf("writes = %d, activity entries = %d; want 1 and %d", writes, entries, wantEntries)
+							}
+							if moves[0] != domain.CaseState(to) {
+								t.Errorf("wrote state %q, want %q", moves[0], to)
+							}
+							if want == "A" {
+								got := activities[0]
+								oldLabel, newLabel := caseScenarioStateLabels[from], caseScenarioStateLabels[to]
+								if got.field != "state" || got.oldValue != oldLabel || got.newValue != newLabel {
+									t.Errorf("activity entry = %q from %q to %q, want \"state\" from %q to %q",
+										got.field, got.oldValue, got.newValue, oldLabel, newLabel)
+								}
 							}
 						case "-":
 							if !errors.As(err, &ve) || ve.Code != "case_invalid_state_transition" {
