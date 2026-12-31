@@ -698,6 +698,11 @@ func TestBulkLiveFaultsEndTheSame(t *testing.T) {
 				w, p := oneProject()
 				p.end = ref(worldBase.AddDate(0, 0, 5))
 				p.links[0].invoices[0].dueDate = dateString(worldBase.AddDate(0, 0, 20))
+				// Account contacts are read only when the project has no
+				// business contact of its own.
+				if route == "account contacts" {
+					p.contacts = nil
+				}
 				return w
 			}
 			off, on := build(), build()
@@ -706,7 +711,7 @@ func TestBulkLiveFaultsEndTheSame(t *testing.T) {
 			if a != b || at != bt {
 				t.Errorf("off %s\n%s\non  %s\n%s", a, at, b, bt)
 			}
-			if route != "account contacts" && !strings.Contains(bt, "FAILED "+route) {
+			if !strings.Contains(bt, "FAILED "+route) {
 				t.Errorf("the fault was never reached: %s", bt)
 			}
 		})

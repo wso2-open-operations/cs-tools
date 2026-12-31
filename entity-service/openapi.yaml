@@ -5606,14 +5606,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SearchAcpProjectsRequest"
+              $ref: "#/components/schemas/SearchACPProjectsRequest"
       responses:
         "200":
           description: "One page of open projects."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SearchAcpProjectsResponse"
+                $ref: "#/components/schemas/SearchACPProjectsResponse"
         "400":
           description: "Invalid body, limit or cursor."
           content:
@@ -29513,7 +29513,7 @@ components:
           format: uuid
           description: Restrict to opportunities linked to this account.
 
-    SearchAcpProjectsRequest:
+    SearchACPProjectsRequest:
       type: object
       additionalProperties: false
       properties:
@@ -29526,21 +29526,21 @@ components:
           type: string
           description: "The nextAfterId of the previous page. Empty or absent for the first page."
 
-    SearchAcpProjectsResponse:
+    SearchACPProjectsResponse:
       type: object
       required: [projects, nextAfterId]
       properties:
         projects:
           type: array
           items:
-            $ref: "#/components/schemas/AcpProject"
+            $ref: "#/components/schemas/ACPProject"
         nextAfterId:
           type: string
           format: uuid
           nullable: true
           description: "Cursor of the next page, null on the last one."
 
-    AcpProject:
+    ACPProject:
       type: object
       required: [id, name, key, sfId, subscriptionType, startDate, endDate, closureState, endDateClosureState, invoiceDueDateClosureState, complianceViolationClosureState, complianceViolationDate, suspensionProcessState, suspensionProcessOverridden, account, opportunities]
       properties:
@@ -29561,19 +29561,19 @@ components:
         account:
           type: object
           allOf:
-            - $ref: "#/components/schemas/AcpAccount"
+            - $ref: "#/components/schemas/ACPAccount"
           nullable: true
           description: "Null when the project has no linked account."
         opportunities:
           type: array
           description: "Linked opportunities with at least one unpaid invoice, each once."
           items:
-            $ref: "#/components/schemas/AcpOpportunity"
+            $ref: "#/components/schemas/ACPOpportunity"
 
-    AcpAccount:
+    ACPAccount:
       type: object
       # Nullable here too: every allOf member must accept the null, and this
-      # schema is used only by AcpProject.account, which may be null.
+      # schema is used only by ACPProject.account, which may be null.
       nullable: true
       required: [id, name, isPartner, hasPrimaryPartner, lifeCycle, accountManager, renewalAccountManager, technicalOwner]
       properties:
@@ -29598,7 +29598,7 @@ components:
             - $ref: "#/components/schemas/PersonRef"
           nullable: true
 
-    AcpOpportunity:
+    ACPOpportunity:
       allOf:
         - $ref: "#/components/schemas/Opportunity"
         - type: object
