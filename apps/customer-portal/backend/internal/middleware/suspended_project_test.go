@@ -19,6 +19,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 )
 
@@ -357,5 +359,110 @@ func TestSuspendedProjectIndex_CountsFallBackToExactTotalsWhenTheListingIsCut(t 
 	closed, all, err := NewSuspendedProjectIndex(s).Counts(context.Background())
 	if err != nil || closed != over || all != over {
 		t.Fatalf("closed = %d all = %d err = %v; want the exact totals %d/%d", closed, all, err, over, over)
+	}
+}
+
+// entitySearchLimit is the largest page entity-service accepts on
+// POST /projects/search. It is written out here, not taken from the code under
+// test, so a page size that drifts above it fails these tests.
+const entitySearchLimit = 50
+
+// cappedSearcher pages through the caller's projects as entity-service does and
+// refuses a page larger than entitySearchLimit.
+type cappedSearcher struct {
+	projects []entity.ProjectView
+	calls    int
+}
+
+func (c *cappedSearcher) SearchProjects(_ context.Context, req entity.SearchProjectsRequest) (entity.SearchProjectsResponse, error) {
+	c.calls++
+	if req.Pagination.Limit > entitySearchLimit {
+		return entity.SearchProjectsResponse{}, &apierror.Error{StatusCode: http.StatusBadRequest}
+	}
+	var matched []entity.ProjectView
+	for _, p := range c.projects {
+		if req.ClosureStatus == "" || (p.ClosureState != nil && *p.ClosureState == req.ClosureStatus) {
+			matched = append(matched, p)
+		}
+	}
+	start := min(req.Pagination.Offset, len(matched))
+	end := min(start+req.Pagination.Limit, len(matched))
+	return entity.SearchProjectsResponse{Total: len(matched), Projects: matched[start:end]}, nil
+}
+
+// cappedProjects builds suspended, then restricted, then open projects.
+func cappedProjects(suspended, restricted, open int) []entity.ProjectView {
+	var out []entity.ProjectView
+	for i := 0; i < suspended+restricted+open; i++ {
+		id := fmt.Sprintf("p%d", i)
+		switch {
+		case i < suspended:
+			out = append(out, closedAs(id, "Suspended"))
+		case i < suspended+restricted:
+			out = append(out, closedAs(id, "Restricted"))
+		default:
+			out = append(out, entity.ProjectView{ID: id})
+		}
+	}
+	return out
+}
+
+// Every page of both lookups must be within the search limit, including past the
+// first page.
+func TestSuspendedProjectIndex_StaysWithinTheSearchLimit(t *testing.T) {
+	for name, tc := range map[string]struct{ suspended, restricted, open int }{
+		"a few projects": {1, 1, 1},
+		"several pages":  {120, 70, 30},
+	} {
+		idx := NewSuspendedProjectIndex(&cappedSearcher{projects: cappedProjects(tc.suspended, tc.restricted, tc.open)})
+
+		got, err := idx.Fresh(context.Background(), "u1")
+		if err != nil || len(got.Suspended) != tc.suspended || len(got.Restricted) != tc.restricted {
+			t.Errorf("%s: Fresh = %d suspended, %d restricted, err = %v; want %d and %d",
+				name, len(got.Suspended), len(got.Restricted), err, tc.suspended, tc.restricted)
+		}
+
+		closed, all, err := idx.Counts(context.Background())
+		wantClosed, wantAll := tc.suspended+tc.restricted, tc.suspended+tc.restricted+tc.open
+		if err != nil || closed != wantClosed || all != wantAll {
+			t.Errorf("%s: Counts = %d/%d, err = %v; want %d/%d", name, closed, all, err, wantClosed, wantAll)
+		}
+	}
+}
+
+// The listing covers 500 projects before Counts falls back to the exact totals.
+func TestSuspendedProjectIndex_ListingCoversFiveHundredProjects(t *testing.T) {
+	s := &cappedSearcher{projects: cappedProjects(499, 0, 1)}
+	idx := NewSuspendedProjectIndex(s)
+
+	got, err := idx.Fresh(context.Background(), "u1")
+	if err != nil || len(got.Suspended) != 499 {
+		t.Fatalf("Fresh = %d suspended, err = %v; want 499", len(got.Suspended), err)
+	}
+
+	s.calls = 0
+	closed, all, err := idx.Counts(context.Background())
+	if err != nil || closed != 499 || all != 500 {
+		t.Fatalf("Counts = %d/%d, err = %v; want 499/500", closed, all, err)
+	}
+	if s.calls != 10 {
+		t.Fatalf("searches = %d; want the listing alone, with no fallback to exact totals", s.calls)
+	}
+}
+
+// A guarded route answers on the caller's projects, not 503.
+func TestSuspendedMemberGuard_AnswersWhenTheSearchLimitIsEnforced(t *testing.T) {
+	for name, tc := range map[string]struct {
+		open int
+		want int
+	}{
+		"an open project": {1, http.StatusOK},
+		"all closed":      {0, http.StatusForbidden},
+	} {
+		s := &cappedSearcher{projects: cappedProjects(60, 0, tc.open)}
+		rec, _ := guardRequest(NewSuspendedMemberGuard(NewSuspendedProjectIndex(s), nil), "u1")
+		if rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d", name, rec.Code, tc.want)
+		}
 	}
 }
