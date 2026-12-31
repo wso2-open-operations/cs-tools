@@ -205,6 +205,8 @@ icon is deliberately left out, as for the Project Name link.
 
 ## Real email sending
 
+_Superseded: `main` now exits unless `DRY_RUN=true` and `IS_EMAIL_SEND_ENABLED=false`, so real writes and real email sending are disabled and neither can be tested through `main`. See the notice at the top of [`CLAUDE.md`](../../CLAUDE.md)._
+
 `notify.EmailNotifier` calls WSO2's internal email notification service
 (owned by the email service team) via `internal/emailservice.Client`, replacing
 `LoggingNotifier` when `IS_EMAIL_SEND_ENABLED=true`. Confirmed directly with

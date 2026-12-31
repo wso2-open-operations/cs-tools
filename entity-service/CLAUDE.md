@@ -72,6 +72,7 @@ The complete rules are in [`docs/agent-notes/auth-and-access.md`](docs/agent-not
 - What a caller may see is decided in this service by `AccessService`, next to the data, and the scope filter belongs in the query's `WHERE` clause.
 - A project or case outside the caller's scope is a 404, the same as one that does not exist. It is never a 403.
 - A new route that returns customer data must be wired to the same scoping.
+- Staff who use the customer portal are scoped by the `x-scope-to-memberships` and `x-view-all-read-only` headers. Those rules are in the "Staff on the customer portal" item of [`docs/agent-notes/audit-log.md`](docs/agent-notes/audit-log.md#what-is-logged).
 
 ## Audit log
 
@@ -226,14 +227,14 @@ All search responses must use `total` (not `totalRecords`) as the JSON field nam
 Each line is a file and when to read it. The section-by-section map is in [`docs/agent-notes/README.md`](docs/agent-notes/README.md).
 
 - [`docs/agent-notes/team-schedule-and-alerts.md`](docs/agent-notes/team-schedule-and-alerts.md): read when working on the team schedule, responder slots, public holidays, SME leads, call alert stops or chains, or Case Alerts group routes.
-- [`docs/agent-notes/notifications-events-and-announcements.md`](docs/agent-notes/notifications-events-and-announcements.md): read when publishing or changing events, case emails, allocation events, announcements, the announcement registry or portal banners.
+- [`docs/agent-notes/notifications-events-and-announcements.md`](docs/agent-notes/notifications-events-and-announcements.md): read when publishing or changing events, case emails, allocation events, announcements, the announcement registry or portal banners. The case and incident publisher details are in `membership-registration.md`.
 - [`docs/agent-notes/audit-log.md`](docs/agent-notes/audit-log.md): read when adding a table, changing audited columns, touching the audit triggers or functions, or operating audit retention.
 - [`docs/agent-notes/configuration-and-operations.md`](docs/agent-notes/configuration-and-operations.md): read when adding or reading an environment variable, tuning the connection pool, or touching health probes, the user cache or scheduled task runs.
 - [`docs/agent-notes/incidents-problems-and-outages.md`](docs/agent-notes/incidents-problems-and-outages.md): read when working on incidents, problems, incident tasks, conversations, outages, incident reports or work state on non-case types.
 - [`docs/agent-notes/reports-and-dashboards.md`](docs/agent-notes/reports-and-dashboards.md): read when changing a report endpoint, a dashboard aggregate or saved custom dashboards.
 - [`docs/agent-notes/accounts-and-projects.md`](docs/agent-notes/accounts-and-projects.md): read when changing account or project reads, writes, counts, closure state or internal accounts and projects.
 - [`docs/agent-notes/salesforce-ingest.md`](docs/agent-notes/salesforce-ingest.md): read when touching any Salesforce ingest path (accounts, projects, opportunities, memberships, partners), the ingest ledger or its retry job.
-- [`docs/agent-notes/membership-registration.md`](docs/agent-notes/membership-registration.md): read when changing `POST /users/me/memberships/register` or the registration rules behind it.
+- [`docs/agent-notes/membership-registration.md`](docs/agent-notes/membership-registration.md): read when changing `POST /users/me/memberships/register` or the registration rules behind it. It also holds the case and incident event publishers (payloads, deployment order) and the time card billability recompute, so read it when changing those too.
 - [`docs/agent-notes/membership-writes.md`](docs/agent-notes/membership-writes.md): read when changing portal-driven membership writes, their ordering, deferred writes or project and account roles.
 - [`docs/agent-notes/attachments.md`](docs/agent-notes/attachments.md): read when changing attachment storage, upload, download or metadata.
 - [`docs/agent-notes/sla-status.md`](docs/agent-notes/sla-status.md): read when changing SLA status reads, `GET /sla-duration-policy`, service offerings or task SLAs.
@@ -243,8 +244,8 @@ Each line is a file and when to read it. The section-by-section map is in [`docs
 - [`docs/agent-notes/case-updates-and-states.md`](docs/agent-notes/case-updates-and-states.md): read when changing `PATCH /cases/{id}`, case state transitions, type transfer, de-escalation, escalation tables or log collection.
 - [`docs/agent-notes/case-creation-and-detail.md`](docs/agent-notes/case-creation-and-detail.md): read when changing case creation, case numbers, case detail reads, case-like work item types, feedback or conversation links.
 - [`docs/agent-notes/case-search.md`](docs/agent-notes/case-search.md): read when changing case search filters, counts, grouping or excluded fields.
-- [`docs/agent-notes/comments-vulnerabilities-and-time-cards.md`](docs/agent-notes/comments-vulnerabilities-and-time-cards.md): read when working on comments, product vulnerabilities or time cards, including the time card aggregate.
-- [`docs/agent-notes/tags-watchers-contacts.md`](docs/agent-notes/tags-watchers-contacts.md): read when working on case tags, the watch list, account or project contacts, or user roles.
+- [`docs/agent-notes/comments-vulnerabilities-and-time-cards.md`](docs/agent-notes/comments-vulnerabilities-and-time-cards.md): read when working on comments, product vulnerabilities or time cards, including the time card aggregate. The time card billability rules are in `membership-registration.md`.
+- [`docs/agent-notes/tags-watchers-contacts.md`](docs/agent-notes/tags-watchers-contacts.md): read when working on case tags, the watch list, account or project contacts, or user roles. The time card billability rule behind the `"patch"` tag is in `membership-registration.md`.
 - [`docs/agent-notes/change-requests-overview.md`](docs/agent-notes/change-requests-overview.md): read when starting any change request work: tags, approval tables, customer project and deployments, assignment group, change model and activity.
 - [`docs/agent-notes/change-requests-approval-flow.md`](docs/agent-notes/change-requests-approval-flow.md): read when changing how a change request moves through approvals for each change type, including emergency changes.
 - [`docs/agent-notes/change-requests-approval-stages.md`](docs/agent-notes/change-requests-approval-stages.md): read when changing approval stages, eligible approvers, approval groups, or the Customer Approval and Customer Review steps.

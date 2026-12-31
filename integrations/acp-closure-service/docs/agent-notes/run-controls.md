@@ -6,6 +6,8 @@ Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "bel
 
 ## Dry-run is an injection choice, not a branch
 
+_Superseded: `main` now exits unless `DRY_RUN=true` and `IS_EMAIL_SEND_ENABLED=false`, so real writes and real email sending are disabled and neither can be tested through `main`. See the notice at the top of [`CLAUDE.md`](../../CLAUDE.md)._
+
 `DRY_RUN` never appears as an `if` inside `processProject` or `Run`. Both
 have exactly two side-effecting dependencies — `projectUpdater` (writes) and
 `notifier` (sends) — expressed as small interfaces. `main.go` decides which

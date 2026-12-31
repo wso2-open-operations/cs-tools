@@ -19,9 +19,10 @@ This file holds only what applies to every change in this component. Per-task no
 2. A handler is `func(ctx context.Context) error` and knows nothing about retries, periods or the ledger. If it depends on its period, it reads it with `schedule.PeriodFromContext`.
 3. A task's `Name` is the ledger key and the key of both override maps. Treat a rename as a breaking change.
 4. Schedules and recipients come from `SUB_CRON_SCHEDULES` and `SUB_CRON_RECIPIENTS`, never a new per-task variable. Leave `To` and `Cc` unset in the struct literal.
-5. This process has no database of its own and no HTTP surface. Durable state goes through the entity-service ledger.
-6. Before opening a pull request run `go vet ./...` and `go test -race ./...`.
-7. When a change makes a note in a topic file wrong, correct that topic file in the same pull request. Add new task notes to a topic file, not to this file.
+5. This process has no database of its own and no HTTP surface. Scheduler state (the claim, attempt and retry rows of a run) lives only in the entity-service ledger. A task's own business data does not go in the ledger: write it through the API of the service that owns it, as `acp_closure` does for project state and suspension history.
+6. Cron expressions are read in the container's time zone and every schedule here assumes UTC. The deployment must set `TZ=UTC` in the component's environment and not rely on the platform default; a non-UTC container shifts every period key (see "Housekeeping" in [`docs/agent-notes/housekeeping-run-now-alerting.md`](docs/agent-notes/housekeeping-run-now-alerting.md#housekeeping)).
+7. Before opening a pull request run `go vet ./...` and `go test -race ./...`.
+8. When a change makes a note in a topic file wrong, correct that topic file in the same pull request. Add new task notes to a topic file, not to this file.
 
 ## The core mechanism: period keys
 
@@ -160,7 +161,7 @@ go test -race ./...       # race-detector tests
 
 ## Topic index
 
-- [`docs/agent-notes/housekeeping-run-now-alerting.md`](docs/agent-notes/housekeeping-run-now-alerting.md): read when changing the housekeeping task, `--run-now`, failure alerting, per-task report emails, or considering event publishing.
+- [`docs/agent-notes/housekeeping-run-now-alerting.md`](docs/agent-notes/housekeeping-run-now-alerting.md): read when adding or changing any sub-cron schedule (it holds the `TZ=UTC` requirement), the housekeeping task, `--run-now`, failure alerting, per-task report emails, or considering event publishing.
 - [`docs/agent-notes/environment-and-branding.md`](docs/agent-notes/environment-and-branding.md): read when adding or changing an environment variable, or the logo and company name used in emails.
 - [`docs/agent-notes/case-reports-closure-and-maintenance.md`](docs/agent-notes/case-reports-closure-and-maintenance.md): read when changing the stale cases or open cases reports, case auto-closure, audit log maintenance, usage rollups, the unresolved products digest, or looking for the outage emails that moved out.
 - [`docs/agent-notes/rota-holiday-availability.md`](docs/agent-notes/rota-holiday-availability.md): read when changing rota reminders, holiday availability reminders, or availability recalculation.

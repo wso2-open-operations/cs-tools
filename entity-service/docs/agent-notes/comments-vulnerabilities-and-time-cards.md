@@ -1,8 +1,10 @@
 # Comments, product vulnerabilities and time cards
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Comment, product vulnerability, and time-card Postgres support
+
+_Time card billability (`recomputeTimeCardsBillable`, the LOW severity rule and the `"patch"` tag override) is described in [membership-registration.md](membership-registration.md), in the paragraph that begins "Separately from the Event Hub publishers below"._
 
 `comment` (migration 0040), `product_vulnerability` (migration 0038),
 and `time_card`/`time_card_approver` (migration 0041) had tables from the

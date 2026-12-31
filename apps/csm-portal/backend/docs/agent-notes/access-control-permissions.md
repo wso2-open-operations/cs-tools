@@ -1,6 +1,6 @@
 # Access control: individual permissions and role lookups
 
-Read when adding or changing a `Perm*` permission, an in-handler permission check, how `GET /users/me` or `GET /users/{id}` report roles, the `product_team` role, Security Center access, project closure state, case reopening, or de-escalation.
+Read when adding or changing a `Perm*` permission, an in-handler permission check, a route that needs more than one permission (`routeAll`, as the announcement request routes do with `PermCreateAnnouncement`), a PLG route or PLG configuration (route permissions, the PLG identity check, Cloud region rules), how `GET /users/me` or `GET /users/{id}` report roles, the `product_team` role, Security Center access, project closure state, case reopening, or de-escalation.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 

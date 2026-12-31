@@ -1,6 +1,6 @@
 # Change requests: customer answers through PATCH, part 1
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Change requests: customer answers, part 1 (parent section starts in [change-requests-overview.md](change-requests-overview.md))
 

@@ -1,6 +1,6 @@
 # Notifications, events, announcements and banners
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Case emails say who is a project contact (`customerRecipients`)
 
@@ -20,6 +20,8 @@ too. Reads map it with
 `domain.NewAuthorReference`. Comments fanned out before this keep their real author.
 
 ## Event Hub publishing
+
+_The rest of this section lives in another file: the case and incident publishers, their payloads and the deployment order requirements are in [membership-registration.md](membership-registration.md), from the paragraph that begins "Publishers (all best-effort and logged on failure"._
 
 `internal/eventbus` (a minimal Kafka producer for Azure Event Hub's
 Kafka-compatible endpoint, `EVENT_HUB_BROKER`/`EVENT_HUB_CONNECTION_STRING`/

@@ -112,6 +112,7 @@ A code comment or another document that cites a section of `entity-service/CLAUD
 ### [membership-registration.md](membership-registration.md)
 
 - Membership registration (`POST /users/me/memberships/register`)
+- Also in this file, with no heading of their own: the time card billability recompute and the case and incident event publishers that continue "Event Hub publishing"
 
 ### [membership-writes.md](membership-writes.md)
 

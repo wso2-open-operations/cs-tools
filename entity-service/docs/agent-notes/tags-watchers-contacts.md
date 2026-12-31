@@ -1,12 +1,13 @@
 # Case tags, watch list, contacts and user roles
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Case tags, case watch list, account/project contacts, and user roles
 
 A second round of Postgres-backed routes; no route path, request, or response shape
 changed.
 
+- _Pointer for the next item: the time card billable design it calls "Event Hub publishing" (`recomputeTimeCardsBillable`) now sits in [membership-registration.md](membership-registration.md), in the paragraph that begins "Separately from the Event Hub publishers below"._
 - **Case tags** (`tag`/`work_item_tag`, migration 0026): `CaseService.
   AddCaseTag`/`RemoveCaseTag`/`SearchTags` in `case_service.go` were a
   detection-only stub that always returned 503 — now actually persist.
@@ -250,6 +251,7 @@ changed.
   `NotificationsEnabled` has no backing column anywhere in this schema and
   is hardcoded `true` (see `projectContactRowToDomain`'s own comment) —
   flagged as a known gap, not fabricated data pretending to be real.
+- _Superseded for `GetMe` in the next item: `GetMe` now returns the caller's roles. See [Case-like work_item types, GetMe roles/groups, and groups](case-creation-and-detail.md#case-like-work_item-types-getme-rolesgroups-and-groups)._
 - **User roles** (`role`/`user_role`, migrations 0008/0010):
   `SearchUsersFilters.RoleIDs` (holds role **names**, e.g. `"admin"`,
   despite the field's name — see `domain.UserRole`'s own doc comment) was
@@ -258,6 +260,7 @@ changed.
   user holds *any* of the given roles). `GetMe`'s `Roles` is still always
   empty — nothing has asked for it on that path, this only wires up the
   search filter.
+- _Superseded for field changes in the next item: with `IncludeFieldChanges` the feed also reads `work_item_activity`. See [change_request.change_model and work_item_activity (migrations 0056/0055)](change-requests-overview.md#change_requestchange_model-and-work_item_activity-migrations-00560055)._
 - **Case activities** (`CaseRepository.SearchCaseActivities`): merges
   `comment` and `work_item_attachment` rows into one newest-first feed
   via a `UNION ALL` CTE — was previously an unconditional

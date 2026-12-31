@@ -1,6 +1,6 @@
 # Permission gating exceptions and role-specific views
 
-Read when adding or changing anything keyed on `usePortalAccess()`, a role (`viewer`, `product_team`, and others), `visibleCaseTypes`, `useRouteTabs`, Feature Preview, or the not-yet-entitled shell.
+Read when adding or changing anything keyed on `usePortalAccess()`, a role (`viewer`, `product_team`, and others), `visibleCaseTypes`, `useRouteTabs`, Feature Preview, the not-yet-entitled shell, or the product catalogue (`features/csm-products`: who may edit, how edits are sent, and the wire formats), even when no permission changes.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 

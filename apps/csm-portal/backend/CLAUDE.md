@@ -17,11 +17,11 @@ This file holds only what applies to every change in this backend. Feature notes
 
 ## Rules for every change
 
-1. Every route is registered through `route(pattern, perm, handler)` with an explicit permission (see "Access control (roles)" below).
+1. Every route is registered through `route(pattern, perm, handler)` with an explicit permission (see "Access control (roles)" below). A route that must require several permissions at once uses `routeAll(pattern, handler, perms...)` instead: the `/announcement-requests` writes and the request list need both `PermWrite` and `PermCreateAnnouncement` (see [`docs/agent-notes/access-control-permissions.md`](docs/agent-notes/access-control-permissions.md)).
 2. Every handler follows "Handler conventions" below: identity check first, body cap, path parameter guards, and `mapUpstreamErrorGeneric` for upstream errors unless a documented exception applies.
 3. Update `openapi.yaml` whenever the API changes (see "OpenAPI spec" below).
 4. Portal-built JSON is camelCase; raw passthrough keeps upstream naming.
-5. No secrets in source, no request bodies, token payloads or personal data in logs, and no upstream error detail in responses (see "Security" below).
+5. No secrets in source, no request bodies, token payloads or personal data in logs, and no upstream error detail in responses, except in the handlers listed in [`docs/agent-notes/handler-error-exceptions.md`](docs/agent-notes/handler-error-exceptions.md), which keep an upstream message that was written for the caller, such as a product catalogue refusal (see "Security" below).
 6. Before opening a pull request run `make test`, `gosec -fmt=text ./...` and `govulncheck ./...`.
 7. When a change makes a note in a topic file wrong, correct that topic file in the same pull request. Add new feature notes to a topic file, not to this file.
 
@@ -129,7 +129,7 @@ Follow these steps in order:
 
 ## Topic index
 
-- [`docs/agent-notes/access-control-permissions.md`](docs/agent-notes/access-control-permissions.md): read when adding or changing a `Perm*` permission, an in-handler permission check, how `GET /users/me` or `GET /users/{id}` report roles, the `product_team` role, Security Center access, project closure state, case reopening, or de-escalation.
+- [`docs/agent-notes/access-control-permissions.md`](docs/agent-notes/access-control-permissions.md): read when adding or changing a `Perm*` permission, an in-handler permission check, a route that needs more than one permission (`routeAll`, as the announcement request routes do with `PermCreateAnnouncement`), a PLG route or PLG configuration (route permissions, the PLG identity check, Cloud region rules), how `GET /users/me` or `GET /users/{id}` report roles, the `product_team` role, Security Center access, project closure state, case reopening, or de-escalation.
 - [`docs/agent-notes/users-teams-roles-and-time-cards.md`](docs/agent-notes/users-teams-roles-and-time-cards.md): read when changing `/users/*` routes (phone, create, update, roles, internal flag, activation, on-demand provisioning), `/teams/*`, internal accounts, the account AI tool setting, or the time card approver and totals routes.
 - [`docs/agent-notes/cases-comments-attachments-change-requests.md`](docs/agent-notes/cases-comments-attachments-change-requests.md): read when changing stored attachments, inline image redaction, comment passthrough, change request tags, change request create and patch validation, or the approval stage assignment group route.
 - [`docs/agent-notes/reports-audit-health-and-config.md`](docs/agent-notes/reports-audit-health-and-config.md): read when changing the audit log routes, the MTTR report, subscription downloads, the health endpoints, record link base URL configuration, or the `CSM_MIGRATION_*` feature flags.

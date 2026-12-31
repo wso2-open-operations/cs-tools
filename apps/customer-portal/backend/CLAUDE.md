@@ -69,7 +69,7 @@ This file holds only what applies to every change in this backend. Feature notes
 ## Rules for every change
 
 1. Never return an entity-service response struct to the frontend. Map it through `internal/dto` (see "Response shaping" below).
-2. Read request bodies with `readJSONBody`, so ids are normalized. Do not decode `r.Body` directly.
+2. Read JSON request bodies with `readJSONBody`, so ids are normalized. Do not decode a JSON `r.Body` directly. Raw binary bodies are the exception: `POST /deployment-usages` reads its ZIP with `readBinaryBody`, and attachment chunk uploads stream the capped `r.Body` straight to the store (`stored_attachments_blob.go`).
 3. Every endpoint except health goes through `middleware.Auth`; `GET /ws` is the single documented exception.
 4. Follow "Adding a new endpoint" and "Handler conventions" below for every new or changed route.
 5. No secrets in source, and no request bodies, token payloads or personal data in logs (see "Security" below).

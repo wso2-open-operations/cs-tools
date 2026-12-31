@@ -1,6 +1,6 @@
 # Users
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Fixing user_repo.go's NULL-scan crash and user_type-casing bug
 
@@ -52,6 +52,8 @@ strictly — a row with no `is_active` recorded at all is not known to be
 inactive, so it must not satisfy that filter.
 
 ## POST /users/search userIds/groupIds/groupNames filters
+
+_Superseded for `groupIds`: it now matches `group_member.group_id`, and the separate `teamIds` filter matches `team_member.team_id`. The current description is the `POST /users/search` paragraph in [Case-like work_item types, GetMe roles/groups, and groups](case-creation-and-detail.md#case-like-work_item-types-getme-rolesgroups-and-groups)._
 
 `userRepo.SearchUsers` filters on `userIds`, `groupIds` and `groupNames`:
 - `userIds` — `u.id = ANY($n::uuid[])`.

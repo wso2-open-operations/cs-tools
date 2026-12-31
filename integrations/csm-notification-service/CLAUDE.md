@@ -25,7 +25,7 @@ This file holds only what applies to every change in this component. Feature not
 1. This service is a pure consumer. Do not add an inbound HTTP endpoint or inbound auth (see "Why no `Auth` middleware" below).
 2. `events.Validate` is the only validation boundary. A new or changed payload gets its validation there, with tests.
 3. No secrets in source or config files, and no personal data in logs: log ids and error summaries, never a recipient email or a full record value (see "Security" below).
-4. Channel configuration is optional and read with `os.Getenv`; event bus configuration is required and read with `mustEnv`. Keep that split.
+4. Channel configuration is optional and read with `os.Getenv`. The main event bus settings (`EVENT_HUB_BROKER`, `EVENT_HUB_CONNECTION_STRING`, `EVENT_HUB_TOPIC`, `EVENT_HUB_DLQ_TOPIC`) are required and read with `mustEnv`. The other topics keep a default through `envOrDefault` (for example `CR_EVENT_HUB_TOPIC`), and `SRE_EVENT_HUB_TOPIC` is optional: its consumers stay off while it is unset. Keep that split, and do not make a defaulted or optional setting required.
 5. Build spoken call markup with `encoding/xml` struct marshaling, never string concatenation.
 6. Before opening a pull request run `go vet ./...` and `go test -race ./...`. When `go.mod` or `go.sum` changes, also run `govulncheck ./...`.
 7. Cases and incidents are different entities with different events. Check which family a change belongs to (see the section below).
@@ -110,12 +110,12 @@ govulncheck ./...         # checks dependencies against Go's official vulnerabil
 
 ## Topic index
 
-- [`docs/agent-notes/scope-and-recipients.md`](docs/agent-notes/scope-and-recipients.md): read when you need to know what is deliberately unfinished (SMS, dead-letter handling), or how email recipients and their portal links are resolved.
+- [`docs/agent-notes/scope-and-recipients.md`](docs/agent-notes/scope-and-recipients.md): read when you need to know what is deliberately unfinished (SMS, dead-letter handling), or how email recipients and their portal links are resolved. Read it with `event-pipeline.md` before changing how the dispatcher groups recipients: it holds the current `customerRecipients` and internal-note rules.
 - [`docs/agent-notes/channels.md`](docs/agent-notes/channels.md): read when changing a channel client in `internal/notifications` (email, chat webhooks and their audience routing, voice and SMS) or the entity client that backs link resolution.
 - [`docs/agent-notes/event-pipeline.md`](docs/agent-notes/event-pipeline.md): read when changing `internal/events`, `internal/eventbus`, `internal/recipientlinks`, the dispatcher core, durable record dedup, default CC and intended-recipient rows, the dead-letter queue, or consumer wiring in `cmd/server/main.go`.
 - [`docs/agent-notes/case-events-email-and-chat.md`](docs/agent-notes/case-events-email-and-chat.md): read when changing what a `case.*` or `incident.created` event sends: email templates and rendering fixes, inline images, chat cards per case type, acknowledged, status changed and severity changed reactions.
 - [`docs/agent-notes/service-request-onboarding-project-events.md`](docs/agent-notes/service-request-onboarding-project-events.md): read when changing `sr.*` chat alerts, the `project_contact.*` onboarding emails, `project.reactivated`, or the email branding settings (reply-to, support address, logo, company name).
-- [`docs/agent-notes/event-driven-paging.md`](docs/agent-notes/event-driven-paging.md): read when changing SME calls for a P0 Git issue, alert-email phone escalation, stopping calls by hand, or reporting call chains to entity-service.
+- [`docs/agent-notes/event-driven-paging.md`](docs/agent-notes/event-driven-paging.md): read when changing SME calls for a Git issue (P0 always, P1 to P3 when the saved settings enable them), alert-email phone escalation, stopping calls by hand, or reporting call chains to entity-service.
 - [`docs/agent-notes/sla-engine-core.md`](docs/agent-notes/sla-engine-core.md): read when changing `internal/slaengine` clock registration, state effects, Redis storage, the ticker, pause and resume, reconcile, or the tier re-verification before an alert.
 - [`docs/agent-notes/sla-engine-alerts-and-recalculation.md`](docs/agent-notes/sla-engine-alerts-and-recalculation.md): read when changing SLA breach emails and chat cards, which case types alert, chat audience resolution, the Recalculate SLA action, `ReviseClocks`, or incident SLA alerts.
 - [`docs/agent-notes/incident-call-escalation.md`](docs/agent-notes/incident-call-escalation.md): read when changing `internal/paging` or `internal/escalation`: the call ladder, the SRE ladder and team schedule, or the Special Ops (SME) page.

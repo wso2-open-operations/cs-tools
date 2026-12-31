@@ -1,6 +1,6 @@
 # Change requests: customer answers through PATCH, part 2
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Change requests: customer answers, part 2 (continued from [change-requests-customer-answers-part-1.md](change-requests-customer-answers-part-1.md))
 
@@ -16,6 +16,8 @@ changeRequestApprovalCheckpoint{Position: 2, Label: "Review"}` — the next
 ordinal after Authorize, created via the exact same `provisionApprovalStage`
 every earlier checkpoint already calls; nothing about those rules is
 checkpoint-specific, only the ordinal/label differs.
+
+_Historical: the approval cascade no longer stops at Authorize; CAB approval now moves a change on to Scheduled or Customer Approval. The current contract is [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour)._
 
 **Review has only ONE real entry point, not two — confirmed before writing
 any code, not assumed.** Authorize's own write-up above documents two real

@@ -1,6 +1,6 @@
 # Change requests: approval stages and customer approval
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Change requests: approval stages (parent section starts in [change-requests-overview.md](change-requests-overview.md))
 
@@ -213,6 +213,7 @@ receipt).
   `isCustomerApproved`, with or without anybody asked). Cancel is staff's side of
   the customer declining; the customer's own rejection also cancels. The
   `isCustomerApproved: false → Cancelled` behaviour is the customer's own answer.
+* _Historical where the next item says no other transition is graph-checked: `PATCH {state}` now checks every staff transition against a graph. The current rule is "The transition graph of `PATCH {state}`" in [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour)._
 * **Review gate.** `review` offers `[customer_review, rollback, canceled]` when
   `customerReviewRequired`, else `[closed, rollback, canceled]` (**a behaviour change for
   rows that predate the checkbox: they default to false and Review now offers

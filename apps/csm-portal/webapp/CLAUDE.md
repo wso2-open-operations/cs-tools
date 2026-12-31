@@ -11,7 +11,7 @@ This file holds only what applies to every change in the webapp. Feature notes l
 1. Show the action and let the backend reject it. Do not add a frontend permission gate; the few deliberate exceptions are recorded in `docs/agent-notes/permissions-and-role-views.md`.
 2. Use the path aliases, not relative imports beyond one level.
 3. A feature owns its own `api/`, `components/`, `pages/`, `types/` and `utils/` under `src/features/<name>/`, with tests beside the file under test.
-4. TanStack React Query is the only data-fetching layer. Follow the hook naming below, and page through every result of a paginated search endpoint.
+4. TanStack React Query is the only data-fetching layer. Follow the hook naming below. A hook that needs the whole result set of a paginated search endpoint pages through every result; a server-paginated list that requests one page at a time (such as `useGetCsmCases`) and the documented single-page hooks stay as they are (see "Data fetching" below).
 5. Never branch on `palette.mode`; use `theme.applyStyles("dark", ...)`.
 6. Route pages are imported eagerly, not with `React.lazy`.
 7. Sanitize before `dangerouslySetInnerHTML`, never touch auth tokens yourself, and keep secrets, real customer data and issue tracker references out of code, tests, comments and these notes (see "Security" below).
@@ -130,7 +130,7 @@ pnpm run lint      # eslint .
 
 ## Topic index
 
-- [`docs/agent-notes/permissions-and-role-views.md`](docs/agent-notes/permissions-and-role-views.md): read when adding or changing anything keyed on `usePortalAccess()`, a role (`viewer`, `product_team`, and others), `visibleCaseTypes`, `useRouteTabs`, Feature Preview, or the not-yet-entitled shell.
+- [`docs/agent-notes/permissions-and-role-views.md`](docs/agent-notes/permissions-and-role-views.md): read when adding or changing anything keyed on `usePortalAccess()`, a role (`viewer`, `product_team`, and others), `visibleCaseTypes`, `useRouteTabs`, Feature Preview, the not-yet-entitled shell, or the product catalogue (`features/csm-products`: who may edit, how edits are sent, and the wire formats), even when no permission changes.
 - [`docs/agent-notes/navigation-print-and-page-conventions.md`](docs/agent-notes/navigation-print-and-page-conventions.md): read when changing in-page `#hash` navigation, a page's Back behaviour, a filter-bar date range, or native print and "Export as PDF".
 - [`docs/agent-notes/tables-lists-and-feature-flags.md`](docs/agent-notes/tables-lists-and-feature-flags.md): read when building or changing a table or list page, bulk actions or export on the Change requests and Incidents lists, or a `CSM_MIGRATION_*` runtime flag.
 - [`docs/agent-notes/change-requests.md`](docs/agent-notes/change-requests.md): read when changing the change request form, tags, edit rules, customer decisions, proposed times, the Approval tab, or the lifecycle stepper.

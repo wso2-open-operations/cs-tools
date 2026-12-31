@@ -23,8 +23,9 @@ This file holds only what applies to every change in this component. Feature not
 3. Keep decision logic in the pure packages and I/O in `internal/sweep` (see "Package layout" below).
 4. Do not add a direct entity-service client (see the section below).
 5. Tests use hand-rolled mocks and real, previously confirmed response shapes as fixtures (see "Testing conventions" below).
-6. Before opening a pull request run `make test`.
-7. When a change makes a note in a topic file wrong, correct that topic file in the same pull request.
+6. No log line carries personal data, in any mode: no name, no email address and no message body, wherever in the component the log call is. Counts, ids, the subject and the project name are fine (detail in [`docs/agent-notes/notices-and-email.md`](docs/agent-notes/notices-and-email.md)).
+7. Before opening a pull request run `make test`.
+8. When a change makes a note in a topic file wrong, correct that topic file in the same pull request.
 
 ## Shape: run-to-completion CLI, not a server
 

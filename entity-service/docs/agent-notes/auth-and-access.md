@@ -1,8 +1,10 @@
 # Token validation and caller-scoped access
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Token validation and caller-scoped access
+
+_Also read, for staff who use the customer portal: the `x-scope-to-memberships` and `x-view-all-read-only` scope rules are in the "Staff on the customer portal" item of [What is logged](audit-log.md#what-is-logged)._
 
 entity-service used to read `x-user-id-token` without verifying it and had no
 notion of "what may this caller see" -- in Phase 1 ServiceNow applied that via
