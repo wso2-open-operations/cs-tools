@@ -99,6 +99,8 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A decision that blocks a request because of a project's state is read live (`SuspendedProjectIndex.Fresh` or entity-service), never from the per-pod cache alone: the cache has no cross-pod invalidation, so a reopened project would stay blocked on a pod holding a stale entry.
 - [ ] A new write route (anything that is not a GET or a `/search`-style POST) is refused for a restricted project by entity-service's scope and the status guard; a handler that writes through a service other than entity-service, or addresses its resource by an id the guard cannot map to a project (a registry token), checks `isProjectRestricted` itself (staff exempt), as `CreateCase`, the chat WebSocket and `authorizeTokenAction` do. A write under `/projects/{id}` is checked live by the status guard, never from its cache hint, and fails closed (503) when the project cannot be read.
 - [ ] A new route that a suspended project's page must call is wrapped in `middleware.AllowSuspendedProjects`; every other new route is closed for a suspended project by default, and a route with no project in it that serves project content is wrapped in `SuspendedMemberGuard`.
+- [ ] A page size sent to entity-service is within that endpoint's own maximum (the project search refuses more than 50 rows with a 400), and the test fake rejects an over-limit request as the real one does: a lookup that asked for 100 passed every test and failed for every caller once deployed.
+
 
 ## Logging
 

@@ -48,10 +48,11 @@ const suspendedProjectsTTL = 30 * time.Second
 
 // suspendedProjectsPageSize and maxSuspendedProjectsPages bound the lookup. A
 // caller is a contact of a handful of projects, so a list this long is never
-// reached in practice.
+// reached in practice. The page size is entity-service's project search maximum
+// (a larger limit is refused with a 400).
 const (
-	suspendedProjectsPageSize = 100
-	maxSuspendedProjectsPages = 5
+	suspendedProjectsPageSize = 50
+	maxSuspendedProjectsPages = 10
 )
 
 // Closure states (the project's overall state, as the project search spells them)

@@ -52,6 +52,10 @@ func (f *fakeSearcher) SearchProjects(_ context.Context, req entity.SearchProjec
 	defer f.mu.Unlock()
 	f.calls++
 	f.last = req
+	// entity-service refuses a project search over 50 rows with a 400.
+	if req.Pagination.Limit > 50 {
+		return entity.SearchProjectsResponse{}, errors.New("upstream status 400")
+	}
 	if req.ClosureStatus == "Restricted" {
 		return f.restrictedResp, f.err
 	}
