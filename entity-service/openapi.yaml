@@ -3466,7 +3466,9 @@ paths:
         records a REGISTRATION onboarding step per membership. A caller with no
         such membership - almost every call - does nothing at all. One membership
         failing does not stop the others; an error is reported only when every
-        membership failed. Memberships of a project with no Salesforce record (Internal
+        membership failed. A write that Salesforce rejects (a 4xx other than 408
+        and 429) is not reported as an error: it is logged, and that membership is
+        not tried again for an hour. Memberships of a project with no Salesforce record (Internal
         App Support) are moved to REGISTERED in the database alone, with no Salesforce
         call. No request body, and no response body.
       operationId: recordUserMembershipRegistration
@@ -3481,13 +3483,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized - x-user-id-token header is missing.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "404":
-          description: >
-            Not found - a membership or contact no longer exists in Salesforce.
           content:
             application/json:
               schema:
@@ -27806,14 +27801,16 @@ components:
           description: UUID of the project this deployment belongs to.
         name:
           type: string
-          description: Display name of the deployment.
+          maxLength: 255
+          description: "Display name of the deployment."
         type:
           type: string
           enum: [primary_production, staging, qa, stress, uat, development]
           description: Deployment environment type.
         description:
           type: string
-          description: Description of the deployment.
+          maxLength: 255
+          description: "Description of the deployment."
 
     CreateDeploymentResponse:
       type: object
@@ -27843,12 +27840,14 @@ components:
           properties:
             name:
               type: string
+              maxLength: 255
             type:
               type: string
               enum: [primary_production, staging, qa, stress, uat, development]
               description: Deployment environment type.
             description:
               type: string
+              maxLength: 255
               nullable: true
         - description: Deactivate the deployment. active must be false; no other fields may be present.
           type: object
