@@ -659,8 +659,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	// POST /users/me/memberships/register (H-0 of the customer onboarding flow).
-	// Postgres-only, and off unless CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED is
-	// exactly "true": with the flag off the route is not registered at all, so
+	// Postgres-only, and on unless CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED is
+	// "false": with the flag off the route is not registered at all, so
 	// it 404s and nothing on this path can write to Salesforce. It also needs
 	// what it depends on to exist — the SALES_ENTITY_* client for the two
 	// PATCHes, and the membership-ingest service to re-ingest each flipped
@@ -715,7 +715,8 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// cfg.HasPortalMembershipWrites() -- the flag and a complete
 	// sales-entity-service connection -- because every one of
 	// these writes is half a Postgres transaction and half a Salesforce
-	// call. Off by default: nil handler means the routes below are
+	// call. When the flag is "false" or the connection is incomplete, a nil
+	// handler means the routes below are
 	// never registered, so a portal built against them fails loudly with a
 	// 404 rather than writing one system and not the other.
 	var projectMembershipHandler *handler.ProjectMembershipHandler
@@ -790,7 +791,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		}
 	}
 
-	// Allocation-app events into customer engagements; off by default (route not registered).
+	// Allocation-app events into customer engagements; on unless the flag is "false".
 	var customerEngagementAllocationHandler *handler.CustomerEngagementAllocationHandler
 	if db != nil && cfg.HasCustomerEngagementIngest() {
 		customerEngagementAllocationHandler = handler.NewCustomerEngagementAllocationHandler(

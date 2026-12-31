@@ -30,7 +30,7 @@
 //
 // Runs as its own one-shot compose service, gated on the "migrate" service's
 // completion (see docker-compose.yml): migrate's own image is
-// postgres:16-alpine, with no Go toolchain to build or run this binary
+// postgres:18-alpine, with no Go toolchain to build or run this binary
 // inside that container, so this can't be a literal extra step appended to
 // migrate-and-seed.sh the way the static SQL seed is -- it needs its own
 // image, built the same way mock-oidc and gateway-shim already are.

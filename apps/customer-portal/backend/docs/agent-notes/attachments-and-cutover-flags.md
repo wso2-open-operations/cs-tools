@@ -62,7 +62,7 @@ full steps are in `libs/azblobstore/README.md`, "Releasing a new version". Never
 
 ## ServiceNow-to-CSM cutover flags
 
-Flags named `CSM_MIGRATION_*` belong to the migration off ServiceNow onto the CSM database. They are **opt-in** — on only when the environment value is exactly `"true"` — and off in every environment until cutover day, which is a config change rather than a release. "Off" is stronger than "does nothing": the guarded block is never entered, so no client is built and no request leaves the process, and the portal's behaviour is bit-for-bit what it is today. Don't add one that defaults on, and don't fold one into an existing `!= "false"` killswitch, whose default is the opposite.
+Flags named `CSM_MIGRATION_*` are the switches for the cutover onto the CSM database. They are **on unless the environment value is `false`** (trimmed, any case), so an unset flag is on. Set `false` to go back to the pre-cutover path: the guarded block is then never entered, so no client is built and no request leaves the process.
 
 `CSM_MIGRATION_FIRST_ACCESS_ENABLED` (`UserHandler`) — after `GET /users/me` has written its response, calls entity-service `POST /users/me/memberships/register`, which completes onboarding for any membership of the caller still in state `INVITED`: it clears the contact's Salesforce "Locked Out" flag, sets the membership to `REGISTERED` and refreshes the CSM database. Three deliberate properties, all of them load-bearing:
 

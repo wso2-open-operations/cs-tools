@@ -185,7 +185,7 @@ A typical read from the CSM portal, end to end:
 | Node.js | 20+ (the Compose image builds with Node 20) | webapp |
 | pnpm | 9+ | webapp (`pnpm-lock.yaml`) |
 | Docker with Compose v2 | recent | the full local stack |
-| PostgreSQL | 15+ | running the entity service outside Docker |
+| PostgreSQL | 18+ | running the entity service outside Docker |
 
 ### Repository layout
 
@@ -215,7 +215,7 @@ development only.
 
 Prerequisites: Docker with Compose v2 and roughly 4 GB of free RAM. These host ports must be free (change only
 the host side, left of the `:`, in `docker-compose.yml` if they collide): `3000`, `3001`, `5433`, `6379`,
-`8081`–`8086`, `8090`, `8092`, `9095`, `9096`, `9100`, `19094`.
+`8081`–`8087`, `8090`, `8092`, `9095`, `9096`, `9100`, `10000`, `19094`.
 
 ```sh
 docker compose up -d      # from the repository root; the first run builds every image (a few minutes)
@@ -225,7 +225,7 @@ docker compose logs -f <service>
 
 On startup the stack:
 
-1. starts PostgreSQL, Redis and Kafka, and generates the throwaway TLS CA (`certgen`);
+1. starts PostgreSQL, Redis, Kafka and Azurite (blob storage for attachments), and generates the throwaway TLS CA (`certgen`);
 2. applies the entity service's SQL migrations and loads seed data (`migrate`, using
    `scripts/csm-compose/seed-entity-service.sql`, then `seed-generator`, which adds a broader randomized
    data set and is idempotent);
@@ -247,10 +247,17 @@ On startup the stack:
 | Mock identity provider | http://localhost:9100 |
 | PostgreSQL | `localhost:5433` (user `postgres`, password `devpassword`, database `csm_platform`; local dev only) |
 | Redis | `localhost:6379` |
+| Azurite (blob storage) | `localhost:10000` |
 | Kafka (external listener, SASL_SSL) | `localhost:19094` |
 
 Stop the stack with `docker compose down` (keeps data) or `docker compose down -v` (also wipes the Postgres,
-Kafka and certificate volumes, so the next `up` reseeds from scratch).
+Kafka, certificate and attachment volumes, so the next `up` reseeds from scratch).
+
+**Attachments.** Attachment files are kept in Azurite, a local emulator of Azure Blob Storage. Both portal
+backends refuse to start without a reachable container, so the Compose file points them at it
+(`AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_KEY`, `AZURE_STORAGE_ENDPOINT`, `AZURE_STORAGE_CONTAINER`) with the
+emulator's published development key, and `AZURE_STORAGE_CREATE_CONTAINER=true` creates the container on first
+start. To run a backend outside Docker against it, use `http://127.0.0.1:10000/devstoreaccount1` as the endpoint.
 
 **Signing in.** [`scripts/csm-compose/mock-oidc`](../../scripts/csm-compose/mock-oidc) is a local-only OIDC
 provider (discovery, authorization-code flow with PKCE, client-credentials grant, JWKS, userinfo). It performs

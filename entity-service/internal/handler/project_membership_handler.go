@@ -33,8 +33,9 @@ import (
 // the way the Customer Portal addresses a contact today, and the only
 // identifier a caller has before the person exists in either system.
 //
-// Registered only when CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true"
-// (see routes.go); with the flag off these paths do not exist at all.
+// Registered unless CSM_MIGRATION_PORTAL_WRITES_ENABLED is "false", and only with
+// the SALES_ENTITY_* settings (see routes.go); otherwise these paths do not
+// exist at all.
 type ProjectMembershipHandler struct {
 	svc service.ProjectMembershipWriteService
 }

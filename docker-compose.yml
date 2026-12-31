@@ -16,7 +16,8 @@
 #
 # LOCAL DEVELOPMENT ONLY. Brings up the whole Postgres-backed CSM platform:
 # both webapps, both BFFs, entity-service, the M2M/notification/activity-
-# stream/alert-ingestion integrations, Postgres, a local Kafka broker
+# stream/alert-ingestion integrations, Postgres, Azurite standing in for
+# Azure Blob Storage, a local Kafka broker
 # standing in for production's Azure Event Hub, and a mock OIDC provider
 # standing in for a real identity provider. See apps/csm-portal/README.md
 # for the full walkthrough, prerequisites, and troubleshooting.
@@ -51,6 +52,7 @@ volumes:
   # `docker volume rm csm-platform_csm-pgdata` once it is no longer wanted).
   # Everything in it is rebuilt by migrate + seed on first `up`.
   csm-pgdata-18:
+  csm-azurite-data:
   csm-dev-certs:
 
 services:
@@ -70,6 +72,29 @@ services:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 3s
       timeout: 5s
+      retries: 20
+
+  # Local stand-in for Azure Blob Storage, where attachment files live. Both
+  # portal backends exit at startup unless their container is reachable.
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+    # --skipApiVersionCheck: the Go SDK sends a newer API version than the
+    # emulator accepts, and the backends then fail at startup.
+    command:
+      - azurite-blob
+      - --blobHost
+      - 0.0.0.0
+      - --location
+      - /data
+      - --skipApiVersionCheck
+    volumes:
+      - csm-azurite-data:/data
+    ports:
+      - "127.0.0.1:10000:10000"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "10000"]
+      interval: 3s
+      timeout: 3s
       retries: 20
 
   # The call-escalation ladder's wake index and per-incident state. Nothing
@@ -336,9 +361,14 @@ services:
       context: ./apps/csm-portal/backend
       dockerfile: ../../../docker/local/csm-portal-backend.Dockerfile
     depends_on:
-      - entity-service
-      - mock-oidc
-      - csm-ai-integration-service
+      entity-service:
+        condition: service_started
+      mock-oidc:
+        condition: service_started
+      csm-ai-integration-service:
+        condition: service_started
+      azurite:
+        condition: service_healthy
     environment:
       OAUTH2_CLIENT_ID: csm-portal-backend-dev-client
       OAUTH2_CLIENT_SECRET: dev-secret
@@ -349,6 +379,17 @@ services:
       # anything this stack's verification checks exercise.
       UPDATES_BASE_URL: https://updates.local.invalid
       SCIM_BASE_URL: https://scim.local.invalid
+      # That host never resolves, so Case Paging reads phone numbers from
+      # entity-service only.
+      PAGING_PHONE_SCIM_FALLBACK: "false"
+      # Attachment storage: the azurite service above, with the emulator's
+      # published development account and key (not a secret). Both backends use
+      # the same container and create it if it is missing.
+      AZURE_STORAGE_ACCOUNT: devstoreaccount1
+      AZURE_STORAGE_KEY: Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
+      AZURE_STORAGE_ENDPOINT: http://azurite:10000/devstoreaccount1
+      AZURE_STORAGE_CONTAINER: attachments
+      AZURE_STORAGE_CREATE_CONTAINER: "true"
       AUTH_JWKS_ENDPOINT: http://mock-oidc:9100/oauth2/jwks
       AUTH_ISSUER: http://localhost:9100/oauth2/token
       AUTH_AUDIENCE: csm-portal-webapp
@@ -437,8 +478,12 @@ services:
       context: ./apps/customer-portal/backend
       dockerfile: ../../../docker/local/customer-portal-backend.Dockerfile
     depends_on:
-      - entity-service
-      - mock-oidc
+      entity-service:
+        condition: service_started
+      mock-oidc:
+        condition: service_started
+      azurite:
+        condition: service_healthy
     environment:
       OAUTH2_CLIENT_ID: customer-portal-backend-dev-client
       OAUTH2_CLIENT_SECRET: dev-secret
@@ -449,6 +494,14 @@ services:
       # startup -- see apps/csm-portal/README.md.
       UPDATES_BASE_URL: https://updates.local.invalid
       SCIM_BASE_URL: https://scim.local.invalid
+      # Attachment storage: the azurite service above, with the emulator's
+      # published development account and key (not a secret). Both backends use
+      # the same container and create it if it is missing.
+      AZURE_STORAGE_ACCOUNT: devstoreaccount1
+      AZURE_STORAGE_KEY: Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
+      AZURE_STORAGE_ENDPOINT: http://azurite:10000/devstoreaccount1
+      AZURE_STORAGE_CONTAINER: attachments
+      AZURE_STORAGE_CREATE_CONTAINER: "true"
       AI_CHAT_AGENT_BASE_URL: https://ai-chat.local.invalid
       AI_CHAT_AGENT_WS_BASE_URL: wss://ai-chat.local.invalid/ws
       PRODUCT_CONSUMPTION_SUBSCRIPTION_URL: https://product-consumption.local.invalid

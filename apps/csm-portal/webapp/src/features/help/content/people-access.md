@@ -51,6 +51,8 @@ Two banners can appear above the table before you even get to individual rows:
 
 Each row's **Access** chip is one of:
 
+- **Deactivated** (grey): the membership was removed, so this person has no access to the
+  project.
 - **No access** (red): this project does not grant this person case access. The reason line
   underneath tells you which of two distinct problems it is, because the fix is different for
   each:
@@ -74,6 +76,9 @@ Above the table, a warning banner summarizes **"Blocked on N of M projects"** wh
 least one row isn't a clean **Has access**: N is every row that's either **No access** or
 **Invited**, so it's a quick read on how much of this person's project access is incomplete
 before you scan the individual reasons.
+
+If **External account** reads **Not found**, no sign-in account matches this person's email
+address, so they may be unable to sign in even where a row looks fine.
 
 A couple of caveats worth knowing:
 

@@ -151,6 +151,14 @@ scope (staff, M2M, the CSM portal backend) ignores both. The portal backend omit
 (the profile, the project and its filters and features, the project list). A new place that lists a caller's projects must use
 `excludedClosureStatesPredicate` when the scope asks for an exclusion.
 
+### Row level security and code without a request
+
+The same scoping is enforced a second time by row level security (`migrations/1NNNNN_*.sql`). The policies read `app.is_internal` and `app.viewer_email`, which
+`repository.Scoped` sets in the same transaction as the statement. With neither set, a policy matches nothing: a `Scoped` call returns `ErrNoCallerIdentity`,
+but SQL sent on the raw pool reads zero rows from a protected table without any error. A background job or startup task must use
+`repository.WithSystemIdentity(ctx)`. Verify access behaviour as a `NOSUPERUSER NOBYPASSRLS` role (as `.github/scripts/entity-service/test-db-setup.sh` creates),
+because a superuser skips every policy.
+
 ### Where this is actually enforced
 
 `AccessService` is wired into, and enforced by:
