@@ -5594,6 +5594,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /acp/projects/search:
+    post:
+      summary: "Bulk read of open projects for the account closure process."
+      description: "One keyset page of the projects whose closure state is Open, ordered by id, each with its account, the linked opportunities that have at least one unpaid invoice, and those invoices. No closure rules are applied. For any internal service credential (a client in M2M_CLIENT_IDS); a user token, internal or not, is refused. Its caller is csm-scheduled-tasks."
+      security:
+        - clientAssertion: []
+      operationId: searchAcpProjects
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchACPProjectsRequest"
+      responses:
+        "200":
+          description: "One page of open projects."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchACPProjectsResponse"
+        "400":
+          description: "Invalid body, limit or cursor."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: "Missing or invalid credentials."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "The caller is not a service credential: not an internal caller, or a user token was sent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/search:
     post:
       summary: Search projects by name, key, or subscription type.
@@ -29467,6 +29512,103 @@ components:
           type: string
           format: uuid
           description: Restrict to opportunities linked to this account.
+
+    SearchACPProjectsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        limit:
+          type: integer
+          default: 50
+          maximum: 100
+          description: "Page size."
+        afterId:
+          type: string
+          description: "The nextAfterId of the previous page. Empty or absent for the first page."
+
+    SearchACPProjectsResponse:
+      type: object
+      required: [projects, nextAfterId]
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/ACPProject"
+        nextAfterId:
+          type: string
+          format: uuid
+          nullable: true
+          description: "Cursor of the next page, null on the last one."
+
+    ACPProject:
+      type: object
+      required: [id, name, key, sfId, subscriptionType, startDate, endDate, closureState, endDateClosureState, invoiceDueDateClosureState, complianceViolationClosureState, complianceViolationDate, suspensionProcessState, suspensionProcessOverridden, account, opportunities]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        key: { type: string }
+        sfId: { type: string, nullable: true }
+        subscriptionType: { type: string, description: "Empty when the project has no type." }
+        startDate: { type: string, format: date-time, nullable: true }
+        endDate: { type: string, format: date-time, nullable: true }
+        closureState: { type: string, nullable: true }
+        endDateClosureState: { type: string, nullable: true }
+        invoiceDueDateClosureState: { type: string, nullable: true }
+        complianceViolationClosureState: { type: string, nullable: true }
+        complianceViolationDate: { type: string, format: date, nullable: true }
+        suspensionProcessState: { type: object, nullable: true, additionalProperties: true }
+        suspensionProcessOverridden: { type: boolean }
+        account:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ACPAccount"
+          nullable: true
+          description: "Null when the project has no linked account."
+        opportunities:
+          type: array
+          description: "Linked opportunities with at least one unpaid invoice, each once."
+          items:
+            $ref: "#/components/schemas/ACPOpportunity"
+
+    ACPAccount:
+      type: object
+      # Nullable here too: every allOf member must accept the null, and this
+      # schema is used only by ACPProject.account, which may be null.
+      nullable: true
+      required: [id, name, isPartner, hasPrimaryPartner, lifeCycle, accountManager, renewalAccountManager, technicalOwner]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        isPartner: { type: boolean, nullable: true }
+        hasPrimaryPartner: { type: boolean, nullable: true }
+        lifeCycle: { type: string, nullable: true }
+        accountManager:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+        renewalAccountManager:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+        technicalOwner:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+
+    ACPOpportunity:
+      allOf:
+        - $ref: "#/components/schemas/Opportunity"
+        - type: object
+          required: [invoices]
+          properties:
+            invoices:
+              type: array
+              description: "The opportunity's invoices that have no paid date."
+              items:
+                $ref: "#/components/schemas/Invoice"
 
     Opportunity:
       type: object
