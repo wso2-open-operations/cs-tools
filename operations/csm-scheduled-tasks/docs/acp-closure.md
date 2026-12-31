@@ -4,7 +4,7 @@ The Account Closure Process (ACP) as it runs in `csm-scheduled-tasks`: the
 `acp_closure` sub-cron that warns customers before a project's subscription end
 date or an unpaid invoice's suspend date, and suspends the project when the date
 arrives. This page explains the run end to end. The operational settings and
-review history live in the component's `CLAUDE.md` ("ACP closure"); the code is
+review history live in the component's [agent-notes/acp-closure-and-reopen-check.md](agent-notes/acp-closure-and-reopen-check.md) ("ACP closure"); the code is
 in `internal/acp/`. The other sub-crons are covered in
 [sub-crons.md](sub-crons.md).
 
