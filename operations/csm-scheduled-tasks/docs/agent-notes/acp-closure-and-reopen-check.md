@@ -321,6 +321,19 @@ both places.
   refuses would get the same notice every weekday, sent and never recorded (PR #3126 review). A
   refusal every project would get stops the run before the first notice. The cost is one extra CSM
   write per notice.
+- **Bulk reads (`ACP_BULK_READS`, `off` default; only with `ACP_SALES_ENTITY_READS=off`).**
+  `POST /acp/projects/search` replaces the project listing (`sweep/bulk.go`); pages are sorted back into end
+  date order for `ACP_DAILY_LIMIT`. **Deploy entity-service with the route first.** The copy only finds
+  projects with nothing to do: the real evaluation runs over it with a writer and notifier that only record
+  a call, and anything but a completely quiet result (send, write, error, data warning, a read the copy
+  lacks such as contacts) takes the unchanged live path, which re-reads. **Do not restate closure rules in
+  `bulk.go`, and do not send or write from the copy.** A new read in the cascades needs no change (the copy
+  marks it unanswerable); a new field the cascades decide from must be added to the endpoint and to the
+  required keys. Any listing problem logs one WARN and the run takes the normal path. With it on, an idle
+  project is not read (a failing read of it no longer fails the run), a project becoming due mid run waits
+  for the next run, and a listing cut short with a well formed last page is not detectable.
+  Tests: `bulk_equivalence_test.go` compares off and on over generated datasets
+  (`ACP_BULK_SEEDS=20000 go test -run BulkReadsMakeNoDifference ./internal/acp/sweep/`).
 
 ## ACP reopen check
 

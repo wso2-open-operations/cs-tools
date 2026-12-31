@@ -274,6 +274,11 @@ type Options struct {
 	// without the customer notice; 0 is no limit. nil is
 	// DefaultCustomerEmailMaxOverdueDays.
 	CustomerEmailMaxOverdueDays *int
+	// Bulk, when set, lists the open projects from the bulk endpoint and skips
+	// those a trial run over that copy shows there is nothing to do for (see
+	// bulk.go). ACP_BULK_READS. It applies only to a sweep that decides from
+	// CSMOnlyDetails with no screening and no repair; nil is off.
+	Bulk BulkReader
 	// ExcludedTypes are the project types a run skips, ACP_EXCLUDED_PROJECT_TYPES
 	// (see ParseExcludedProjectTypes). nil is the default list
 	// (DefaultExcludedProjectTypes); an empty map excludes no type.
@@ -330,9 +335,26 @@ func RunWith(ctx context.Context, reader sweepReader, details DetailSource, upda
 		return result, nil
 	}
 
-	projects, err := listOpenProjects(ctx, reader)
-	if err != nil {
-		return result, err
+	var bulk *bulkData
+	source, csmOnly := details.(*csmOnlyDetails)
+	if opts.Bulk != nil && csmOnly && !opts.Screening && opts.Repair == nil {
+		bulk = bulkListing(ctx, opts.Bulk)
+	}
+	var projects []project
+	if bulk != nil {
+		projects = bulk.projects
+	} else {
+		var err error
+		if projects, err = listOpenProjects(ctx, reader); err != nil {
+			return result, err
+		}
+	}
+	bulkSkipped, bulkLive := 0, 0
+	if bulk != nil {
+		defer func() {
+			slog.InfoContext(ctx, "acp: bulk reads done", "pages", bulk.pages, "projectsListed", len(projects),
+				"projectsSkipped", bulkSkipped, "projectsReadLive", bulkLive)
+		}()
 	}
 
 	defer func() { logFiltered(ctx, result, opts.ExcludedTypes) }()
@@ -367,6 +389,13 @@ func RunWith(ctx context.Context, reader sweepReader, details DetailSource, upda
 		}
 
 		result.ProjectsEvaluated++
+		if bulk != nil {
+			if bulk.nothingToDo(ctx, source, listed.ID, now, opts.ExcludedTypes, od, &result) {
+				bulkSkipped++
+				continue
+			}
+			bulkLive++
+		}
 		proj, err := rereadProject(ctx, reader, listed.ID)
 		if err != nil {
 			slog.ErrorContext(ctx, "processProject failed", "projectID", listed.ID, "err", err)
