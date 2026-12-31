@@ -78,17 +78,14 @@ func normalizeRoute(method, path string) string {
 	return strings.ToUpper(method) + " " + pathParamRE.ReplaceAllString(strings.TrimSuffix(path, "/"), "{}")
 }
 
-// registeredRoutes extracts every route literal registered in routes.go.
-// Reading the source rather than the built mux avoids having to construct the
+// registeredRoutes extracts every route literal registered in routes.go
+// and the per-family routes_*.go files. Reading the source rather than the built mux avoids having to construct the
 // full handler dependency graph, and every registration in this package is a
 // string literal (a non-literal pattern would simply not be seen, which the
 // empty-result guard in the test catches if it ever becomes the norm).
 func registeredRoutes(t *testing.T) []string {
 	t.Helper()
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range handleFuncRE.FindAllStringSubmatch(string(src), -1) {

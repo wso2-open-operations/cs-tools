@@ -17,7 +17,6 @@
 package server
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,10 +29,7 @@ import (
 // itself (internalOnly) is covered by TestInternalOnly; this checks it is
 // actually applied to the route.
 func TestChangeRequestLinkOptionsIsInternalOnly(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	re := regexp.MustCompile(`HandleFunc\("POST /change-requests/link-options",\s*([^\n]+)`)
 	matches := re.FindAllStringSubmatch(string(src), -1)
 	if len(matches) == 0 {

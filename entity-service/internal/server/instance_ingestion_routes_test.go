@@ -17,7 +17,6 @@
 package server
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,10 +29,7 @@ import (
 // project's client secret, so none may be reachable by an external caller (or
 // by a request with no token at all).
 func TestInstanceIngestionRoutesAreInternalOnly(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	for _, route := range []string{
 		"POST /instances/meta",
 		"POST /instances/info",
