@@ -325,7 +325,7 @@ subject count: a sweep that skipped offerings, or found none at all, is an
 alert rather than a quiet success. Zero subjects is what an unmapped
 `service_offering_commitment` looks like.
 
-**It is inert until digiops-cs mirrors `service_offering_commitment`.** That
+**It is inert until the upstream sync mirrors `service_offering_commitment`.** That
 table is the join saying which offering answers to which commitment, and the
 calculator builds its entire subject list from it. Everything else in the
 family is already mirrored (`service_availability` migration 0084,

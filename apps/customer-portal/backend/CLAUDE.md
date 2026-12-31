@@ -79,7 +79,7 @@ This file holds only what applies to every change in this backend. Feature notes
 ## Which entity-service
 
 This backend targets **`cs-tools/entity-service`** (this repo, `../../../entity-service`), *not*
-the `digiops-cs/entity-service` that `apps/customer-portal/backend` (the original implementation)
+the earlier entity service that `apps/customer-portal/backend` (the original implementation)
 calls. The two are different services with overlapping but not identical APIs — before porting an
 endpoint, verify it actually exists on `cs-tools/entity-service` (check
 `entity-service/internal/server/routes.go` and `entity-service/openapi.yaml`), and note that many
