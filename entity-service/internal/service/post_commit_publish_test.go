@@ -385,6 +385,66 @@ func TestSRNotices_CallerGone(t *testing.T) {
 	pub.want(events.TypeSRCommentAdded)
 }
 
+// outOfTimePublisher takes the whole of its context's time over one event type.
+type outOfTimePublisher struct {
+	liveCtxPublisher
+	slow events.Type
+}
+
+func (p *outOfTimePublisher) Publish(ctx context.Context, eventType events.Type, entityID string, payload json.RawMessage) error {
+	if eventType == p.slow {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return p.liveCtxPublisher.Publish(ctx, eventType, entityID, payload)
+}
+
+// ackRepo refuses an expired context on Acknowledge, and with slow set takes
+// the whole of its context's time before succeeding.
+type ackRepo struct {
+	fakeSRNoticeRepo
+	slow bool
+}
+
+func (r *ackRepo) Acknowledge(ctx context.Context, caseID, actor, comment string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if r.slow {
+		<-ctx.Done()
+	}
+	return r.fakeSRNoticeRepo.Acknowledge(ctx, caseID, actor, comment)
+}
+
+func TestSRNotices_SlowStageDoesNotStarveTheNext(t *testing.T) {
+	tests := []struct {
+		name    string
+		slowPub events.Type
+		slowAck bool
+		want    []events.Type
+	}{
+		{name: "slow sr.created publish", slowPub: events.TypeSRCreated, want: []events.Type{events.TypeSRAcknowledged}},
+		{name: "slow acknowledgement", slowAck: true, want: []events.Type{events.TypeSRCreated, events.TypeSRAcknowledged}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &ackRepo{fakeSRNoticeRepo: fakeSRNoticeRepo{sr: newTestSR(srTestTeamID, "MS/PC SRE Group"), found: true}, slow: tc.slowAck}
+			pub := &outOfTimePublisher{liveCtxPublisher: liveCtxPublisher{t: t}, slow: tc.slowPub}
+			svc := NewSRNoticeService(repo, pub, []string{srTestTeamID})
+			svc.timeout = 50 * time.Millisecond
+			ctx, cancel := disconnecting(context.Background())
+			defer cancel()
+
+			svc.OnCreated(ctx, srTestCaseID)
+
+			if len(repo.acknowledged) != 1 {
+				t.Fatalf("acknowledged %d times, want once", len(repo.acknowledged))
+			}
+			pub.want(tc.want...)
+		})
+	}
+}
+
 type cancellingKBRepo struct {
 	repository.KBArticleRepository
 	cancel context.CancelFunc
