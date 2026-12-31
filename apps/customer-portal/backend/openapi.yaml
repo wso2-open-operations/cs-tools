@@ -7288,26 +7288,27 @@ components:
           $ref: '#/components/schemas/IdLabelRef'
 
     CaseUpdateRequest:
-      description: >
-        Exactly one of stateKey, watchList, or addWatchers/removeWatchers is
-        required. stateKey carries ServiceNow's numeric choice-list id (see
-        case_enum_mapping.go), not entity-service's own string enum.
+      description: "Exactly one of stateKey, watchList, or addWatchers/removeWatchers is required. stateKey carries the numeric choice-list id, not the string enum. A watch list change can name at most 200 emails: watchList, or addWatchers and removeWatchers combined."
       type: object
       properties:
         stateKey:
           type: integer
         watchList:
           type: array
+          maxItems: 200
+          description: "Emails that replace the watch list. At most 200."
           items:
             type: string
         addWatchers:
           type: array
-          description: Emails to add to the watch list, applied against the stored list.
+          maxItems: 200
+          description: "Emails to add to the watch list, applied against the stored list. At most 200 together with removeWatchers."
           items:
             type: string
         removeWatchers:
           type: array
-          description: Emails to remove from the watch list, applied against the stored list.
+          maxItems: 200
+          description: "Emails to remove from the watch list, applied against the stored list. At most 200 together with addWatchers."
           items:
             type: string
 

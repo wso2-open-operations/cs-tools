@@ -18,11 +18,14 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 
@@ -38,6 +41,8 @@ type fakeWatchListEntityClient struct {
 	usersByEmail   map[string]string
 	searchUsersErr error
 	searchCalls    int
+	searched       []string
+	deadlines      []time.Time
 
 	gotCreateCaseReq entity.CreateCaseRequest
 	gotUpdateCaseReq entity.UpdateCaseRequest
@@ -45,6 +50,9 @@ type fakeWatchListEntityClient struct {
 
 func (f *fakeWatchListEntityClient) SearchUsers(ctx context.Context, req entity.SearchUsersRequest) (entity.SearchUsersResponse, error) {
 	f.searchCalls++
+	f.searched = append(f.searched, req.Filters.Emails...)
+	deadline, _ := ctx.Deadline()
+	f.deadlines = append(f.deadlines, deadline)
 	if f.searchUsersErr != nil {
 		return entity.SearchUsersResponse{}, f.searchUsersErr
 	}
@@ -338,6 +346,76 @@ func TestResolveWatchListUserIDs_BatchesLongLists(t *testing.T) {
 	for i, id := range got {
 		if want := fake.usersByEmail[emails[i]]; id != want {
 			t.Fatalf("id[%d] = %q, want %q", i, id, want)
+		}
+	}
+}
+
+func patchWatchers(t *testing.T, fake *fakeWatchListEntityClient, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	payload, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("PATCH /cases/{id}", NewCaseHandler(fake).PatchCase)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, authedRequest(http.MethodPatch, "/cases/"+testCaseID, string(payload)))
+	return rec
+}
+
+func watcherEmails(prefix string, n int) []string {
+	emails := make([]string, n)
+	for i := range emails {
+		emails[i] = fmt.Sprintf("%s%d@example.com", prefix, i)
+	}
+	return emails
+}
+
+func TestPatchCase_WatcherChangeOverLimitRefusedBeforeAnyLookup(t *testing.T) {
+	for name, body := range map[string]map[string]any{
+		"watchList":       {"watchList": watcherEmails("a", 201)},
+		"add plus remove": {"addWatchers": watcherEmails("a", 101), "removeWatchers": watcherEmails("r", 100)},
+	} {
+		fake := &fakeWatchListEntityClient{}
+		rec := patchWatchers(t, fake, body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "more than 200") {
+			t.Errorf("%s: got %d %s, want the 400 limit refusal", name, rec.Code, rec.Body.String())
+		}
+		if fake.searchCalls != 0 {
+			t.Errorf("%s: %d upstream searches, want none", name, fake.searchCalls)
+		}
+	}
+
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"a0@example.com": "11111111-1111-1111-1111-111111111111"}}
+	if rec := patchWatchers(t, fake, map[string]any{"watchList": watcherEmails("a", 200)}); rec.Code != http.StatusOK {
+		t.Errorf("200 watchers: got %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+func TestResolveWatchListUserIDs_DeduplicatesIgnoringCase(t *testing.T) {
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"alice@example.com": "11111111-1111-1111-1111-111111111111"}}
+	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(),
+		[]string{"alice@example.com", "Alice@Example.com", "ALICE@EXAMPLE.COM"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.searched) != 1 || len(got) != 1 {
+		t.Fatalf("searched %v, resolved %v, want one of each", fake.searched, got)
+	}
+}
+
+func TestPatchCase_WatcherLookupsShareOneDeadline(t *testing.T) {
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"a0@example.com": "11111111-1111-1111-1111-111111111111"}}
+	rec := patchWatchers(t, fake, map[string]any{"addWatchers": watcherEmails("a", 60), "removeWatchers": watcherEmails("r", 60)})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+	if len(fake.deadlines) != 4 {
+		t.Fatalf("searches = %d, want 4", len(fake.deadlines))
+	}
+	for _, d := range fake.deadlines {
+		if d.IsZero() || !d.Equal(fake.deadlines[0]) {
+			t.Fatalf("lookups do not share one deadline: %v", fake.deadlines)
 		}
 	}
 }
