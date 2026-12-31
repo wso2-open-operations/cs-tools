@@ -29524,7 +29524,11 @@ components:
         opportunityId:
           type: string
           format: uuid
-          description: Restrict to invoices linked to this opportunity.
+          description: "Restrict to invoices linked to this opportunity."
+        unpaid:
+          type: boolean
+          default: false
+          description: "When true, only invoices with no paid date are returned. No other rule is applied (stage, licence, classification, name or due date). When absent or false there is no filter."
 
     Invoice:
       type: object
@@ -29602,7 +29606,11 @@ components:
         opportunityId:
           type: string
           format: uuid
-          description: Restrict to links for this opportunity.
+          description: "Restrict to links for this opportunity."
+        hasUnpaidInvoice:
+          type: boolean
+          default: false
+          description: "When true, only links whose opportunity has at least one invoice with no paid date are returned. Combines (AND) with projectId and opportunityId. When absent or false there is no filter."
 
     ProjectOpportunityLink:
       type: object

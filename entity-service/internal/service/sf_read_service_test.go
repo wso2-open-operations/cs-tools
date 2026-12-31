@@ -34,6 +34,7 @@ type fakeSFReadRepo struct {
 	invoices  []domain.Invoice
 	links     []domain.ProjectOpportunityLink
 	getResult error
+	unpaid    bool
 }
 
 func (f *fakeSFReadRepo) SearchOpportunities(_ context.Context, accountID string, p domain.Pagination) ([]domain.Opportunity, int, error) {
@@ -47,8 +48,9 @@ func (f *fakeSFReadRepo) GetOpportunity(_ context.Context, id string) (domain.Op
 	return domain.Opportunity{ID: id}, f.getResult
 }
 
-func (f *fakeSFReadRepo) SearchInvoices(_ context.Context, opportunityID string, p domain.Pagination) ([]domain.Invoice, int, error) {
+func (f *fakeSFReadRepo) SearchInvoices(_ context.Context, opportunityID string, unpaidOnly bool, p domain.Pagination) ([]domain.Invoice, int, error) {
 	f.calls++
+	f.unpaid = unpaidOnly
 	f.filters, f.page = []string{opportunityID}, p
 	return f.invoices, f.total, nil
 }
@@ -58,8 +60,9 @@ func (f *fakeSFReadRepo) GetInvoice(_ context.Context, id string) (domain.Invoic
 	return domain.Invoice{ID: id}, f.getResult
 }
 
-func (f *fakeSFReadRepo) SearchProjectOpportunityLinks(_ context.Context, projectID, opportunityID string, p domain.Pagination) ([]domain.ProjectOpportunityLink, int, error) {
+func (f *fakeSFReadRepo) SearchProjectOpportunityLinks(_ context.Context, projectID, opportunityID string, hasUnpaidInvoice bool, p domain.Pagination) ([]domain.ProjectOpportunityLink, int, error) {
 	f.calls++
+	f.unpaid = hasUnpaidInvoice
 	f.filters, f.page = []string{projectID, opportunityID}, p
 	return f.links, f.total, nil
 }
@@ -106,6 +109,46 @@ func TestPGProjectOpportunityLinkService_PassesBothFilters(t *testing.T) {
 	}
 	if repo.filters[0] != m2mProjectID || repo.filters[1] != sfSampleID {
 		t.Errorf("filters = %v", repo.filters)
+	}
+}
+
+func TestPGSalesforceRead_PassesUnpaidFilters(t *testing.T) {
+	ctx := context.Background()
+	for _, want := range []bool{false, true} {
+		repo := &fakeSFReadRepo{}
+		if _, err := NewInvoiceService(repo, sfInternal).SearchInvoices(ctx, domain.SearchInvoicesRequest{Unpaid: want}); err != nil {
+			t.Fatalf("invoices: unexpected error: %v", err)
+		}
+		if repo.unpaid != want {
+			t.Errorf("invoices: repo got unpaid = %v, want %v", repo.unpaid, want)
+		}
+		repo = &fakeSFReadRepo{}
+		if _, err := NewProjectOpportunityLinkService(repo, sfInternal).SearchProjectOpportunityLinks(ctx,
+			domain.SearchProjectOpportunityLinksRequest{HasUnpaidInvoice: want}); err != nil {
+			t.Fatalf("links: unexpected error: %v", err)
+		}
+		if repo.unpaid != want {
+			t.Errorf("links: repo got hasUnpaidInvoice = %v, want %v", repo.unpaid, want)
+		}
+	}
+}
+
+// TestPGSalesforceRead_UnpaidFiltersRestrictedCaller checks the new filters do
+// not open a way past the internal-caller guard.
+func TestPGSalesforceRead_UnpaidFiltersRestrictedCaller(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeSFReadRepo{}
+	_, invErr := NewInvoiceService(repo, sfRestricted).SearchInvoices(ctx, domain.SearchInvoicesRequest{Unpaid: true})
+	_, linkErr := NewProjectOpportunityLinkService(repo, sfRestricted).SearchProjectOpportunityLinks(ctx,
+		domain.SearchProjectOpportunityLinksRequest{ProjectID: m2mProjectID, HasUnpaidInvoice: true})
+	for name, err := range map[string]error{"invoices": invErr, "links": linkErr} {
+		var ferr *apierror.ForbiddenError
+		if !errors.As(err, &ferr) {
+			t.Errorf("%s: err = %v, want ForbiddenError", name, err)
+		}
+	}
+	if repo.calls != 0 {
+		t.Errorf("repo calls = %d, want 0", repo.calls)
 	}
 }
 

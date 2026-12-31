@@ -2231,6 +2231,8 @@ type SearchInvoicesRequest struct {
 	// OpportunityID filters to invoices linked to this opportunity. Platform UUID, converted
 	// to the backing data source's internal id before dispatch.
 	OpportunityID string `json:"opportunityId"`
+	// Unpaid true restricts to invoices with no paid date; false applies no filter.
+	Unpaid bool `json:"unpaid"`
 }
 
 // SearchInvoicesResponse is the paginated result of an invoice search.
@@ -2265,6 +2267,9 @@ type SearchProjectOpportunityLinksRequest struct {
 	// OpportunityID filters to links for this opportunity. Platform UUID, converted to the
 	// backing data source's internal id before dispatch.
 	OpportunityID string `json:"opportunityId"`
+	// HasUnpaidInvoice true restricts to links whose opportunity has at least one
+	// invoice with no paid date; false applies no filter.
+	HasUnpaidInvoice bool `json:"hasUnpaidInvoice"`
 }
 
 // SearchProjectOpportunityLinksResponse is the paginated result of a project-opportunity

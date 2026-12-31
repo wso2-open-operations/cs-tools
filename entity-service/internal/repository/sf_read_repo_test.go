@@ -86,3 +86,15 @@ func TestScanOpportunityAndLink_SfID(t *testing.T) {
 		t.Fatalf("link with no Salesforce id: sfId = %v (err %v), want nil", unlinked.SfID, err)
 	}
 }
+
+func TestAndSFConditions(t *testing.T) {
+	if got := andSFConditions(""); got != "" {
+		t.Errorf("no conditions: got %q", got)
+	}
+	if got := andSFConditions("", sfUnpaidInvoiceCondition); got != " WHERE i.invoiced_paid_date IS NULL" {
+		t.Errorf("condition alone: got %q", got)
+	}
+	if got := andSFConditions(" WHERE i.opportunity_id = $1", sfUnpaidInvoiceCondition); got != " WHERE i.opportunity_id = $1 AND i.invoiced_paid_date IS NULL" {
+		t.Errorf("after a filter: got %q", got)
+	}
+}

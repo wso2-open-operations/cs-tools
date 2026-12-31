@@ -113,7 +113,7 @@ func (s *pgSalesforceReadService) SearchInvoices(ctx context.Context, req domain
 	if err := s.prepareSearch(ctx, &req.Pagination, [2]string{"opportunityId", req.OpportunityID}); err != nil {
 		return domain.SearchInvoicesResponse{}, err
 	}
-	rows, total, err := s.repo.SearchInvoices(ctx, req.OpportunityID, req.Pagination)
+	rows, total, err := s.repo.SearchInvoices(ctx, req.OpportunityID, req.Unpaid, req.Pagination)
 	if err != nil {
 		return domain.SearchInvoicesResponse{}, err
 	}
@@ -140,7 +140,7 @@ func (s *pgSalesforceReadService) SearchProjectOpportunityLinks(ctx context.Cont
 		[2]string{"projectId", req.ProjectID}, [2]string{"opportunityId", req.OpportunityID}); err != nil {
 		return domain.SearchProjectOpportunityLinksResponse{}, err
 	}
-	rows, total, err := s.repo.SearchProjectOpportunityLinks(ctx, req.ProjectID, req.OpportunityID, req.Pagination)
+	rows, total, err := s.repo.SearchProjectOpportunityLinks(ctx, req.ProjectID, req.OpportunityID, req.HasUnpaidInvoice, req.Pagination)
 	if err != nil {
 		return domain.SearchProjectOpportunityLinksResponse{}, err
 	}

@@ -33,9 +33,9 @@ import (
 type SalesforceReadRepository interface {
 	SearchOpportunities(ctx context.Context, accountID string, p domain.Pagination) ([]domain.Opportunity, int, error)
 	GetOpportunity(ctx context.Context, id string) (domain.Opportunity, error)
-	SearchInvoices(ctx context.Context, opportunityID string, p domain.Pagination) ([]domain.Invoice, int, error)
+	SearchInvoices(ctx context.Context, opportunityID string, unpaidOnly bool, p domain.Pagination) ([]domain.Invoice, int, error)
 	GetInvoice(ctx context.Context, id string) (domain.Invoice, error)
-	SearchProjectOpportunityLinks(ctx context.Context, projectID, opportunityID string, p domain.Pagination) ([]domain.ProjectOpportunityLink, int, error)
+	SearchProjectOpportunityLinks(ctx context.Context, projectID, opportunityID string, hasUnpaidInvoice bool, p domain.Pagination) ([]domain.ProjectOpportunityLink, int, error)
 }
 
 type sfReadRepo struct {
@@ -59,6 +59,13 @@ const (
 	FROM sf_opportunity_link l
 	LEFT JOIN project p ON p.id = l.project_id
 	LEFT JOIN sf_opportunity o ON o.id = l.opportunity_id`
+
+	// sfUnpaidInvoiceCondition and sfLinkHasUnpaidInvoiceCondition test only that
+	// there is no paid date. They are deliberately loose: callers apply their own
+	// stage, classification, name and due date rules to the rows returned.
+	sfUnpaidInvoiceCondition        = `i.invoiced_paid_date IS NULL`
+	sfLinkHasUnpaidInvoiceCondition = `EXISTS (SELECT 1 FROM sf_invoice i
+	WHERE i.opportunity_id = l.opportunity_id AND ` + sfUnpaidInvoiceCondition + `)`
 )
 
 // sfFilter is one optional equality filter; an empty value is skipped.
@@ -84,6 +91,18 @@ func buildSFWhere(filters ...sfFilter) (string, []any) {
 		}
 	}
 	return where, args
+}
+
+// andSFConditions ANDs fixed conditions (no placeholders) onto a WHERE clause.
+func andSFConditions(where string, conditions ...string) string {
+	for _, c := range conditions {
+		if where == "" {
+			where = " WHERE " + c
+		} else {
+			where += " AND " + c
+		}
+	}
+	return where
 }
 
 // entityRef builds a reference from a LEFT JOIN, nil when the joined row is absent.
@@ -125,8 +144,9 @@ func scanLink(row pgx.Row) (domain.ProjectOpportunityLink, error) {
 }
 
 // searchSF runs the count and the page query concurrently, like the other search repos.
-func searchSF[T any](ctx context.Context, db *pgxpool.Pool, selectSQL, fromSQL, alias string, filters []sfFilter, p domain.Pagination, scan func(pgx.Row) (T, error)) ([]T, int, error) {
+func searchSF[T any](ctx context.Context, db *pgxpool.Pool, selectSQL, fromSQL, alias string, filters []sfFilter, conditions []string, p domain.Pagination, scan func(pgx.Row) (T, error)) ([]T, int, error) {
 	where, args := buildSFWhere(filters...)
+	where = andSFConditions(where, conditions...)
 	countQuery := "SELECT COUNT(*) " + fromSQL + where
 	dataQuery := fmt.Sprintf("%s%s ORDER BY %s.created_on DESC, %s.id LIMIT $%d OFFSET $%d",
 		selectSQL, where, alias, alias, len(args)+1, len(args)+2)
@@ -175,7 +195,7 @@ func getSF[T any](ctx context.Context, db *pgxpool.Pool, selectSQL, idColumn, id
 // SearchOpportunities implements SalesforceReadRepository.
 func (r *sfReadRepo) SearchOpportunities(ctx context.Context, accountID string, p domain.Pagination) ([]domain.Opportunity, int, error) {
 	out, total, err := searchSF(ctx, r.db, sfOpportunitySelect, "FROM sf_opportunity o", "o",
-		[]sfFilter{{"o.account_id", accountID}}, p, scanOpportunity)
+		[]sfFilter{{"o.account_id", accountID}}, nil, p, scanOpportunity)
 	if err != nil {
 		return nil, 0, fmt.Errorf("search opportunities: %w", err)
 	}
@@ -188,9 +208,13 @@ func (r *sfReadRepo) GetOpportunity(ctx context.Context, id string) (domain.Oppo
 }
 
 // SearchInvoices implements SalesforceReadRepository.
-func (r *sfReadRepo) SearchInvoices(ctx context.Context, opportunityID string, p domain.Pagination) ([]domain.Invoice, int, error) {
+func (r *sfReadRepo) SearchInvoices(ctx context.Context, opportunityID string, unpaidOnly bool, p domain.Pagination) ([]domain.Invoice, int, error) {
+	var conditions []string
+	if unpaidOnly {
+		conditions = append(conditions, sfUnpaidInvoiceCondition)
+	}
 	out, total, err := searchSF(ctx, r.db, sfInvoiceSelect, "FROM sf_invoice i", "i",
-		[]sfFilter{{"i.opportunity_id", opportunityID}}, p, scanInvoice)
+		[]sfFilter{{"i.opportunity_id", opportunityID}}, conditions, p, scanInvoice)
 	if err != nil {
 		return nil, 0, fmt.Errorf("search invoices: %w", err)
 	}
@@ -203,9 +227,13 @@ func (r *sfReadRepo) GetInvoice(ctx context.Context, id string) (domain.Invoice,
 }
 
 // SearchProjectOpportunityLinks implements SalesforceReadRepository.
-func (r *sfReadRepo) SearchProjectOpportunityLinks(ctx context.Context, projectID, opportunityID string, p domain.Pagination) ([]domain.ProjectOpportunityLink, int, error) {
+func (r *sfReadRepo) SearchProjectOpportunityLinks(ctx context.Context, projectID, opportunityID string, hasUnpaidInvoice bool, p domain.Pagination) ([]domain.ProjectOpportunityLink, int, error) {
+	var conditions []string
+	if hasUnpaidInvoice {
+		conditions = append(conditions, sfLinkHasUnpaidInvoiceCondition)
+	}
 	out, total, err := searchSF(ctx, r.db, sfLinkSelect, "FROM sf_opportunity_link l", "l",
-		[]sfFilter{{"l.project_id", projectID}, {"l.opportunity_id", opportunityID}}, p, scanLink)
+		[]sfFilter{{"l.project_id", projectID}, {"l.opportunity_id", opportunityID}}, conditions, p, scanLink)
 	if err != nil {
 		return nil, 0, fmt.Errorf("search project-opportunity links: %w", err)
 	}
