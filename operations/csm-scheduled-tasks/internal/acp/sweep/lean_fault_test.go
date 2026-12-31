@@ -126,20 +126,24 @@ func plus(n int) func(map[string]any) any {
 	return func(p map[string]any) any { return p["total"].(int) + n }
 }
 
+// secondPage is the offset of a listing's second page: it starts on the first
+// page's last row.
+const secondPage = pageSize - 1
+
 func snapshotFaults() map[string]faultFn {
 	return map[string]faultFn{
 		"older entity-service answers 400": failWith(0, &apierror.Error{StatusCode: 400, Body: "unknown field"}),
 		"500":                              failWith(0, &apierror.Error{StatusCode: 500}),
-		"500 on the second page":           failWith(50, &apierror.Error{StatusCode: 500}),
-		"transport error":                  failWith(50, errors.New("connection reset")),
-		"not JSON":                         setAt(50, "__raw", func(map[string]any) any { return "<html>" }),
+		"500 on the second page":           failWith(secondPage, &apierror.Error{StatusCode: 500}),
+		"transport error":                  failWith(secondPage, errors.New("connection reset")),
+		"not JSON":                         setAt(secondPage, "__raw", func(map[string]any) any { return "<html>" }),
 		"empty object":                     setAt(0, "__raw", func(map[string]any) any { return "{}" }),
 		"total missing":                    setAt(-1, "total", nil),
 		"total a string":                   setAt(-1, "total", func(map[string]any) any { return "7" }),
 		"hasMore missing":                  setAt(0, "hasMore", nil),
 		"total too high":                   setAt(-1, "total", plus(1)),
 		"total too low":                    setAt(-1, "total", plus(-1)),
-		"total changes between pages":      setAt(50, "total", plus(1)),
+		"total changes between pages":      setAt(secondPage, "total", plus(1)),
 		"truncated: stops early":           setAt(0, "hasMore", func(map[string]any) any { return false }),
 		"truncated: a row missing from a page": func(key string, offset int, page map[string]any) (map[string]any, error) {
 			if offset == 0 {
@@ -148,7 +152,7 @@ func snapshotFaults() map[string]faultFn {
 			return page, nil
 		},
 		"truncated: an empty second page": func(key string, offset int, page map[string]any) (map[string]any, error) {
-			if offset == 50 {
+			if offset == secondPage {
 				page[key] = []any{}
 			}
 			return page, nil
@@ -182,9 +186,9 @@ func snapshotFaults() map[string]faultFn {
 			}
 			return page, nil
 		},
-		"a row without an id":       editRow(50, func(_ string, r map[string]any) { delete(r, "id") }),
+		"a row without an id":       editRow(secondPage, func(_ string, r map[string]any) { delete(r, "id") }),
 		"a row with an empty id":    editRow(0, func(_ string, r map[string]any) { r["id"] = "" }),
-		"a row without its parent":  editRow(50, func(k string, r map[string]any) { delete(r, parentKeyOf(k)) }),
+		"a row without its parent":  editRow(secondPage, func(k string, r map[string]any) { delete(r, parentKeyOf(k)) }),
 		"a parent without an id":    editRow(0, func(k string, r map[string]any) { r[parentKeyOf(k)] = map[string]any{"name": "x"} }),
 		"a parent that is a string": editRow(0, func(k string, r map[string]any) { r[parentKeyOf(k)] = "x" }),
 	}
@@ -261,8 +265,11 @@ func TestLeanReadsPageCap(t *testing.T) {
 				return page, nil
 			}
 			pages++
-			page[key] = []any{map[string]any{"id": "x" + strings.Repeat("y", pages), parentKeyOf(key): nil}}
-			page["hasMore"], page["total"] = true, 1
+			endless := []any{}
+			for i := range pageSize {
+				endless = append(endless, map[string]any{"id": fmt.Sprintf("row-%d", offset+i), parentKeyOf(key): nil})
+			}
+			page[key], page["hasMore"], page["total"] = endless, true, 1<<30
 			return page, nil
 		}
 		on := runFake(server, true, fkOptions{})

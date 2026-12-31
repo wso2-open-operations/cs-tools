@@ -819,13 +819,20 @@ both places.
   suspended from the listing or the snapshot. Result counters are the same (skipped projects count as
   evaluated and go through the selection filters). The snapshot is **unusable**, with one WARN and the
   whole run done as with `off`, on any error, a page cap (1,000), a missing `total`, `hasMore` or list, a
-  total that changes between pages, a row without an id or without its parent field, a repeated row, a
+  total that changes between pages, a `hasMore` that does not match the total, a row without an id or
+  without its parent field, a repeated row, a page that does not start on the previous page's last row, a
   row count different from the total, or unpaid invoices on opportunities with no link listed at all.
   A row whose parent is **null** is ignored: the full path goes project, links by project id,
   opportunity, invoices by opportunity id, so it cannot reach an invoice with no opportunity or a link
-  with no project. Differences from `off`: a read error of a project that is not read (for example an
-  opportunity that cannot be read or has an unparseable EULA version) is no longer reported as a
-  failure; and a change made after the listing is seen by the next run, not this one. A single-project
+  with no project. **Differences from `off`:** (a) decisions about skipped projects use data from the
+  start of the run, so a change made mid-run is picked up by the next run; (b) a read error that would
+  only have occurred on a skipped project (for example an opportunity that cannot be read or has an
+  unparseable EULA version) is not reported. **Paging (`listComplete`):** the pages are cut by offset, so
+  each one overlaps the previous by one row, and a page ends the listing only when it is not full
+  (`total` comes from a separate query and can be older than the page). This relies on the two searches
+  ordering by `created_on, id` and on no writer changing a row's `created_on`; change either in
+  entity-service and the guarantee is gone. The open-project listing (`listOpenProjects`) does not have
+  this protection, with the setting on or off. A single-project
   run (`ACP_TEST_PROJECT_ID`) never uses it.
   **A new reason to act on a project must be added to `leanRun.mustRead`**, or lean reads will skip it.
 - **Selection filter.** The legacy process evaluated only some projects. A project is read and skipped

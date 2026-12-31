@@ -37,9 +37,15 @@ import (
 // does need it goes through exactly the same reads and decisions as without
 // lean reads, so nothing is ever sent, written or suspended from the listing
 // or the snapshot. They only decide that there is nothing to do.
+//
+// So, with lean reads on:
+//   - what is decided about a skipped project uses data from the start of the
+//     run: a change made while the run is going is picked up by the next run;
+//   - a read error that only a skipped project would have hit is not reported.
 
-// maxLeanPages caps each of the two snapshot listings: 1,000 pages is 50,000
-// rows. Reaching it makes the snapshot unusable.
+// maxLeanPages caps each of the two snapshot listings: 1,000 pages, each
+// repeating one row of the one before, is about 49,000 rows. Reaching it makes
+// the snapshot unusable.
 const maxLeanPages = 1000
 
 // leanRun is one run's snapshot and tally.
@@ -65,8 +71,9 @@ func startLeanRun(ctx context.Context, reader entityReader) *leanRun {
 }
 
 // readUnpaidSnapshot lists every unpaid invoice, then every link whose
-// opportunity has one. Invoices are listed first, so an invoice that appears
-// in between is still covered by the links.
+// opportunity has one. Only the links decide which projects are skipped; the
+// invoices are counted and used to sanity check them. So a change between the
+// two listings cannot hide a project that the links listing would have shown.
 //
 // A row with a null parent is left out: an invoice with no opportunity, and a
 // link with no project, cannot be reached by the full path either, which goes
@@ -77,7 +84,8 @@ func readUnpaidSnapshot(ctx context.Context, reader entityReader) (*leanRun, err
 	lean := &leanRun{unpaidProjects: map[string]bool{}}
 
 	onOpportunity := 0
-	err := listComplete("unpaid invoices", "invoices", "opportunity",
+	var err error
+	lean.invoices, err = listComplete("unpaid invoices", "invoices", "opportunity",
 		func(page pagination) ([]byte, error) {
 			body, err := json.Marshal(searchInvoicesRequest{Pagination: page, Unpaid: true})
 			if err != nil {
@@ -86,7 +94,6 @@ func readUnpaidSnapshot(ctx context.Context, reader entityReader) (*leanRun, err
 			return reader.SearchInvoices(ctx, body)
 		},
 		func(opportunityID string) {
-			lean.invoices++
 			if opportunityID != "" {
 				onOpportunity++
 			}
@@ -95,7 +102,7 @@ func readUnpaidSnapshot(ctx context.Context, reader entityReader) (*leanRun, err
 		return nil, err
 	}
 
-	err = listComplete("links with an unpaid invoice", "links", "project",
+	lean.links, err = listComplete("links with an unpaid invoice", "links", "project",
 		func(page pagination) ([]byte, error) {
 			body, err := json.Marshal(searchProjectOpportunityLinksRequest{Pagination: page, HasUnpaidInvoice: true})
 			if err != nil {
@@ -104,7 +111,6 @@ func readUnpaidSnapshot(ctx context.Context, reader entityReader) (*leanRun, err
 			return reader.SearchProjectOpportunityLinks(ctx, body)
 		},
 		func(projectID string) {
-			lean.links++
 			if projectID != "" {
 				lean.unpaidProjects[strings.ToLower(projectID)] = true
 			}
@@ -121,24 +127,40 @@ func readUnpaidSnapshot(ctx context.Context, reader entityReader) (*leanRun, err
 	return lean, nil
 }
 
-// listComplete pages through one search and calls visit with each row's
-// parent id ("" when the parent is null). It returns an error unless the
-// listing can be shown complete: every page read and well formed, the same
-// total on every page, and exactly that many rows with distinct ids.
-func listComplete(what, listKey, parentKey string, fetch func(pagination) ([]byte, error), visit func(parentID string)) error {
+// listComplete pages through one search, calls visit with each row's parent id
+// ("" when the parent is null) and returns the number of distinct rows. It
+// returns an error unless the listing can be shown complete.
+//
+// The pages are cut by offset while the data can change, so a row can move
+// from a page not read yet to one already read and never be seen, with the
+// total unchanged and no row listed twice. To rule that out, each page starts
+// at the previous page's last row and must return that row first. The search
+// orders by creation time and id, which a row keeps for life, and each page is
+// one query: so if that row is still first, every row that sorted before it is
+// on an earlier page and every row after it is still to come. Hence a row that
+// matches the search for as long as the listing takes is always listed. A row
+// that starts or stops matching meanwhile may or may not be, like any change
+// made after the listing.
+//
+// The end is a page that is not full, never the total or hasMore alone: the
+// service counts in a separate query, which can be older than the page. Those
+// two, and the number of distinct rows, must still agree with the pages. The
+// visit of a repeated row happens again, so visit must tolerate that.
+func listComplete(what, listKey, parentKey string, fetch func(pagination) ([]byte, error), visit func(parentID string)) (int, error) {
 	seen := map[string]bool{}
 	total := 0
+	anchor := "" // the previous page's last row id
 	for offset, pages := 0, 0; ; pages++ {
 		if pages >= maxLeanPages {
-			return fmt.Errorf("%s: still more pages after %d pages", what, maxLeanPages)
+			return 0, fmt.Errorf("%s: still more pages after %d pages", what, maxLeanPages)
 		}
 		raw, err := fetch(pagination{Limit: pageSize, Offset: offset})
 		if err != nil {
-			return fmt.Errorf("%s at offset %d: %w", what, offset, err)
+			return 0, fmt.Errorf("%s at offset %d: %w", what, offset, err)
 		}
 		var page map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &page); err != nil {
-			return fmt.Errorf("%s at offset %d: %w", what, offset, err)
+			return 0, fmt.Errorf("%s at offset %d: %w", what, offset, err)
 		}
 		var pageTotal *int
 		var hasMore *bool
@@ -149,51 +171,64 @@ func listComplete(what, listKey, parentKey string, fetch func(pagination) ([]byt
 			json.Unmarshal(orNull(page["hasMore"]), &hasMore),
 			json.Unmarshal(orNull(list), &rows),
 		); err != nil {
-			return fmt.Errorf("%s at offset %d: %w", what, offset, err)
+			return 0, fmt.Errorf("%s at offset %d: %w", what, offset, err)
 		}
 		if !ok || pageTotal == nil || hasMore == nil {
-			return fmt.Errorf("%s at offset %d: the response lacks %q, total or hasMore", what, offset, listKey)
+			return 0, fmt.Errorf("%s at offset %d: the response lacks %q, total or hasMore", what, offset, listKey)
 		}
 		if offset == 0 {
 			total = *pageTotal
 		} else if *pageTotal != total {
-			return fmt.Errorf("%s: the total changed from %d to %d between pages", what, total, *pageTotal)
+			return 0, fmt.Errorf("%s: the total changed from %d to %d between pages", what, total, *pageTotal)
 		}
-		for _, row := range rows {
+		if *hasMore != (offset+len(rows) < total) {
+			return 0, fmt.Errorf("%s at offset %d: hasMore does not match the total", what, offset)
+		}
+		if offset > 0 && len(rows) == 0 {
+			return 0, fmt.Errorf("%s: the listing moved between pages", what)
+		}
+		last := ""
+		for i, row := range rows {
 			var id string
 			if err := json.Unmarshal(orNull(row["id"]), &id); err != nil || id == "" {
-				return fmt.Errorf("%s at offset %d: a row has no id", what, offset)
+				return 0, fmt.Errorf("%s at offset %d: a row has no id", what, offset)
 			}
-			if seen[id] {
-				return fmt.Errorf("%s at offset %d: a row was listed twice", what, offset)
+			if offset > 0 && i == 0 {
+				if id != anchor {
+					return 0, fmt.Errorf("%s: the listing moved between pages", what)
+				}
+			} else if seen[id] {
+				return 0, fmt.Errorf("%s at offset %d: a row was listed twice", what, offset)
 			}
 			seen[id] = true
+			last = id
 			parent, ok := row[parentKey]
 			if !ok {
-				return fmt.Errorf("%s at offset %d: a row lacks %q", what, offset, parentKey)
+				return 0, fmt.Errorf("%s at offset %d: a row lacks %q", what, offset, parentKey)
 			}
 			var ref *entityRefDTO
 			if err := json.Unmarshal(parent, &ref); err != nil {
-				return fmt.Errorf("%s at offset %d: %w", what, offset, err)
+				return 0, fmt.Errorf("%s at offset %d: %w", what, offset, err)
 			}
 			if ref == nil {
 				visit("")
 				continue
 			}
 			if ref.ID == "" {
-				return fmt.Errorf("%s at offset %d: a row's %q has no id", what, offset, parentKey)
+				return 0, fmt.Errorf("%s at offset %d: a row's %q has no id", what, offset, parentKey)
 			}
 			visit(ref.ID)
 		}
-		offset += len(rows)
-		if len(rows) == 0 || !*hasMore {
+		if len(rows) < pageSize {
 			break
 		}
+		anchor = last
+		offset += len(rows) - 1
 	}
 	if len(seen) != total {
-		return fmt.Errorf("%s: listed %d rows of a reported %d", what, len(seen), total)
+		return 0, fmt.Errorf("%s: listed %d rows of a reported %d", what, len(seen), total)
 	}
-	return nil
+	return len(seen), nil
 }
 
 // orNull gives an absent field as JSON null, which leaves the target unset.

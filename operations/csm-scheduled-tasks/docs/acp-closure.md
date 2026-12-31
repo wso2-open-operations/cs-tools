@@ -191,7 +191,7 @@ Consequences of the order:
 | `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` | 30 | A project more than this many days past its end date is suspended without the customer notice (internal notice only). 0 is no limit. A malformed or negative value stops startup |
 | `ACP_OVERDUE_GRACE_DAYS` | 7 | Calendar days between the internal warning for a project found past its end date and its suspension. 0 suspends in the next run. A malformed or negative value stops startup |
 | `ACP_EXCLUDED_PROJECT_TYPES` | unset = `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support`, `internal` | Project types skipped. Set but empty skips no type; an unknown value stops startup |
-| `ACP_LEAN_READS` | off | With `ACP_SALES_ENTITY_READS=off` only: list unpaid invoices once and read again only the projects that may need something. Deploy entity-service (unpaid filters) first; if the listing fails or is incomplete the run reads every project |
+| `ACP_LEAN_READS` | off | With `ACP_SALES_ENTITY_READS=off` only: list unpaid invoices once and read again only the projects that may need something. Deploy entity-service (unpaid filters) first; if the listing fails or is incomplete the run reads every project. See [Lean reads](#lean-reads) for what differs |
 
 A project found past its end date with no 7-day notice recorded is not suspended in that run. It gets an
 internal-only warning (never the customer), recorded as the 7-day notice with the date only if it was delivered, and is suspended,
@@ -212,6 +212,21 @@ Startup refuses combinations that would harm customers:
 `ALERTS_ENABLED=false` turns the task into a dry run without emails instead of
 refusing. A `debug` list for `acp_closure` in `SUB_CRON_RECIPIENTS` sends every
 notice there as a `[Test copy]`.
+
+### Lean reads
+
+With `ACP_LEAN_READS=on` a project that the project listing and the unpaid-invoice listings show has
+nothing to do is skipped: it is not read again. A project that may have something to do is read and
+decided exactly as with the setting off. Two things differ:
+
+1. **Decisions about skipped projects use data from the start of the run.** A change made while the run
+   is going (an invoice that becomes unpaid, an end date brought closer) is picked up by the next run.
+2. **A read error that would only have occurred on a skipped project is not reported.** For example an
+   opportunity that cannot be read, on a project with nothing unpaid, no longer counts as a failure.
+
+The listings are read page by page while the data can change. Each page starts on the previous page's
+last row; if that row has moved, or anything else shows the listing may be incomplete, the run logs one
+WARN and reads every project.
 
 ## 7. Failures, retries and weekends
 
