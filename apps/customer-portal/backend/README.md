@@ -7,10 +7,10 @@ A backend-for-frontend
 This is a work in progress — only the 104 routes listed below are implemented so far, across
 entity-service, the WSO2 Updates service, SCIM, the AI chat agent, the product-consumption
 service, the registry (robot-account) service, and the project-contact onboarding service (six
-more separate services — see [CLAUDE.md](./CLAUDE.md#the-ai-chat-agent),
-[CLAUDE.md](./CLAUDE.md#the-product-consumption-service),
-[CLAUDE.md](./CLAUDE.md#the-registry-service), and
-[CLAUDE.md](./CLAUDE.md#the-project-contact-onboarding-service)). Everything else the existing
+more separate services — see [agent notes](./docs/agent-notes/upstream-services.md#the-ai-chat-agent),
+[agent notes](./docs/agent-notes/upstream-services.md#the-product-consumption-service),
+[agent notes](./docs/agent-notes/upstream-services.md#the-registry-service), and
+[agent notes](./docs/agent-notes/upstream-services.md#the-project-contact-onboarding-service)). Everything else the existing
 backend exposes still needs a Go handler; add them following the pattern described in
 [CLAUDE.md](./CLAUDE.md#adding-a-new-endpoint).
 
@@ -135,7 +135,7 @@ Work item, comment-image and deployment attachments are stored in Azure Blob Sto
 
 ### AI chat agent
 
-A separate Python service (not entity-service) — see [CLAUDE.md](./CLAUDE.md#the-ai-chat-agent).
+A separate Python service (not entity-service) — see [agent notes](./docs/agent-notes/upstream-services.md#the-ai-chat-agent).
 
 | Variable | Description |
 |---|---|
@@ -146,7 +146,7 @@ A separate Python service (not entity-service) — see [CLAUDE.md](./CLAUDE.md#t
 
 ### Product-consumption service
 
-Not entity-service — see [CLAUDE.md](./CLAUDE.md#the-product-consumption-service). The
+Not entity-service — see [agent notes](./docs/agent-notes/upstream-services.md#the-product-consumption-service). The
 subscription/license API and the usage-tracking API are two independently configurable base URLs,
 so set both here too.
 
@@ -160,7 +160,7 @@ so set both here too.
 
 ### Registry service
 
-A separate service (not entity-service) — see [CLAUDE.md](./CLAUDE.md#the-registry-service).
+A separate service (not entity-service) — see [agent notes](./docs/agent-notes/upstream-services.md#the-registry-service).
 
 | Variable | Description |
 |---|---|
@@ -170,7 +170,7 @@ A separate service (not entity-service) — see [CLAUDE.md](./CLAUDE.md#the-regi
 ### Project-contact onboarding service
 
 A separate service (not entity-service, not SCIM) — see
-[CLAUDE.md](./CLAUDE.md#the-project-contact-onboarding-service).
+[agent notes](./docs/agent-notes/upstream-services.md#the-project-contact-onboarding-service).
 
 | Variable | Description |
 |---|---|
@@ -420,7 +420,7 @@ backend/
 
 Full request/response schemas are documented in [openapi.yaml](./openapi.yaml). All entity-service
 and SCIM response shapes are portal-owned DTOs (see `internal/dto`) — the raw upstream response is
-never returned verbatim; see [CLAUDE.md](./CLAUDE.md#response-shaping) for what is deliberately
+never returned verbatim; see [CLAUDE.md](./CLAUDE.md#response-shaping--the-wrapper-pattern) for what is deliberately
 excluded from each and why. The `updates` client is the one exception — its own types are already
 portal-shaped camelCase (translated from the upstream snake_case in `internal/updates/mapper.go`),
 so handlers write its return values directly with no further DTO layer.
