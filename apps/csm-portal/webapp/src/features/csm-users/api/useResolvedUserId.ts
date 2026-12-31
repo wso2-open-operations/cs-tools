@@ -29,10 +29,13 @@ async function fetchUserIdsByEmail(
   api: ReturnType<typeof useBackendApi>,
   emails: string[],
 ): Promise<Map<string, string>> {
+  // The page size must cover the whole batch: with none, the search returns only its
+  // default page (10 users), so every other email in a batch of up to 50 would
+  // resolve to "no such user" and its name would not link.
   const res = await api.post<
-    { filters: { emails: string[] } },
+    { filters: { emails: string[] }; pagination: { limit: number } },
     BeUserSearchByEmailResponse
-  >("/users/search", { filters: { emails } });
+  >("/users/search", { filters: { emails }, pagination: { limit: emails.length } });
   const map = new Map<string, string>();
   for (const u of res.users ?? []) {
     if (u.id && u.email) map.set(u.email.trim().toLowerCase(), u.id);

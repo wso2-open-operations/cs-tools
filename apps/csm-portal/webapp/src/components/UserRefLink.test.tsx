@@ -194,4 +194,21 @@ describe("UserRefLink", () => {
       ["jane.doe@example.com", "john.smith@example.com"].sort(),
     );
   });
+  it("asks for a page as large as the batch of emails it resolves", async () => {
+    const emails = Array.from({ length: 12 }, (_, i) => `watcher${i}@batch.example.com`);
+    renderWithProviders(
+      <>
+        {emails.map((email) => (
+          <UserRefLink key={email} name={email} email={email} />
+        ))}
+      </>,
+    );
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    const [path, body] = postMock.mock.calls[0] as [string, { filters: { emails: string[] }; pagination: { limit: number } }];
+    expect(path).toBe("/users/search");
+    // Without a limit the search answers only its default page of 10, which left the
+    // rest of the batch unlinked.
+    expect(body.pagination.limit).toBeGreaterThanOrEqual(body.filters.emails.length);
+    expect(body.filters.emails).toHaveLength(12);
+  });
 });
