@@ -56,7 +56,7 @@ func registerIncidentRoutes(mux *http.ServeMux, d routeDeps) {
 
 	// SRE alerts the alert consumer stored (Operations > Alerts, migrations 0306 and 0308): Postgres
 	// only, read-only, and internal only twice over: internalOnly on the route and alert's own RLS.
-	// /sre-alerts, because /alerts/{id} is ServiceNow's incident alert.
+	// /sre-alerts, because /alerts/{id} is the incident alert.
 	if db != nil {
 		sreAlertHandler := handler.NewSreAlertHandler(service.NewSreAlertService(repository.NewSreAlertRepository(repository.NewScoped(db)),
 			service.WithDeploymentPanel(cfg.AlertSmartGroupWindow, cfg.IncidentDefaultServiceID)))
@@ -80,12 +80,12 @@ func registerIncidentRoutes(mux *http.ServeMux, d routeDeps) {
 
 	// The SECOND outage notifier, and a different flow from the one above.
 	// That is the internal-STAKEHOLDER notice; this is the SRE-facing
-	// declaration/resolution pair (ServiceNow's `Outage Communication`).
+	// declaration/resolution pair.
 	// They share the outage table and nothing else -- different audience,
 	// different content, different idempotency mechanism.
 	//
 	// Keyed on the outage NUMBER rather than its id, because the
-	// communication log has never carried anything else: ServiceNow's own
+	// communication log has never carried anything else: its source
 	// table has a reference column that is empty on all 336 rows.
 	if outageCommunicationHandler != nil {
 		mux.HandleFunc("POST /outage-communications/sweep", outageCommunicationHandler.SweepOutageCommunications)
