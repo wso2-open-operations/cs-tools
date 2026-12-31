@@ -17,7 +17,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,7 +29,7 @@ import (
 // and cancelling is PermWrite (entity-service holds it to the requester). A
 // decision route left on PermWrite would let any CS engineer approve.
 func TestApprovalRequestRoutePermissions(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,7 +29,7 @@ import (
 // widgets still query with the viewer's own permissions). Generating, saving,
 // deleting and sharing stay PermWrite (CS engineers and admins).
 func TestCustomDashboardRoutePermissions(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

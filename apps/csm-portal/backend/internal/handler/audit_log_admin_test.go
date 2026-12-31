@@ -22,12 +22,36 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 )
+
+// readServerRouteSources returns the source of cmd/server's route
+// registration: main.go and every routes_*.go file next to it.
+func readServerRouteSources(t *testing.T) []byte {
+	t.Helper()
+	files, err := filepath.Glob("../../cmd/server/routes_*.go")
+	if err != nil {
+		t.Fatalf("list route files: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatal("found no cmd/server/routes_*.go file; the pattern in this test is stale")
+	}
+	var src []byte
+	for _, name := range append([]string{"../../cmd/server/main.go"}, files...) {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		src = append(src, b...)
+		src = append(src, '\n')
+	}
+	return src
+}
 
 type fakeAuditLogClient struct {
 	got  string
@@ -234,10 +258,7 @@ func TestAuditLogAdmin_MapsUpstreamErrors(t *testing.T) {
 // Every audit log route is admin-only: the log holds old and new values of everything
 // that is audited, and choosing what is audited changes the record itself.
 func TestAuditLogAdmin_EveryRouteIsPermAdmin(t *testing.T) {
-	src, err := os.ReadFile("../../cmd/server/main.go")
-	if err != nil {
-		t.Fatalf("read main.go: %v", err)
-	}
+	src := readServerRouteSources(t)
 	for _, route := range []string{
 		`POST /audit-log/search`,
 		`GET /audit-log/tables`,
@@ -277,10 +298,7 @@ func TestAuditLogAdmin_ADecisionRefusalSaysWhy(t *testing.T) {
 
 // Nothing here changes a table directly any more.
 func TestAuditLogAdmin_NoDirectRouteToChangeATable(t *testing.T) {
-	src, err := os.ReadFile("../../cmd/server/main.go")
-	if err != nil {
-		t.Fatalf("read main.go: %v", err)
-	}
+	src := readServerRouteSources(t)
 	if regexp.MustCompile(`route\("(PUT|PATCH|POST|DELETE) /audit-log/tables`).Match(src) {
 		t.Error("a route changes an audited table directly; it must go through /audit-log/requests")
 	}

@@ -17,7 +17,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,7 +29,7 @@ import (
 // totals per user is decided. Changing either is a decision, not a refactor:
 // change this test with it.
 func TestTimeCardRoutePermissions(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,6 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -45,7 +44,7 @@ func TestGitInternalsEnabledParse(t *testing.T) {
 // permission in main.go, and that every one is registered only inside the
 // GIT_INTERNALS_ENABLED branch, so with the flag off none exists.
 func TestProductWorkItemRoutePermissions(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +104,7 @@ func TestProductWorkItemRoutePermissions(t *testing.T) {
 // pattern. main() itself cannot be built in a test, so the patterns are read
 // from its source; the handlers behind them are placeholders.
 func TestProductWorkItemRoutesDoNotConflictInTheRealMux(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

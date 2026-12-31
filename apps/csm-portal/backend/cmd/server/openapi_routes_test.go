@@ -30,7 +30,7 @@ import (
 // listener and is rejected at the gateway (a CORS preflight 404 in the browser),
 // which is exactly how /projects/{id}/metadata and /tasks/search shipped broken.
 func TestEveryRegisteredRouteIsInOpenAPI(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

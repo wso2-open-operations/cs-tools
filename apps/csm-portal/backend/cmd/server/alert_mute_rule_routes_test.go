@@ -17,7 +17,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"testing"
 )
@@ -27,7 +26,7 @@ import (
 // record, and GET /alert-mute-rules/active (alert-core's feed, served by
 // csm-integration-service) is never exposed to the portal.
 func TestAlertMuteRuleRoutePermissions(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

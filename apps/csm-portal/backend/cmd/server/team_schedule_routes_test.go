@@ -17,7 +17,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -31,7 +30,7 @@ import (
 // handler would show it every team's data. Changing the set is a decision, not
 // a refactor: change this test with it.
 func TestTeamScheduleSmeRoutes(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

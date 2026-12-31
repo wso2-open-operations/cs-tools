@@ -17,7 +17,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"testing"
 )
@@ -28,7 +27,7 @@ import (
 // onto a broader permission (such as PermViewSharedEntity) or onto a write one
 // without a decision.
 func TestRegistryTokensRoutePermission(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}
