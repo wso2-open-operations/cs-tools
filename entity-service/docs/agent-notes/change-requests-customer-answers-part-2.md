@@ -1,8 +1,10 @@
 # Change requests: customer answers through PATCH, part 2
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `entity-service/`, `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. A short form such as `repository/x.go`, `service/x.go` or `handler/x.go` means that package under `internal/`, and a history passage can name a file that has since been removed or that belongs to the component named beside it. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Change requests: customer answers, part 2 (continued from [change-requests-customer-answers-part-1.md](change-requests-customer-answers-part-1.md))
+
+_Parts of this file are the earlier Assess, Authorize and Review history, kept for its reasoning. Where it differs from [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour), that section is the contract._
 
 **The third approval checkpoint, Review ("Internal Review" in real
 ServiceNow's own workflow), gets the identical auto-provisioning treatment as
@@ -158,6 +160,8 @@ request begins at New unconditionally (the org's Change Management process flow)
 shared with `PatchChangeRequestRequest`) but has no effect at creation and
 is intentionally ignored by this insert.
 
+_Historical: leaving New is now the Request Approval action. It is legal only from New, needs an assigned team, and the type decides the state written (Assess, Authorize, or Scheduled for a Standard change). See [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour)._
+
 **New→Assess is a plain, ungated state change — `RequestApproval` has
 nothing to do with it.** An earlier revision of this section documented the
 New→Assess promote action as sending `{requestApproval: true}` (see
@@ -185,6 +189,8 @@ entirely by the separate `POST /change-requests/{id}/approvals/decision`
 endpoint (`DecideChangeRequestApproval`) — unrelated to `RequestApproval` and
 unchanged by any of this.
 
+_Historical: the cascade is no longer scoped to Assess→Authorize. CAB approval in Authorize now moves the change to Scheduled or Customer Approval. See [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour)._
+
 **That cascade did not actually exist when this section was first written.**
 An earlier revision of this same fix claimed `DecideChangeRequestApproval`
 "already cascades `change_request.state` forward on approval" — that claim
@@ -205,6 +211,8 @@ used to do neither** — see the dedicated writeup just below, which closes
 that gap. The state cascade itself is still deliberately scoped to
 Assess→Authorize only — a decision on an Authorize-stage approver still
 cancels its own siblings, but has no state-cascade effect yet.
+
+_Historical for the customer stages: a rejection of an internal stage still leaves the state alone, but a customer's rejection now moves the change (Customer Approval to Canceled, Customer Review to Rollback). See [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour)._
 
 **A rejection now cancels its stage's other pending siblings too — exactly
 like an approval does, at every checkpoint — but still never touches

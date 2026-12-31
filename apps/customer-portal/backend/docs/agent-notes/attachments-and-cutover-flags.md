@@ -1,6 +1,6 @@
 # Stored attachments and data source cutover flags
 
-Read when changing the stored attachment routes or a data source cutover flag.
+Read when changing the stored attachment routes, a data source cutover flag, first-access registration after `GET /users/me`, or any project contact read or write (list, validate, add, update, remove), which carry the project admin check even when no flag changes.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 

@@ -1,6 +1,6 @@
 # Current scope and recipient resolution
 
-Read when you need to know what is deliberately unfinished (SMS, dead-letter handling), or how email recipients and their portal links are resolved.
+Read when you need to know what is deliberately unfinished (SMS, dead-letter handling), or how email recipients and their portal links are resolved. Read it with `event-pipeline.md` before changing how the dispatcher groups recipients: it holds the current `customerRecipients` and internal-note rules.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 

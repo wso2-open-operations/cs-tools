@@ -1,6 +1,6 @@
 # Event-driven paging: SME calls, alert-email escalation, manual stop, call reporting
 
-Read when changing SME calls for a Git issue (P0 always, P1 to P3 when the saved settings enable them), alert-email phone escalation, stopping calls by hand, or reporting call chains to entity-service.
+Read when changing SME calls for a Git issue (no calls while the saved SME alert setting is off; when it is on, P0 always passes the priority filter and P1 to P3 pass only when the saved priorities list them), alert-email phone escalation, stopping calls by hand, or reporting call chains to entity-service.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 

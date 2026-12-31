@@ -1,6 +1,6 @@
 # Permissions: who may answer a change request
 
-Read when changing who may approve, reject or review a change request, or `customerCanAnswer`.
+Read when changing who may approve, reject or review a change request, `customerCanAnswer`, change request creation, validation of planned times (create, PATCH and a customer's proposed time), or which change requests a customer sees in search, filters and stats.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 

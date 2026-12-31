@@ -1,6 +1,6 @@
 # Handler conventions: documented exceptions
 
-Read when a handler needs to keep an upstream error message, or you touch the Team Schedule tag, product catalogue, rota, skills or `GetMe` error mapping, or the internal project contact invite.
+Read when a handler needs to keep an upstream error message, or you touch the error mapping of the Team Schedule tag, holiday availability, the public holiday editor, the SME Git issue alert writes, the product catalogue, the rota, skills or `GetMe`, or the internal project contact invite.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 

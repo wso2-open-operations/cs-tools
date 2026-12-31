@@ -1,10 +1,12 @@
 # Change requests: customer answers through PATCH, part 1
 
-Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
+Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`. Paths are relative to `entity-service/` unless stated; a path that starts with `entity-service/`, `scripts/csm-compose/`, `apps/`, `integrations/` or `operations/` is relative to the repository root. A short form such as `repository/x.go`, `service/x.go` or `handler/x.go` means that package under `internal/`, and a history passage can name a file that has since been removed or that belongs to the component named beside it. Words such as "above" and "below" predate the split and can point to a section that now lives in another file: [README.md](README.md) lists where every section is.
 
 ## Change requests: customer answers, part 1 (parent section starts in [change-requests-overview.md](change-requests-overview.md))
 
 ### Customer answers through PATCH (customer portal)
+
+_Parts of this file are the earlier Assess, Authorize and Review history, kept for its reasoning. Where it differs from [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour), that section is the contract._
 
 The customer portal was built against ServiceNow, where the customer's answer is
 `PATCH /change-requests/{id}` with `{isCustomerApproved: true|false}` in Customer
@@ -273,6 +275,8 @@ always showed empty. This proved `csm-sync-service` already populates
 for every other `work_item` type, so the fix is read-only — no create/patch
 write-path changes were needed alongside it.
 
+_Historical where this says New→Assess is a plain, ungated PATCH: leaving New is now the Request Approval action, which the service checks. See [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour)._
+
 **That frontend gate was briefly believed stale, removed, then confirmed
 real and reinstated — with real teeth this time.** It was carried over
 unchanged from when New→Assess sent a ServiceNow "Request Approval" action
@@ -465,6 +469,8 @@ precondition Authorize's `Position: 1` expects), and vice versa — confirmed
 by `TestChangeRequestIntegration_AssessAndAuthorizeStagesCoexist`, which
 runs the real Assess→decide→Authorize flow end to end and checks both
 stages' approvers are independently correct and neither clobbers the other.
+
+_Historical: a direct `{state: "authorize"}` PATCH is now refused. Authorize is entered only by the peer approval cascade, or by Request Approval on an Emergency change. See [Approval flow by change type (current behaviour)](change-requests-approval-flow.md#approval-flow-by-change-type-current-behaviour)._
 
 **Wired into both of Authorize's real entry points, with deliberately
 different failure handling at each.** A change request reaches Authorize

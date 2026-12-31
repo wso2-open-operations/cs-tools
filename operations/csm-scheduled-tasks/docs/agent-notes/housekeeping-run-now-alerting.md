@@ -1,6 +1,6 @@
 # Housekeeping, run-now, alerting and per-task report emails
 
-Read when changing the housekeeping task, `--run-now`, failure alerting, per-task report emails, or considering event publishing.
+Read when adding or changing any sub-cron schedule (it holds the `TZ=UTC` requirement), the housekeeping task, `--run-now`, failure alerting, per-task report emails, or considering event publishing.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 
