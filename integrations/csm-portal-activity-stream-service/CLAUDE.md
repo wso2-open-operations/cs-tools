@@ -24,6 +24,8 @@ The SSE endpoint validates `x-jwt-assertion` (and optional `x-user-id-token`) on
 
 The incoming `x-user-id-token` is forwarded to the entity-service `GetCase` call (upstream ACL check) so a caller can only subscribe to a case they're authorized to read.
 
+The exception is `CASE_STREAM_READ_ROLES`: a caller whose validated `x-jwt-assertion` `roles` claim (string or array; exact match; `groups` ignored) holds a listed role is subscribed with no `GetCase` call, on both SSE routes. Those roles are trusted only because the assertion's signature is verified, so keep `AUTH_TOKEN_VALIDATOR_ENABLED` on wherever this is set.
+
 ## Middleware chain
 
 `SecurityHeaders → CORS → CorrelationID → Auth → Logger → Mux`
@@ -46,6 +48,7 @@ The incoming `x-user-id-token` is forwarded to the entity-service `GetCase` call
 | `EVENT_HUB_CONSUMER_GROUP` | No (default `csm-portal-activity-stream-service`) | Base consumer group name (suffixed per-replica with `-replica-<hostname>`) |
 | `STREAM_PORT` | No (default 9092) | Port the SSE listener binds to |
 | `STREAM_CORS_ALLOWED_ORIGINS` | No | Comma-separated browser Origins for the SSE endpoint; fail-closed |
+| `CASE_STREAM_READ_ROLES` | No | Comma-separated token role names that may read any case (skips the entity-service check). Unset: every stream is checked |
 | `AUTH_JWKS_ENDPOINT` | Yes | JWKS URL for JWT validation |
 | `AUTH_ISSUER` | Yes | Expected `iss` claim |
 | `AUTH_AUDIENCE` | Yes | Comma-separated accepted `aud` values |
