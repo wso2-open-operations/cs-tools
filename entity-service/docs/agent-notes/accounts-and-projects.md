@@ -215,7 +215,7 @@ that gap was checked deliberately rather than left as an oversight:
 ## Project list counts on `POST /search`
 
 The customer portal's project list (the table behind "View more", and the project results of its search box) shows **Action Required**, **Outstanding** and **Active Chats** for each project. They used to be hard-coded to 0 (`activeChatsCount` / `actionRequiredCount` / `outstandingCount`
-on `GlobalSearchProject`, left as a TODO), so every project read 0 in all three (digiops-cs#3373).
+on `GlobalSearchProject`, left as a TODO), so every project read 0 in all three.
 
 `globalService.fillProjectActivityCounts` now fills them for the page of projects a search returns, from
 `GlobalSearchRepository.ProjectActivityCounts`: three grouped queries for the whole page (not three per
@@ -231,7 +231,7 @@ cannot drift:
 
 - **Outstanding is "not closed", not "in an open state".** A state added to the enum is outstanding without
   being listed anywhere. It counts only an item that has a state **of its own type** (below), the same
-  definition as the dashboard's Outstanding tile (`GET /projects/{id}/stats/cases`). Until digiops-cs#3390 this
+  definition as the dashboard's Outstanding tile (`GET /projects/{id}/stats/cases`). Until an earlier fix this
   line said the opposite (a state-less item counted, to match the tile, which then read higher than the list
   behind it); the tile, the dashboard chart, the Support card and this list now all leave it out.
 - **Announcements are not counted**, as on the dashboard (its tiles combine case, service request,
@@ -291,7 +291,7 @@ cannot drift:
   chunk of members, and the narrowed list does not outlive the call on a reused connection). The webapp's export:
   `projectsExport.test.ts`.
 
-## Cards count what their lists show (digiops-cs#3390)
+## Cards count what their lists show
 
 The customer portal's dashboard and Support cards (Outstanding, Closed (Last 30d), Active Chats) each link to a
 list and a customer compares the two. They are built from different code (the stats repositories for the card,

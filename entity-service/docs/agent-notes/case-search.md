@@ -117,8 +117,7 @@ every case row with every excluded id (no index, no hash), which is cheap for th
 list (about a dozen excluded projects) but not when only one or two statuses are selected and the
 exclusion list holds ~1,950 ids: measured on a production-size copy at 93-105 ms against 12 ms for
 the `NOT EXISTS` probe on `project`'s primary key, with identical counts for every single status and
-for the six-status set (where both take ~12 ms). Same problem as the state filter's `notIn`
-(digiops-cs #3459). The `notIn` branch is deliberately left as the
+for the six-status set (where both take ~12 ms). Same problem as the state filter's `notIn`. The `notIn` branch is deliberately left as the
 plain join check: it already satisfies the no-project/no-status cases via its own `OR`, nothing
 marks it as a measured bottleneck the way `in` was, and the equivalent rewrite would need its own
 extra `OR wi.project_id IS NULL` term to keep that behaviour -- not worth the added risk without
@@ -253,7 +252,7 @@ a hash: PostgreSQL compares every candidate row with every element of the
 array, so its cost is rows × excluded ids. For "state notIn closed" the array
 holds every closed case-like id (~115,000 on production-volume data); the
 case search took tens of seconds, past the 10 s request timeout, and the case
-list came back empty (digiops-cs #3459). `NOT EXISTS` over the same
+list came back empty. `NOT EXISTS` over the same
 `UNION ALL` is planned as a hash anti-join and checks each row once: measured
 on production-size data at 27–70 ms against 5.5–32.5 s, with identical
 results. ids are always non-`NULL` (each branch selects a primary key), so the

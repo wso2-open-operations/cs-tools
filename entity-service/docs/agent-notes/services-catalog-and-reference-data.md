@@ -34,7 +34,7 @@ The incident's own group belongs on `work_item.assignment_group_id`.
 `POST /services/search` used to return the newest `limit` matches of a name substring
 (`ORDER BY created_on DESC`). The CSM portal's Create Incident "Service" picker shows
 20, so a service whose name is also the prefix of many newer records could not be
-picked. Found on production (digiops-cs#3338): searching "Choreo" matches 55 records,
+picked. Found on production: searching "Choreo" matches 55 records,
 45 of them `service_offering` rows ("Choreo EU - DP ... Service Offering"), and the
 plain **Choreo** service (`cmdb_ci_service`, support group Artemis SRE Group) is the
 55th. An incident raised against an offering has no support group, so it was never
@@ -209,7 +209,7 @@ migration file). Timestamps are RFC3339 UTC like the rest of the Postgres code.
   `assignedUserIds` matches `work_item.assigned_to_id` (OR'd with the call's
   own `customer_call.assigned_to_id`, which is only set once an engineer
   schedules the call -- matching only that column left every
-  `pending_on_wso2` call out of "My Call Requests", digiops-cs#3314);
+  `pending_on_wso2` call out of "My Call Requests");
   `assignmentTeamIds` matches the case's account CRE team
   (`account.cre_team_id`, the same path the case search's `creTeam` filter and
   `BeTeam.creGroupId` use). It used to be rejected with a 400 on the belief
@@ -232,7 +232,7 @@ migration file). Timestamps are RFC3339 UTC like the rest of the Postgres code.
   reason fails until a column exists); `closed_on`/`closed_by_id`
   are never set (which states count as "closed" is unspecified); state
   transitions aren't validated against the current state, with one exception.
-- **"Mark as completed" (digiops-cs#3350)** is `PATCH state: concluded` with no
+- **"Mark as completed"** is `PATCH state: concluded` with no
   notes, one click in the CSM portal. The "notes is required when state is
   concluded" rule was dropped for it (in `callRequestService`). What replaces it, in
   `callRequestRepo.UpdateCallRequest`:

@@ -203,7 +203,7 @@ tables with no current caller elsewhere in this file.
 
 ### Telemetry ingestion (the write side, for product-consumption-tracking)
 
-`digiops-cs`'s product-consumption-tracking (PCT) no longer talks to Postgres:
+The product-consumption-tracking service (PCT) no longer talks to Postgres:
 it writes these tables through `POST /instances/meta`, `/instances/info`,
 `/instances/usage-stats`, `/instances/daily-usages/batch` and verifies telemetry
 signatures with `GET /projects/{key}/secret-key` (`instance_ingestion_*.go`).

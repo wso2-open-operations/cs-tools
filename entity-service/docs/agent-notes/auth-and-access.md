@@ -162,7 +162,7 @@ scope (staff, M2M, the CSM portal backend) ignores both. The portal backend omit
   are the figures the project's own dashboard shows, computed for the page of
   projects returned (see "Project list counts on `POST /search`" below). They
   used to be hard-coded 0 on Postgres, so the customer portal's project list
-  showed 0 in all three columns (digiops-cs#3373).
+  showed 0 in all three columns.
 - `GET /projects/{id}` / `GET /cases/{id}` -- a project or case outside scope
   is a 404, indistinguishable from one that doesn't exist at all (never a 403
   that would reveal it exists). The scope filter is folded straight into the
