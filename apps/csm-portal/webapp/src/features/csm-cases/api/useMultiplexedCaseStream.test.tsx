@@ -54,6 +54,16 @@ const { apiConfigMock } = vi.hoisted(() => ({
 }));
 vi.mock("@config/apiConfig", () => ({ apiConfig: apiConfigMock }));
 
+const { currentUserMock } = vi.hoisted(() => ({
+  currentUserMock: {
+    user: undefined as { id?: string } | undefined,
+    isError: false,
+  },
+}));
+vi.mock("@context/current-user/CurrentUserContext", () => ({
+  useCurrentUser: () => currentUserMock,
+}));
+
 const debugMock = vi.fn();
 vi.mock("@hooks/useLogger", () => ({
   useLogger: () => ({
@@ -158,6 +168,8 @@ describe("useMultiplexedCaseStream", () => {
     getTokensMock.mockReset().mockResolvedValue({ token: "access-token", idToken: "id-token" });
     apiConfigMock.streamUrl = "https://stream.example.test";
     apiConfigMock.streamEnabled = true;
+    currentUserMock.user = { id: "00000000-0000-0000-0000-000000000001" };
+    currentUserMock.isError = false;
     idleValue = false;
   });
 
@@ -185,6 +197,50 @@ describe("useMultiplexedCaseStream", () => {
       renderStream([ID_A]);
       await Promise.resolve();
       expect(mockInstances).toHaveLength(0);
+    });
+  });
+
+  describe("platform user record", () => {
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+    it.each([
+      ["absent", {}],
+      ["null", { id: null as unknown as string }],
+    ])("sends no stream request when the user's id is %s", async (_name, user) => {
+      currentUserMock.user = user;
+      renderStream([ID_A]);
+      await settle();
+      expect(mockInstances).toHaveLength(0);
+      expect(getTokensMock).not.toHaveBeenCalled();
+    });
+
+    it("waits while the profile is loading, then opens once it has an id", async () => {
+      currentUserMock.user = undefined;
+      const view = renderStream([ID_A]);
+      await settle();
+      expect(mockInstances).toHaveLength(0);
+      expect(getTokensMock).not.toHaveBeenCalled();
+
+      currentUserMock.user = { id: "00000000-0000-0000-0000-000000000001" };
+      view.rerender({ ids: [ID_A] });
+      await waitFor(() => expect(mockInstances).toHaveLength(1));
+    });
+
+    it("never opens when the profile finishes loading without an id", async () => {
+      currentUserMock.user = undefined;
+      const view = renderStream([ID_A]);
+
+      currentUserMock.user = {};
+      view.rerender({ ids: [ID_A] });
+      await settle();
+      expect(mockInstances).toHaveLength(0);
+    });
+
+    it("still opens when the profile request fails", async () => {
+      currentUserMock.user = undefined;
+      currentUserMock.isError = true;
+      renderStream([ID_A]);
+      await waitFor(() => expect(mockInstances).toHaveLength(1));
     });
   });
 
