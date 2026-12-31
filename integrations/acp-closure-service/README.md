@@ -1,7 +1,7 @@
 # ACP Closure Service
 
 > **Superseded.** ACP runs as the `acp_closure` sub-cron of
-> `operations/csm-scheduled-tasks` (see its CLAUDE.md, "ACP closure"), with the
+> `operations/csm-scheduled-tasks` (see "ACP closure" in [its agent notes](../../operations/csm-scheduled-tasks/docs/agent-notes/acp-closure-and-reopen-check.md)), with the
 > rules copied into `internal/acp`. This service now refuses to start unless
 > `DRY_RUN=true` and `IS_EMAIL_SEND_ENABLED=false`: it only decides and logs,
 > so it can never run for real beside `acp_closure` and send every notice twice.
@@ -30,8 +30,8 @@ go run ./cmd/acp-closure
 
 `DRY_RUN` defaults to `true` — a run will fetch, decide and resolve
 recipients without writing to `csm-integration-service`. Sending is a
-separate switch, `IS_EMAIL_SEND_ENABLED` (see CLAUDE.md, "Real email
-sending"). Set `DRY_RUN=false` only for a deliberate,
+separate switch, `IS_EMAIL_SEND_ENABLED` (see "Real email sending" in
+[docs/agent-notes/notices-and-email.md](docs/agent-notes/notices-and-email.md)). Set `DRY_RUN=false` only for a deliberate,
 reviewed cutover.
 
 ## Overview
@@ -157,7 +157,7 @@ knowing before trusting a sibling service's source or docs at face value:
   suspended project after a renewal or payment is never done by this service.
   It is done by hand today; once entity-service's ACP reopen (PR #3124) is
   deployed with `CSM_ACP_REOPEN_ENABLED=true`, entity-service does it when the
-  Salesforce change arrives (its CLAUDE.md, "ACP reopen").
+  Salesforce change arrives ("ACP reopen" in [its agent notes](../../entity-service/docs/agent-notes/case-closure-and-reopen.md)).
 
 ## Open dependencies
 
@@ -166,7 +166,7 @@ None of the original open dependencies remain:
 - **Business-contact role**: `BUSINESS_CONTACT`, returned in a project
   contact's `roles` by csm-integration-service v1.1 (CSM Postgres). v1.0
   (ServiceNow) doesn't return project roles, so on v1.0 customer notices go
-  to Primary Contacts. See CLAUDE.md, "Business Contacts come only from the
-  CSM database (v1.1)".
+  to Primary Contacts. See "Business Contacts come only from the CSM database (v1.1)" in
+  [docs/agent-notes/data-sources-and-clients.md](docs/agent-notes/data-sources-and-clients.md).
 - **Real email sending**: implemented (`notify.EmailNotifier`, WSO2's email
   service), behind `IS_EMAIL_SEND_ENABLED`.
