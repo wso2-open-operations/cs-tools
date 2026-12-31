@@ -93,8 +93,13 @@ func acpSeed(t *testing.T, pool *pgxpool.Pool) {
 	user(4, "Sam Staff", nil, nil, acpStaff, "INTERNAL")
 	user(5, "Casey Customer", nil, nil, acpCustomer, "EXTERNAL")
 
+	// The name is unique and another package's tests may have left it behind.
 	exec(`INSERT INTO project_type (id, created_on, updated_on, created_by, updated_by, name)
-		VALUES ($1, now(), now(), 'seed', 'seed', 'Managed Cloud Subscription')`, acpID("02", 1))
+		VALUES ($1, now(), now(), 'seed', 'seed', 'Managed Cloud Subscription') ON CONFLICT (name) DO NOTHING`, acpID("02", 1))
+	var projectTypeID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM project_type WHERE name = 'Managed Cloud Subscription'`).Scan(&projectTypeID); err != nil {
+		t.Fatalf("project type: %v", err)
+	}
 
 	account := func(n int, classification, lifeCycle, partnerSfID, mgr, ram, tow any) string {
 		id := acpID("03", n)
@@ -125,7 +130,7 @@ func acpSeed(t *testing.T, pool *pgxpool.Pool) {
 			end_date_closure_state = 'PENDING_NOTIFIED', invoice_due_date_closure_state = 'OPEN',
 			compliance_violation_closure_state = NULL, compliance_violation_date = '2026-03-04',
 			suspension_process_state = '{"based_on_due_invoices":{"event_type":"open"}}', suspension_process_overridden = TRUE
-		WHERE id = $1`, p1, acpID("02", 1))
+		WHERE id = $1`, p1, projectTypeID)
 	exec(`UPDATE project SET sf_id = '', name = NULL WHERE id = $1`, p3)
 
 	opp := func(n int, accountID, name, eula, decimal, stage, sfID any) string {
@@ -265,7 +270,7 @@ func TestACPBulkRead(t *testing.T) {
 
 	t.Run("access", func(t *testing.T) {
 		// Control: the customer is a resolvable customer, so the refusals below
-		// are the internal-only rule and not an unknown user.
+		// are the route's rules and not an unknown user.
 		for _, client := range []string{"", acpPortalClient} {
 			if status, body := call(http.MethodPost, "/projects/search", `{}`, client, acpCustomer); status != http.StatusOK {
 				t.Fatalf("customer project search: %d %v", status, body)
@@ -276,7 +281,9 @@ func TestACPBulkRead(t *testing.T) {
 			want                int
 		}{
 			{"internal service", acpM2MClient, "", http.StatusOK},
-			{"internal user", "", acpStaff, http.StatusOK},
+			{"internal user", "", acpStaff, http.StatusForbidden},
+			{"internal user through the customer portal", acpPortalClient, acpStaff, http.StatusForbidden},
+			{"internal service forwarding a user", acpM2MClient, acpStaff, http.StatusForbidden},
 			{"customer user", "", acpCustomer, http.StatusForbidden},
 			{"customer through the customer portal", acpPortalClient, acpCustomer, http.StatusForbidden},
 			{"unknown user", "", "nobody.acp@example.com", http.StatusForbidden},
@@ -285,6 +292,9 @@ func TestACPBulkRead(t *testing.T) {
 		} {
 			status, body := call(http.MethodPost, "/acp/projects/search", `{}`, tc.client, tc.email)
 			if tc.email == acpCustomer && body["message"] != "this resource is only available to internal callers" {
+				t.Errorf("%s: refused for another reason: %v", tc.name, body)
+			}
+			if tc.email == acpStaff && body["message"] != "this resource is only available to a service credential, not a user" {
 				t.Errorf("%s: refused for another reason: %v", tc.name, body)
 			}
 			if status != tc.want {

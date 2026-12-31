@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 )
 
@@ -48,6 +49,18 @@ func TestSearchACPProjectsRefusesNonInternalCallers(t *testing.T) {
 	repo := &acpBulkFakeRepo{}
 	svc := NewACPProjectService(repo, acpBulkFakeAccess{scope: AccessScope{ViewerEmail: "jane.doe@example.com", HasInternalAccess: true}})
 	_, err := svc.SearchACPProjects(context.Background(), domain.SearchACPProjectsRequest{})
+	var fe *apierror.ForbiddenError
+	if !errors.As(err, &fe) || repo.calls != 0 {
+		t.Fatalf("err = %v, repo calls = %d; want a ForbiddenError and no read", err, repo.calls)
+	}
+}
+
+// A user is refused even with the unrestricted scope a staff user resolves to.
+func TestSearchACPProjectsRefusesUsers(t *testing.T) {
+	repo := &acpBulkFakeRepo{}
+	svc := NewACPProjectService(repo, acpBulkFakeAccess{scope: AccessScope{Unrestricted: true}})
+	ctx := auth.WithIdentity(context.Background(), auth.Identity{Validated: true, UserEmail: "jane.doe@example.com"})
+	_, err := svc.SearchACPProjects(ctx, domain.SearchACPProjectsRequest{})
 	var fe *apierror.ForbiddenError
 	if !errors.As(err, &fe) || repo.calls != 0 {
 		t.Fatalf("err = %v, repo calls = %d; want a ForbiddenError and no read", err, repo.calls)

@@ -2033,9 +2033,11 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
 	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
 	// The account closure process's bulk read: open projects with their account,
-	// staff contacts, opportunities and unpaid invoices. Internal callers only.
+	// staff contacts, opportunities and unpaid invoices. Only the closure job
+	// reads it, so a service credential only, as for the reopen check: a user
+	// token, internal or not, is refused.
 	acpProjectHandler := handler.NewACPProjectHandler(service.NewACPProjectService(repository.NewACPProjectRepository(db), accessSvc))
-	mux.HandleFunc("POST /acp/projects/search", internalOnly(accessSvc, acpProjectHandler.SearchACPProjects))
+	mux.HandleFunc("POST /acp/projects/search", serviceOnly(accessSvc, acpProjectHandler.SearchACPProjects))
 	// Counts per onboarding owner / status / region for dashboard widgets.
 	if db != nil {
 		projectAggregateHandler := handler.NewProjectAggregateHandler(service.NewProjectAggregateService(repository.NewProjectAggregateRepository(repository.NewScoped(db)), accessSvc))

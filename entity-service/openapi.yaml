@@ -5597,7 +5597,9 @@ paths:
   /acp/projects/search:
     post:
       summary: "Bulk read of open projects for the account closure process."
-      description: "One keyset page of the projects whose closure state is Open, ordered by id, each with its account, the linked opportunities that have at least one unpaid invoice, and those invoices. No closure rules are applied. Internal callers only."
+      description: "One keyset page of the projects whose closure state is Open, ordered by id, each with its account, the linked opportunities that have at least one unpaid invoice, and those invoices. No closure rules are applied. For any internal service credential (a client in M2M_CLIENT_IDS); a user token, internal or not, is refused. Its caller is csm-scheduled-tasks."
+      security:
+        - clientAssertion: []
       operationId: searchAcpProjects
       requestBody:
         required: false
@@ -5625,7 +5627,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: "The caller is not an internal caller."
+          description: "The caller is not a service credential: not an internal caller, or a user token was sent."
           content:
             application/json:
               schema:
@@ -29557,6 +29559,7 @@ components:
         suspensionProcessState: { type: object, nullable: true, additionalProperties: true }
         suspensionProcessOverridden: { type: boolean }
         account:
+          type: object
           allOf:
             - $ref: "#/components/schemas/AcpAccount"
           nullable: true
@@ -29569,6 +29572,9 @@ components:
 
     AcpAccount:
       type: object
+      # Nullable here too: every allOf member must accept the null, and this
+      # schema is used only by AcpProject.account, which may be null.
+      nullable: true
       required: [id, name, isPartner, hasPrimaryPartner, lifeCycle, accountManager, renewalAccountManager, technicalOwner]
       properties:
         id: { type: string, format: uuid }
@@ -29577,14 +29583,17 @@ components:
         hasPrimaryPartner: { type: boolean, nullable: true }
         lifeCycle: { type: string, nullable: true }
         accountManager:
+          type: object
           allOf:
             - $ref: "#/components/schemas/PersonRef"
           nullable: true
         renewalAccountManager:
+          type: object
           allOf:
             - $ref: "#/components/schemas/PersonRef"
           nullable: true
         technicalOwner:
+          type: object
           allOf:
             - $ref: "#/components/schemas/PersonRef"
           nullable: true

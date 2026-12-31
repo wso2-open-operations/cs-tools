@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/auth"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
@@ -32,7 +33,8 @@ const (
 
 // ACPProjectService serves the account closure process's bulk read.
 type ACPProjectService interface {
-	// SearchACPProjects returns one page of open projects. Internal callers only.
+	// SearchACPProjects returns one page of open projects. A service
+	// credential only; a user, internal or not, is refused.
 	SearchACPProjects(ctx context.Context, req domain.SearchACPProjectsRequest) (domain.SearchACPProjectsResponse, error)
 }
 
@@ -51,6 +53,9 @@ func (s *acpProjectService) SearchACPProjects(ctx context.Context, req domain.Se
 	var none domain.SearchACPProjectsResponse
 	if err := RequireInternalCaller(ctx, s.access, "this resource is only available to internal callers"); err != nil {
 		return none, err
+	}
+	if auth.IdentityFromContext(ctx).UserEmail != "" {
+		return none, &apierror.ForbiddenError{Msg: "this resource is only available to a service credential, not a user"}
 	}
 	limit := req.Limit
 	if limit <= 0 {
