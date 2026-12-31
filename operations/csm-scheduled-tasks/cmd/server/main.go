@@ -2239,7 +2239,7 @@ func acpTask(entityServiceBaseURL, oauthTokenURL, oauthClientID, oauthClientSecr
 	debug := debugFor(recipientOverrides, acpTaskName)
 	cfg, warnings, err := acpConfig(readACPSettings(alertsEnabled, emailBaseURL, debug))
 	for _, w := range warnings {
-		slog.Warn(w)
+		slog.Warn("ACP configuration warning", "warning", w)
 	}
 	if err != nil {
 		slog.Error("unsafe ACP configuration; refusing to start", "err", err)
