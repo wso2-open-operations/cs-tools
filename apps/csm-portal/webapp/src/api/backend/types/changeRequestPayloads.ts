@@ -38,9 +38,8 @@ import type { BePagination } from "./shared";
  *
  * `serviceId`, `serviceOfferingId`, `configurationItemId` and `risk` are
  * deliberately not part of this type even though the backend still accepts
- * them: the live ServiceNow CR form has no `Service`/`Service offering`/
- * `Configuration item`/`Risk` fields at all (see
- * `notes/2026-08-19-sn-prod-cr-form-spec.md` in the planning repo). The
+ * them: the change request form has no `Service`/`Service offering`/
+ * `Configuration item`/`Risk` fields at all. The
  * backend contract is left untouched — only the webapp stops sending them.
  *
  * `projectId`, `deploymentIds`, `deploymentProductIds`, `category`, `comment`
