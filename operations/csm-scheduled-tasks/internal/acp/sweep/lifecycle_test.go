@@ -76,7 +76,11 @@ type lifeCSM struct {
 	fail func(op, target string) error
 }
 
-func (c *lifeCSM) check(op, target string) error {
+func (c *lifeCSM) check(ctx context.Context, op, target string) error {
+	// The context the call was given: a cancelled run must reach every call.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.fail == nil {
 		return nil
 	}
@@ -94,8 +98,8 @@ func (c *lifeCSM) get(id string) *lifeProject {
 
 func lifeJSON(v any) ([]byte, error) { return json.Marshal(v) }
 
-func (c *lifeCSM) SearchProjects(_ context.Context, body []byte) ([]byte, error) {
-	if err := c.check("list", ""); err != nil {
+func (c *lifeCSM) SearchProjects(ctx context.Context, body []byte) ([]byte, error) {
+	if err := c.check(ctx, "list", ""); err != nil {
 		return nil, err
 	}
 	var req searchProjectsRequest
@@ -116,15 +120,15 @@ func (c *lifeCSM) SearchProjects(_ context.Context, body []byte) ([]byte, error)
 	return lifeJSON(map[string]any{"projects": page, "total": len(open), "hasMore": req.Pagination.Offset+len(page) < len(open)})
 }
 
-func (c *lifeCSM) GetProject(_ context.Context, id string) ([]byte, error) {
-	if err := c.check("project", id); err != nil {
+func (c *lifeCSM) GetProject(ctx context.Context, id string) ([]byte, error) {
+	if err := c.check(ctx, "project", id); err != nil {
 		return nil, err
 	}
 	return lifeJSON(c.get(id).fields())
 }
 
-func (c *lifeCSM) GetAccount(_ context.Context, id string) ([]byte, error) {
-	if err := c.check("account", id); err != nil {
+func (c *lifeCSM) GetAccount(ctx context.Context, id string) ([]byte, error) {
+	if err := c.check(ctx, "account", id); err != nil {
 		return nil, err
 	}
 	person := func(name, email string) map[string]any { return map[string]any{"name": name, "email": email} }
@@ -140,8 +144,8 @@ func (c *lifeCSM) GetAccount(_ context.Context, id string) ([]byte, error) {
 	})
 }
 
-func (c *lifeCSM) SearchProjectContacts(_ context.Context, id string, _ []byte) ([]byte, error) {
-	if err := c.check("projectContacts", id); err != nil {
+func (c *lifeCSM) SearchProjectContacts(ctx context.Context, id string, _ []byte) ([]byte, error) {
+	if err := c.check(ctx, "projectContacts", id); err != nil {
 		return nil, err
 	}
 	rows := []map[string]any{}
@@ -151,8 +155,8 @@ func (c *lifeCSM) SearchProjectContacts(_ context.Context, id string, _ []byte) 
 	return lifeJSON(map[string]any{"contacts": rows, "total": len(rows)})
 }
 
-func (c *lifeCSM) SearchAccountContacts(_ context.Context, id string, _ []byte) ([]byte, error) {
-	if err := c.check("accountContacts", id); err != nil {
+func (c *lifeCSM) SearchAccountContacts(ctx context.Context, id string, _ []byte) ([]byte, error) {
+	if err := c.check(ctx, "accountContacts", id); err != nil {
 		return nil, err
 	}
 	rows := []any{}
@@ -162,12 +166,12 @@ func (c *lifeCSM) SearchAccountContacts(_ context.Context, id string, _ []byte) 
 	return lifeJSON(map[string]any{"contacts": rows, "total": len(rows)})
 }
 
-func (c *lifeCSM) SearchProjectOpportunityLinks(_ context.Context, body []byte) ([]byte, error) {
+func (c *lifeCSM) SearchProjectOpportunityLinks(ctx context.Context, body []byte) ([]byte, error) {
 	var req searchProjectOpportunityLinksRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
 	}
-	if err := c.check("links", req.ProjectID); err != nil {
+	if err := c.check(ctx, "links", req.ProjectID); err != nil {
 		return nil, err
 	}
 	links := []any{}
@@ -179,20 +183,20 @@ func (c *lifeCSM) SearchProjectOpportunityLinks(_ context.Context, body []byte) 
 	return lifeJSON(map[string]any{"links": links, "total": len(links)})
 }
 
-func (c *lifeCSM) GetOpportunity(_ context.Context, id string) ([]byte, error) {
-	if err := c.check("opportunity", id); err != nil {
+func (c *lifeCSM) GetOpportunity(ctx context.Context, id string) ([]byte, error) {
+	if err := c.check(ctx, "opportunity", id); err != nil {
 		return nil, err
 	}
 	p := c.get(strings.TrimPrefix(id, "opp-"))
 	return lifeJSON(map[string]any{"id": id, "name": "Example Opportunity", "stage": closedWonStage, "eulaVersion": "EULA " + p.eula, "eulaVersionDecimal": p.eula})
 }
 
-func (c *lifeCSM) SearchInvoices(_ context.Context, body []byte) ([]byte, error) {
+func (c *lifeCSM) SearchInvoices(ctx context.Context, body []byte) ([]byte, error) {
 	var req searchInvoicesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
 	}
-	if err := c.check("invoices", req.OpportunityID); err != nil {
+	if err := c.check(ctx, "invoices", req.OpportunityID); err != nil {
 		return nil, err
 	}
 	p := c.get(strings.TrimPrefix(req.OpportunityID, "opp-"))
@@ -203,13 +207,13 @@ func (c *lifeCSM) SearchInvoices(_ context.Context, body []byte) ([]byte, error)
 	return lifeJSON(map[string]any{"invoices": []any{inv}, "total": 1})
 }
 
-func (c *lifeCSM) UpdateProject(_ context.Context, id string, body []byte) ([]byte, error) {
+func (c *lifeCSM) UpdateProject(ctx context.Context, id string, body []byte) ([]byte, error) {
 	var canonical any
 	if err := json.Unmarshal(body, &canonical); err != nil {
 		return nil, err
 	}
 	text, _ := json.Marshal(canonical)
-	if err := c.check("patch", string(text)); err != nil {
+	if err := c.check(ctx, "patch", string(text)); err != nil {
 		return nil, err
 	}
 	var patch struct {
@@ -234,16 +238,16 @@ func (c *lifeCSM) UpdateProject(_ context.Context, id string, body []byte) ([]by
 	return []byte(`{}`), nil
 }
 
-func (c *lifeCSM) UpdateProjectStatus(_ context.Context, sfID, status string) error {
-	if err := c.check("salesforce", sfID); err != nil {
+func (c *lifeCSM) UpdateProjectStatus(ctx context.Context, sfID, status string) error {
+	if err := c.check(ctx, "salesforce", sfID); err != nil {
 		return err
 	}
 	c.log = append(c.log, "salesforce "+sfID+" "+status)
 	return nil
 }
 
-func (c *lifeCSM) SendEmail(_ context.Context, to, cc []string, subject, body string) error {
-	if err := c.check("mail", subject); err != nil {
+func (c *lifeCSM) SendEmail(ctx context.Context, to, cc []string, subject, body string) error {
+	if err := c.check(ctx, "mail", subject); err != nil {
 		return err
 	}
 	line := "mail " + strings.Join(to, ",")

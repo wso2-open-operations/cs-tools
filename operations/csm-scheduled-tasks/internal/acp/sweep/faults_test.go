@@ -287,9 +287,6 @@ func TestFault_CancelledMidRun(t *testing.T) {
 	csm := &lifeCSM{projects: []*lifeProject{p, faultDue("p2", "Beta")}}
 	mails := 0
 	csm.fail = func(op, _ string) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
 		if op == "mail" {
 			mails++
 			if mails == 2 {
