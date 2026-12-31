@@ -20,6 +20,10 @@ import type { BeUserSearchByEmailResponse } from "@api/backend/types";
 import { requestUserIdByEmail } from "@features/csm-users/api/userEmailResolutionLoader";
 import { isPlausibleEmail } from "@features/csm-users/utils/isPlausibleEmail";
 
+/** The user search's largest page (it refuses more), and how many pages one batch may read. */
+const RESOLUTION_PAGE_SIZE = 50;
+const MAX_RESOLUTION_PAGES = 5;
+
 /**
  * `emails` search results carry a `oneOf` shape (postgres `User` vs
  * ServiceNow `SnUser`), but `id`/`email` are common to both — that's all this
@@ -29,16 +33,24 @@ async function fetchUserIdsByEmail(
   api: ReturnType<typeof useBackendApi>,
   emails: string[],
 ): Promise<Map<string, string>> {
-  // The page size must cover the whole batch: with none, the search returns only its
-  // default page (10 users), so every other email in a batch of up to 50 would
-  // resolve to "no such user" and its name would not link.
-  const res = await api.post<
-    { filters: { emails: string[] }; pagination: { limit: number } },
-    BeUserSearchByEmailResponse
-  >("/users/search", { filters: { emails }, pagination: { limit: emails.length } });
   const map = new Map<string, string>();
-  for (const u of res.users ?? []) {
-    if (u.id && u.email) map.set(u.email.trim().toLowerCase(), u.id);
+  // Page through the matches. With no page size the search answers only its default
+  // page (10 users), so every other email in a batch of up to 50 would resolve to
+  // "no such user" and its name would not link; a full page with more behind it
+  // (an email held by more than one user) is read on with the next offset.
+  for (let page = 0; page < MAX_RESOLUTION_PAGES; page++) {
+    const res = await api.post<
+      { filters: { emails: string[] }; pagination: { limit: number; offset: number } },
+      BeUserSearchByEmailResponse
+    >("/users/search", {
+      filters: { emails },
+      pagination: { limit: RESOLUTION_PAGE_SIZE, offset: page * RESOLUTION_PAGE_SIZE },
+    });
+    const users = res.users ?? [];
+    for (const u of users) {
+      if (u.id && u.email) map.set(u.email.trim().toLowerCase(), u.id);
+    }
+    if (!(res.hasMore ?? users.length >= RESOLUTION_PAGE_SIZE)) break;
   }
   return map;
 }

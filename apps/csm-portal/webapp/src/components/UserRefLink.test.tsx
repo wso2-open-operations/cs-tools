@@ -194,7 +194,7 @@ describe("UserRefLink", () => {
       ["jane.doe@example.com", "john.smith@example.com"].sort(),
     );
   });
-  it("asks for a page as large as the batch of emails it resolves", async () => {
+  it("reads a whole batch of emails, sizing the page for the search's own maximum", async () => {
     const emails = Array.from({ length: 12 }, (_, i) => `watcher${i}@batch.example.com`);
     renderWithProviders(
       <>
@@ -204,11 +204,28 @@ describe("UserRefLink", () => {
       </>,
     );
     await waitFor(() => expect(postMock).toHaveBeenCalled());
-    const [path, body] = postMock.mock.calls[0] as [string, { filters: { emails: string[] }; pagination: { limit: number } }];
+    const [path, body] = postMock.mock.calls[0] as [string, { filters: { emails: string[] }; pagination: { limit: number; offset: number } }];
     expect(path).toBe("/users/search");
     // Without a limit the search answers only its default page of 10, which left the
     // rest of the batch unlinked.
-    expect(body.pagination.limit).toBeGreaterThanOrEqual(body.filters.emails.length);
     expect(body.filters.emails).toHaveLength(12);
+    expect(body.pagination).toEqual({ limit: 50, offset: 0 });
   });
+
+  it("reads on with the next offset while the search says more follow", async () => {
+    postMock
+      .mockResolvedValueOnce({ users: [{ id: JANE_UUID, email: "page-a@paged.example.com" }], hasMore: true })
+      .mockResolvedValueOnce({ users: [{ id: JOHN_UUID, email: "page-b@paged.example.com" }], hasMore: false });
+    renderWithProviders(
+      <>
+        <UserRefLink name="Page A" email="page-a@paged.example.com" />
+        <UserRefLink name="Page B" email="page-b@paged.example.com" />
+      </>,
+    );
+    expect(await screen.findByRole("link", { name: "Page B" })).toHaveAttribute("href", `/people/${JOHN_UUID}`);
+    expect(screen.getByRole("link", { name: "Page A" })).toHaveAttribute("href", `/people/${JANE_UUID}`);
+    expect(postMock).toHaveBeenCalledTimes(2);
+    expect((postMock.mock.calls[1][1] as { pagination: { offset: number } }).pagination.offset).toBe(50);
+  });
+
 });

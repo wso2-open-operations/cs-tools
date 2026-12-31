@@ -4532,6 +4532,8 @@ export interface BeDeleteTimeCardResponse {
  */
 export interface BeUserSearchByEmailResponse {
   users?: Array<{ id: string; email: string }>;
+  /** True when more matches follow this page. */
+  hasMore?: boolean;
 }
 
 // ---------------------------------------------------------------------------
