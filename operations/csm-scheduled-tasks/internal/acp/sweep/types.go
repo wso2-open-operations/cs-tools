@@ -311,6 +311,10 @@ type searchProjectOpportunityLinksRequest struct {
 	ProjectID  string     `json:"projectId"`
 	// OpportunityID restricts to the links of one opportunity (screening).
 	OpportunityID string `json:"opportunityId,omitempty"`
+	// HasUnpaidInvoice restricts to links whose opportunity has an unpaid
+	// invoice (lean reads). Never sent when false: an entity-service without
+	// the filter refuses the field.
+	HasUnpaidInvoice bool `json:"hasUnpaidInvoice,omitempty"`
 }
 
 // searchInvoicesRequest mirrors the fields of csm-integration-service's
@@ -320,6 +324,9 @@ type searchProjectOpportunityLinksRequest struct {
 type searchInvoicesRequest struct {
 	Pagination    pagination `json:"pagination"`
 	OpportunityID string     `json:"opportunityId"`
+	// Unpaid restricts to invoices with no paid date (lean reads). Never sent
+	// when false, as HasUnpaidInvoice.
+	Unpaid bool `json:"unpaid,omitempty"`
 }
 
 // Result summarizes one full Run: how many projects were evaluated, how

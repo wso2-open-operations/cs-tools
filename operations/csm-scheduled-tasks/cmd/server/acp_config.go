@@ -56,6 +56,8 @@ type acpSettings struct {
 	Repair, RepairMaxEvents string
 	// SalesEntityReads is ACP_SALES_ENTITY_READS as set.
 	SalesEntityReads string
+	// LeanReads is ACP_LEAN_READS as set.
+	LeanReads string
 
 	AlertsEnabled    bool
 	EmailBaseURL     string
@@ -87,6 +89,7 @@ func readACPSettings(alertsEnabled bool, emailBaseURL string, debug []string) ac
 		Repair:                      strings.TrimSpace(os.Getenv("ACP_REPAIR")),
 		RepairMaxEvents:             strings.TrimSpace(os.Getenv("ACP_REPAIR_MAX_EVENTS")),
 		SalesEntityReads:            strings.TrimSpace(os.Getenv("ACP_SALES_ENTITY_READS")),
+		LeanReads:                   strings.TrimSpace(os.Getenv("ACP_LEAN_READS")),
 		AlertsEnabled:               alertsEnabled,
 		EmailBaseURL:                emailBaseURL,
 		EmailFromAddress:            strings.TrimSpace(os.Getenv("EMAIL_FROM_ADDRESS")),
@@ -125,6 +128,10 @@ func readACPSettings(alertsEnabled bool, emailBaseURL string, debug []string) ac
 // ACP_SCREENING (on or off, default on) and ACP_SCREENING_FULL_SWEEP_WEEKDAY
 // (Mon to Sun, default Monday) configure hybrid evaluation; anything else is
 // refused.
+//
+// ACP_LEAN_READS (on or off, default off) reduces the reads of a run with
+// ACP_SALES_ENTITY_READS=off (acp.Config.LeanReads); with reads on it does
+// nothing, with a warning.
 //
 // ACP_DAILY_LIMIT caps the projects one run acts on (acp.Config.DailyLimit); a
 // malformed or negative value is refused.
@@ -175,7 +182,13 @@ func acpConfig(s acpSettings) (acp.Config, []string, error) {
 		return acp.Config{}, nil, err
 	}
 	cfg.NoSalesEntityReads = !reads
+	if cfg.LeanReads, err = parseACPOffOn("ACP_LEAN_READS", s.LeanReads); err != nil {
+		return acp.Config{}, nil, err
+	}
 	var warnings []string
+	if cfg.LeanReads && !cfg.NoSalesEntityReads {
+		warnings = append(warnings, "ACP_LEAN_READS is on but has no effect: it applies only with ACP_SALES_ENTITY_READS=off")
+	}
 	if cfg.NoSalesEntityReads {
 		warnings = append(warnings, "ACP_SALES_ENTITY_READS is off: acp_closure makes no sales-entity-service read and decides only from CSM's copy, with no live confirmation; screening, the weekly full sweep and the repair of CSM's copy are disabled by this mode")
 	}
@@ -293,6 +306,18 @@ func parseACPOnOff(name, v string) (bool, error) {
 		return true, nil
 	case "off":
 		return false, nil
+	}
+	return false, fmt.Errorf("%s=%q must be on or off", name, v)
+}
+
+// parseACPOffOn reads an on/off setting that defaults to off: "off" (also
+// unset or empty) or "on", any case; anything else is refused.
+func parseACPOffOn(name, v string) (bool, error) {
+	switch strings.ToLower(v) {
+	case "", "off":
+		return false, nil
+	case "on":
+		return true, nil
 	}
 	return false, fmt.Errorf("%s=%q must be on or off", name, v)
 }

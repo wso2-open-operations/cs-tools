@@ -191,6 +191,7 @@ Consequences of the order:
 | `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` | 30 | A project more than this many days past its end date is suspended without the customer notice (internal notice only). 0 is no limit. A malformed or negative value stops startup |
 | `ACP_OVERDUE_GRACE_DAYS` | 7 | Calendar days between the internal warning for a project found past its end date and its suspension. 0 suspends in the next run. A malformed or negative value stops startup |
 | `ACP_EXCLUDED_PROJECT_TYPES` | unset = `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support`, `internal` | Project types skipped. Set but empty skips no type; an unknown value stops startup |
+| `ACP_LEAN_READS` | off | With `ACP_SALES_ENTITY_READS=off` only: list unpaid invoices once and read again only the projects that may need something. Deploy entity-service (unpaid filters) first; if the listing fails or is incomplete the run reads every project |
 
 A project found past its end date with no 7-day notice recorded is not suspended in that run. It gets an
 internal-only warning (never the customer), recorded as the 7-day notice with the date only if it was delivered, and is suspended,

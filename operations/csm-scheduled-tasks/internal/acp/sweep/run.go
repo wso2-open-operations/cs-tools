@@ -261,6 +261,13 @@ type Options struct {
 	// projects CSM's copy of the data shows the live path cannot act on (see
 	// screen). It never applies to a single-project run.
 	Screening bool
+	// LeanReads (ACP_LEAN_READS) lists the unpaid invoices and their links
+	// once, and does not re-read a listed project that the listing and that
+	// snapshot show has nothing to do (see needsFullRead). It applies only to
+	// CSMOnlyDetails (ACP_SALES_ENTITY_READS=off) and never to a
+	// single-project run. A snapshot that cannot be read in full leaves the
+	// whole run as if it were off.
+	LeanReads bool
 	// Repair, when set, compares what the live reads show with CSM's copy
 	// and posts an event for each record that drifted (see Repair). It never
 	// changes a decision. nil is off.
@@ -345,6 +352,12 @@ func RunWith(ctx context.Context, reader sweepReader, details DetailSource, upda
 		}
 		defer func() { logScreening(ctx, result, len(projects)) }()
 	}
+	var lean *leanRun
+	if _, csmOnly := details.(*csmOnlyDetails); csmOnly && opts.LeanReads && len(projects) > 0 {
+		if lean = startLeanRun(ctx, reader); lean != nil {
+			defer func() { lean.log(ctx) }()
+		}
+	}
 	for i, listed := range projects {
 		if skipExcluded(ctx, listed.ID, excludedProjectIDs, &result) {
 			continue
@@ -367,6 +380,18 @@ func RunWith(ctx context.Context, reader sweepReader, details DetailSource, upda
 		}
 
 		result.ProjectsEvaluated++
+		if lean != nil && !lean.needsFullRead(listed, now) {
+			// Nothing to do, from the listing: count the selection filters as
+			// the full path would, and read nothing more.
+			if !skipIneligible(listed, opts.ExcludedTypes, &result) {
+				full, _, err := details.forProject(ctx, listed)
+				if err != nil {
+					return result, fmt.Errorf("sweep: project %s: %w", listed.ID, err)
+				}
+				skipByAccount(full, &result)
+			}
+			continue
+		}
 		proj, err := rereadProject(ctx, reader, listed.ID)
 		if err != nil {
 			slog.ErrorContext(ctx, "processProject failed", "projectID", listed.ID, "err", err)

@@ -155,15 +155,21 @@ func LastNoticeWindowForInvoices(raw json.RawMessage) (*closure.NoticeWindow, er
 	return lastNoticeWindowForKey(raw, dueInvoicesKey)
 }
 
-// lastNoticeWindowForKey is the shared implementation behind LastNoticeWindow
-// and LastNoticeWindowForInvoices — both sections use the identical
-// {event_type: "..."} shape and the identical eventTypeToWindow vocabulary,
-// only the key differs.
 // HasRecordedEvent reports whether raw records any event_type other than
 // "open" (or none) for either track: a notice, a suspension, or an event type
 // this package does not know. An unparseable state counts as recorded, so a
 // caller screening on it errs toward looking at the project.
 func HasRecordedEvent(raw json.RawMessage) bool {
+	return hasRecordedEventFor(raw, subscriptionEndDateKey, dueInvoicesKey)
+}
+
+// HasRecordedInvoiceEvent is HasRecordedEvent for the invoice track only.
+func HasRecordedInvoiceEvent(raw json.RawMessage) bool {
+	return hasRecordedEventFor(raw, dueInvoicesKey)
+}
+
+// hasRecordedEventFor is HasRecordedEvent over the sections named by keys.
+func hasRecordedEventFor(raw json.RawMessage, keys ...string) bool {
 	if len(raw) == 0 {
 		return false
 	}
@@ -171,7 +177,7 @@ func HasRecordedEvent(raw json.RawMessage) bool {
 	if err := json.Unmarshal(raw, &blob); err != nil {
 		return true
 	}
-	for _, key := range []string{subscriptionEndDateKey, dueInvoicesKey} {
+	for _, key := range keys {
 		section, ok := blob[key]
 		if !ok {
 			continue
@@ -189,6 +195,10 @@ func HasRecordedEvent(raw json.RawMessage) bool {
 	return false
 }
 
+// lastNoticeWindowForKey is the shared implementation behind LastNoticeWindow
+// and LastNoticeWindowForInvoices — both sections use the identical
+// {event_type: "..."} shape and the identical eventTypeToWindow vocabulary,
+// only the key differs.
 func lastNoticeWindowForKey(raw json.RawMessage, key string) (*closure.NoticeWindow, error) {
 	if len(raw) == 0 {
 		return nil, nil

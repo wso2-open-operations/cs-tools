@@ -808,6 +808,26 @@ both places.
   `ACP_SALES_ENTITY_*` settings are required for a real run (startup error if missing) and not for a dry
   run, where no sales-entity-service client is built at all. `acp.Clients.SalesEntity` is an interface so a
   test can prove a whole run makes zero reads and exactly one `State__c` write.
+- **Lean reads (`ACP_LEAN_READS`, `off` default, `on`; only with `ACP_SALES_ENTITY_READS=off`).**
+  `sweep/lean.go`. **Deploy entity-service first** (`unpaid` on `POST /invoices/search`,
+  `hasUnpaidInvoice` on `POST /project-opportunity-links/search`; an older one answers 400 and every run
+  reads everything). After listing the open projects the run lists all unpaid invoices and all links
+  with an unpaid invoice once. A listed project is **not** read again, and nothing of it is read, only
+  when it has an id, an end date and an override flag, has no such link, has nothing recorded on the
+  invoice track, and the end-date track (the same functions, run on the listed data) has no cascade, no
+  reset and no error. Everything else takes the unchanged full path, so nothing is sent, written or
+  suspended from the listing or the snapshot. Result counters are the same (skipped projects count as
+  evaluated and go through the selection filters). The snapshot is **unusable**, with one WARN and the
+  whole run done as with `off`, on any error, a page cap (1,000), a missing `total`, `hasMore` or list, a
+  total that changes between pages, a row without an id or without its parent field, a repeated row, a
+  row count different from the total, or unpaid invoices on opportunities with no link listed at all.
+  A row whose parent is **null** is ignored: the full path goes project, links by project id,
+  opportunity, invoices by opportunity id, so it cannot reach an invoice with no opportunity or a link
+  with no project. Differences from `off`: a read error of a project that is not read (for example an
+  opportunity that cannot be read or has an unparseable EULA version) is no longer reported as a
+  failure; and a change made after the listing is seen by the next run, not this one. A single-project
+  run (`ACP_TEST_PROJECT_ID`) never uses it.
+  **A new reason to act on a project must be added to `leanRun.mustRead`**, or lean reads will skip it.
 - **Selection filter.** The legacy process evaluated only some projects. A project is read and skipped
   (never a failure, never counted against `ACP_DAILY_LIMIT`, one INFO line with the counts, no names) when:
   - its `suspensionProcessOverridden` flag is true (`Result.ProjectsFilteredOverridden`): the legacy
@@ -1417,6 +1437,7 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
 | `ACP_ENABLED` / `ACP_DRY_RUN` / `ACP_EMAIL_SEND_ENABLED` / `ACP_ALLOW_NON_WSO2_RECIPIENTS` | No (defaults `false` / `true` / `false` / `false`) | The `acp_closure` sub-cron and its safety switches — see "ACP closure" above |
 | `ACP_SCREENING` / `ACP_SCREENING_FULL_SWEEP_WEEKDAY` | No (defaults `on` / `Mon`) | Hybrid evaluation of `acp_closure` (on unless `off`) and the weekday it evaluates every project live; anything malformed refuses to start — see "ACP closure" above |
 | `ACP_SALES_ENTITY_READS` | No (default `on`) | `off` makes `acp_closure` read nothing from sales-entity-service and decide only from CSM's copy (no live confirmation; screening, full sweep and repair off); anything but `on`/`off` refuses to start. `ACP_SALES_ENTITY_*` are then needed only for a real run (the suspension write) — see "ACP closure" above |
+| `ACP_LEAN_READS` | No (default `off`) | `on` reduces the reads of a run with `ACP_SALES_ENTITY_READS=off`; needs the newer entity-service (deploy it first); anything but `on`/`off` refuses to start — see "ACP closure" above |
 | `ACP_REPAIR` / `ACP_REPAIR_MAX_EVENTS` | No (defaults `on` / `200`) | Repair of CSM's copy by synthetic Salesforce events during a live pass; `off` or `0` posts nothing; malformed refuses to start — see "ACP closure" above |
 | `ACP_DAILY_LIMIT` | No (default `0` = no cap) | Most projects one `acp_closure` run acts on, most overdue first; malformed or negative refuses to start — see "ACP closure" above |
 | `ACP_STANDING_CC_RECIPIENTS` / `ACP_TEST_PROJECT_ID` / `ACP_EXCLUDED_PROJECT_IDS` | No | Distribution lists on every notice; one CSM project to scope a run to; CSM project ids to skip |

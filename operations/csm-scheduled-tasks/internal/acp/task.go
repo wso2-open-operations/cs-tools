@@ -134,6 +134,10 @@ type Config struct {
 	// off. The State__c write of a suspension is a write and stays. The zero
 	// value is reads on.
 	NoSalesEntityReads bool
+	// LeanReads (ACP_LEAN_READS, default off) lists the unpaid invoices once
+	// and skips the per-project reads of projects with nothing to do (see
+	// sweep.Options.LeanReads). It has no effect unless NoSalesEntityReads.
+	LeanReads bool
 }
 
 // repairFor is the run's repair setup, nil when repair is off.
@@ -183,6 +187,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 			"screening", cfg.Screening,
 			"repair", cfg.Repair && cfg.RepairMaxEvents > 0 && !cfg.NoSalesEntityReads,
 			"salesEntityReads", !cfg.NoSalesEntityReads,
+			"leanReads", cfg.LeanReads && cfg.NoSalesEntityReads,
 			"standingRecipientsCount", len(cfg.StandingRecipients),
 		)
 
@@ -244,7 +249,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 		}
 		ctx = entity.WithCorrelationID(ctx, runID)
 		result, err := sweep.RunWith(ctx, clients.CSM, details, updater, ntf, now, cfg.TestProjectID, cfg.ExcludedProjectIDs,
-			sweep.Options{Limit: cfg.DailyLimit, ExcludedTypes: cfg.ExcludedProjectTypes, OverdueGraceDays: cfg.OverdueGraceDays, CustomerEmailMaxOverdueDays: cfg.CustomerEmailMaxOverdueDays, Screening: screening, Repair: repair})
+			sweep.Options{Limit: cfg.DailyLimit, ExcludedTypes: cfg.ExcludedProjectTypes, OverdueGraceDays: cfg.OverdueGraceDays, CustomerEmailMaxOverdueDays: cfg.CustomerEmailMaxOverdueDays, Screening: screening, Repair: repair, LeanReads: cfg.LeanReads && cfg.NoSalesEntityReads})
 
 		slog.InfoContext(ctx, "acp: finished",
 			"runID", runID,
