@@ -1039,7 +1039,7 @@ func publishWorkaroundProvidedEvent(ctx context.Context, publisher EventPublishe
 	if publisher == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishWorkaroundProvidedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishWorkaroundProvidedTimeout)
 	defer cancel()
 
 	payload, err := json.Marshal(events.WorkaroundProvidedPayload{CaseID: caseID})
@@ -1071,7 +1071,7 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 	if publisher == nil || newStatus == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishStatusChangedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishStatusChangedTimeout)
 	defer cancel()
 
 	// A case with no project (on the Postgres data source, a service request
@@ -1139,7 +1139,7 @@ func publishSeverityChangedEvent(ctx context.Context, publisher EventPublisherSe
 	if publisher == nil || newSeverity == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishSeverityChangedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishSeverityChangedTimeout)
 	defer cancel()
 
 	defaultWatchers := resolveCaseDefaultWatcherEmails(ctx, resolveAccountDefaultWatcherEmails, before, "update case")
@@ -1215,7 +1215,7 @@ func publishIncidentCreatedEvent(ctx context.Context, publisher EventPublisherSe
 	if publisher == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishIncidentCreatedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishIncidentCreatedTimeout)
 	defer cancel()
 
 	shortDescription := req.Subject
@@ -1301,7 +1301,7 @@ func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherServi
 	if publisher == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishCommentAddedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishCommentAddedTimeout)
 	defer cancel()
 
 	// A case with no project (on the Postgres data source, a service request
@@ -1553,7 +1553,7 @@ func publishCaseCreatedEvent(
 	if publisher == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishCaseCreatedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishCaseCreatedTimeout)
 	defer cancel()
 
 	cv, err := getCaseByID(ctx, caseID)
@@ -1718,6 +1718,12 @@ func projectDateRanges(req domain.SearchProjectsRequest) []projectDateRange {
 // projectSortFieldNames lists validProjectSortFields for error messages.
 var projectSortFieldNames = []string{"endDate", "goLivePlanDate", "goLiveDate", "onboardingExpiryDate", "productionReadinessCompletionDate", "licenseDownloadedOn"}
 
+// postCommitTimeout bounds work that follows a committed write and must finish
+// even if the caller has gone: the reads and watch-list writes an event is built
+// from, run on a context.WithoutCancel copy of the request's context. The
+// publishers themselves have their own, shorter bounds.
+const postCommitTimeout = 10 * time.Second
+
 // publishCaseCreatedTimeout bounds publishCaseCreated's enrichment
 // (GetCaseByID) + publish, so a slow ServiceNow or Event Hub round trip
 // can't consume all of the request's own deadline (middleware.Timeout) —
@@ -1737,7 +1743,7 @@ func publishIncidentAcknowledgedEvent(ctx context.Context, publisher EventPublis
 	if publisher == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishIncidentEscalationSignalTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishIncidentEscalationSignalTimeout)
 	defer cancel()
 
 	payload, err := json.Marshal(events.IncidentAcknowledgedPayload{
@@ -1761,7 +1767,7 @@ func publishIncidentAssignedEvent(ctx context.Context, publisher EventPublisherS
 	if publisher == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishIncidentEscalationSignalTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishIncidentEscalationSignalTimeout)
 	defer cancel()
 
 	event := events.IncidentAssignedPayload{AssigneeID: assignee.ID, AssigneeName: assignee.Name,

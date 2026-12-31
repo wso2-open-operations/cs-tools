@@ -158,6 +158,10 @@ func (s *caseGitIssueRecordService) publishQueued(ctx context.Context, outboxID 
 // never returned, and CaseGitIssueOpenedDrainer tries again after the
 // backoff. logAttrs name the issue (ids only).
 func publishGitIssueEvent(ctx context.Context, outbox repository.OutboxQueue, publisher EventPublisherService, outboxID int64, logAttrs ...any) {
+	// The event is committed to the queue, so this first attempt outlives the
+	// caller rather than leaving it to the drainer's next pass.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), caseGitIssueOpenedPublishTimeout+postCommitTimeout)
+	defer cancel()
 	_, err := outbox.Process(ctx, outboxID, func(ctx context.Context, key string, payload json.RawMessage) error {
 		pctx, cancel := context.WithTimeout(withoutPublishFailureRecord(ctx), caseGitIssueOpenedPublishTimeout)
 		defer cancel()

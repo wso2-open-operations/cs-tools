@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -139,13 +140,21 @@ func (s *kbArticleService) UpdateKBArticleState(ctx context.Context, id string, 
 		payload, err := json.Marshal(events.KBArticlePublishedPayload{KnowledgeArticleID: article.ID})
 		if err != nil {
 			slog.ErrorContext(ctx, "update kb article state: encode kb.article_published payload failed", "id", article.ID, "error", err)
-		} else if err := s.publisher.Publish(ctx, events.TypeKBArticlePublished, article.ID, payload); err != nil {
-			slog.ErrorContext(ctx, "update kb article state: publish kb.article_published failed", "id", article.ID)
+		} else {
+			// The state change is committed, so the publish outlives the caller.
+			pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishKBArticlePublishedTimeout)
+			defer cancel()
+			if err := s.publisher.Publish(pubCtx, events.TypeKBArticlePublished, article.ID, payload); err != nil {
+				slog.ErrorContext(ctx, "update kb article state: publish kb.article_published failed", "id", article.ID)
+			}
 		}
 	}
 
 	return domain.UpdateKBArticleStateResponse{Article: article}, nil
 }
+
+// publishKBArticlePublishedTimeout bounds the kb.article_published publish.
+const publishKBArticlePublishedTimeout = 5 * time.Second
 
 // isLegalKBArticleTransition mirrors the transition rules the original
 // trg_kb_article_valid_transition trigger enforced at the DB level --

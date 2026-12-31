@@ -1043,7 +1043,11 @@ func (s *incidentService) UpdateIncident(ctx context.Context, req domain.UpdateI
 		return domain.UpdateIncidentResponse{}, err
 	}
 
-	view, err := s.incidentView(ctx, req.ID)
+	// The change is committed, and the stop signals below are built from this
+	// read, so it must not fail because the caller has gone.
+	viewCtx, cancelView := context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+	defer cancelView()
+	view, err := s.incidentView(viewCtx, req.ID)
 	if err != nil {
 		return domain.UpdateIncidentResponse{}, err
 	}

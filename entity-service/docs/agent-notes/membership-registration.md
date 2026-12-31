@@ -445,6 +445,14 @@ produced no entry in the case's own activity feed at all — a real, reported ga
   name. The rest of the plain-field bundle (Subject/Description/
   DeploymentID/DeployedProductID/RelatedCaseID) writes no activity entry.
 
+**Whatever follows a committed write runs on a detached context.** A caller that
+disconnects cancels the request's context, so a publish (and the reads and
+watch-list writes its payload is built from) uses
+`context.WithTimeout(context.WithoutCancel(ctx), ...)`: context values are kept,
+and each step has its own bound (`postCommitTimeout` for the reads and writes).
+A new post-commit publisher does the same, with a case in
+`post_commit_publish_test.go`.
+
 Every helper above runs **synchronously** (not detached/async the way
 `apps/csm-portal/backend`'s own `internal/handler/cases.go` `publishAsync`
 is), each bounded by its own 5s `context.WithTimeout`

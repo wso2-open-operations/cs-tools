@@ -332,7 +332,7 @@ func (s *caseService) publishCaseTypeChanged(ctx context.Context, caseID string,
 	if s.publisher == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishSeverityChangedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishSeverityChangedTimeout)
 	defer cancel()
 
 	priority := ""

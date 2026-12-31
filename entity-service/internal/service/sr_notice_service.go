@@ -36,6 +36,10 @@ const srAcknowledgement = "Your service request has been received successfully a
 // srNoticeActor stamps the automation's own writes, as incident reports do.
 const srNoticeActor = "system"
 
+// srNoticeTimeout bounds one run of OnCreated or OnComment, which run on a
+// context.WithoutCancel copy of the request's context.
+const srNoticeTimeout = 10 * time.Second
+
 // SRNoticeService ports ServiceNow's "SR New Request - Acknowledge & Chat
 // Alert" flow and publishes the sr.* events (events/service_request.go) to
 // the operations topic. Everything it does is best effort: the SR or comment
@@ -84,7 +88,9 @@ func (s *SRNoticeService) OnCreated(ctx context.Context, caseID string) {
 func (s *SRNoticeService) onCreated(ctx context.Context, caseID string) {
 	// The flow runs as the system, not as whoever raised the SR (often a
 	// customer, who could not assign it).
-	ctx = repository.WithSystemIdentity(ctx)
+	// It follows the committed create, so it outlives the caller.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(repository.WithSystemIdentity(ctx)), srNoticeTimeout)
+	defer cancel()
 	sr, ok, err := s.repo.GetServiceRequest(ctx, caseID)
 	if err != nil {
 		slog.ErrorContext(ctx, "sr notices: read new service request failed", "caseId", caseID, "error", err)
@@ -146,6 +152,9 @@ func (s *SRNoticeService) OnComment(ctx context.Context, caseID, commentID strin
 	if s.publisher == nil || strings.TrimSpace(authorEmail) == "" {
 		return
 	}
+	// The comment is committed, so the notice outlives the caller.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), srNoticeTimeout)
+	defer cancel()
 	sr, ok, err := s.repo.GetServiceRequest(repository.WithSystemIdentity(ctx), caseID)
 	if err != nil {
 		slog.ErrorContext(ctx, "sr notices: read service request for comment failed", "caseId", caseID, "error", err)

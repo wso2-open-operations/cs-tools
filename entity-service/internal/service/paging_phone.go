@@ -210,6 +210,10 @@ func testCallView(profile string, c *repository.PagingContactRow, t *repository.
 	return nil
 }
 
+// publishTestCallTimeout bounds the test call publish, and separately the
+// record that it failed.
+const publishTestCallTimeout = 5 * time.Second
+
 // phoneEditor is the checks every write by a person makes: an internal
 // caller with a user token, a well-formed user id, an existing user, and the
 // right to edit that user's number. It returns the caller's email and the
@@ -356,17 +360,24 @@ func (s *pagingChainService) RequestTestCall(ctx context.Context, userID string)
 		return domain.PagingTestCallResponse{}, &apierror.TooManyRequestsError{Msg: "a test call was asked for less than two minutes ago"}
 	}
 
+	// The pending test is committed, so the publish, or the record that it
+	// failed, outlives a caller that has gone.
+	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishTestCallTimeout)
+	defer cancel()
 	payload, err := json.Marshal(events.PagingTestCallRequestedPayload{
 		UserID: user.ID, Email: user.Email, Name: user.Name, Phone: phone,
 		RequestedBy: email, RequestedAt: now.Format(time.RFC3339),
 	})
 	if err == nil {
-		err = s.publisher.Publish(ctx, events.TypePagingTestCallRequested, user.ID, payload)
+		err = s.publisher.Publish(pubCtx, events.TypePagingTestCallRequested, user.ID, payload)
 	}
 	if err != nil {
 		// Not logging err itself: it can carry Event Hub client detail.
 		slog.ErrorContext(ctx, "paging: publish paging.test_call_requested failed", "userId", user.ID)
-		if _, rerr := s.contacts.RecordTestResult(ctx, email, user.ID, "failed", now); rerr != nil {
+		// Its own bound: the publish may have used all of pubCtx's.
+		recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), publishTestCallTimeout)
+		defer cancelRecord()
+		if _, rerr := s.contacts.RecordTestResult(recordCtx, email, user.ID, "failed", now); rerr != nil {
 			slog.ErrorContext(ctx, "paging: recording the failed test call failed", "userId", user.ID, "error", rerr)
 		}
 		return domain.PagingTestCallResponse{}, &apierror.ServiceUnavailableError{Msg: "the test call could not be requested; try again"}
