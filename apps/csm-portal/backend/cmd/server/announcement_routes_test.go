@@ -17,7 +17,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -34,7 +33,7 @@ import (
 // workspace and needs both permissions. Approving stays PermWrite on purpose (it
 // only records a decision taken over email, see handler.PermCreateAnnouncement).
 func TestAnnouncementRequestRoutePermissions(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

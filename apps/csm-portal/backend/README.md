@@ -101,7 +101,11 @@ Upstream services this process calls, all with the same OAuth2 client-credential
 ```text
 backend/
 ├── cmd/server/
-│   ├── main.go              # Composition root: config, clients, handlers, route table, middleware chain, graceful shutdown
+│   ├── main.go              # Composition root: config, clients, handlers, middleware chain, graceful shutdown
+│   ├── routes.go            # The route registrar types the routes_*.go files take
+│   ├── routes_*.go          # Route table, one file per feature area (cases, operations, team schedule, ...)
+│   ├── config_loaders.go    # Dashboard, directory, access and feature-flag configuration loaders
+│   ├── env.go               # Environment helpers: .env loading, required variables, URL and port checks
 │   └── timeouts.go          # REST_READ_TIMEOUT / REST_WRITE_TIMEOUT / ENTITY_SERVICE_TIMEOUT parsing
 ├── internal/
 │   ├── middleware/          # Auth (JWT), CORS, CorrelationID, Logger, SecurityHeaders
@@ -208,7 +212,8 @@ does not accept yet.
    `401`), validate path params (empty check; `uuidRe` for UUIDs, `400` on mismatch), cap and read
    the body, check `json.Valid`, call the client, log and map the error with
    `mapUpstreamErrorGeneric`, then `writeJSON`. `internal/handler/groups.go` is a compact example.
-5. **Register the route** in `cmd/server/main.go` with
+5. **Register the route** in the feature's `cmd/server/routes_*.go` file (a new feature area gets
+   its own file and one register call in `cmd/server/main.go`) with
    `route("POST /things/search", handler.PermView, thingHandler.SearchThings)`. Pick the narrowest
    existing permission (see [Access control](#access-control)); a new permission belongs in
    `internal/handler/access.go` with its config variable.
@@ -287,7 +292,7 @@ go test -coverprofile=coverage.out ./... && go tool cover -html=coverage.out
 ```
 
 `cmd/server` has startup tests that exercise the config loaders, and
-`TestEveryRegisteredRouteIsInOpenAPI`, which fails when a route registered in `main.go` has no
+`TestEveryRegisteredRouteIsInOpenAPI`, which fails when a route registered in `main.go` or a `routes_*.go` file has no
 operation in `openapi.yaml`.
 
 ### Linting and security scanning
@@ -669,7 +674,7 @@ The `.env` loader is deliberately simple:
 ## API surface
 
 The authoritative, complete list of operations with request and response schemas is
-[`openapi.yaml`](openapi.yaml). Routes are registered in `cmd/server/main.go` (about 250 on the
+[`openapi.yaml`](openapi.yaml). Routes are registered in the `cmd/server/routes_*.go` files (about 250 on the
 main service plus the `/plg/*` routes). Main areas:
 
 | Area | Example routes |
