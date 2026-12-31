@@ -17,7 +17,6 @@ import { useEffect, useRef, useState } from "react";
 import EventSourcePolyfill from "@sanity/eventsource";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiConfig } from "@config/apiConfig";
-import { useCurrentUser } from "@context/current-user/CurrentUserContext";
 import { useAuthTokens } from "@hooks/useAuthTokens";
 import { useLogger } from "@hooks/useLogger";
 import { useIsIdle } from "@providers/IdleStateContext";
@@ -75,11 +74,6 @@ export function parseCaseUpdatedCaseId(data: unknown): string | undefined {
  * (`reconnectDelay`); and a no-op when `apiConfig.streamEnabled` is off or
  * `apiConfig.streamUrl` is unset.
  *
- * It is equally a no-op for a signed-in person with no platform user record
- * (`/users/me` resolves without an `id`), whom the stream service refuses.
- * Nothing opens while `/users/me` is still loading; if it fails without ever
- * having returned a profile, the stream opens as usual.
- *
  * - The id set is debounced (`ID_SET_DEBOUNCE_MS`): opening or closing several
  *   tabs in a burst reconnects once. At most one connection exists at any time;
  *   the old one is closed before the new one is opened.
@@ -110,8 +104,6 @@ export function useMultiplexedCaseStream(
   const getTokens = useAuthTokens();
   const logger = useLogger();
   const isIdle = useIsIdle();
-  const { user, isError: isUserError } = useCurrentUser();
-  const mayStream = user ? Boolean(user.id) : isUserError;
 
   // Order-insensitive, so reordering tabs never reconnects.
   const idsKey = [...new Set(caseIds)].sort().join(",");
@@ -145,7 +137,7 @@ export function useMultiplexedCaseStream(
   const settledIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
-    if (!apiConfig.streamEnabled || !apiConfig.streamUrl || !mayStream) return;
+    if (!apiConfig.streamEnabled || !apiConfig.streamUrl) return;
     // While the session warning is showing the tab is idle: hold no stream.
     // Returning here, with `isIdle` in the deps, means cleanup closes the open
     // connection and clears any pending reconnect timer, and the re-run once
@@ -268,5 +260,5 @@ export function useMultiplexedCaseStream(
       clearTimeout(reconnectTimer);
       source?.close();
     };
-  }, [settledKey, queryClient, isIdle, mayStream]);
+  }, [settledKey, queryClient, isIdle]);
 }
