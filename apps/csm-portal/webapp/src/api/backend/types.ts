@@ -996,8 +996,8 @@ export interface BeWatchListUser {
   userName: string;
   name?: string;
   email?: string;
-  /** Canonical reference to this watcher. `id` is always null here. See
-   * {@link BeUserReference}. */
+  /** Canonical reference to this watcher. Its `id` is the watcher's user id (the
+   * same as this entry's `id`). See {@link BeUserReference}. */
   user?: BeUserReference | null;
 }
 
