@@ -28753,7 +28753,9 @@ components:
           type: string
           format: email
         user:
-          $ref: '#/components/schemas/UserReference'
+          description: The watcher as a user reference. Its `id` is the watcher's user id, the same as this entry's `id`.
+          allOf:
+            - $ref: '#/components/schemas/UserReference'
 
     CreateCaseRequest:
       type: object

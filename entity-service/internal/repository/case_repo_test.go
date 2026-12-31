@@ -149,6 +149,14 @@ func TestFetchCaseWatchers_NullEmailDoesNotPanic(t *testing.T) {
 		t.Fatal("watchers must carry their database user classification")
 	}
 
+	// The reference carries the user id the row was read with, so a consumer needs no
+	// lookup by email to link the person (also for the row with no email).
+	for i, want := range []string{"user-1", "user-2"} {
+		if got[i].User.ID == nil || *got[i].User.ID != want {
+			t.Errorf("watcher[%d].User.ID = %v, want %q", i, got[i].User.ID, want)
+		}
+	}
+
 	// The NULL-email row is the one that used to crash the scan.
 	if got[1].Email != "" {
 		t.Errorf("watcher[1].Email (NULL in DB) = %q, want \"\"", got[1].Email)
