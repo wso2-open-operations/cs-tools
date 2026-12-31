@@ -76,7 +76,10 @@ type authResult struct {
 // StreamCaseActivities for every requested case the caller may read. Each
 // frame's payload already contains its caseId, so the client demultiplexes.
 //
-// Partial-authorization policy: every id is checked with the same upstream
+// A caller holding a configured read role (see WithReadRoles) is subscribed to
+// every requested id with no upstream check.
+//
+// Partial-authorization policy otherwise: every id is checked with the same upstream
 // GetCase ACL check as the single-case endpoint, before any hub registration.
 //   - An id the caller may not read (upstream 403 or 404) is silently dropped
 //     from the subscription: the response never reveals which ids were dropped,
@@ -109,10 +112,16 @@ func (h *StreamHandler) StreamMultipleCaseActivities(w http.ResponseWriter, r *h
 		return
 	}
 
-	authorized, err := h.authorizeCaseIDs(r, user.UserID, ids)
-	if err != nil {
-		mapUpstreamErrorGeneric(w, err, "Failed to open the case activity stream.")
-		return
+	authorized := ids
+	if h.hasReadRole(user) {
+		slog.InfoContext(r.Context(), "case stream access granted by role", "userID", user.UserID, "caseIDs", ids)
+	} else {
+		var err error
+		authorized, err = h.authorizeCaseIDs(r, user.UserID, ids)
+		if err != nil {
+			mapUpstreamErrorGeneric(w, err, "Failed to open the case activity stream.")
+			return
+		}
 	}
 
 	flusher, ok := w.(http.Flusher)
