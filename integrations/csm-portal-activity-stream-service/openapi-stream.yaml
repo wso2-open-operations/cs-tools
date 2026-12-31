@@ -106,9 +106,9 @@ paths:
         `{caseId, type, timestamp}` — never comment text, field values, names
         or emails) whenever the case gets a new comment or its status,
         assignee, severity or acknowledgement changes; a
-        comment-only `: ping` heartbeat every 15s otherwise. The caller must be
-        able to read the case, either through a role in the token that is
-        configured as a case reader or through the upstream read check.
+        comment-only `: ping` heartbeat every 15s otherwise. The caller must either
+        hold a role that is configured to open any case stream (which grants no
+        access to case details) or pass the upstream read check.
         Returns 503
         when Event Hub isn't configured on the service, since there would
         be nothing to broadcast.

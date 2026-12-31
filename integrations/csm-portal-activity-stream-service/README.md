@@ -58,9 +58,10 @@ The service stores nothing. State is the in-memory subscriber map.
   omitted if the event had none). It never contains comment text, field values, names or
   emails. A `: ping` comment is sent every 15 s to keep proxies from closing idle
   connections. Clients are expected to refetch the case on `case_updated`.
-- **Authorization**: the caller must hold a valid token and must be able to read the
-  specific case. A caller whose `x-jwt-assertion` token carries, in its `roles` claim
-  (a string or an array), a role listed in `CASE_STREAM_READ_ROLES` may read any case:
+- **Authorization**: the caller must hold a valid token and must either be able to read the
+  specific case or hold a configured role. A caller whose `x-jwt-assertion` token carries, in
+  its `roles` claim (a string or an array), a role listed in `CASE_STREAM_READ_ROLES` may
+  subscribe to any case's stream (this grants no access to case details):
   the service subscribes them without calling the entity service. Matching is exact and
   case-sensitive; `groups` and the `x-user-id-token` header are not consulted. For every
   other caller, and always when the variable is unset, the service calls the entity service's get-case operation (forwarding
