@@ -31,7 +31,7 @@ func registerUserRoutes(route routeFunc, usersHandler *handler.UsersHandler) {
 	route("POST /users/search", handler.PermView, usersHandler.SearchUsers)
 	// Batch id-to-name lookup for the KB article lists (author and
 	// reviewer columns). Not /users/search with an id filter: that filter
-	// is ServiceNow-only and 400s against Postgres.
+	// is legacy-system-only and 400s against Postgres.
 	route("POST /users/by-ids", handler.PermView, usersHandler.GetUsersByIDs)
 	route("GET /users/{id}", handler.PermView, usersHandler.GetUser)
 	route("POST /users", handler.PermAdmin, usersHandler.CreateUser)
@@ -69,7 +69,7 @@ func registerRoleTeamGroupRoutes(
 	route("POST /teams/search", handler.PermView, referenceHandler.SearchTeams)
 	route("GET /teams/{id}/members", handler.PermViewSharedEntity, teamHandler.GetTeamMembers)
 	// The route-level floor is the same as GetTeamMembers; the handler itself
-	// narrows further to an Asgardeo admin or this specific team's own lead
+	// narrows further to an identity-provider admin or this specific team's own lead
 	// (TeamHandler.authorizeChatWebhookActor) -- a Chat webhook URL is a
 	// bearer credential once set, so "any staff member who can view a team's
 	// roster" is deliberately not enough here. A single generic team

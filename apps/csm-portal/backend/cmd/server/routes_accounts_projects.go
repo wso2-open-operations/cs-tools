@@ -33,7 +33,7 @@ func registerAccountAndProjectRoutes(
 	customerEntityClient *entity.CustomerEntityClient,
 ) {
 	route("GET /accounts/{id}", handler.PermViewSharedEntity, accountHandler.GetAccount)
-	// Admin-only: CRE/SRE team is a temporary override of ServiceNow's own
+	// Admin-only: CRE/SRE team is a temporary override of the legacy system's own
 	// value (see AccountService.UpdateAccountTeams's doc comment) — no other
 	// staff role should be able to set it. The same route carries the account's
 	// AI tool setting (isAiUseEnabled), also admin-only here; entity-service

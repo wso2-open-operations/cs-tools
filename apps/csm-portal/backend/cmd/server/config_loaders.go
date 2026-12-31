@@ -264,7 +264,7 @@ func loadAccessConfig() handler.AccessConfig {
 //	                                         POST /announcements/audience/search
 //	                                         call unconditionally — the
 //	                                         caller cannot opt out — mirroring
-//	                                         the real ServiceNow flow this
+//	                                         the real legacy-system flow this
 //	                                         replaces, whose own "Create
 //	                                         announcement for customers" flow
 //	                                         hardcodes an equivalent Project
