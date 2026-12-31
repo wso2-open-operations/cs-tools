@@ -16,7 +16,6 @@
 package server
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -27,10 +26,7 @@ import (
 // (so an unconfigured deployment answers 404 and runs nothing), and it is
 // service-credential only (a user token, internal or not, gets 403).
 func TestAuditLogMaintenanceRouteIsOffByDefaultAndServiceOnly(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 
 	gated := regexp.MustCompile(`if db != nil && cfg\.AuditLogEnabled \{[^}]*HandleFunc\("POST /audit-log/maintenance",\s*serviceOnly\(`)
 	if !gated.Match(src) {
@@ -45,20 +41,14 @@ func TestAuditLogMaintenanceRouteIsOffByDefaultAndServiceOnly(t *testing.T) {
 // What is audited changes only through a request a second admin approves, so there is no
 // route that registers or stops a table directly.
 func TestAuditLogHasNoDirectRouteToChangeATable(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	if regexp.MustCompile(`HandleFunc\("(PUT|PATCH|POST|DELETE) /audit-log/tables`).Match(src) {
 		t.Error("a route changes an audited table directly; it must go through /audit-log/requests")
 	}
 }
 
 func TestAuditLogAdminRoutesAreBehindTheSameFlag(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	gate := strings.Index(string(src), "if db != nil && cfg.AuditLogEnabled {")
 	if gate < 0 {
 		t.Fatal(`routes.go has no "if db != nil && cfg.AuditLogEnabled" block`)

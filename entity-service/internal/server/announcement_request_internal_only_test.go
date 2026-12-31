@@ -19,7 +19,6 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -28,10 +27,7 @@ import (
 
 // Every announcement-request route is registered behind internalOnly.
 func TestAnnouncementRequestRoutesAreInternalOnly(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	checked := 0
 	for _, line := range strings.Split(string(src), "\n") {
 		if !strings.Contains(line, `/announcement-requests`) || !strings.Contains(line, "mux.HandleFunc(") {

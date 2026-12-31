@@ -85,10 +85,7 @@ func normalizeRoute(method, path string) string {
 // empty-result guard in the test catches if it ever becomes the norm).
 func registeredRoutes(t *testing.T) []string {
 	t.Helper()
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range handleFuncRE.FindAllStringSubmatch(string(src), -1) {

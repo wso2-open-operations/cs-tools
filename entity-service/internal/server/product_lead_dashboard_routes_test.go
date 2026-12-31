@@ -44,17 +44,19 @@ const productLeadSnapshotRoute = "/product-work-items/sla-snapshots"
 // The three reads are registered once, inside the git internals block, wrapped in
 // internalOnly; the snapshot write once, in the same block, wrapped in serviceOnly.
 func TestProductLeadDashboardRoutesAreGatedAndWrapped(t *testing.T) {
-	b, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	b := routeSources(t)
 	src := string(b)
-	gate := strings.Index(src, "if cfg.GitInternalsServed(db != nil)")
-	end := strings.Index(src[gate+1:], `mux.HandleFunc("GET /cases/{id}/escalations"`)
-	if gate < 0 || end < 0 {
-		t.Fatal("the git internals block was not found in routes.go")
+	// The block is the body of registerProductWorkItemRoutes, which holds nothing else.
+	pb, err := os.ReadFile("routes_product_work_items.go")
+	if err != nil {
+		t.Fatalf("read routes_product_work_items.go: %v", err)
 	}
-	block := src[gate : gate+1+end]
+	block := string(pb)
+	gate := strings.Index(block, "if cfg.GitInternalsServed(db != nil)")
+	if gate < 0 {
+		t.Fatal("the git internals block was not found in routes_product_work_items.go")
+	}
+	block = block[gate:]
 	routes := []struct{ route, wrapper string }{{"POST " + productLeadSnapshotRoute, "serviceOnly("}}
 	for _, p := range productLeadReadRoutes {
 		routes = append(routes, struct{ route, wrapper string }{"GET " + p, "internalOnly("})

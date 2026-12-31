@@ -29,7 +29,6 @@ import (
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/cache"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/config"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
-	"github.com/wso2-open-operations/cs-tools/entity-service/internal/engineeringentity"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/eventbus"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/github"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/handler"
@@ -1684,87 +1683,6 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /health", handler.HealthCheck)
-
-	if salesforceEventHandler != nil {
-		mux.HandleFunc("POST /salesforce/events", salesforceEventHandler.HandleEvent)
-	}
-	if acpReopenCheckHandler != nil {
-		// The daily ACP reopen check, called by csm-scheduled-tasks: any
-		// internal service credential (a client in M2M_CLIENT_IDS), as for
-		// the team schedule reminders. A user token, internal or not, is
-		// refused: the check writes to every ACP-suspended project and
-		// queues emails.
-		mux.HandleFunc("POST /acp/reopen-check", serviceOnly(accessSvc, acpReopenCheckHandler.Check))
-	}
-	if salesforcePartnerHandler != nil {
-		mux.HandleFunc("POST /salesforce/accounts/{sfId}/refresh-partners", salesforcePartnerHandler.RefreshPartners)
-	}
-	if salesforceResyncHandler != nil {
-		mux.HandleFunc("POST /salesforce/resync/preview", salesforceResyncHandler.Preview)
-		mux.HandleFunc("POST /salesforce/resync/apply", salesforceResyncHandler.Apply)
-	}
-	if salesforceAccountRefreshHandler != nil {
-		mux.HandleFunc("POST /salesforce/accounts/{sfId}/refresh", salesforceAccountRefreshHandler.Refresh)
-	}
-	if customerEngagementAllocationHandler != nil {
-		mux.HandleFunc("POST /customer-engagements/allocation-events", customerEngagementAllocationHandler.ProcessAllocationEvent)
-	}
-	if engagementAllocationViewHandler != nil {
-		mux.HandleFunc("POST /customer-engagements/allocations/search", engagementAllocationViewHandler.SearchAllocations)
-		mux.HandleFunc("GET /customer-engagements/allocations/{id}", engagementAllocationViewHandler.GetAllocation)
-		mux.HandleFunc("GET /customer-engagements/allocations/{id}/updates", engagementAllocationViewHandler.ListAllocationUpdates)
-		mux.HandleFunc("POST /customer-engagements/allocations/{id}/updates", engagementAllocationViewHandler.CreateAllocationUpdate)
-	}
-	if onboardingStepHandler != nil {
-		mux.HandleFunc("PUT /onboarding-steps/{membershipSfId}/{step}", onboardingStepHandler.UpsertOnboardingStep)
-		mux.HandleFunc("GET /onboarding-steps/{membershipSfId}", onboardingStepHandler.GetOnboardingSteps)
-		mux.HandleFunc("POST /onboarding-steps/search", onboardingStepHandler.SearchOnboardingSteps)
-	}
-	if storedAttachmentHandler != nil {
-		mux.HandleFunc("GET /attachments/limits", storedAttachmentHandler.Limits)
-		mux.HandleFunc("POST /attachments/upload", storedAttachmentHandler.InitiateUpload)
-		mux.HandleFunc("POST /attachments/upload/{id}/confirm", storedAttachmentHandler.ConfirmUpload)
-		mux.HandleFunc("POST /attachments/delete", storedAttachmentHandler.DeleteAttachment)
-		mux.HandleFunc("POST /attachments/uploads/cleanup", storedAttachmentHandler.CleanupUploads)
-		mux.HandleFunc("POST /attachments/retention/expire", storedAttachmentHandler.ExpireClosedAttachments)
-		// The files themselves: this service is the only one that reads or writes
-		// Azure Blob Storage. The portal backends forward a browser's bytes here and
-		// stream the answer back; the notification service reads an email's images.
-		mux.HandleFunc("PUT /attachments/upload/{id}/chunks/{index}", storedAttachmentHandler.PutChunk)
-		mux.HandleFunc("GET /attachments/upload/{id}/chunks", storedAttachmentHandler.ListChunks)
-		mux.HandleFunc("POST /attachments/{id}/upload-links", storedAttachmentHandler.DirectUploadLinks)
-		mux.HandleFunc("GET /attachments/download/{id}/content", storedAttachmentHandler.DownloadAttachment)
-		mux.HandleFunc("POST /attachments/{id}/download-links", storedAttachmentHandler.DirectDownloadLink)
-		mux.HandleFunc("GET /attachments/inline/{id}/content", storedAttachmentHandler.InlineImageContent)
-		mux.HandleFunc("POST /attachments/uploads/cleanup/acknowledge", storedAttachmentHandler.AcknowledgeOrphans)
-	}
-
-	// event_publish_failures, sla_clocks, scheduled_task_run and
-	// alert_incident_mapping are Postgres-backed and registered only when a pool
-	// exists (production always has one; tests may pass nil). With no database
-	// they 404 rather than panicking on a nil pool.
-	if eventPublishFailureHandler != nil {
-		mux.HandleFunc("POST /event-publish-failures", eventPublishFailureHandler.CreateEventPublishFailure)
-		mux.HandleFunc("POST /event-publish-failures/search", eventPublishFailureHandler.SearchEventPublishFailures)
-		mux.HandleFunc("POST /event-publish-failures/{id}/resolve", eventPublishFailureHandler.ResolveEventPublishFailure)
-	}
-	if slaStatusHandler != nil {
-		mux.HandleFunc("GET /sla-status", slaStatusHandler.SearchActiveSLAStatuses)
-		mux.HandleFunc("GET /sla-status/clock-state", slaStatusHandler.GetClockState)
-		mux.HandleFunc("POST /sla-engine/recalculate", slaStatusHandler.RequestRecalculation)
-	}
-	if caseSLARecalcHandler != nil {
-		mux.HandleFunc("POST /cases/{id}/sla/recalculate", guardCaseID(caseSLARecalcHandler.RecalculatePauseTotals))
-	}
-	if slaDurationPolicyHandler != nil {
-		mux.HandleFunc("GET /sla-duration-policy", slaDurationPolicyHandler.ListSLADurationPolicy)
-	}
-	if pendingVerificationHandler != nil {
-		mux.HandleFunc("POST /pending-verifications", pendingVerificationHandler.CreatePendingVerification)
-		mux.HandleFunc("POST /pending-verifications/search", pendingVerificationHandler.SearchPendingVerifications)
-		mux.HandleFunc("PATCH /pending-verifications/{id}", pendingVerificationHandler.VerifyPendingVerification)
-	}
 	// Git internals: product discussion deliveries are taken in front of the customer
 	// repository sync (newGithubDeliveryService). With the flag off this changes
 	// nothing: the handler is the one built above, or none.
@@ -1790,952 +1708,159 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 			githubDeliveryHandler = handler.NewGithubDeliveryHandler(svc, cfg.M2MClientIDs)
 		}
 	}
-	if githubDeliveryHandler != nil {
-		mux.HandleFunc("POST /github/deliveries", githubDeliveryHandler.Handle)
-	}
-	if githubServiceRequestHandler != nil {
-		mux.HandleFunc("POST /github/service-requests", githubServiceRequestHandler.Create)
-		mux.HandleFunc("PUT /github/service-requests/{owner}/{repository}/{issueNumber}/severity", githubServiceRequestHandler.SetSeverity)
-	}
 
-	if worklogReportHandler != nil {
-		// internalOnly, not merely authenticated. The report names every
-		// engineer, what they worked on and how long it took; a customer
-		// token must never reach it.
-		mux.HandleFunc("GET /reports/worklogs", internalOnly(accessSvc, worklogReportHandler.GetWorklogReport))
-	}
-	if queryHourHandler != nil {
-		// internalOnly: the report names accounts, their owners and
-		// what each has spent. A customer token must never reach it.
-		mux.HandleFunc("GET /reports/query-hours", internalOnly(accessSvc, queryHourHandler.GetWeeklyReport))
-		mux.HandleFunc("POST /query-hours/recompute", internalOnly(accessSvc, queryHourHandler.RecomputeQueryHours))
-	}
-	{
-		mux.HandleFunc("POST /autoclosure/candidates", internalOnly(accessSvc, autoclosureHandler.FindCandidates))
-		mux.HandleFunc("POST /autoclosure/cases/{id}/advance", internalOnly(accessSvc, autoclosureHandler.Advance))
-	}
-	if scheduledTaskRunHandler != nil {
-		mux.HandleFunc("POST /scheduled-tasks/attempts", scheduledTaskRunHandler.AttemptScheduledTaskRun)
-		mux.HandleFunc("PATCH /scheduled-tasks/attempts/{id}", scheduledTaskRunHandler.UpdateScheduledTaskRunAttempt)
-		mux.HandleFunc("GET /scheduled-tasks/attempts", scheduledTaskRunHandler.ListScheduledTaskRuns)
-		mux.HandleFunc("DELETE /scheduled-tasks/attempts", scheduledTaskRunHandler.DeleteScheduledTaskRuns)
-	}
-	if alertIncidentMappingHandler != nil {
-		mux.HandleFunc("POST /alert-incident-mappings", alertIncidentMappingHandler.CreateAlertIncidentMapping)
-		mux.HandleFunc("POST /alert-incident-mappings/lookup", alertIncidentMappingHandler.LookupAlertIncidentMappings)
-	}
-	if scheduleHandler != nil {
-		mux.HandleFunc("GET /team-schedule/catalogue", scheduleHandler.GetScheduleCatalogue)
-		mux.HandleFunc("POST /team-schedule/assignments/search", scheduleHandler.SearchScheduleAssignments)
-		mux.HandleFunc("POST /team-schedule/absences/search", scheduleHandler.SearchScheduleAbsences)
-		mux.HandleFunc("POST /team-schedule/engagement-allocations/search", scheduleHandler.SearchScheduleEngagementAllocations)
-		mux.HandleFunc("GET /team-schedule/on-duty", scheduleHandler.GetScheduleOnDuty)
-	}
-	if publicHolidayHandler != nil {
-		mux.HandleFunc("POST /team-schedule/public-holidays/search", publicHolidayHandler.SearchPublicHolidays)
-		mux.HandleFunc("GET /team-schedule/public-holidays", publicHolidayHandler.ListPublicHolidays)
-		mux.HandleFunc("POST /team-schedule/public-holidays", publicHolidayHandler.AddPublicHolidays)
-		mux.HandleFunc("DELETE /team-schedule/public-holidays/{country}/{date}", publicHolidayHandler.DeletePublicHoliday)
-		mux.HandleFunc("POST /team-schedule/public-holidays/refresh", serviceOnly(accessSvc, publicHolidayHandler.RefreshPublicHolidays))
-	}
-	if holidayAvailabilityHandler != nil {
-		mux.HandleFunc("POST /team-schedule/holiday-availability/search", holidayAvailabilityHandler.SearchHolidayAvailability)
-		mux.HandleFunc("PUT /team-schedule/holiday-availability/{teamKey}/{date}/confirmation", holidayAvailabilityHandler.ConfirmHolidayAvailability)
-		mux.HandleFunc("DELETE /team-schedule/holiday-availability/{teamKey}/{date}/confirmation", holidayAvailabilityHandler.WithdrawHolidayAvailability)
-		mux.HandleFunc("POST /team-schedule/holiday-availability/reminders/due", serviceOnly(accessSvc, holidayAvailabilityHandler.DueHolidayReminders))
-		mux.HandleFunc("PUT /team-schedule/holiday-availability/reminders/{teamKey}/{date}/{stage}", serviceOnly(accessSvc, holidayAvailabilityHandler.RecordHolidayReminder))
-	}
-	if teamMemberHandler != nil {
-		// Who holds which rank. The call-escalation ladder resolves four of its
-		// five rungs from this, and the fifth by intersecting it with on-duty
-		// above.
-		mux.HandleFunc("GET /team-schedule/members", teamMemberHandler.GetTeamMembers)
-	}
-	if skillHandler != nil {
-		// The catalogue: any internal caller reads it, a CSM admin edits it.
-		mux.HandleFunc("GET /skills/levels", skillHandler.GetSkillLevels)
-		mux.HandleFunc("GET /skills/categories", skillHandler.GetSkillCategories)
-		mux.HandleFunc("POST /skills/search", skillHandler.SearchSkills)
-		mux.HandleFunc("GET /skills/{id}", skillHandler.GetSkill)
-		mux.HandleFunc("POST /skills", skillHandler.CreateSkill)
-		mux.HandleFunc("PATCH /skills/{id}", skillHandler.UpdateSkill)
-		// The caller's own profile. No person's id anywhere: it is the token's user.
-		mux.HandleFunc("GET /skills/me", skillHandler.GetMySkills)
-		mux.HandleFunc("POST /skills/me", skillHandler.AddMySkill)
-		mux.HandleFunc("GET /skills/me/history", skillHandler.GetMySkillHistory)
-		mux.HandleFunc("PUT /skills/me/{skillId}", skillHandler.SetMySkillLevel)
-		mux.HandleFunc("DELETE /skills/me/{skillId}", skillHandler.RemoveMySkill)
-		mux.HandleFunc("GET /skills/me/capabilities", skillHandler.GetMySkillCapabilities)
-		// Categories: a catalogue manager.
-		mux.HandleFunc("POST /skills/categories", skillHandler.CreateSkillCategory)
-		mux.HandleFunc("PATCH /skills/categories/{id}", skillHandler.UpdateSkillCategory)
-		// Skill requests: anyone asks; a request reviewer decides.
-		mux.HandleFunc("POST /skills/requests/check", skillHandler.CheckSkillRequest)
-		mux.HandleFunc("POST /skills/requests", skillHandler.CreateSkillRequest)
-		mux.HandleFunc("GET /skills/requests/mine", skillHandler.ListMySkillRequests)
-		mux.HandleFunc("POST /skills/requests/{id}/withdraw", skillHandler.WithdrawSkillRequest)
-		mux.HandleFunc("POST /skills/requests/search", skillHandler.SearchSkillRequests)
-		mux.HandleFunc("POST /skills/requests/{id}/approve", skillHandler.ApproveSkillRequest)
-		mux.HandleFunc("POST /skills/requests/{id}/reject", skillHandler.RejectSkillRequest)
-		// Everybody's skills: the directory capability.
-		mux.HandleFunc("POST /skills/users/search", skillHandler.SearchUserSkills)
-		mux.HandleFunc("POST /skills/directory/search", skillHandler.SearchSkillDirectory)
-		mux.HandleFunc("GET /skills/users/{userId}", skillHandler.GetUserSkillProfile)
-		mux.HandleFunc("GET /skills/users/{userId}/history", skillHandler.GetUserSkillHistory)
-	}
-	if pagingChainHandler != nil {
-		// Who is on each tier of the CRE and SRE paging chains, what the caller
-		// may change, and changing one membership. The service reads the team
-		// from the row being changed, never from the request.
-		mux.HandleFunc("GET /team-schedule/paging-chain", pagingChainHandler.GetPagingChain)
-		mux.HandleFunc("PATCH /team-schedule/paging-chain/members/{membershipId}", pagingChainHandler.UpdatePagingMember)
-		mux.HandleFunc("GET /team-schedule/paging-readiness", pagingChainHandler.GetPagingReadiness)
-		// Paging-only phone numbers. The reads and the test-result report are
-		// for csm-notification-service too; the service checks who may do what.
-		mux.HandleFunc("GET /team-schedule/paging-contacts", pagingChainHandler.ListPagingContacts)
-		mux.HandleFunc("PUT /team-schedule/paging-contacts/{userId}", pagingChainHandler.SetPagingPhone)
-		mux.HandleFunc("DELETE /team-schedule/paging-contacts/{userId}", pagingChainHandler.DeletePagingPhone)
-		mux.HandleFunc("POST /team-schedule/paging-contacts/{userId}/test", pagingChainHandler.RequestTestCall)
-		mux.HandleFunc("PUT /team-schedule/paging-contacts/{userId}/test-result", pagingChainHandler.RecordTestResult)
-		// Stopping a running call alert by hand (migration 0325). The stop
-		// goes out on the main shared topic, which every paging engine of
-		// csm-notification-service reads.
-		callAlertStops := handler.NewCallAlertStopHandler(service.NewCallAlertStopService(
-			repository.NewPagingChainRepository(db), repository.NewCallAlertStopRepository(db), accessSvc, eventPublisher,
-			cfg.AuthAdminRoles))
-		mux.HandleFunc("GET /call-alert-stops/permission", callAlertStops.GetPermission)
-		mux.HandleFunc("POST /call-alert-stops", callAlertStops.Stop)
-		// The Call alerts tab (migration 0326): csm-notification-service
-		// reports every case and incident chain change; the people who may
-		// stop calls read them.
-		callAlertChains := handler.NewCallAlertChainHandler(service.NewCallAlertChainService(
-			repository.NewPagingChainRepository(db), repository.NewCallAlertChainRepository(db), accessSvc,
-			cfg.AuthAdminRoles))
-		mux.HandleFunc("PUT /call-alert-chains/{chainId}", serviceOnly(accessSvc, callAlertChains.Put))
-		mux.HandleFunc("GET /call-alert-chains", callAlertChains.List)
-	}
-	if smeGitIssueAlertHandler != nil {
-		// The Alert Settings SME tab. Internal staff read it; an SME rota
-		// admin, the CS head or a portal admin changes it (the service checks).
-		mux.HandleFunc("GET /team-schedule/sme-git-issue-alerts", smeGitIssueAlertHandler.Get)
-		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/settings", smeGitIssueAlertHandler.UpdateSettings)
-		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.SetLead)
-		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/leads/{userId}", smeGitIssueAlertHandler.RemoveLead)
-		mux.HandleFunc("POST /team-schedule/sme-git-issue-alerts/teams", smeGitIssueAlertHandler.CreateTeam)
-		mux.HandleFunc("PATCH /team-schedule/sme-git-issue-alerts/teams/{teamKey}", smeGitIssueAlertHandler.UpdateTeam)
-		mux.HandleFunc("PUT /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", smeGitIssueAlertHandler.AddMember)
-		mux.HandleFunc("DELETE /team-schedule/sme-git-issue-alerts/teams/{teamKey}/members/{userId}", smeGitIssueAlertHandler.RemoveMember)
-	}
-	if smeGitIssueStatusHandler != nil {
-		// csm-notification-service's stop check for the P0 Git issue calls.
-		mux.HandleFunc("GET /sme-git-issues/status", serviceOnly(accessSvc, smeGitIssueStatusHandler.Get))
-	}
-	if caseGitIssueRecordHandler != nil {
-		// Recording a Git issue filed from a case: the engineer's own token,
-		// forwarded by the CSM portal backend (the service checks).
-		mux.HandleFunc("POST /cases/{caseId}/github-issue-records", caseGitIssueRecordHandler.Record)
-	}
-	if migrationCaseReportHandler != nil {
-		// internalOnly: the scan names accounts, their owners and who is
-		// assigned to each migration; a customer token must never reach it.
-		mux.HandleFunc("GET /reports/migration-cases", internalOnly(accessSvc, migrationCaseReportHandler.GetMigrationCaseReport))
-	}
-	if deprecatedProductUsageReportHandler != nil {
-		// internalOnly: the report names customers and their deployments.
-		mux.HandleFunc("GET /reports/deprecated-product-usage", internalOnly(accessSvc, deprecatedProductUsageReportHandler.GetDeprecatedProductUsageReport))
-	}
-	if longOpenCaseReportHandler != nil {
-		// internalOnly: the report names customers' cases and who is
-		// assigned to each; a customer token must never reach it.
-		mux.HandleFunc("GET /reports/long-open-cases", internalOnly(accessSvc, longOpenCaseReportHandler.GetLongOpenCaseReport))
-	}
-	if mttrReportHandler != nil {
-		// internalOnly: an aggregate, but still an internal operational
-		// metric with no per-project/customer scoping concept -- same
-		// posture as the reports above.
-		mux.HandleFunc("GET /reports/mttr", internalOnly(accessSvc, mttrReportHandler.GetMTTRReport))
-	}
-	if productRegressionReportHandler != nil {
-		// internalOnly: the report names customers' cases and deployments; a
-		// customer token must never reach it.
-		mux.HandleFunc("GET /reports/product-regressions", internalOnly(accessSvc, productRegressionReportHandler.GetProductRegressionReport))
-	}
-	if wso2CloudRequestHandler != nil {
-		// WSO2 Cloud tab requests (CSM portal): internal callers only.
-		mux.HandleFunc("POST /wso2-cloud-requests", internalOnly(accessSvc, wso2CloudRequestHandler.CreateWSO2CloudRequest))
-		mux.HandleFunc("POST /wso2-cloud-requests/search", internalOnly(accessSvc, wso2CloudRequestHandler.SearchWSO2CloudRequests))
-		mux.HandleFunc("GET /wso2-cloud-requests/{id}", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudRequest))
-		mux.HandleFunc("POST /wso2-cloud-requests/{id}/resolve", internalOnly(accessSvc, wso2CloudRequestHandler.ResolveWSO2CloudRequest))
-		mux.HandleFunc("POST /wso2-cloud-requests/{id}/billing-account", internalOnly(accessSvc, wso2CloudRequestHandler.SetWSO2CloudRequestBillingAccount))
-		mux.HandleFunc("DELETE /wso2-cloud-requests/{id}", internalOnly(accessSvc, wso2CloudRequestHandler.DeleteWSO2CloudRequest))
-		mux.HandleFunc("POST /wso2-cloud-requests/{id}/claim", internalOnly(accessSvc, wso2CloudRequestHandler.ClaimWSO2CloudRequest))
-		mux.HandleFunc("DELETE /wso2-cloud-requests/{id}/claim", internalOnly(accessSvc, wso2CloudRequestHandler.ReleaseWSO2CloudRequestClaim))
-		mux.HandleFunc("GET /wso2-cloud-requests/{id}/salesforce-account", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudRequestSalesforceAccount))
-		mux.HandleFunc("PUT /wso2-cloud-requests/{id}/salesforce-link", internalOnly(accessSvc, wso2CloudRequestHandler.PutWSO2CloudRequestSalesforceLink))
-		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/salesforce", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudOrganizationSalesforce))
-		mux.HandleFunc("GET /wso2-cloud/salesforce-accounts/{accountId}", internalOnly(accessSvc, wso2CloudRequestHandler.GetWSO2CloudSalesforceAccount))
-	}
-	if wso2CloudMAUHandler != nil {
-		// Counts only, no personal data. Written by a service credential (the scheduled tasks), read by internal callers.
-		mux.HandleFunc("POST /wso2-cloud/monthly-active-users", serviceOnly(accessSvc, wso2CloudMAUHandler.RecordWSO2CloudMAU))
-		mux.HandleFunc("GET /wso2-cloud/organizations/{orgId}/monthly-active-users", internalOnly(accessSvc, wso2CloudMAUHandler.GetWSO2CloudOrgMAU))
-	}
-	if eolProductUsageReportHandler != nil {
-		// internalOnly: the report names customers and their deployments.
-		mux.HandleFunc("GET /reports/eol-product-usage", internalOnly(accessSvc, eolProductUsageReportHandler.GetEolProductUsageReport))
-	}
-	if slaBreachReportHandler != nil {
-		// internalOnly, same reasoning as the regression report above: the
-		// report names customers' cases, accounts and assignees.
-		mux.HandleFunc("GET /reports/sla-breaches", internalOnly(accessSvc, slaBreachReportHandler.GetSLABreachReport))
-	}
-	// Alert mute rules (Operations > Alert mute rules, migration 0278).
-	// internalOnly: the rules
-	// name internal services and the staff who muted them.
-	var alertMuteRuleHandler *handler.AlertMuteRuleHandler
-	if db != nil {
-		alertMuteRuleHandler = handler.NewAlertMuteRuleHandler(service.NewAlertMuteRuleService(repository.NewAlertMuteRuleRepository(repository.NewScoped(db))))
-	}
-	if alertMuteRuleHandler != nil {
-		mux.HandleFunc("POST /alert-mute-rules/search", internalOnly(accessSvc, alertMuteRuleHandler.SearchAlertMuteRules))
-		mux.HandleFunc("GET /alert-mute-rules/active", internalOnly(accessSvc, alertMuteRuleHandler.GetActiveAlertMuteRules))
-		mux.HandleFunc("GET /alert-mute-rules/{id}", internalOnly(accessSvc, alertMuteRuleHandler.GetAlertMuteRule))
-		mux.HandleFunc("POST /alert-mute-rules", internalOnly(accessSvc, alertMuteRuleHandler.CreateAlertMuteRule))
-		mux.HandleFunc("PATCH /alert-mute-rules/{id}", internalOnly(accessSvc, alertMuteRuleHandler.UpdateAlertMuteRule))
-		mux.HandleFunc("POST /alert-mute-rules/{id}/extend", internalOnly(accessSvc, alertMuteRuleHandler.ExtendAlertMuteRule))
-		mux.HandleFunc("POST /alert-mute-rules/{id}/end", internalOnly(accessSvc, alertMuteRuleHandler.EndAlertMuteRule))
-		mux.HandleFunc("DELETE /alert-mute-rules/{id}", internalOnly(accessSvc, alertMuteRuleHandler.DeleteAlertMuteRule))
-	}
-	if runbookHandler != nil {
-		// Runbooks (Operations > Runbooks): internal callers only.
-		mux.HandleFunc("GET /runbooks", internalOnly(accessSvc, runbookHandler.ListRunbooks))
-		mux.HandleFunc("POST /runbooks", internalOnly(accessSvc, runbookHandler.CreateRunbook))
-		mux.HandleFunc("POST /runbooks/import", internalOnly(accessSvc, runbookHandler.ImportRunbooks))
-		mux.HandleFunc("PUT /runbooks/{id}", internalOnly(accessSvc, runbookHandler.UpdateRunbook))
-		mux.HandleFunc("DELETE /runbooks/{id}", internalOnly(accessSvc, runbookHandler.DeleteRunbook))
-	}
-	if productCatalogHandler != nil {
-		// The rest of the products API: the catalogue.
-		mux.HandleFunc("GET /products/{id}", productCatalogHandler.GetProduct)
-		mux.HandleFunc("POST /products", productCatalogHandler.CreateProduct)
-		mux.HandleFunc("PATCH /products/{id}", productCatalogHandler.UpdateProduct)
-		mux.HandleFunc("POST /products/{id}/versions", productCatalogHandler.CreateProductVersions)
-		mux.HandleFunc("POST /product-versions/search", productCatalogHandler.SearchAllProductVersions)
-		mux.HandleFunc("GET /product-versions/{id}", productCatalogHandler.GetProductVersion)
-		mux.HandleFunc("PATCH /product-versions/{id}", productCatalogHandler.UpdateProductVersion)
-		mux.HandleFunc("POST /product-versions/{id}/retire", productCatalogHandler.RetireProductVersion)
-		mux.HandleFunc("GET /release-lines", productCatalogHandler.ListReleaseLines)
-		mux.HandleFunc("POST /release-lines", productCatalogHandler.CreateReleaseLine)
-		mux.HandleFunc("PATCH /release-lines/{id}", productCatalogHandler.UpdateReleaseLine)
-		mux.HandleFunc("POST /release-lines/{id}/retire", productCatalogHandler.RetireReleaseLine)
-		mux.HandleFunc("GET /carbon-platform-history", productCatalogHandler.ListCarbonPlatformHistory)
-		mux.HandleFunc("GET /carbon-kernel-releases", productCatalogHandler.ListCarbonKernelReleases)
-	}
-	if standardChangeHandler != nil {
-		// Standard changes (Operations > Change requests > Standard changes): internal callers only.
-		mux.HandleFunc("POST /standard-change-templates/search", internalOnly(accessSvc, standardChangeHandler.SearchTemplates))
-		mux.HandleFunc("GET /standard-change-templates/{id}", internalOnly(accessSvc, standardChangeHandler.GetTemplate))
-		mux.HandleFunc("GET /standard-change-templates/{id}/versions/{versionId}", internalOnly(accessSvc, standardChangeHandler.GetTemplateVersion))
-		mux.HandleFunc("POST /standard-change-templates/{id}/suspend", internalOnly(accessSvc, standardChangeHandler.SuspendTemplate))
-		mux.HandleFunc("POST /standard-change-templates/{id}/resume", internalOnly(accessSvc, standardChangeHandler.ResumeTemplate))
-		mux.HandleFunc("POST /standard-change-templates/{id}/clear-review", internalOnly(accessSvc, standardChangeHandler.ClearTemplateReview))
-		mux.HandleFunc("POST /standard-change-proposals", internalOnly(accessSvc, standardChangeHandler.CreateProposal))
-		mux.HandleFunc("POST /standard-change-proposals/search", internalOnly(accessSvc, standardChangeHandler.SearchProposals))
-		mux.HandleFunc("GET /standard-change-proposals/{id}", internalOnly(accessSvc, standardChangeHandler.GetProposal))
-		mux.HandleFunc("PATCH /standard-change-proposals/{id}", internalOnly(accessSvc, standardChangeHandler.UpdateProposal))
-		mux.HandleFunc("POST /standard-change-proposals/{id}/submit", internalOnly(accessSvc, standardChangeHandler.SubmitProposal))
-		mux.HandleFunc("POST /standard-change-proposals/{id}/withdraw", internalOnly(accessSvc, standardChangeHandler.WithdrawProposal))
-		mux.HandleFunc("POST /standard-change-proposals/{id}/decision", internalOnly(accessSvc, standardChangeHandler.DecideProposal))
-	}
-	if portalBannerHandler != nil {
-		// Banners. GET /banners is the customer portal and always returns that
-		// audience. The CSM read is internal. Manage and writes check the admin role.
-		mux.HandleFunc("GET /banners", portalBannerHandler.ListCustomerBanners)
-		mux.HandleFunc("GET /portal-banners", portalBannerHandler.ListCSMBanners)
-		mux.HandleFunc("GET /portal-banners/manage", portalBannerHandler.ListAdminBanners)
-		mux.HandleFunc("POST /portal-banners", portalBannerHandler.CreateBanner)
-		mux.HandleFunc("PUT /portal-banners/{id}", portalBannerHandler.UpdateBanner)
-	}
-	if approvalRequestHandler != nil {
-		// Requests to approve a banner or an announcement before it goes out.
-		// Only the CSM portal backend acting for a signed-in person is accepted;
-		// the approver-or-admin check is that backend's route gate.
-		mux.HandleFunc("POST /approval-requests", approvalRequestHandler.CreateApprovalRequest)
-		mux.HandleFunc("POST /approval-requests/search", approvalRequestHandler.SearchApprovalRequests)
-		mux.HandleFunc("GET /approval-requests/{id}", approvalRequestHandler.GetApprovalRequest)
-		mux.HandleFunc("POST /approval-requests/{id}/approve", approvalRequestHandler.ApproveApprovalRequest)
-		mux.HandleFunc("POST /approval-requests/{id}/reject", approvalRequestHandler.RejectApprovalRequest)
-		mux.HandleFunc("POST /approval-requests/{id}/cancel", approvalRequestHandler.CancelApprovalRequest)
-	}
-	if caseAlertSettingsHandler != nil {
-		// Case Alerts settings: chat rooms, group routes and the other ladder
-		// values. A room's webhook URL is write-only; the runtime read, with
-		// the URLs opened, and the applied report are for
-		// csm-notification-service's client only.
-		mux.HandleFunc("GET /team-schedule/case-alerts/settings", caseAlertSettingsHandler.GetSettings)
-		mux.HandleFunc("PUT /team-schedule/case-alerts/settings/rooms", caseAlertSettingsHandler.SaveRoom)
-		mux.HandleFunc("PUT /team-schedule/case-alerts/settings/rooms/{roomId}/webhook", caseAlertSettingsHandler.SetWebhook)
-		mux.HandleFunc("DELETE /team-schedule/case-alerts/settings/rooms/{roomId}", caseAlertSettingsHandler.DeleteRoom)
-		mux.HandleFunc("POST /team-schedule/case-alerts/settings/rooms/{roomId}/test", caseAlertSettingsHandler.SendTestCard)
-		mux.HandleFunc("PUT /team-schedule/case-alerts/settings/routes", caseAlertSettingsHandler.SaveRoute)
-		mux.HandleFunc("DELETE /team-schedule/case-alerts/settings/routes/{routeId}", caseAlertSettingsHandler.DeleteRoute)
-		mux.HandleFunc("PUT /team-schedule/case-alerts/settings/values", caseAlertSettingsHandler.SaveValues)
-		mux.HandleFunc("DELETE /team-schedule/case-alerts/settings/values/{valueId}", caseAlertSettingsHandler.DeleteValue)
-		mux.HandleFunc("GET /team-schedule/case-alerts/settings/runtime", caseAlertSettingsHandler.GetRuntime)
-		mux.HandleFunc("PUT /team-schedule/case-alerts/settings/applied", caseAlertSettingsHandler.RecordApplied)
-	}
-	if abtAlertRuleHandler != nil {
-		// ABT case alert spaces. The service checks the caller on every route;
-		// only the runtime read returns webhook URLs, to a service client.
-		mux.HandleFunc("GET /team-schedule/abt-alerts/rules", abtAlertRuleHandler.ListRules)
-		mux.HandleFunc("POST /team-schedule/abt-alerts/rules", abtAlertRuleHandler.CreateRule)
-		mux.HandleFunc("PATCH /team-schedule/abt-alerts/rules/{ruleId}", abtAlertRuleHandler.UpdateRule)
-		mux.HandleFunc("DELETE /team-schedule/abt-alerts/rules/{ruleId}", abtAlertRuleHandler.DeleteRule)
-		mux.HandleFunc("POST /team-schedule/abt-alerts/rules/{ruleId}/test", abtAlertRuleHandler.SendTestCard)
-		mux.HandleFunc("GET /team-schedule/abt-alerts/runtime", abtAlertRuleHandler.GetRuntime)
-	}
-	if scheduleHandler != nil {
-
-		// Lead edit. Own team only -- the service reads the team from the row
-		// being changed rather than from the request, so naming your own team
-		// does not let you edit somebody else's slot.
-		mux.HandleFunc("POST /team-schedule/assignments", scheduleHandler.CreateScheduleAssignment)
-		mux.HandleFunc("PATCH /team-schedule/assignments/{id}", scheduleHandler.UpdateScheduleAssignment)
-		mux.HandleFunc("DELETE /team-schedule/assignments/{id}", scheduleHandler.DeleteScheduleAssignment)
-		mux.HandleFunc("GET /team-schedule/activity", scheduleHandler.GetScheduleActivity)
-		mux.HandleFunc("GET /team-schedule/edit-markers", scheduleHandler.GetScheduleEditMarkers)
-		mux.HandleFunc("GET /team-schedule/my-lead-teams", scheduleHandler.GetMyLeadTeams)
-		mux.HandleFunc("POST /team-schedule/assignments/apply", scheduleHandler.ApplyScheduleRange)
-		mux.HandleFunc("POST /team-schedule/absences/apply", scheduleHandler.ApplyScheduleAbsence)
-		mux.HandleFunc("POST /team-schedule/engagement-allocations/dismiss", scheduleHandler.DismissScheduleEngagementAllocation)
-		mux.HandleFunc("POST /team-schedule/rotas/{code}/import", scheduleHandler.ImportRota)
-		mux.HandleFunc("DELETE /team-schedule/absences/{id}", scheduleHandler.DeleteScheduleAbsence)
-		mux.HandleFunc("POST /team-schedule/absence-kinds", scheduleHandler.CreateScheduleAbsenceKind)
-		mux.HandleFunc("DELETE /team-schedule/absence-kinds/{code}", scheduleHandler.DeleteScheduleAbsenceKind)
-	}
-	if caseEscalationAccessHandler != nil {
-		// Who may de-escalate any case besides the case's team leads. The
-		// service requires a CSM admin's user token for all three.
-		mux.HandleFunc("GET /case-escalation-access/deescalators", caseEscalationAccessHandler.ListDeescalators)
-		mux.HandleFunc("PUT /case-escalation-access/deescalators/{userId}", caseEscalationAccessHandler.GrantDeescalator)
-		mux.HandleFunc("DELETE /case-escalation-access/deescalators/{userId}", caseEscalationAccessHandler.RevokeDeescalator)
-	}
-	if rotaAccessHandler != nil {
-		// Who holds a rota admin role or marks a team's rota, and changing
-		// that. The service decides who may: a CSM admin for rota admin, a
-		// CSM admin or the family's rota admin for a team's marker.
-		mux.HandleFunc("GET /team-schedule/rota-access", rotaAccessHandler.GetRotaAccess)
-		mux.HandleFunc("PUT /team-schedule/rota-access/admins/{family}/{userId}", rotaAccessHandler.GrantRotaAdmin)
-		mux.HandleFunc("DELETE /team-schedule/rota-access/admins/{family}/{userId}", rotaAccessHandler.RevokeRotaAdmin)
-		mux.HandleFunc("PUT /team-schedule/rota-access/markers/{teamKey}/{userId}", rotaAccessHandler.GrantRotaMarker)
-		mux.HandleFunc("DELETE /team-schedule/rota-access/markers/{teamKey}/{userId}", rotaAccessHandler.RevokeRotaMarker)
-		// Who is on a team: the same people who name its markers, for the
-		// teams of their own family.
-		mux.HandleFunc("PUT /team-schedule/teams/{teamKey}/members/{userId}", rotaAccessHandler.AddTeamMember)
-		mux.HandleFunc("DELETE /team-schedule/teams/{teamKey}/members/{userId}", rotaAccessHandler.RemoveTeamMember)
-		// A member's role and alert tier, and moving them to another team:
-		// CSM admin only (a rota admin is not enough).
-		mux.HandleFunc("PATCH /team-schedule/teams/{teamKey}/members/{userId}", rotaAccessHandler.UpdateTeamMember)
-		mux.HandleFunc("POST /team-schedule/teams/{teamKey}/members/{userId}/move", rotaAccessHandler.MoveTeamMember)
-	}
-	if scheduleReminderHandler != nil {
-		mux.HandleFunc("GET /team-schedule/reminders/{family}/{kind}/{periodStart}", scheduleReminderHandler.GetReminder)
-		mux.HandleFunc("PUT /team-schedule/reminders/{family}/{kind}/{periodStart}", scheduleReminderHandler.RecordReminder)
-		mux.HandleFunc("GET /team-schedule/rota-admins/{family}", scheduleReminderHandler.GetRotaAdmins)
-	}
-	if rotaReminderSettingsHandler != nil {
-		mux.HandleFunc("GET /team-schedule/reminder-settings/{family}", rotaReminderSettingsHandler.Get)
-		mux.HandleFunc("PUT /team-schedule/reminder-settings/{family}", rotaReminderSettingsHandler.Save)
-	}
-	if rotaReminderRequestHandler != nil {
-		mux.HandleFunc("POST /team-schedule/reminder-requests/{family}", rotaReminderRequestHandler.Create)
-		mux.HandleFunc("GET /team-schedule/reminder-requests/{family}", rotaReminderRequestHandler.List)
-		mux.HandleFunc("POST /team-schedule/reminder-requests/{family}/claim", rotaReminderRequestHandler.Claim)
-		mux.HandleFunc("PUT /team-schedule/reminder-requests/{family}/{id}/result", rotaReminderRequestHandler.Report)
-	}
-	if rotaGenerateHandler != nil {
-		// A lead of the rota (or its admin) works out a month from the
-		// availability marked on the roster; dryRun previews it.
-		mux.HandleFunc("POST /team-schedule/rotas/{code}/generate", rotaGenerateHandler.GenerateRotaMonth)
-		// The TZ3 people each month was generated with: the Month roster lists
-		// them under the night cover instead of under their team.
-		mux.HandleFunc("GET /team-schedule/rotas/{code}/night-crew", rotaGenerateHandler.GetRotaNightCrew)
-		// Switches the rota to Day/Night every day (as at a weekend) for a span, or back.
-		mux.HandleFunc("PUT /team-schedule/rotas/{code}/special-rotation", rotaGenerateHandler.SetRotaSpecialRotation)
-	}
-	if announcementRequestHandler != nil {
-		// Internal callers only: announcement requests are staff workflow data with
-		// no customer-portal caller.
-		mux.HandleFunc("POST /announcement-requests", internalOnly(accessSvc, announcementRequestHandler.CreateAnnouncementRequest))
-		mux.HandleFunc("GET /announcement-requests/{id}", internalOnly(accessSvc, announcementRequestHandler.GetAnnouncementRequest))
-		mux.HandleFunc("POST /announcement-requests/search", internalOnly(accessSvc, announcementRequestHandler.SearchAnnouncementRequests))
-		mux.HandleFunc("PATCH /announcement-requests/{id}", internalOnly(accessSvc, announcementRequestHandler.UpdateAnnouncementRequest))
-		mux.HandleFunc("POST /announcement-requests/{id}/dry-run", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestDryRun))
-		mux.HandleFunc("POST /announcement-requests/{id}/submit", internalOnly(accessSvc, announcementRequestHandler.SubmitAnnouncementRequest))
-		mux.HandleFunc("POST /announcement-requests/{id}/approve", internalOnly(accessSvc, announcementRequestHandler.ApproveAnnouncementRequest))
-		mux.HandleFunc("POST /announcement-requests/{id}/schedule", internalOnly(accessSvc, announcementRequestHandler.ScheduleAnnouncementRequest))
-		mux.HandleFunc("POST /announcement-requests/{id}/auto-publish", internalOnly(accessSvc, announcementRequestHandler.AutoPublishAnnouncementRequest))
-		mux.HandleFunc("POST /announcement-requests/{id}/publish", internalOnly(accessSvc, announcementRequestHandler.PublishAnnouncementRequest))
-		mux.HandleFunc("POST /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.CreateAnnouncementRequestUpdate))
-		mux.HandleFunc("GET /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestUpdates))
-		mux.HandleFunc("POST /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestDeliveries))
-		mux.HandleFunc("GET /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestDeliveries))
-	}
-	if customerHealthHandler != nil {
-		// internalOnly: this is internal CSM risk-tracking data with no
-		// row-level security of its own (customerHealthService holds no
-		// accessSvc) and no customer-portal caller, the same posture as
-		// sla/incident/incident_task/problem above -- see internalOnly's own
-		// doc comment. Without it, any caller with a valid token (a
-		// customer's included) could read or mutate another account's risks,
-		// action items and comments by id.
-		mux.HandleFunc("POST /projects/{id}/risk", internalOnly(accessSvc, customerHealthHandler.OpenProjectRisk))
-		mux.HandleFunc("PUT /risks/{id}/close", internalOnly(accessSvc, customerHealthHandler.CloseProjectRisk))
-		mux.HandleFunc("POST /projects/{id}/mark-healthy", internalOnly(accessSvc, customerHealthHandler.MarkProjectHealthy))
-		mux.HandleFunc("POST /projects/{id}/revert-health", internalOnly(accessSvc, customerHealthHandler.RevertProjectHealth))
-		mux.HandleFunc("GET /projects/{id}/risk-history", internalOnly(accessSvc, customerHealthHandler.GetProjectRiskHistory))
-		mux.HandleFunc("GET /accounts/{id}/project-health-statuses", internalOnly(accessSvc, customerHealthHandler.GetAccountProjectHealthStatuses))
-		mux.HandleFunc("GET /accounts/{id}/health-summary", internalOnly(accessSvc, customerHealthHandler.GetAccountHealthSummary))
-		mux.HandleFunc("POST /accounts/health-summaries/search", internalOnly(accessSvc, customerHealthHandler.GetBatchAccountHealthSummaries))
-		mux.HandleFunc("POST /accounts/by-health-status/search", internalOnly(accessSvc, customerHealthHandler.GetAccountsByHealthStatus))
-		mux.HandleFunc("POST /accounts/{id}/init-health-tracking", internalOnly(accessSvc, customerHealthHandler.InitProjectHealthTracking))
-		mux.HandleFunc("POST /risks/{id}/action-items", internalOnly(accessSvc, customerHealthHandler.CreateRiskActionItem))
-		mux.HandleFunc("GET /risks/{id}/action-items", internalOnly(accessSvc, customerHealthHandler.GetActionItemsByRisk))
-		mux.HandleFunc("PUT /action-items/{id}/status", internalOnly(accessSvc, customerHealthHandler.UpdateRiskActionItemStatus))
-		mux.HandleFunc("PUT /action-items/{id}", internalOnly(accessSvc, customerHealthHandler.UpdateRiskActionItem))
-		mux.HandleFunc("GET /accounts/{id}/action-items", internalOnly(accessSvc, customerHealthHandler.GetActionItemsByAccount))
-		mux.HandleFunc("POST /action-items/{id}/comments", internalOnly(accessSvc, customerHealthHandler.CreateActionItemComment))
-		mux.HandleFunc("GET /action-items/{id}/comments", internalOnly(accessSvc, customerHealthHandler.GetActionItemComments))
-	}
-	if savedFilterViewHandler != nil {
-		mux.HandleFunc("GET /users/me/saved-filter-views", savedFilterViewHandler.List)
-		mux.HandleFunc("PATCH /users/me/saved-filter-views", savedFilterViewHandler.Save)
-		mux.HandleFunc("DELETE /users/me/saved-filter-views", savedFilterViewHandler.Delete)
-		mux.HandleFunc("POST /users/me/saved-filter-views/reorder", savedFilterViewHandler.Reorder)
-	}
-	if customDashboardHandler != nil {
-		// The caller's own saved dashboards (CSM portal My Dashboards).
-		mux.HandleFunc("GET /users/me/dashboards", customDashboardHandler.List)
-		mux.HandleFunc("GET /users/me/dashboards/{id}", customDashboardHandler.Get)
-		mux.HandleFunc("PUT /users/me/dashboards/{id}", customDashboardHandler.Save)
-		mux.HandleFunc("DELETE /users/me/dashboards/{id}", customDashboardHandler.Delete)
-	}
-	if customDashboardShareHandler != nil {
-		// Sharing the caller's saved dashboards (owner) and the ones shared
-		// with the caller (recipient, view only).
-		mux.HandleFunc("GET /users/me/dashboards/{id}/shares", customDashboardShareHandler.ListShares)
-		mux.HandleFunc("PUT /users/me/dashboards/{id}/shares/{userId}", customDashboardShareHandler.AddShare)
-		mux.HandleFunc("DELETE /users/me/dashboards/{id}/shares/{userId}", customDashboardShareHandler.RemoveShare)
-		mux.HandleFunc("GET /users/me/shared-dashboards", customDashboardShareHandler.ListSharedWithMe)
-		mux.HandleFunc("GET /users/me/shared-dashboards/{id}", customDashboardShareHandler.GetSharedWithMe)
-	}
-	if customDashboardTeamShareHandler != nil {
-		// Sharing the caller's saved dashboards with teams (owner); the
-		// members read them through the shared-dashboards routes above.
-		mux.HandleFunc("GET /users/me/dashboards/{id}/team-shares", customDashboardTeamShareHandler.ListTeamShares)
-		mux.HandleFunc("PUT /users/me/dashboards/{id}/team-shares/{teamId}", customDashboardTeamShareHandler.AddTeamShare)
-		mux.HandleFunc("DELETE /users/me/dashboards/{id}/team-shares/{teamId}", customDashboardTeamShareHandler.RemoveTeamShare)
-	}
-	if customDashboardLinkHandler != nil {
-		// Sharing the caller's saved dashboards by link (owner), and opening
-		// a link (anyone internal); an opened dashboard is read through the
-		// shared-dashboards routes above.
-		mux.HandleFunc("GET /users/me/dashboards/{id}/link", customDashboardLinkHandler.GetLink)
-		mux.HandleFunc("PUT /users/me/dashboards/{id}/link", customDashboardLinkHandler.EnableLink)
-		mux.HandleFunc("DELETE /users/me/dashboards/{id}/link", customDashboardLinkHandler.DisableLink)
-		mux.HandleFunc("POST /users/me/shared-dashboards/link", customDashboardLinkHandler.OpenLink)
-	}
-
-	if membershipRegistrationHandler != nil {
-		mux.HandleFunc("POST /users/me/memberships/register", membershipRegistrationHandler.RegisterInvitedMemberships)
-	}
-
-	mux.HandleFunc("GET /users/{id}", userHandler.GetUser)
-	mux.HandleFunc("GET /users/me", userHandler.GetMe)
-	mux.HandleFunc("PATCH /users/me", userHandler.PatchMe)
-	mux.HandleFunc("POST /users/search", userHandler.SearchUsers)
-	mux.HandleFunc("POST /users/by-ids", userHandler.GetUsersByIDs)
-	mux.HandleFunc("POST /users", userHandler.CreateUser)
-	mux.HandleFunc("PATCH /users/{id}", userHandler.UpdateUser)
-	mux.HandleFunc("GET /accounts/{id}", internalOnly(accessSvc, accountHandler.GetAccount))
-	mux.HandleFunc("POST /accounts/search", internalOnly(accessSvc, accountHandler.SearchAccounts))
-	mux.HandleFunc("POST /accounts", internalOnly(accessSvc, accountHandler.CreateAccount))
-	mux.HandleFunc("POST /accounts/{id}/projects", internalOnly(accessSvc, accountHandler.CreateAccountProject))
-	mux.HandleFunc("PATCH /accounts/{id}", internalOnly(accessSvc, accountHandler.PatchAccountTeams))
-	mux.HandleFunc("GET /accounts/{id}/health-detail", internalOnly(accessSvc, accountHandler.GetAccountHealthDetail))
-	if teamHandler != nil {
-		mux.HandleFunc("GET /teams/{id}/members", teamHandler.GetTeamMembers)
-		mux.HandleFunc("POST /teams/search", teamHandler.SearchTeams)
-		mux.HandleFunc("GET /teams/chat-webhooks", teamHandler.ListChatWebhooks)
-		mux.HandleFunc("GET /teams/group-emails", teamHandler.ListGroupEmails)
-		mux.HandleFunc("GET /teams/{id}", teamHandler.GetTeam)
-		mux.HandleFunc("PATCH /teams/{id}", teamHandler.UpdateTeam)
-		mux.HandleFunc("POST /teams/{id}/lead", teamHandler.AssignLead)
-	}
-	mux.HandleFunc("POST /accounts/{id}/contacts/search", internalOnly(accessSvc, accountContactHandler.SearchAccountContacts))
-	mux.HandleFunc("POST /opportunities/search", opportunityHandler.SearchOpportunities)
-	mux.HandleFunc("GET /opportunities/{id}", opportunityHandler.GetOpportunity)
-	mux.HandleFunc("POST /invoices/search", invoiceHandler.SearchInvoices)
-	mux.HandleFunc("GET /invoices/{id}", invoiceHandler.GetInvoice)
-	mux.HandleFunc("POST /project-opportunity-links/search", projectOpportunityLinkHandler.SearchProjectOpportunityLinks)
-	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
-	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
-	// Counts per onboarding owner / status / region for dashboard widgets.
-	if db != nil {
-		projectAggregateHandler := handler.NewProjectAggregateHandler(service.NewProjectAggregateService(repository.NewProjectAggregateRepository(repository.NewScoped(db)), accessSvc))
-		mux.HandleFunc("POST /projects/aggregate", projectAggregateHandler.AggregateProjects)
-	}
-	// Product-consumption provisioning state, internal callers only: the status
-	// carries the project's client secret and HMAC secret keys, and the update
-	// replaces them. The caller is the subscription service (its client id in
-	// M2M_CLIENT_IDS); customers reach provisioning only through it.
-	mux.HandleFunc("GET /projects/{id}/consumption/status", internalOnly(accessSvc, projectConsumptionHandler.GetProjectConsumptionStatus))
-	mux.HandleFunc("POST /projects/{id}/consumption/status", internalOnly(accessSvc, projectConsumptionHandler.GetProjectConsumptionStatus))
-	mux.HandleFunc("PATCH /projects/{id}/consumption", internalOnly(accessSvc, projectConsumptionHandler.UpdateProjectConsumption))
-	mux.HandleFunc("POST /projects/{id}/consumption", internalOnly(accessSvc, projectConsumptionHandler.UpdateProjectConsumption))
-	mux.HandleFunc("POST /projects/{id}/contacts/search", projectMemberOnly(accessSvc, projectContactHandler.SearchProjectContacts))
-	mux.HandleFunc("GET /projects/{id}/contacts/{contactId}", projectMemberOnly(accessSvc, projectContactHandler.GetProjectContact))
-	if internalMemberHandler != nil {
-		// Internal projects only; email in the body, never the URL.
-		mux.HandleFunc("POST /projects/{id}/internal-contacts", internalMemberHandler.AddInternalContact)
-		mux.HandleFunc("POST /projects/{id}/internal-contacts/remove", internalMemberHandler.RemoveInternalContact)
-		mux.HandleFunc("POST /projects/{id}/internal-contacts/roles", internalMemberHandler.UpdateInternalContactRoles)
-	}
-	if projectMembershipHandler != nil {
-		// Beside the search and get above, in the same namespace. {email}
-		// keys a membership; {contactId} on the GET above is a user id, and
-		// the two never collide because the methods differ.
-		mux.HandleFunc("POST /projects/{id}/contacts", projectMembershipHandler.InviteProjectContact)
-		// The invitation's dry run. The literal "validate" segment wins over
-		// {email} by specificity, and no POST is registered on {email} anyway.
-		mux.HandleFunc("POST /projects/{id}/contacts/validate", projectMembershipHandler.ValidateProjectContact)
-		//
-		// Deprecated: the three {email} routes put the address in the URL and
-		// so in access logs. They stay while clients move to the row-id routes
-		// below, and behave exactly as before.
-		mux.HandleFunc("PATCH /projects/{id}/contacts/{email}", projectMembershipHandler.UpdateProjectContactRoles)
-		mux.HandleFunc("DELETE /projects/{id}/contacts/{email}", projectMembershipHandler.DeactivateProjectContact)
-		mux.HandleFunc("POST /projects/{id}/contacts/{email}/resend-invitation", projectMembershipHandler.ResendProjectContactInvitation)
-		// The same three writes keyed by the membership row id
-		// (project_contact.id, returned as projectContactId by the contacts
-		// search and by the invite and role-update responses). A separate
-		// "memberships" segment, because /contacts/{x} is already taken by the
-		// GET above, whose {contactId} is a user id: ServeMux refuses two
-		// wildcards in one position that differ in name.
-		mux.HandleFunc("PATCH /projects/{id}/memberships/{projectContactId}", projectMembershipHandler.UpdateProjectMembershipRoles)
-		mux.HandleFunc("DELETE /projects/{id}/memberships/{projectContactId}", projectMembershipHandler.DeactivateProjectMembership)
-		mux.HandleFunc("POST /projects/{id}/memberships/{projectContactId}/resend-invitation", projectMembershipHandler.ResendProjectMembershipInvitation)
-		// One action over several memberships (at most 10), each its own write.
-		mux.HandleFunc("POST /projects/{id}/memberships/bulk", projectMembershipHandler.BulkProjectMemberships)
-	}
-	mux.HandleFunc("PATCH /projects/{id}", projectUpdateHandler.UpdateProject)
-	mux.HandleFunc("GET /projects/{id}/metadata", projectMetadataHandler.GetProjectMetadata)
-	mux.HandleFunc("GET /projects/{id}/cases/stats", projectCaseStatsHandler.GetProjectCaseStats)
-	mux.HandleFunc("GET /projects/{id}/stats", projectStatsHandler.GetProjectStats)
-	mux.HandleFunc("GET /projects/{id}/conversations/stats", projectStatsHandler.GetProjectConversationStats)
-	mux.HandleFunc("GET /projects/{id}/deployments/stats", projectStatsHandler.GetProjectDeploymentStats)
-	mux.HandleFunc("GET /projects/{id}/time-cards/stats", projectStatsHandler.GetProjectTimeCardStats)
-	mux.HandleFunc("GET /projects/{id}/time-cards/report", projectStatsHandler.GetProjectTimeCardReport)
-	mux.HandleFunc("GET /projects/{id}/change-requests/stats", projectStatsHandler.GetProjectChangeRequestStats)
-	mux.HandleFunc("POST /products/search", productHandler.SearchProducts)
-	mux.HandleFunc("POST /products/{id}/versions/search", productVersionHandler.SearchProductVersions)
-	// The literal path does not collide with /products/{id}.
-	if db != nil {
-		productRepoMappingHandler := handler.NewProductRepoMappingHandler(
-			service.NewProductRepoMappingService(repository.NewProductRepoMappingRepository(db))).WithInternalFieldsFor(accessSvc)
-		mux.HandleFunc("GET /products/github-repo", productRepoMappingHandler.Get)
-	}
-	mux.HandleFunc("POST /deployments", deploymentHandler.CreateDeployment)
-	mux.HandleFunc("POST /deployments/search", deploymentHandler.SearchDeployments)
-	mux.HandleFunc("PATCH /deployments/{id}", deploymentHandler.PatchDeployment)
-	if deploymentAirGapHandler != nil {
-		// internalOnly: the flag decides what licence a customer's products get, so
-		// only WSO2 staff (or an internal service acting for them) may change it.
-		mux.HandleFunc("PUT /deployments/{id}/air-gapped", internalOnly(accessSvc, deploymentAirGapHandler.SetAirGapped))
-	}
-	mux.HandleFunc("POST /deployed-products", deployedProductHandler.CreateDeployedProduct)
-	mux.HandleFunc("POST /deployed-products/search", deployedProductHandler.SearchDeployedProducts)
-	mux.HandleFunc("POST /deployed-products/projects/search", deployedProductHandler.SearchProjectsByProductVersion)
-	mux.HandleFunc("PATCH /deployed-products/{id}", deployedProductHandler.PatchDeployedProduct)
-	mux.HandleFunc("POST /deployed-products/{id}/metrics/search", deployedProductHandler.SearchDeployedProductMetrics)
-	mux.HandleFunc("POST /deployed-products/{id}/metrics/usage-counts/search", deployedProductHandler.SearchDeployedProductUsageCounts)
-	// Not wrapped: GetCaseByID itself answers only the case-like types (404 otherwise).
-	mux.HandleFunc("GET /cases/{id}", caseHandler.GetCase)
-	mux.HandleFunc("PATCH /cases/{id}", guardCaseID(caseHandler.PatchCase))
-	mux.HandleFunc("POST /cases", caseHandler.CreateCase)
-	mux.HandleFunc("POST /cases/search", caseHandler.SearchCases)
-	// One-shot read of every announcement case for the CSM announcement
-	// registry (it groups the whole set, so paging 50 at a time through
-	// /cases/search was ~100 slow queries). Postgres-backed case data only;
-	// where this route is absent the registry falls back to paging
-	// /cases/search. Internal callers only.
-	announcementRegistryHandler := handler.NewAnnouncementRegistryHandler(
-		service.NewAnnouncementRegistryService(repository.NewAnnouncementRegistryRepository(repository.NewScoped(db)), accessSvc))
-	mux.HandleFunc("POST /announcements/registry/cases", internalOnly(accessSvc, announcementRegistryHandler.SearchRegistryCases))
-	// The registry list itself: the same announcements grouped into
-	// batches, ordered and paged in SQL, so no row cap applies. Replaces
-	// the one-shot read above for the registry list. Internal callers only.
-	mux.HandleFunc("POST /announcements/registry/rows", internalOnly(accessSvc, announcementRegistryHandler.SearchRegistryRows))
-	mux.HandleFunc("POST /cases/aggregate", caseHandler.AggregateCases)
-	mux.HandleFunc("POST /cases/volume-trend", caseHandler.CaseVolumeTrend)
-	mux.HandleFunc("POST /cases/feedback/search", feedbackHandler.SearchFeedback)
-	mux.HandleFunc("POST /cases/feedback/aggregate", feedbackHandler.AggregateFeedback)
-	mux.HandleFunc("POST /cases/{id}/comments", guardCaseID(caseHandler.CreateCaseComment))
-	mux.HandleFunc("POST /cases/{id}/comments/search", guardCaseID(caseHandler.SearchCaseComments))
-	mux.HandleFunc("POST /cases/{id}/activities/search", guardCaseID(caseHandler.SearchCaseActivities))
-	// Attachment metadata is listed from PostgreSQL only. The files are in Azure
-	// Blob Storage and are read and written through the stored-attachment routes
-	// registered above.
-	mux.HandleFunc("POST /attachments/search", caseHandler.SearchCaseAttachments)
-	mux.HandleFunc("GET /cases/{id}/feedback", guardCaseID(caseHandler.GetCaseFeedback))
-	mux.HandleFunc("POST /cases/{id}/feedback", guardCaseID(caseHandler.SubmitCaseFeedback))
-	mux.HandleFunc("POST /cases/{id}/tags", guardCaseID(caseHandler.AddCaseTag))
-	mux.HandleFunc("DELETE /cases/{id}/tags/{tagId}", guardCaseID(caseHandler.RemoveCaseTag))
-	// Internal callers through the CSM portal backend only: checked by
-	// LogCollectionService, as CaseSLARecalcService does for its route.
-	mux.HandleFunc("POST /cases/{id}/log-collection", guardCaseID(logCollectionHandler.Start))
-	mux.HandleFunc("DELETE /cases/{id}/log-collection", guardCaseID(logCollectionHandler.Purge))
-	mux.HandleFunc("POST /tags/search", caseHandler.SearchTags)
-	// Deprecated: the query-parameter form of tag search, kept for one release
-	// so callers can be rolled out independently of this service. Remove it
-	// (and CaseHandler.SearchTagsQuery) once they are all on the POST.
-	//nolint:staticcheck // SA1019: intentional one-release compatibility route; remove with the handler.
-	mux.HandleFunc("GET /tags/search", caseHandler.SearchTagsQuery)
-	// KB routes are only registered when db != nil (see the KB handler
-	// construction above) -- matches the eventPublishFailureHandler
-	// pattern below: referencing a method on a nil handler here would
-	// panic at server startup, before any request ever arrives.
-	if kbArticleHandler != nil {
-		mux.HandleFunc("POST /kb-articles", kbArticleHandler.CreateKBArticle)
-		mux.HandleFunc("GET /kb-articles/{id}", kbArticleHandler.GetKBArticle)
-		mux.HandleFunc("POST /kb-articles/search", kbArticleHandler.SearchKBArticles)
-		mux.HandleFunc("PATCH /kb-articles/{id}/state", kbArticleHandler.PatchKBArticleState)
-		mux.HandleFunc("POST /kb-manager-users/search", kbManagerUserHandler.SearchKBManagerUsers)
-		mux.HandleFunc("POST /kb-manager-users", kbManagerUserHandler.CreateKBManagerUser)
-		mux.HandleFunc("DELETE /kb-manager-users", kbManagerUserHandler.DeleteKBManagerUser)
-		mux.HandleFunc("POST /kb-manager-groups/search", kbManagerGroupHandler.SearchKBManagerGroups)
-		mux.HandleFunc("POST /kb-manager-groups", kbManagerGroupHandler.CreateKBManagerGroup)
-		mux.HandleFunc("DELETE /kb-manager-groups", kbManagerGroupHandler.DeleteKBManagerGroup)
-		mux.HandleFunc("PATCH /kb-articles/{id}", kbArticleHandler.PatchKBArticleContent)
-		mux.HandleFunc("GET /knowledge-bases", knowledgeBaseHandler.ListKnowledgeBases)
-		mux.HandleFunc("POST /knowledge-bases", knowledgeBaseHandler.CreateKnowledgeBase)
-		mux.HandleFunc("PATCH /knowledge-bases/{id}", knowledgeBaseHandler.UpdateKnowledgeBaseName)
-		mux.HandleFunc("PATCH /knowledge-bases/{id}/active", knowledgeBaseHandler.SetKnowledgeBaseActive)
-		mux.HandleFunc("DELETE /kb-articles/{id}", kbArticleHandler.DeleteKBArticle)
-		mux.HandleFunc("GET /kb-articles/{id}/history", kbArticleHandler.ListKBArticleHistory)
-	}
-
-	mux.HandleFunc("POST /call-requests", callRequestHandler.CreateCallRequest)
-	mux.HandleFunc("POST /call-requests/search", callRequestHandler.SearchCallRequests)
-	mux.HandleFunc("POST /call-requests/search-all", callRequestHandler.SearchAllCallRequests)
-	mux.HandleFunc("PATCH /call-requests/{id}", callRequestHandler.PatchCallRequest)
-
-	if caseGithubIssueHandler != nil {
-		mux.HandleFunc("POST /cases/{id}/github-issues", guardCaseID(caseGithubIssueHandler.CreateCaseGithubIssue))
-	}
-
-	// Git internals (GIT_INTERNALS_ENABLED): files a case's GitHub issue through the
-	// engineering entity and registers its internal counterpart, a product discussion.
-	// Off by default; the route is not registered at all unless the gate, the
-	// engineering entity base URL and a Postgres-served case database are all there.
-	// internalOnly: a product discussion is WSO2-internal. It is a sibling of the route
-	// above, which is untouched.
-	if cfg.GitInternalsServed(db != nil) {
-		engineeringClient := engineeringentity.New(cfg.EngineeringEntityBaseURL, engineeringentity.ClientCredentialsConfig{
-			TokenURL:     cfg.EngineeringEntityTokenURL,
-			ClientID:     cfg.EngineeringEntityClientID,
-			ClientSecret: cfg.EngineeringEntityClientSecret,
-			Scopes:       cfg.EngineeringEntityScopes,
-		})
-		if !engineeringClient.AuthEnabled() {
-			slog.Warn("git internals: ENGINEERING_ENTITY_TOKEN_URL, ENGINEERING_ENTITY_CLIENT_ID and ENGINEERING_ENTITY_CLIENT_SECRET are not set; calls to the engineering entity carry no Authorization header (fine for a local engineering entity, not for Choreo)")
-		}
-		// s_dip ("waiting on a product team") follows the case's linked product discussions;
-		// it adds and removes the tag through the same case service.
-		productCaseTagRule := gitInternalsTagRule
-		productWorkItemSvc := service.WithProductWorkItemPortalBaseURL(service.WithProductWorkItemSLA(service.WithProductCaseTagRule(service.NewProductWorkItemService(
-			engineeringClient,
-			repository.NewProductWorkItemRepository(repository.NewScoped(db)),
-			repository.NewProductRepoMappingRepository(db),
-			activeCaseSvc, // the service POST /cases/{id}/comments and /tags use
-			accessSvc), productCaseTagRule), gitInternalsSLA), cfg.CSMPortalBaseURL)
-		productWorkItemHandler := handler.NewProductWorkItemHandler(productWorkItemSvc)
-		mux.HandleFunc("POST /cases/{id}/product-work-items", internalOnly(accessSvc, productWorkItemHandler.CreateProductWorkItem))
-		// Reads, manual link and unlink of product discussions (internal callers only).
-		productDiscussionHandler := handler.NewProductDiscussionHandler(service.WithProductDiscussionLinkEffects(service.WithProductDiscussionPortalBaseURL(service.WithProductDiscussionSLA(service.WithProductDiscussionCaseTagRule(service.WithProductDiscussionBotLogins(service.NewProductDiscussionService(
-			engineeringClient, repository.NewProductDiscussionRepository(repository.NewScoped(db)), accessSvc), cfg.GitInternalsBotLogins), productCaseTagRule), gitInternalsSLA), cfg.CSMPortalBaseURL),
-			activeCaseSvc, repository.NewGitHubCommandRepository(repository.NewScoped(db))))
-		mux.HandleFunc("GET /cases/{id}/product-work-items", internalOnly(accessSvc, productDiscussionHandler.ListCaseProductWorkItems))
-		mux.HandleFunc("POST /cases/{id}/product-work-items/links", internalOnly(accessSvc, productDiscussionHandler.LinkProductWorkItem))
-		mux.HandleFunc("DELETE /cases/{id}/product-work-items/{workItemId}/link", internalOnly(accessSvc, productDiscussionHandler.UnlinkProductWorkItem))
-		mux.HandleFunc("GET /product-work-items/{id}", internalOnly(accessSvc, productDiscussionHandler.GetProductWorkItem))
-		// Streams a GitHub image shown in a discussion (internal callers only).
-		// The same content service backs both: its cache serves the asset check too.
-		productDiscussionContentSvc := service.NewProductDiscussionContentService(
-			engineeringClient, repository.NewProductDiscussionContentRepository(repository.NewScoped(db)), accessSvc, cfg.GitInternalsContentCacheTTL)
-		mux.HandleFunc("GET /product-work-items/{id}/content", internalOnly(accessSvc, handler.NewProductDiscussionContentHandler(productDiscussionContentSvc).GetProductWorkItemContent))
-		productDiscussionAssetHandler := handler.NewProductDiscussionAssetHandler(service.NewProductDiscussionAssetServiceWithContent(
-			engineeringClient, repository.NewProductDiscussionRepository(repository.NewScoped(db)), accessSvc, productDiscussionContentSvc))
-		mux.HandleFunc("GET /product-work-items/{id}/github-assets", internalOnly(accessSvc, productDiscussionAssetHandler.GetGitHubAsset))
-		mux.HandleFunc("POST /product-work-items/search", internalOnly(accessSvc, productDiscussionHandler.SearchProductWorkItems))
-		// Write-back: queued for GitHub (202); the worker started in cmd/api delivers.
-		productDiscussionWriteHandler := handler.NewProductDiscussionWriteHandler(service.NewProductDiscussionWriteService(
-			repository.NewGitHubCommandRepository(repository.NewScoped(db)), accessSvc))
-		// Dashboard and reports for leads (phase 4): internal callers only, read-only.
-		// "/product-work-items/dashboard" is a literal, so it wins over "/product-work-items/{id}".
-		productDashboardHandler := handler.NewProductDiscussionDashboardHandler(service.NewProductDiscussionDashboardService(
-			repository.NewProductDiscussionDashboardRepository(repository.NewScoped(db)), nil))
-		mux.HandleFunc("GET /product-work-items/dashboard", internalOnly(accessSvc, productDashboardHandler.GetDashboard))
-		mux.HandleFunc("GET /reports/product-discussions", internalOnly(accessSvc, productDashboardHandler.GetReport))
-		mux.HandleFunc("GET /reports/product-discussions/recipients", internalOnly(accessSvc, productDashboardHandler.GetRecipients))
-		// Product-lead dashboard: three internal reads and the scheduler's daily snapshot. The
-		// literals win over "/product-work-items/{id}" like "/product-work-items/dashboard".
-		productLeadHandler := handler.NewProductLeadDashboardHandler(service.NewProductLeadDashboardService(
-			repository.NewProductDiscussionDashboardRepository(repository.NewScoped(db)),
-			repository.NewProductLeadDashboardRepository(repository.NewScoped(db)), nil, cfg.GitInternalsLeadDashboardCacheTTL))
-		mux.HandleFunc("GET /product-work-items/lead-dashboard", internalOnly(accessSvc, productLeadHandler.GetOverview))
-		mux.HandleFunc("GET /product-work-items/lead-dashboard/timeseries", internalOnly(accessSvc, productLeadHandler.GetTimeseries))
-		mux.HandleFunc("GET /product-work-items/lead-dashboard/items", internalOnly(accessSvc, productLeadHandler.GetItems))
-		mux.HandleFunc("POST /product-work-items/sla-snapshots", serviceOnly(accessSvc, productLeadHandler.WriteSnapshot))
-		mux.HandleFunc("POST /product-work-items/{id}/comments", internalOnly(accessSvc, productDiscussionWriteHandler.AddComment))
-		mux.HandleFunc("POST /product-work-items/{id}/board-status", internalOnly(accessSvc, productDiscussionWriteHandler.SetBoardStatus))
-		mux.HandleFunc("POST /product-work-items/{id}/close", internalOnly(accessSvc, productDiscussionWriteHandler.CloseProductWorkItem))
-		mux.HandleFunc("POST /product-work-items/{id}/commands/{commandId}/retry", internalOnly(accessSvc, productDiscussionWriteHandler.RetryCommand))
-		// Reconciliation and backfill: an internal service credential only (the daily
-		// scheduled task, an operator's service client); a user token is refused,
-		// since each call writes to every linked issue or creates work items.
-		productDiscussionSyncHandler := handler.NewProductDiscussionSyncHandler(service.WithProductCreationRecovery(service.WithWorkItemSLA(service.NewProductDiscussionSyncService(
-			engineeringClient, repository.NewProductDiscussionReconcileRepository(repository.NewScoped(db)), cfg.GitInternalsBotLogins),
-			gitInternalsSLA, gitInternalsTagRule), service.AsProductCreationRecovery(productWorkItemSvc)))
-		mux.HandleFunc("POST /product-work-items/reconcile", serviceOnly(accessSvc, productDiscussionSyncHandler.Reconcile))
-		mux.HandleFunc("POST /product-work-items/backfill", serviceOnly(accessSvc, productDiscussionSyncHandler.Backfill))
-		// Asks GitHub to deliver again the failed webhook deliveries about product
-		// discussions (GIT_INTERNALS_WEBHOOK_HOOKS; "not_configured" while it is empty).
-		productWebhookRedeliveryHandler := handler.NewProductWebhookRedeliveryHandler(service.NewProductWebhookRedeliveryService(
-			engineeringClient, repository.NewProductWebhookRedeliveryRepository(repository.NewScoped(db)), cfg.WebhookHooks()))
-		mux.HandleFunc("POST /product-work-items/webhook-redeliveries", serviceOnly(accessSvc, productWebhookRedeliveryHandler.Redeliver))
-	}
-
-	mux.HandleFunc("GET /cases/{id}/escalations", guardCaseID(caseEscalationHandler.SearchCaseEscalations))
-	mux.HandleFunc("POST /cases/{id}/escalations", guardCaseID(caseEscalationHandler.CreateCaseEscalation))
-
-	// internalOnly: migration 0145's change_request_write_internal_only RLS
-	// policy only ever permits an internal caller to INSERT into
-	// change_request (the optional projectId on CreateChangeRequestRequest is
-	// the customer project the change is raised for, not the creator's own
-	// membership) -- same posture already established
-	// for POST /incidents and POST /problems below. A non-internal caller
-	// reaching changeRequestService.CreateChangeRequest's plain-Postgres
-	// path would otherwise fail the RLS check with a raw 42501 (mapped to a
-	// clean NotFoundError, but still a request that was never going to
-	// succeed) -- gating here rejects it before any write is attempted.
-	mux.HandleFunc("POST /change-requests", internalOnly(accessSvc, changeRequestHandler.CreateChangeRequest))
-	mux.HandleFunc("POST /change-requests/search", changeRequestHandler.SearchChangeRequests)
-	mux.HandleFunc("POST /change-requests/aggregate", changeRequestHandler.AggregateChangeRequests)
-	// Internal callers only: the response lists a project's deployments and its
-	// registered customer contacts by project id, which an external caller must
-	// not be able to enumerate for projects they are not a member of.
-	mux.HandleFunc("POST /change-requests/link-options", internalOnly(accessSvc, changeRequestHandler.GetChangeRequestLinkOptions))
-	mux.HandleFunc("GET /change-requests/{id}", changeRequestHandler.GetChangeRequest)
-	mux.HandleFunc("PATCH /change-requests/{id}", changeRequestHandler.PatchChangeRequest)
-	mux.HandleFunc("GET /change-requests/{id}/approvals", changeRequestHandler.GetChangeRequestApprovals)
-	mux.HandleFunc("POST /change-requests/{id}/approvals/decision", changeRequestHandler.DecideChangeRequestApproval)
-
-	mux.HandleFunc("POST /time-cards/search", timeCardHandler.SearchTimeCards)
-	// Read-only, so open to the same callers as the search (RLS scopes both).
-	mux.HandleFunc("POST /time-cards/aggregate", timeCardHandler.AggregateTimeCards)
-	// Time cards are logged, edited and deleted by internal staff only;
-	// customers can read them (the two search routes) but never write. The
-	// gate makes that a property of entity-service itself rather than of
-	// whichever caller happens to sit in front of it. It costs no extra
-	// query: callerIdentityMiddleware has already resolved the caller's scope
-	// and internalOnly reads it back from the request context.
-	mux.HandleFunc("POST /time-cards", internalOnly(accessSvc, timeCardHandler.CreateTimeCard))
-	mux.HandleFunc("PATCH /time-cards/{id}", internalOnly(accessSvc, timeCardHandler.UpdateTimeCard))
-	mux.HandleFunc("POST /cases/time-cards/search", timeCardHandler.SearchCaseTimeCards)
-	mux.HandleFunc("DELETE /time-cards/{id}", internalOnly(accessSvc, timeCardHandler.DeleteTimeCard))
-
-	mux.HandleFunc("POST /catalogs/search", catalogHandler.SearchCatalogs)
-	mux.HandleFunc("GET /catalogs/{catalogId}/items/{catalogItemId}/variables", catalogHandler.GetCatalogItemVariables)
-
-	mux.HandleFunc("POST /products/vulnerabilities/search", productVulnerabilityHandler.SearchProductVulnerabilities)
-	mux.HandleFunc("GET /products/vulnerabilities/{id}", productVulnerabilityHandler.GetProductVulnerability)
-	mux.HandleFunc("GET /products/vulnerabilities/meta", productVulnerabilityHandler.GetVulnerabilityMeta)
-	mux.HandleFunc("POST /products/vulnerabilities/sync", productVulnerabilityHandler.SyncProductVulnerabilities)
-
-	mux.HandleFunc("POST /services/search", itServiceHandler.SearchITServices)
-
-	mux.HandleFunc("POST /service-offerings/search", serviceOfferingHandler.SearchServiceOfferings)
-
-	mux.HandleFunc("POST /groups/search", groupHandler.SearchGroups)
-	if groupDetailHandler != nil {
-		mux.HandleFunc("GET /groups/{id}", groupDetailHandler.GetGroup)
-	}
-
-	if configurationItemHandler != nil {
-		mux.HandleFunc("POST /configuration-items/search", configurationItemHandler.SearchConfigurationItems)
-	}
-
-	// CreateComment/SearchComments stay open to any validated caller --
-	// customer-portal-backend calls both so customers can post and read
-	// comments on their own cases (SearchComments' own row-level security,
-	// migrations 0147/0175/0191, is what scopes a customer to comments they
-	// may see). GetComment/UpdateComment/DeleteComment/GetCommentEditHistory
-	// are internalOnly: unlike create/search, no customer-facing caller uses
-	// any of the four (confirmed: customer-portal-backend's own entity
-	// client only ever calls CreateComment/SearchComments), and -- now that
-	// none of the four performs its own author/role check any more, that
-	// decision having moved entirely to csm-portal-backend (see
-	// comment_service.go's own doc comments) -- leaving them open would let
-	// any caller with a merely-valid token edit, delete, or read any
-	// comment/its history directly, bypassing csm-portal-backend's checks
-	// entirely. This does not reintroduce any per-comment author/role check
-	// here; it only restricts WHO may reach these four routes at all, back to
-	// the same "internal caller" boundary nearly every other mutating route
-	// in this file already uses.
-	mux.HandleFunc("POST /comments", commentHandler.CreateComment)
-	mux.HandleFunc("POST /comments/search", commentHandler.SearchComments)
-	mux.HandleFunc("GET /comments/{id}", internalOnly(accessSvc, commentHandler.GetComment))
-	mux.HandleFunc("PATCH /comments/{id}", internalOnly(accessSvc, commentHandler.UpdateComment))
-	mux.HandleFunc("DELETE /comments/{id}", internalOnly(accessSvc, commentHandler.DeleteComment))
-	mux.HandleFunc("GET /comments/{id}/history", internalOnly(accessSvc, commentHandler.GetCommentEditHistory))
-
-	mux.HandleFunc("GET /slas/{id}", internalOnly(accessSvc, taskSlaHandler.GetTaskSla))
-	mux.HandleFunc("POST /slas/search", internalOnly(accessSvc, taskSlaHandler.SearchTaskSlas))
-	mux.HandleFunc("GET /projects/{id}/slas/report", internalOnly(accessSvc, slaReportHandler.GetProjectSlaReport))
-
-	// Registered unconditionally; tasks are served by
-	// service.NewUnavailableTaskService, which answers 503 (see above).
-	mux.HandleFunc("POST /cases/{id}/tasks/search", guardCaseID(taskHandler.SearchCaseTasks))
-	mux.HandleFunc("POST /tasks/search", taskHandler.SearchTasks)
-	mux.HandleFunc("GET /tasks/{id}", taskHandler.GetTask)
-	mux.HandleFunc("POST /cases/{id}/tasks", guardCaseID(taskHandler.CreateCaseTask))
-	mux.HandleFunc("PATCH /tasks/{id}", taskHandler.UpdateTask)
-
-	mux.HandleFunc("GET /incidents/{id}", internalOnly(accessSvc, incidentHandler.GetIncident))
-	mux.HandleFunc("PATCH /incidents/{id}", internalOnly(accessSvc, incidentHandler.PatchIncident))
-	mux.HandleFunc("POST /incidents", internalOnly(accessSvc, incidentHandler.CreateIncident))
-	mux.HandleFunc("GET /incidents/create-defaults", internalOnly(accessSvc, incidentHandler.GetIncidentCreateDefaults))
-	mux.HandleFunc("POST /incidents/search", internalOnly(accessSvc, incidentHandler.SearchIncidents))
-	mux.HandleFunc("POST /incidents/aggregate", internalOnly(accessSvc, incidentHandler.AggregateIncidents))
-	mux.HandleFunc("POST /incidents/{id}/activities/search", internalOnly(accessSvc, incidentHandler.SearchIncidentActivities))
-	mux.HandleFunc("POST /incidents/{id}/specialist-handoffs", internalOnly(accessSvc, incidentHandler.HandOffIncidentToSpecialist))
-	mux.HandleFunc("POST /incidents/autoclose", internalOnly(accessSvc, incidentAutocloseHandler.Autoclose))
-	mux.HandleFunc("GET /specialist-handoff-teams", internalOnly(accessSvc, incidentHandler.ListSpecialistHandoffTeams))
-
-	// SRE alerts the alert consumer stored (Operations > Alerts, migrations 0306 and 0308): Postgres
-	// only, read-only, and internal only twice over: internalOnly on the route and alert's own RLS.
-	// /sre-alerts, because /alerts/{id} is ServiceNow's incident alert.
-	if db != nil {
-		sreAlertHandler := handler.NewSreAlertHandler(service.NewSreAlertService(repository.NewSreAlertRepository(repository.NewScoped(db)),
-			service.WithDeploymentPanel(cfg.AlertSmartGroupWindow, cfg.IncidentDefaultServiceID)))
-		mux.HandleFunc("POST /sre-alerts/search", internalOnly(accessSvc, sreAlertHandler.SearchSreAlerts))
-		mux.HandleFunc("GET /sre-alerts/facets", internalOnly(accessSvc, sreAlertHandler.GetSreAlertFacets))
-		mux.HandleFunc("GET /sre-alerts/{id}", internalOnly(accessSvc, sreAlertHandler.GetSreAlert))
-		mux.HandleFunc("GET /incidents/{id}/deployment-alerts", internalOnly(accessSvc, sreAlertHandler.GetIncidentDeploymentAlerts))
-		// Smart incidents (migration 0323): read only, under the caller's identity, so their RLS applies too.
-		smartIncidentHandler := handler.NewSmartIncidentHandler(service.NewSmartIncidentReadService(
-			repository.NewSmartIncidentReader(repository.NewScoped(db))))
-		mux.HandleFunc("GET /incidents/{id}/smart-incident", internalOnly(accessSvc, smartIncidentHandler.GetIncidentSmartIncident))
-	}
-
-	// Postgres-backed, and deliberately separate from outageHandler above:
-	// that one is the outage entity API, this is only the internal-stakeholder
-	// notification sweep.
-	if outageNotificationHandler != nil {
-		mux.HandleFunc("POST /outage-notifications/sweep", outageNotificationHandler.SweepOutageNotifications)
-		mux.HandleFunc("GET /outages/{id}/notification-state", outageNotificationHandler.GetOutageNotificationState)
-	}
-
-	// The SECOND outage notifier, and a different flow from the one above.
-	// That is the internal-STAKEHOLDER notice; this is the SRE-facing
-	// declaration/resolution pair (ServiceNow's `Outage Communication`).
-	// They share the outage table and nothing else -- different audience,
-	// different content, different idempotency mechanism.
-	//
-	// Keyed on the outage NUMBER rather than its id, because the
-	// communication log has never carried anything else: ServiceNow's own
-	// table has a reference column that is empty on all 336 rows.
-	if outageCommunicationHandler != nil {
-		mux.HandleFunc("POST /outage-communications/sweep", outageCommunicationHandler.SweepOutageCommunications)
-		mux.HandleFunc("GET /outages/{number}/communication-log", outageCommunicationHandler.GetOutageCommunicationLog)
-	}
-
-	if outageHandler != nil {
-		mux.HandleFunc("POST /outages", outageHandler.CreateOutage)
-		mux.HandleFunc("POST /outages/search", outageHandler.SearchOutages)
-		mux.HandleFunc("GET /outages/metadata", outageHandler.GetOutageMetadata)
-		mux.HandleFunc("GET /outages/{id}", outageHandler.GetOutage)
-		mux.HandleFunc("PATCH /outages/{id}", outageHandler.PatchOutage)
-		mux.HandleFunc("POST /outages/{id}/communications", outageHandler.AddOutageCommunication)
-		mux.HandleFunc("POST /outages/{id}/communications/search", outageHandler.SearchOutageCommunications)
-	}
-
-	// Cloud status webhooks: service-to-service, called by csm-scheduled-tasks.
-	if cloudStatusDashboardHandler != nil {
-		mux.HandleFunc("GET /cloud-status/monitors", cloudStatusDashboardHandler.Monitors)
-		mux.HandleFunc("GET /cloud-status/incidents", cloudStatusDashboardHandler.Incidents)
-		mux.HandleFunc("GET /cloud-status/availabilities", cloudStatusDashboardHandler.Availabilities)
-		mux.HandleFunc("GET /cloud-status/availability-history", cloudStatusDashboardHandler.AvailabilityHistory)
-		mux.HandleFunc("GET /cloud-status/incidents/{id}", cloudStatusDashboardHandler.IncidentDetail)
-	}
-	if availabilityHandler != nil {
-		// Internal, and it WRITES: every other /cloud-status route is a read
-		// the dashboard makes, this one recomputes and replaces rows.
-		// internalOnly: auth.Middleware only validates a token, so without
-		// this a customer's user token could trigger the recompute.
-		mux.HandleFunc("POST /internal/availability/sweep", internalOnly(accessSvc, availabilityHandler.Sweep))
-	}
-	if cloudStatusHandler != nil {
-		mux.HandleFunc("POST /internal/cloud-status/sweep", cloudStatusHandler.Sweep)
-		mux.HandleFunc("GET /internal/cloud-status/pending", cloudStatusHandler.Pending)
-		mux.HandleFunc("POST /internal/cloud-status/{id}/delivery", cloudStatusHandler.RecordDelivery)
-		mux.HandleFunc("POST /internal/cloud-status/{id}/claim", cloudStatusHandler.Claim)
-	}
-
-	mux.HandleFunc("POST /problems", internalOnly(accessSvc, problemHandler.CreateProblem))
-	mux.HandleFunc("POST /problems/search", internalOnly(accessSvc, problemHandler.SearchProblems))
-	mux.HandleFunc("POST /problems/aggregate", internalOnly(accessSvc, problemHandler.AggregateProblems))
-	mux.HandleFunc("GET /problems/{id}", internalOnly(accessSvc, problemHandler.GetProblem))
-	mux.HandleFunc("PATCH /problems/{id}", internalOnly(accessSvc, problemHandler.PatchProblem))
-
-	mux.HandleFunc("POST /incident-tasks/search", internalOnly(accessSvc, incidentTaskHandler.SearchIncidentTasks))
-	mux.HandleFunc("POST /incident-tasks/aggregate", internalOnly(accessSvc, incidentTaskHandler.AggregateIncidentTasks))
-	mux.HandleFunc("GET /incident-tasks/{id}", internalOnly(accessSvc, incidentTaskHandler.GetIncidentTask))
-	mux.HandleFunc("PATCH /incident-tasks/{id}", internalOnly(accessSvc, incidentTaskHandler.PatchIncidentTask))
-
-	mux.HandleFunc("POST /conversations/search", conversationHandler.SearchConversations)
-	mux.HandleFunc("GET /conversations/{id}", conversationHandler.GetConversation)
-	mux.HandleFunc("POST /conversations", conversationHandler.CreateConversation)
-	mux.HandleFunc("PATCH /conversations/{id}", conversationHandler.UpdateConversation)
-
-	mux.HandleFunc("GET /metadata", globalHandler.GetSystemMetadata)
-	mux.HandleFunc("POST /search", globalHandler.GlobalSearch)
-
-	mux.HandleFunc("POST /escalations/search", escalationHandler.SearchEscalations)
-	mux.HandleFunc("POST /escalations", escalationHandler.CreateEscalation)
-
-	mux.HandleFunc("POST /instances/search", instanceHandler.SearchInstances)
-	mux.HandleFunc("POST /instances/metrics/search", instanceHandler.SearchInstanceMetrics)
-	mux.HandleFunc("POST /instances/usages/search", instanceHandler.SearchInstanceUsage)
-	mux.HandleFunc("POST /instances/metrics/stats/search", instanceHandler.SearchInstanceMetricsStats)
-	mux.HandleFunc("POST /instances/usages/stats/search", instanceHandler.SearchInstanceUsageStats)
-	// Telemetry ingestion for product-consumption-tracking, internal callers
-	// only: the writes run as the caller with no project scoping of their own,
-	// and the secret key is the credential telemetry signatures are verified
-	// with. product-consumption-tracking's client id must be in M2M_CLIENT_IDS.
-	if instanceIngestionHandler != nil {
-		mux.HandleFunc("POST /instances/meta", internalOnly(accessSvc, instanceIngestionHandler.UpsertInstanceMeta))
-		mux.HandleFunc("POST /instances/info", internalOnly(accessSvc, instanceIngestionHandler.InsertInstanceInfo))
-		mux.HandleFunc("POST /instances/usage-stats", internalOnly(accessSvc, instanceIngestionHandler.InsertUsageStats))
-		mux.HandleFunc("POST /instances/daily-usages/batch", internalOnly(accessSvc, instanceIngestionHandler.ImportDailyUsagesBatch))
-		mux.HandleFunc("POST /instances/usage-rollups/daily", internalOnly(accessSvc, instanceIngestionHandler.RollupDailyUsage))
-		mux.HandleFunc("POST /instances/usage-rollups/monthly", internalOnly(accessSvc, instanceIngestionHandler.RollupMonthlyUsage))
-		mux.HandleFunc("GET /instances/unresolved-products", internalOnly(accessSvc, instanceIngestionHandler.ListUnresolvedProducts))
-		mux.HandleFunc("GET /instances/daily-usages/imports", internalOnly(accessSvc, instanceIngestionHandler.ListUsageReportImports))
-		mux.HandleFunc("GET /projects/{key}/secret-key", internalOnly(accessSvc, instanceIngestionHandler.GetProjectSecretKey))
-		mux.HandleFunc("GET /deployments/by-number/{number}/consumption-secret", internalOnly(accessSvc, instanceIngestionHandler.GetDeploymentConsumptionSecret))
-	}
+	// Everything the routes need is built by now. The routes themselves are
+	// registered per family, in routes_*.go.
+	d := routeDeps{
+		db:                                  db,
+		cfg:                                 cfg,
+		accessSvc:                           accessSvc,
+		userHandler:                         userHandler,
+		savedFilterViewHandler:              savedFilterViewHandler,
+		customDashboardHandler:              customDashboardHandler,
+		customDashboardShareHandler:         customDashboardShareHandler,
+		customDashboardTeamShareHandler:     customDashboardTeamShareHandler,
+		customDashboardLinkHandler:          customDashboardLinkHandler,
+		eventPublishFailureHandler:          eventPublishFailureHandler,
+		eventPublisher:                      eventPublisher,
+		slaStatusHandler:                    slaStatusHandler,
+		githubDeliveryHandler:               githubDeliveryHandler,
+		githubServiceRequestHandler:         githubServiceRequestHandler,
+		scheduledTaskRunHandler:             scheduledTaskRunHandler,
+		worklogReportHandler:                worklogReportHandler,
+		queryHourHandler:                    queryHourHandler,
+		alertIncidentMappingHandler:         alertIncidentMappingHandler,
+		pendingVerificationHandler:          pendingVerificationHandler,
+		announcementRequestHandler:          announcementRequestHandler,
+		scheduleHandler:                     scheduleHandler,
+		publicHolidayHandler:                publicHolidayHandler,
+		holidayAvailabilityHandler:          holidayAvailabilityHandler,
+		engagementAllocationViewHandler:     engagementAllocationViewHandler,
+		rotaGenerateHandler:                 rotaGenerateHandler,
+		rotaAccessHandler:                   rotaAccessHandler,
+		caseEscalationAccessHandler:         caseEscalationAccessHandler,
+		scheduleReminderHandler:             scheduleReminderHandler,
+		rotaReminderSettingsHandler:         rotaReminderSettingsHandler,
+		rotaReminderRequestHandler:          rotaReminderRequestHandler,
+		teamMemberHandler:                   teamMemberHandler,
+		skillHandler:                        skillHandler,
+		pagingChainHandler:                  pagingChainHandler,
+		smeGitIssueAlertHandler:             smeGitIssueAlertHandler,
+		smeGitIssueStatusHandler:            smeGitIssueStatusHandler,
+		caseGitIssueRecordHandler:           caseGitIssueRecordHandler,
+		caseAlertSettingsHandler:            caseAlertSettingsHandler,
+		abtAlertRuleHandler:                 abtAlertRuleHandler,
+		migrationCaseReportHandler:          migrationCaseReportHandler,
+		deprecatedProductUsageReportHandler: deprecatedProductUsageReportHandler,
+		longOpenCaseReportHandler:           longOpenCaseReportHandler,
+		mttrReportHandler:                   mttrReportHandler,
+		runbookHandler:                      runbookHandler,
+		wso2CloudRequestHandler:             wso2CloudRequestHandler,
+		wso2CloudMAUHandler:                 wso2CloudMAUHandler,
+		standardChangeHandler:               standardChangeHandler,
+		portalBannerHandler:                 portalBannerHandler,
+		approvalRequestHandler:              approvalRequestHandler,
+		productCatalogHandler:               productCatalogHandler,
+		productRegressionReportHandler:      productRegressionReportHandler,
+		eolProductUsageReportHandler:        eolProductUsageReportHandler,
+		slaBreachReportHandler:              slaBreachReportHandler,
+		customerHealthHandler:               customerHealthHandler,
+		accountHandler:                      accountHandler,
+		teamHandler:                         teamHandler,
+		groupDetailHandler:                  groupDetailHandler,
+		salesforceEventHandler:              salesforceEventHandler,
+		salesforcePartnerHandler:            salesforcePartnerHandler,
+		salesforceResyncHandler:             salesforceResyncHandler,
+		salesforceAccountRefreshHandler:     salesforceAccountRefreshHandler,
+		acpReopenCheckHandler:               acpReopenCheckHandler,
+		membershipRegistrationHandler:       membershipRegistrationHandler,
+		onboardingStepHandler:               onboardingStepHandler,
+		storedAttachmentHandler:             storedAttachmentHandler,
+		projectMembershipHandler:            projectMembershipHandler,
+		internalMemberHandler:               internalMemberHandler,
+		customerEngagementAllocationHandler: customerEngagementAllocationHandler,
+		accountContactHandler:               accountContactHandler,
+		opportunityHandler:                  opportunityHandler,
+		invoiceHandler:                      invoiceHandler,
+		projectOpportunityLinkHandler:       projectOpportunityLinkHandler,
+		projectHandler:                      projectHandler,
+		projectConsumptionHandler:           projectConsumptionHandler,
+		projectContactHandler:               projectContactHandler,
+		projectUpdateHandler:                projectUpdateHandler,
+		slaDurationPolicyHandler:            slaDurationPolicyHandler,
+		projectMetadataHandler:              projectMetadataHandler,
+		projectCaseStatsHandler:             projectCaseStatsHandler,
+		projectStatsHandler:                 projectStatsHandler,
+		productHandler:                      productHandler,
+		productVersionHandler:               productVersionHandler,
+		deploymentHandler:                   deploymentHandler,
+		kbArticleHandler:                    kbArticleHandler,
+		kbManagerUserHandler:                kbManagerUserHandler,
+		kbManagerGroupHandler:               kbManagerGroupHandler,
+		knowledgeBaseHandler:                knowledgeBaseHandler,
+		deployedProductHandler:              deployedProductHandler,
+		caseSLARecalcHandler:                caseSLARecalcHandler,
+		activeCaseSvc:                       activeCaseSvc,
+		caseHandler:                         caseHandler,
+		guardCaseID:                         guardCaseID,
+		callRequestHandler:                  callRequestHandler,
+		caseGithubIssueHandler:              caseGithubIssueHandler,
+		escalationHandler:                   escalationHandler,
+		caseEscalationHandler:               caseEscalationHandler,
+		changeRequestHandler:                changeRequestHandler,
+		timeCardHandler:                     timeCardHandler,
+		catalogHandler:                      catalogHandler,
+		autoclosureHandler:                  autoclosureHandler,
+		logCollectionHandler:                logCollectionHandler,
+		feedbackHandler:                     feedbackHandler,
+		productVulnerabilityHandler:         productVulnerabilityHandler,
+		incidentHandler:                     incidentHandler,
+		problemHandler:                      problemHandler,
+		incidentAutocloseHandler:            incidentAutocloseHandler,
+		incidentTaskHandler:                 incidentTaskHandler,
+		conversationHandler:                 conversationHandler,
+		outageNotificationHandler:           outageNotificationHandler,
+		outageCommunicationHandler:          outageCommunicationHandler,
+		outageHandler:                       outageHandler,
+		cloudStatusDashboardHandler:         cloudStatusDashboardHandler,
+		cloudStatusHandler:                  cloudStatusHandler,
+		availabilityHandler:                 availabilityHandler,
+		globalHandler:                       globalHandler,
+		instanceHandler:                     instanceHandler,
+		deploymentAirGapHandler:             deploymentAirGapHandler,
+		instanceIngestionHandler:            instanceIngestionHandler,
+		itServiceHandler:                    itServiceHandler,
+		serviceOfferingHandler:              serviceOfferingHandler,
+		groupHandler:                        groupHandler,
+		configurationItemHandler:            configurationItemHandler,
+		commentHandler:                      commentHandler,
+		taskSlaHandler:                      taskSlaHandler,
+		slaReportHandler:                    slaReportHandler,
+		taskHandler:                         taskHandler,
+		gitInternalsSLA:                     gitInternalsSLA,
+		gitInternalsTagRule:                 gitInternalsTagRule,
+	}
+	registerIntegrationRoutes(mux, d)
+	registerAttachmentRoutes(mux, d)
+	registerSLARoutes(mux, d)
+	registerReportRoutes(mux, d)
+	registerTeamScheduleRoutes(mux, d)
+	registerSkillRoutes(mux, d)
+	registerWSO2CloudRoutes(mux, d)
+	registerOperationsRoutes(mux, d)
+	registerAccountRoutes(mux, d)
+	registerUserRoutes(mux, d)
+	registerProjectRoutes(mux, d)
+	registerProductRoutes(mux, d)
+	registerAnnouncementRoutes(mux, d)
+	registerCaseRoutes(mux, d)
+	registerKnowledgeBaseRoutes(mux, d)
+	registerProductWorkItemRoutes(mux, d)
+	registerChangeRequestRoutes(mux, d)
+	registerTimeCardRoutes(mux, d)
+	registerReferenceRoutes(mux, d)
+	registerCommentRoutes(mux, d)
+	registerIncidentRoutes(mux, d)
 
 	// Token validation always runs -- there is no config flag to disable it.
 	// The JWKS must load right here at startup: a wrong URL panics now instead
@@ -2804,30 +1929,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		closeRedis()
 	}
 
-	// The audit log's upkeep (migration 0295), called by csm-scheduled-tasks, weekly by default.
-	// Off unless CSM_AUDIT_LOG_ENABLED=true: it needs the migration applied and
-	// EXECUTE on the audit_* functions for the application's database role.
-	if db != nil && cfg.AuditLogEnabled {
-		auditLogMaintenanceHandler := handler.NewAuditLogMaintenanceHandler(
-			service.NewAuditLogMaintenanceService(repository.NewAuditLogRepository(repository.NewScoped(db)), cfg.AuditLogMonthsAhead, cfg.AuditLogRetentionMonths))
-		mux.HandleFunc("POST /audit-log/maintenance", serviceOnly(accessSvc, auditLogMaintenanceHandler.Run))
-
-		// The CSM portal's audit log screen (migrations 0318, 0320): read the log, and ask
-		// for changes to which tables are audited. The service accepts only csm-portal-backend acting for a
-		// signed-in internal person, after its own admin check.
-		auditLogAdminHandler := handler.NewAuditLogAdminHandler(service.NewAuditLogAdminService(
-			repository.NewAuditLogAdminRepository(repository.NewScoped(db)),
-			repository.NewCaseEscalationAccessRepository(db), accessSvc, cfg.CSMPortalBackendClientID))
-		mux.HandleFunc("POST /audit-log/search", auditLogAdminHandler.Search)
-		mux.HandleFunc("GET /audit-log/tables", auditLogAdminHandler.ListTables)
-		mux.HandleFunc("GET /audit-log/tables/{table}/columns", auditLogAdminHandler.ListColumns)
-		// What is audited changes only through a request that a second admin approves.
-		mux.HandleFunc("POST /audit-log/requests", auditLogAdminHandler.CreateRequest)
-		mux.HandleFunc("GET /audit-log/requests", auditLogAdminHandler.ListRequests)
-		mux.HandleFunc("POST /audit-log/requests/{id}/approve", auditLogAdminHandler.Approve)
-		mux.HandleFunc("POST /audit-log/requests/{id}/reject", auditLogAdminHandler.Reject)
-		mux.HandleFunc("POST /audit-log/requests/{id}/cancel", auditLogAdminHandler.Cancel)
-	}
+	registerAuditLogRoutes(mux, d)
 
 	// PLG Customer Success Portal. Every repository, service, handler and route
 	// it needs is in plg_routes.go — this is the only part of entity-service's

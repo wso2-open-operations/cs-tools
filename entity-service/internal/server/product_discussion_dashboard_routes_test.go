@@ -19,7 +19,6 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -38,10 +37,7 @@ var productDiscussionDashboardRoutes = []string{
 // wrapped in internalOnly, and that a customer caller is refused with 403 before the
 // service is reached (the handler here has no service: reaching it would panic).
 func TestProductDiscussionDashboardRoutesAreInternalOnly(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	for _, path := range productDiscussionDashboardRoutes {
 		re := regexp.MustCompile(`HandleFunc\("GET ` + regexp.QuoteMeta(path) + `",\s*([^\n]+)`)
 		m := re.FindAllStringSubmatch(string(src), -1)
