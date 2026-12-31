@@ -394,6 +394,25 @@ func (r *CachedRoleResolver) IsInternalNonStaff(ctx context.Context) (bool, erro
 	return true, nil
 }
 
+// IsStaff reports whether the caller is an INTERNAL-type user who is not scoped to
+// their own projects as a customer: WSO2 staff, whom entity-service leaves
+// unrestricted. It is the complement of IsInternalNonStaff among internal users,
+// so it classifies exactly as ScopeInternalNonStaff does.
+func (r *CachedRoleResolver) IsStaff(ctx context.Context) (bool, error) {
+	entry, err := r.resolve(ctx)
+	if err != nil {
+		return false, err
+	}
+	if entry.userType != entity.UserTypeInternal {
+		return false, nil
+	}
+	nonStaff, err := r.IsInternalNonStaff(ctx)
+	if err != nil {
+		return false, err
+	}
+	return !nonStaff, nil
+}
+
 // OwnsAccounts reports whether the caller is an INTERNAL-type user who is named
 // in an owner column of an account. Such a user outside the staff groups sees
 // every project, read only.

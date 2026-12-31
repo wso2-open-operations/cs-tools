@@ -15,7 +15,7 @@
 // under the License.
 
 // Package scim is the HTTP client for the SCIM operations service, used to
-// read/update a user's phone number (the customer portal's user profile is
+// read a user's phone number (the customer portal's user profile is
 // otherwise sourced from entity-service).
 package scim
 

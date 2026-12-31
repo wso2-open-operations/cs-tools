@@ -904,7 +904,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	deployedProductRepo := repository.NewDeployedProductRepository(repository.NewScoped(db))
-	activeDeployedProductSvc := service.NewDeployedProductService(deployedProductRepo)
+	activeDeployedProductSvc := service.NewDeployedProductService(deployedProductRepo, accessSvc)
 	deployedProductHandler := handler.NewDeployedProductHandler(activeDeployedProductSvc)
 
 	// This service's own in-process SLA engine (internal/service/sla_engine_service.go)
@@ -1508,7 +1508,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// instance's project/deployment/deployed-product references on this data
 	// source.
 	instanceRepo := repository.NewInstanceRepository(repository.NewScoped(db))
-	activeInstanceSvc := service.NewInstanceService(instanceRepo)
+	activeInstanceSvc := service.NewInstanceService(instanceRepo, accessSvc)
 	instanceHandler := handler.NewInstanceHandler(activeInstanceSvc)
 
 	// Postgres-only: ServiceNow has no air-gapped field to read or mirror.
@@ -1916,20 +1916,22 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		mux.HandleFunc("PUT /team-schedule/rotas/{code}/special-rotation", rotaGenerateHandler.SetRotaSpecialRotation)
 	}
 	if announcementRequestHandler != nil {
-		mux.HandleFunc("POST /announcement-requests", announcementRequestHandler.CreateAnnouncementRequest)
-		mux.HandleFunc("GET /announcement-requests/{id}", announcementRequestHandler.GetAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/search", announcementRequestHandler.SearchAnnouncementRequests)
-		mux.HandleFunc("PATCH /announcement-requests/{id}", announcementRequestHandler.UpdateAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/dry-run", announcementRequestHandler.RecordAnnouncementRequestDryRun)
-		mux.HandleFunc("POST /announcement-requests/{id}/submit", announcementRequestHandler.SubmitAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/approve", announcementRequestHandler.ApproveAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/schedule", announcementRequestHandler.ScheduleAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/auto-publish", announcementRequestHandler.AutoPublishAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/publish", announcementRequestHandler.PublishAnnouncementRequest)
-		mux.HandleFunc("POST /announcement-requests/{id}/updates", announcementRequestHandler.CreateAnnouncementRequestUpdate)
-		mux.HandleFunc("GET /announcement-requests/{id}/updates", announcementRequestHandler.ListAnnouncementRequestUpdates)
-		mux.HandleFunc("POST /announcement-requests/{id}/deliveries", announcementRequestHandler.RecordAnnouncementRequestDeliveries)
-		mux.HandleFunc("GET /announcement-requests/{id}/deliveries", announcementRequestHandler.ListAnnouncementRequestDeliveries)
+		// Internal callers only: announcement requests are staff workflow data with
+		// no customer-portal caller.
+		mux.HandleFunc("POST /announcement-requests", internalOnly(accessSvc, announcementRequestHandler.CreateAnnouncementRequest))
+		mux.HandleFunc("GET /announcement-requests/{id}", internalOnly(accessSvc, announcementRequestHandler.GetAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/search", internalOnly(accessSvc, announcementRequestHandler.SearchAnnouncementRequests))
+		mux.HandleFunc("PATCH /announcement-requests/{id}", internalOnly(accessSvc, announcementRequestHandler.UpdateAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/dry-run", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestDryRun))
+		mux.HandleFunc("POST /announcement-requests/{id}/submit", internalOnly(accessSvc, announcementRequestHandler.SubmitAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/approve", internalOnly(accessSvc, announcementRequestHandler.ApproveAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/schedule", internalOnly(accessSvc, announcementRequestHandler.ScheduleAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/auto-publish", internalOnly(accessSvc, announcementRequestHandler.AutoPublishAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/publish", internalOnly(accessSvc, announcementRequestHandler.PublishAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.CreateAnnouncementRequestUpdate))
+		mux.HandleFunc("GET /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestUpdates))
+		mux.HandleFunc("POST /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestDeliveries))
+		mux.HandleFunc("GET /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestDeliveries))
 	}
 	if customerHealthHandler != nil {
 		// internalOnly: this is internal CSM risk-tracking data with no
@@ -2030,6 +2032,12 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	mux.HandleFunc("POST /project-opportunity-links/search", projectOpportunityLinkHandler.SearchProjectOpportunityLinks)
 	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
 	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
+	// The account closure process's bulk read: open projects with their account,
+	// staff contacts, opportunities and unpaid invoices. Only the closure job
+	// reads it, so a service credential only, as for the reopen check: a user
+	// token, internal or not, is refused.
+	acpProjectHandler := handler.NewACPProjectHandler(service.NewACPProjectService(repository.NewACPProjectRepository(db), accessSvc))
+	mux.HandleFunc("POST /acp/projects/search", serviceOnly(accessSvc, acpProjectHandler.SearchACPProjects))
 	// Counts per onboarding owner / status / region for dashboard widgets.
 	if db != nil {
 		projectAggregateHandler := handler.NewProjectAggregateHandler(service.NewProjectAggregateService(repository.NewProjectAggregateRepository(repository.NewScoped(db)), accessSvc))
@@ -2454,16 +2462,18 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 
 	return middleware.CorrelationID(
-		middleware.Recovery(
-			middleware.Logger(
-				middleware.UserIDToken(
-					auth.Middleware(tokenValidator)(
-						// Timeout wraps the identity lookup too: for an external caller
-						// with no cached identity, ResolveScope runs two database
-						// queries on the request context, and they must share the
-						// same deadline as the handler instead of running unbounded.
-						middleware.Timeout(cfg.RequestTimeout)(
-							callerIdentityMiddleware(accessSvc)(mux),
+		middleware.UserAgent(
+			middleware.Recovery(
+				middleware.Logger(
+					middleware.UserIDToken(
+						auth.Middleware(tokenValidator)(
+							// Timeout wraps the identity lookup too: for an external caller
+							// with no cached identity, ResolveScope runs two database
+							// queries on the request context, and they must share the
+							// same deadline as the handler instead of running unbounded.
+							middleware.Timeout(cfg.RequestTimeout)(
+								callerIdentityMiddleware(accessSvc)(mux),
+							),
 						),
 					),
 				),

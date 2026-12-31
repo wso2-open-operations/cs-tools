@@ -115,6 +115,15 @@ type WebSocketHandler struct {
 	entity  entityCommentCreator
 	auth    wsTokenValidator
 	upgrade websocket.Upgrader
+	// staff exempts WSO2 staff from the restricted-project refusal, as entity-service
+	// leaves them unrestricted. nil treats every caller as a customer.
+	staff middleware.StaffChecker
+}
+
+// WithStaffChecker returns h with the staff exemption set.
+func (h *WebSocketHandler) WithStaffChecker(c middleware.StaffChecker) *WebSocketHandler {
+	h.staff = c
+	return h
 }
 
 // NewWebSocketHandler creates a WebSocketHandler backed by the given AI chat
@@ -289,11 +298,21 @@ func (h *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 	// Resolved once here, not per message: projectID is fixed for the lifetime
 	// of the connection. Failing before the upgrade also means the caller gets a
 	// real HTTP status instead of an immediate WebSocket close.
-	project, err := h.entity.GetProject(ctx, projectID)
+	//
+	// Asked with suspended projects visible, so a suspended project is answered
+	// with its own 403 instead of a 404 (every other entity-service call leaves
+	// suspended projects out); messages on the open socket are checked again, see
+	// projectOpen.
+	project, err := h.entity.GetProject(entity.WithSuspendedProjectsVisible(ctx), projectID)
 	if err != nil {
 		slog.ErrorContext(ctx, "websocket: failed to resolve project account",
 			"userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to open the chat connection.")
+		return
+	}
+	if isProjectSuspended(project) {
+		slog.WarnContext(ctx, "request blocked: project is suspended", "userID", user.UserID, "projectID", projectID, "path", r.URL.Path)
+		writeError(w, http.StatusForbidden, "This project is suspended.")
 		return
 	}
 	// Fall back to the project ID when entity-service reports no account, which
@@ -355,6 +374,14 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 		return
 	}
 
+	// A project can be suspended while a socket is open, and the connection check
+	// above ran only once. Every message past the ping (a chat turn or a side
+	// channel) confirms the project is still open before anything reaches the AI
+	// agent or entity-service.
+	if !h.projectOpen(ctx, conn, user, projectID) {
+		return
+	}
+
 	// Side-channel messages — an answer rating, or a request to raise a token
 	// limit. Dispatched before everything below, because none of it applies to
 	// them and all of it causes harm:
@@ -378,7 +405,7 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 	// a write-after-close race, and it would diverge from the Ballerina backend,
 	// whose onMessage also forwards these inline.
 	if msgType, _ := parsed["type"].(string); msgType == msgTypeFeedback || msgType == msgTypeTokenIncreaseRequest {
-		h.handleSideChannel(ctx, conn, user, projectID, activeConvID, msgType, parsed)
+		h.handleSideChannel(ctx, conn, user, projectID, accountID, activeConvID, msgType, parsed)
 		return
 	}
 
@@ -391,6 +418,13 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 			_ = writeWSJSON(conn, wsEvent{
 				Type:    "error",
 				Message: "Invalid conversation ID.",
+			})
+			return
+		}
+		if !h.conversationAllowed(ctx, user, projectID, conversationID, activeConvID) {
+			_ = writeWSJSON(conn, wsEvent{
+				Type:    "error",
+				Message: "Conversation not found.",
 			})
 			return
 		}
@@ -529,6 +563,49 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 	}
 }
 
+// projectOpen reports whether the connection's project still accepts messages. A
+// suspended or restricted project, or a lookup that fails, refuses the message (fail closed) with
+// an error event, and the AI agent is never called. The read is live: the socket
+// can outlive the suspension by hours.
+func (h *WebSocketHandler) projectOpen(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID string) bool {
+	project, err := h.entity.GetProject(entity.WithSuspendedProjectsVisible(ctx), projectID)
+	if err != nil {
+		slog.WarnContext(ctx, "websocket: could not confirm the project is open; message refused",
+			"userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
+		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "Failed to process message."})
+		return false
+	}
+	if isProjectSuspended(project) {
+		slog.WarnContext(ctx, "request blocked: project is suspended", "userID", user.UserID, "projectID", projectID, "path", "/ws")
+		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "This project is suspended."})
+		return false
+	}
+	// A chat turn writes (a conversation and its comments), and a restricted
+	// project can be read but not changed.
+	if isProjectRestricted(project) && !middleware.CallerIsStaff(ctx, h.staff) {
+		slog.WarnContext(ctx, "request blocked: project is restricted", "userID", user.UserID, "projectID", projectID, "path", "/ws")
+		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "This project is restricted."})
+		return false
+	}
+	return true
+}
+
+// conversationAllowed reports whether a conversation id supplied by the client
+// may be used on this connection: it has to belong to the connection's project
+// and be readable by the caller (see requireConversationInProject). The
+// connection's active conversation is only ever set to an id that was created
+// here or has already passed this check, so it is not read again.
+func (h *WebSocketHandler) conversationAllowed(ctx context.Context, user *middleware.UserInfo, projectID, conversationID string, activeConvID *string) bool {
+	if activeConvID != nil && *activeConvID != "" && strings.EqualFold(*activeConvID, conversationID) {
+		return true
+	}
+	if err := requireConversationInProject(ctx, h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(ctx, "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		return false
+	}
+	return true
+}
+
 // handleSideChannel forwards a rating or token-increase request to the AI agent
 // and pipes the acknowledgement back, bypassing the chat-turn path entirely.
 //
@@ -539,7 +616,7 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 // name into a durable audit row. So the field is either this session's user or
 // absent, never client-supplied — the upstream falls back to the account when it
 // is absent. Mirrors the Ballerina backend's onMessage side-channel branch.
-func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID string, activeConvID *string, msgType string, parsed map[string]any) {
+func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID, accountID string, activeConvID *string, msgType string, parsed map[string]any) {
 	conversationID, _ := parsed["conversationId"].(string)
 	conversationID = dashIfSysID(conversationID)
 	if conversationID == "" && activeConvID != nil && *activeConvID != "" {
@@ -553,6 +630,14 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 		slog.ErrorContext(ctx, "discarding side-channel message: no usable conversation id", "userID", user.UserID, "msgType", msgType)
 		return
 	}
+	if !h.conversationAllowed(ctx, user, projectID, conversationID, activeConvID) {
+		return
+	}
+
+	// Use the verified id for the whole frame.
+	setConversationID(parsed, conversationID)
+	// The account id comes from the session's project, as on the chat path.
+	setFrameField(parsed, "accountId", accountID)
 
 	payload, dropped, err := stampRequestedBy(parsed, user.Email)
 	if err != nil {
@@ -570,6 +655,27 @@ func (h *WebSocketHandler) handleSideChannel(ctx context.Context, conn *websocke
 	if err := h.ai.SendSideChannel(ctx, agentSessionID, string(payload), conn); err != nil {
 		slog.ErrorContext(ctx, "aichatagent SendSideChannel failed", "userID", user.UserID, "conversationID", conversationID, "msgType", msgType, "err", summarizeErr(err))
 	}
+}
+
+// setConversationID makes id the only conversation identifier in the frame.
+func setConversationID(parsed map[string]any, id string) {
+	setFrameField(parsed, "conversationId", id)
+}
+
+// setFrameField makes value the only occurrence of the field in the frame:
+// every key that spells it (any casing, with or without "_" or "-") is removed
+// and the canonical key is set to the given value.
+func setFrameField(parsed map[string]any, canonical, value string) {
+	norm := func(k string) string {
+		return strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(k))
+	}
+	want := norm(canonical)
+	for k := range parsed {
+		if norm(k) == want {
+			delete(parsed, k)
+		}
+	}
+	parsed[canonical] = value
 }
 
 // stampRequestedBy rewrites the requester on a side-channel payload from the

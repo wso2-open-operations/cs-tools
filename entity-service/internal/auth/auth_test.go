@@ -389,3 +389,21 @@ func TestMiddleware_ScopeToMembershipsHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestMiddleware_ExcludeSuspendedProjectsHeader(t *testing.T) {
+	v := staticValidator(newKey(t))
+	for name, tc := range map[string]struct {
+		headers map[string]string
+		want    bool
+	}{
+		"absent":       {nil, false},
+		"exactly true": {map[string]string{ExcludeSuspendedProjectsHeader: "true"}, true},
+		"other casing": {map[string]string{ExcludeSuspendedProjectsHeader: "TRUE"}, false},
+		"other value":  {map[string]string{ExcludeSuspendedProjectsHeader: "1"}, false},
+		"false":        {map[string]string{ExcludeSuspendedProjectsHeader: "false"}, false},
+	} {
+		if _, id, _ := run(t, v, tc.headers); id.ExcludeSuspendedProjects != tc.want {
+			t.Errorf("%s: ExcludeSuspendedProjects = %v, want %v", name, id.ExcludeSuspendedProjects, tc.want)
+		}
+	}
+}

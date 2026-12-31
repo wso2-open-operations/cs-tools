@@ -74,6 +74,7 @@ func TestCaseService_InternalAndOrdinaryCommentUseTheirOwnRepositoryMethod(t *te
 					createCaseCommentAsSystem: ok("system"),
 				},
 				userRepo: actorUserRepo(t),
+				access:   alwaysUnrestrictedAccess{},
 			}
 
 			if _, err := tc.call(svc); err != nil {
@@ -90,7 +91,7 @@ func TestCaseService_InternalAndOrdinaryCommentUseTheirOwnRepositoryMethod(t *te
 // a missing token is refused by both: the internal operation is not a way
 // around identification.
 func TestCaseService_InternalCommentStillRequiresACaller(t *testing.T) {
-	svc := &caseService{repo: &stubCaseRepo{}, userRepo: actorUserRepo(t)}
+	svc := &caseService{repo: &stubCaseRepo{}, userRepo: actorUserRepo(t), access: alwaysUnrestrictedAccess{}}
 	req := domain.CreateCaseCommentRequest{CaseID: "55555555-5555-5555-5555-555555555555", Type: domain.CommentTypeWorkNote, Content: "note"}
 
 	if _, err := svc.CreateInternalCaseComment(context.Background(), req); err == nil {

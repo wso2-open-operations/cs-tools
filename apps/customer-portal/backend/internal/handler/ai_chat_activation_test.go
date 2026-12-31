@@ -119,9 +119,10 @@ func TestSendConversationMessage_DoesNotReactivateANonOpenConversation(t *testin
 	}
 }
 
-// A failed GetConversation must not fail the request or activate.
+// A failed GetConversation after the reply was saved must not fail the request
+// or activate. The first read is the project check, which has to succeed.
 func TestSendConversationMessage_ActivationSkippedWhenGetConversationFails(t *testing.T) {
-	ai, ent := &chatSpy{}, &convEntity{conversationErr: errors.New("upstream unavailable")}
+	ai, ent := &chatSpy{}, &convEntity{conversationErr: errors.New("upstream unavailable"), conversationErrFrom: 2}
 	h := NewAIChatHandler(ai, ent)
 
 	req := authed(httptest.NewRequest(http.MethodPost,

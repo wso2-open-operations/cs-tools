@@ -48,7 +48,8 @@ func NewSalesforceReadRepository(db *pgxpool.Pool) SalesforceReadRepository {
 }
 
 const (
-	sfOpportunitySelect = `SELECT o.id::text, o.name, a.id::text, a.name, o.eula_version, o.eula_version_decimal::text, o.stage, o.sf_id
+	sfOpportunityColumns = `o.id::text, o.name, a.id::text, a.name, o.eula_version, o.eula_version_decimal::text, o.stage, o.sf_id`
+	sfOpportunitySelect  = `SELECT ` + sfOpportunityColumns + `
 	FROM sf_opportunity o LEFT JOIN account a ON a.id = o.account_id`
 	sfInvoiceSelect = `SELECT i.id::text, i.name, i.invoiced_amount::text,
 	to_char(i.invoice_date, 'YYYY-MM-DD'), to_char(i.invoiced_paid_date, 'YYYY-MM-DD'),

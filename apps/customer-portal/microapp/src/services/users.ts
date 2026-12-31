@@ -97,7 +97,6 @@ function toMe(dto: MeDto): Me {
     email: dto.email,
     firstName: stripStaffNameMarker(dto.firstName),
     lastName: stripStaffNameMarker(dto.lastName),
-    phoneNumber: dto.phoneNumber ?? undefined,
     timezone: dto.timeZone ?? undefined,
     roles: dto.roles,
     isReadOnly: dto.isReadOnly ?? false,

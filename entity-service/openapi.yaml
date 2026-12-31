@@ -5518,6 +5518,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may set the closure-state, closureState, suspension process and onboarding fields."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Missing or invalid x-user-id-token header, and not an allow-listed internal client.
           content:
@@ -5588,6 +5594,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /acp/projects/search:
+    post:
+      summary: "Bulk read of open projects for the account closure process."
+      description: "One keyset page of the projects whose closure state is Open, ordered by id, each with its account, the linked opportunities that have at least one unpaid invoice, and those invoices. No closure rules are applied. For any internal service credential (a client in M2M_CLIENT_IDS); a user token, internal or not, is refused. Its caller is csm-scheduled-tasks."
+      security:
+        - clientAssertion: []
+      operationId: searchAcpProjects
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchACPProjectsRequest"
+      responses:
+        "200":
+          description: "One page of open projects."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchACPProjectsResponse"
+        "400":
+          description: "Invalid body, limit or cursor."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: "Missing or invalid credentials."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "The caller is not a service credential: not an internal caller, or a user token was sent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/search:
     post:
       summary: Search projects by name, key, or subscription type.
@@ -8125,7 +8176,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "403":
-          description: The caller may not do this (a type transfer is for internal callers only).
+          description: "The caller may not do this. A type transfer is for internal callers only, and so are the support-team-owned fields: severity, workState, assigneeEmail, parentId, acknowledge, markFixIssued, the three fix ETAs, relatedCaseId, workaroundProvided and autocloseHoldUntil."
           content:
             application/json:
               schema:
@@ -8616,6 +8667,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may add a work_note or activity entry."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -8649,6 +8706,12 @@ paths:
                 $ref: '#/components/schemas/SearchCaseCommentsResponse'
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may read work notes."
           content:
             application/json:
               schema:
@@ -8703,6 +8766,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may tag a case."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
           content:
@@ -8750,6 +8819,12 @@ paths:
           description: Tag detached.
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may remove a case tag."
           content:
             application/json:
               schema:
@@ -8912,6 +8987,12 @@ paths:
                 $ref: '#/components/schemas/CreateCommentResponse'
         "400":
           description: Bad request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may add a work_note entry."
           content:
             application/json:
               schema:
@@ -17524,6 +17605,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden. Only an internal caller may read work notes."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
           content:
@@ -21561,6 +21648,11 @@ paths:
       description: >
         projectIds, deploymentIds, and deployedProductIds in filters are mutually exclusive —
         at most one may be non-empty.
+        For a caller restricted to specific projects, the whole request is accepted or refused as one unit:
+        every ID in the one non-empty ID filter must resolve to a project the caller can use. If any
+        single ID does not, the request fails with 404 and no rows are returned for the other IDs. The
+        response does not say which ID caused the failure. To recover, refresh the ID list from a current
+        source, or send the IDs in separate requests and skip the ones that fail.
       operationId: searchInstances
       requestBody:
         required: true
@@ -21587,6 +21679,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: A requested ID is not available to the caller. The whole request is refused and no rows are returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
           content:
@@ -21606,6 +21704,11 @@ paths:
       description: >
         filters.startDate/endDate are required. projectIds, deploymentIds, and
         deployedProductIds are mutually exclusive — at most one may be non-empty.
+        For a caller restricted to specific projects, the whole request is accepted or refused as one unit:
+        every ID in the one non-empty ID filter must resolve to a project the caller can use. If any
+        single ID does not, the request fails with 404 and no rows are returned for the other IDs. The
+        response does not say which ID caused the failure. To recover, refresh the ID list from a current
+        source, or send the IDs in separate requests and skip the ones that fail.
       operationId: searchInstanceMetrics
       requestBody:
         required: true
@@ -21628,6 +21731,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: A requested ID is not available to the caller. The whole request is refused and no rows are returned.
           content:
             application/json:
               schema:
@@ -26432,6 +26541,41 @@ components:
             Only projects whose closure state is any of the given values (the
             include-side counterpart of excludeClosureStates; a project with no
             recorded closure state matches none).
+        productIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+          description: >-
+            Only projects with an active deployment running an active deployed
+            product of any of these products. Together with productVersionIds and
+            deploymentTypes it must hold for the SAME deployment, so "IS 5.2.0 in
+            QA" does not match "IS 5.2.0 in a primary production deployment". At
+            most 100 values; a value that is not a UUID is a 400.
+        productVersionIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+          description: >-
+            Only projects with an active deployment running an active deployed
+            product of any of these product versions. Same-deployment rule and
+            limits as productIds.
+        deploymentTypes:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            enum: [primary_production, staging, qa, stress, uat, development]
+          description: >-
+            Only projects with an active deployment of any of these types (matched
+            ignoring case; an unknown type is a 400). On its own it does not need a
+            product, so a project with a production deployment that runs nothing
+            still matches; with productIds or productVersionIds it applies to the
+            same deployment. A deactivated deployment or deployed product never
+            counts.
         suspensionProcessOverridden:
           type: boolean
           description: >-
@@ -28654,7 +28798,9 @@ components:
           type: string
           format: email
         user:
-          $ref: '#/components/schemas/UserReference'
+          description: The watcher as a user reference. Its `id` is the watcher's user id, the same as this entry's `id`.
+          allOf:
+            - $ref: '#/components/schemas/UserReference'
 
     CreateCaseRequest:
       type: object
@@ -29366,6 +29512,103 @@ components:
           type: string
           format: uuid
           description: Restrict to opportunities linked to this account.
+
+    SearchACPProjectsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        limit:
+          type: integer
+          default: 50
+          maximum: 100
+          description: "Page size."
+        afterId:
+          type: string
+          description: "The nextAfterId of the previous page. Empty or absent for the first page."
+
+    SearchACPProjectsResponse:
+      type: object
+      required: [projects, nextAfterId]
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/ACPProject"
+        nextAfterId:
+          type: string
+          format: uuid
+          nullable: true
+          description: "Cursor of the next page, null on the last one."
+
+    ACPProject:
+      type: object
+      required: [id, name, key, sfId, subscriptionType, startDate, endDate, closureState, endDateClosureState, invoiceDueDateClosureState, complianceViolationClosureState, complianceViolationDate, suspensionProcessState, suspensionProcessOverridden, account, opportunities]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        key: { type: string }
+        sfId: { type: string, nullable: true }
+        subscriptionType: { type: string, description: "Empty when the project has no type." }
+        startDate: { type: string, format: date-time, nullable: true }
+        endDate: { type: string, format: date-time, nullable: true }
+        closureState: { type: string, nullable: true }
+        endDateClosureState: { type: string, nullable: true }
+        invoiceDueDateClosureState: { type: string, nullable: true }
+        complianceViolationClosureState: { type: string, nullable: true }
+        complianceViolationDate: { type: string, format: date, nullable: true }
+        suspensionProcessState: { type: object, nullable: true, additionalProperties: true }
+        suspensionProcessOverridden: { type: boolean }
+        account:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ACPAccount"
+          nullable: true
+          description: "Null when the project has no linked account."
+        opportunities:
+          type: array
+          description: "Linked opportunities with at least one unpaid invoice, each once."
+          items:
+            $ref: "#/components/schemas/ACPOpportunity"
+
+    ACPAccount:
+      type: object
+      # Nullable here too: every allOf member must accept the null, and this
+      # schema is used only by ACPProject.account, which may be null.
+      nullable: true
+      required: [id, name, isPartner, hasPrimaryPartner, lifeCycle, accountManager, renewalAccountManager, technicalOwner]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        isPartner: { type: boolean, nullable: true }
+        hasPrimaryPartner: { type: boolean, nullable: true }
+        lifeCycle: { type: string, nullable: true }
+        accountManager:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+        renewalAccountManager:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+        technicalOwner:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+
+    ACPOpportunity:
+      allOf:
+        - $ref: "#/components/schemas/Opportunity"
+        - type: object
+          required: [invoices]
+          properties:
+            invoices:
+              type: array
+              description: "The opportunity's invoices that have no paid date."
+              items:
+                $ref: "#/components/schemas/Invoice"
 
     Opportunity:
       type: object

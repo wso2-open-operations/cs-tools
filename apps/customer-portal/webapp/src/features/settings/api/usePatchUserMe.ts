@@ -27,7 +27,6 @@ import type { UserDetails } from "@features/settings/types/users";
 import { parseApiResponseMessage } from "@utils/ApiError";
 
 export interface PatchUserMeResponse {
-  phoneNumber?: string;
   timeZone?: string;
 }
 
@@ -87,14 +86,6 @@ export function usePatchUserMe(): UseMutationResult<
                   data.timeZone !== undefined
                     ? data.timeZone
                     : variables.timeZone,
-              }
-            : {}),
-          ...(variables.phoneNumber !== undefined
-            ? {
-                phoneNumber:
-                  data.phoneNumber !== undefined
-                    ? data.phoneNumber
-                    : variables.phoneNumber,
               }
             : {}),
         };

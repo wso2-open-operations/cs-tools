@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   AdapterDateFns,
   Box,
@@ -289,6 +290,7 @@ export default function ChangeRequestsFilterBar({
             value={searchText}
             onChange={(e) => changeSearchText(e.target.value)}
             slotProps={{
+              htmlInput: { maxLength: SEARCH_QUERY_MAX_LENGTH },
               input: {
                 startAdornment: (
                   <InputAdornment position="start">

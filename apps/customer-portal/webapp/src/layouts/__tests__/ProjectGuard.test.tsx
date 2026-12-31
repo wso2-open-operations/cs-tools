@@ -33,6 +33,10 @@ vi.mock("@features/settings/api/useGetUserDetails", () => ({
   default: () => mockUseGetUserDetails(),
 }));
 
+vi.mock("@components/error/ErrorRecoveryAction", () => ({
+  default: () => <button type="button">Recovery action</button>,
+}));
+
 vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router")>();
   return {
@@ -215,5 +219,37 @@ describe("ProjectGuard", () => {
       </MemoryRouter>,
     );
     expect(screen.getByTestId("outlet")).toBeInTheDocument();
+  });
+
+  describe("error copy", () => {
+    const renderGuard = () =>
+      render(
+        <MemoryRouter initialEntries={["/projects/proj/dashboard"]}>
+          <ErrorPageProvider>
+            <Routes>
+              <Route path="/projects/:projectId/*" element={<ProjectGuard />} />
+            </Routes>
+          </ErrorPageProvider>
+        </MemoryRouter>,
+      );
+
+    it.each([
+      [403, "Forbidden"],
+      [404, "Not Found"],
+    ])("shows access copy and a recovery action for %i", (status, text) => {
+      mockUseGetProjectDetails.mockReturnValue({
+        data: undefined,
+        error: new ApiError(status, text, "backend reason that must not leak"),
+        isLoading: false,
+      });
+      renderGuard();
+
+      expect(
+        screen.getByText("You don't have access to this project, or it doesn't exist."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/try again later/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/backend reason/)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Recovery action" })).toBeInTheDocument();
+    });
   });
 });

@@ -28,20 +28,12 @@ import {
   TextField,
   Typography,
 } from "@wso2/oxygen-ui";
-import { ExternalLink, Lock, PencilLine, X } from "@wso2/oxygen-ui-icons-react";
+import { ExternalLink, Lock, X } from "@wso2/oxygen-ui-icons-react";
 import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import useGetMetadata from "@api/useGetMetadata";
 import { usePatchUserMe } from "@features/settings/api/usePatchUserMe";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useSuccessBanner } from "@context/success-banner/SuccessBannerContext";
-import {
-  formatPhoneForDisplay,
-  parseE164ToCountryCode,
-  PHONE_COUNTRY_OPTIONS,
-  toE164FromCountryCode,
-  validatePhoneE164,
-  type PhoneCountryOption,
-} from "@features/settings/utils/phone";
 import { getRoleLabel } from "@features/settings/utils/settings";
 import { resolveDisplayTimeZone } from "@utils/dateTime";
 import { joinStaffName } from "@utils/staffNameMarker";
@@ -85,7 +77,7 @@ export interface UserProfileModalProps {
 }
 
 /**
- * Large modal displaying user profile with editable phone number and time zone.
+ * Large modal displaying user profile with editable time zone.
  *
  * @param {UserProfileModalProps} props - open, onClose.
  * @returns {JSX.Element} The profile modal.
@@ -100,137 +92,49 @@ export default function UserProfileModal({
   const { data: metadata } = useGetMetadata();
   const patchUserMe = usePatchUserMe();
 
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [countryCode, setCountryCode] = useState("US");
-  const [nationalNumber, setNationalNumber] = useState("");
   const [timeZone, setTimeZone] = useState("");
-  const [isPhoneEditing, setIsPhoneEditing] = useState(false);
 
   // Initialize form state when modal opens
   useEffect(() => {
     if (open && userDetails) {
-      const raw = userDetails.phoneNumber ?? "";
-      const { countryCode: cc, nationalNumber: nn } =
-        parseE164ToCountryCode(raw);
       queueMicrotask(() => {
-        setPhoneNumber(raw);
-        setCountryCode(cc);
-        setNationalNumber(nn);
         setTimeZone(userDetails.timeZone ?? "");
-        setIsPhoneEditing(false);
       });
     }
   }, [open, userDetails]);
 
-  const handlePhoneCountryChange = useCallback(
-    (e: { target: { value: unknown } }) =>
-      setCountryCode(String(e.target.value ?? "US")),
-    [],
-  );
-  const handlePhoneNumberChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) =>
-      setNationalNumber(e.target.value.replace(/\D/g, "").slice(0, 15)),
-    [],
-  );
   const handleTimeZoneChange = useCallback(
     (e: { target: { value: unknown } }) =>
       setTimeZone(String(e.target.value ?? "")),
     [],
   );
 
-  const resetPhoneDraft = useCallback(() => {
-    if (userDetails) {
-      const raw = userDetails.phoneNumber ?? "";
-      const { countryCode: cc, nationalNumber: nn } = parseE164ToCountryCode(raw);
-      setCountryCode(cc);
-      setNationalNumber(nn);
-    }
-  }, [userDetails]);
-
   const handleSave = useCallback(() => {
     if (!userDetails) return;
 
-    const e164 = toE164FromCountryCode(countryCode, nationalNumber);
-    const phoneError = validatePhoneE164(e164);
-    if (phoneError) {
-      showError(phoneError);
-      return;
-    }
-
-    const payload: { phoneNumber?: string; timeZone?: string } = {};
-    if (String(userDetails.phoneNumber ?? "") !== e164) {
-      payload.phoneNumber = e164;
-    }
-    if (String(userDetails.timeZone ?? "") !== timeZone) {
-      payload.timeZone = timeZone;
-    }
-
-    if (Object.keys(payload).length === 0) {
+    if (String(userDetails.timeZone ?? "") === timeZone) {
       onClose();
       return;
     }
 
-    patchUserMe.mutate(payload, {
-      onSuccess: (response) => {
-        const hasPhoneInPayload = payload.phoneNumber !== undefined;
-        const hasTimeZoneInPayload = payload.timeZone !== undefined;
-        const isPhoneUpdated =
-          !hasPhoneInPayload || response?.phoneNumber === payload.phoneNumber;
-        const isTimeZoneUpdated =
-          !hasTimeZoneInPayload || response?.timeZone === payload.timeZone;
-        const isSuccessfulUpdate = isPhoneUpdated && isTimeZoneUpdated;
-        const shouldReloadForTimeZone =
-          hasTimeZoneInPayload && isTimeZoneUpdated;
-
-        if (!isSuccessfulUpdate) {
-          if (hasPhoneInPayload && hasTimeZoneInPayload) {
-            showError("Failed to update phone number and time zone.");
-          } else if (hasPhoneInPayload) {
-            showError("Failed to update phone number.");
-          } else if (hasTimeZoneInPayload) {
+    patchUserMe.mutate(
+      { timeZone },
+      {
+        onSuccess: (response) => {
+          if (response?.timeZone !== timeZone) {
             showError("Failed to update time zone.");
-          } else {
-            showError("Failed to update profile.");
+            return;
           }
-          return;
-        }
 
-        showSuccess("Profile updated successfully");
-        if (shouldReloadForTimeZone) {
+          showSuccess("Profile updated successfully");
           window.location.reload();
-          return;
-        }
-        onClose();
+        },
+        onError: (err) => {
+          showError(err?.message || "Failed to update profile");
+        },
       },
-      onError: (err) => {
-        const msg = err?.message ?? "";
-        const hasPhoneInPayload = payload.phoneNumber !== undefined;
-        const isValidationError =
-          hasPhoneInPayload &&
-          (/invalid|validation/i.test(msg) ||
-            (msg.includes("400") && /phone|format/i.test(msg)));
-        const isGenericPhoneFailure =
-          hasPhoneInPayload &&
-          /failed to update phone|update phone number/i.test(msg);
-        if (isValidationError) {
-          showError("Please enter a valid phone number");
-        } else if (isGenericPhoneFailure) {
-          showError("Something went wrong while updating phone number.");
-        } else {
-          showError(msg || "Failed to update profile");
-        }
-      },
-    });
-  }, [
-    userDetails,
-    countryCode,
-    nationalNumber,
-    timeZone,
-    patchUserMe,
-    showSuccess,
-    showError,
-    onClose,
-  ]);
+    );
+  }, [userDetails, timeZone, patchUserMe, showSuccess, showError, onClose]);
 
   const handleClose = useCallback(() => {
     if (!patchUserMe.isPending) {
@@ -474,102 +378,6 @@ export default function UserProfileModal({
                           }}
                         />
                       </Box>
-                    </Box>
-                    <Box
-                      sx={{ display: "flex", flexDirection: "column", gap: 1 }}
-                    >
-                      <Typography variant="body2" fontWeight={500}>
-                        Mobile Number
-                      </Typography>
-                      {isPhoneEditing ? (
-                        <Box
-                          sx={{
-                            display: "flex",
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 2,
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <FormControl
-                            size="small"
-                            sx={{ minWidth: 200 }}
-                            disabled={patchUserMe.isPending}
-                          >
-                            <Select
-                              labelId="country-code-label"
-                              id="country-code-select"
-                              value={countryCode}
-                              onChange={handlePhoneCountryChange}
-                              displayEmpty
-                              size="small"
-                              aria-label="Country code"
-                            >
-                              {PHONE_COUNTRY_OPTIONS.map((o: PhoneCountryOption) => (
-                                <MenuItem
-                                  key={o.countryCode}
-                                  value={o.countryCode}
-                                >
-                                  {o.flag} {o.label}
-                                </MenuItem>
-                              ))}
-                            </Select>
-                          </FormControl>
-                          <TextField
-                            id="phone-number-input"
-                            placeholder="Phone number"
-                            value={nationalNumber}
-                            onChange={handlePhoneNumberChange}
-                            size="small"
-                            disabled={patchUserMe.isPending}
-                            sx={{ minWidth: 250, flex: 1 }}
-                            inputProps={{ inputMode: "tel", "aria-label": "Phone number" }}
-                          />
-                          <Button
-                            variant="text"
-                            size="small"
-                            onClick={() => {
-                              resetPhoneDraft();
-                              setIsPhoneEditing(false);
-                            }}
-                            disabled={patchUserMe.isPending}
-                          >
-                            Cancel
-                          </Button>
-                        </Box>
-                      ) : (
-                        <Box
-                          sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 2,
-                          }}
-                        >
-                          <TextField
-                            value={
-                              formatPhoneForDisplay(phoneNumber) || "Not set"
-                            }
-                            size="small"
-                            disabled
-                            fullWidth
-                            InputProps={{
-                              readOnly: true,
-                            }}
-                          />
-                          <IconButton
-                            size="small"
-                            aria-label="Edit phone number"
-                            onClick={() => setIsPhoneEditing(true)}
-                            disabled={patchUserMe.isPending}
-                            sx={{
-                              border: 1,
-                              borderColor: "divider",
-                            }}
-                          >
-                            <PencilLine size={16} />
-                          </IconButton>
-                        </Box>
-                      )}
                     </Box>
                     <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
                       <Box

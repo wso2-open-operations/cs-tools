@@ -68,7 +68,7 @@ func TestRenderCasePagingEmail(t *testing.T) {
 		">Already notified</td>", "Atlas Lead (Atlas ABT Team Lead), 14:05 IST",
 		"CRE Head in 10m",
 		`href="https://csm.example/cases/abc"`, ">View case</a>",
-		wso2LogoURL,
+		defaultLogoURL,
 		"WSO2 LLC. All rights reserved.",
 		"</html>",
 	} {

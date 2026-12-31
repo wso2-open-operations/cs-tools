@@ -62,10 +62,7 @@ func MapUserMe(u entity.GetUserMeResponse) UserMeResponse {
 	}
 }
 
-// UserUpdateResponse is the portal's response for PATCH /users/me. Only the
-// fields that were actually updated are set — phoneNumber via SCIM,
-// timeZone via entity-service.
+// UserUpdateResponse is the portal's response for PATCH /users/me.
 type UserUpdateResponse struct {
-	PhoneNumber *string `json:"phoneNumber,omitempty"`
-	TimeZone    *string `json:"timeZone,omitempty"`
+	TimeZone *string `json:"timeZone,omitempty"`
 }

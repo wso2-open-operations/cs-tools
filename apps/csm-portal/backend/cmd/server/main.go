@@ -1138,8 +1138,10 @@ func main() {
 		Handler: middleware.SecurityHeaders(
 			middleware.CORS(splitComma(os.Getenv("CORS_ALLOWED_ORIGINS")))(
 				middleware.CorrelationID(
-					authMiddleware(
-						middleware.Logger(mux),
+					middleware.UserAgent(
+						authMiddleware(
+							middleware.Logger(mux),
+						),
 					),
 				),
 			),

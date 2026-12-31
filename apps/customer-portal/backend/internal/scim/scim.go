@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -119,31 +118,6 @@ func (c *Client) searchUser(ctx context.Context, email string, attributes []stri
 		info.LastName = found.Name.FamilyName
 	}
 	return info, nil
-}
-
-// UpdateUserPhone updates the mobile phone number for the given user via a
-// SCIM PATCH and returns the updated phone number extracted from the response.
-// email selects the SCIM organization the user lives in.
-func (c *Client) UpdateUserPhone(ctx context.Context, userID, email, mobile string) (*string, error) {
-	reqBody, err := json.Marshal(scimUpdateRequest{
-		PhoneNumber: &scimPhonePayload{Mobile: mobile},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("scim: encode update request: %w", err)
-	}
-
-	path := "/organizations/" + orgForEmail(email) + "/users/" + url.PathEscape(userID)
-	raw, err := c.do(ctx, http.MethodPatch, path, reqBody)
-	if err != nil {
-		return nil, err
-	}
-
-	var updatedUser scimUser
-	if err := json.Unmarshal(raw, &updatedUser); err != nil {
-		return nil, fmt.Errorf("scim: decode update response: %w", err)
-	}
-
-	return extractMobilePhone(updatedUser), nil
 }
 
 // extractMobilePhone returns the first phone number of type "mobile", or nil.

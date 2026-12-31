@@ -79,3 +79,42 @@ export function getErrorReferenceId(error: unknown): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * Response header Cloudflare stamps on every response that passes through it.
+ * The backend lists it in `Access-Control-Expose-Headers` so cross-origin
+ * JavaScript can read it (see `corsExposedHeaders` in the backend's CORS
+ * middleware).
+ */
+export const CF_RAY_HEADER = "CF-Ray";
+
+/**
+ * Returns the support reference ID for a failed response, most specific first:
+ *
+ * 1. The correlation ID the backend echoed: the request reached the backend
+ *    and its logs carry this ID.
+ * 2. The Cloudflare ray ID: the backend echoes a correlation ID on every
+ *    response it produces, so a response without one came from Cloudflare or
+ *    the gateway (a block, challenge, or edge error). The ray ID is what
+ *    Cloudflare support and its logs search by.
+ * 3. The ID this client generated and sent, when neither header is readable.
+ *
+ * A request Cloudflare blocks before it reaches this backend, cross-origin and
+ * without CORS headers on the block response, never produces a readable
+ * `Response` at all (`fetch` rejects), so no ray ID can be shown for it from
+ * here.
+ *
+ * @param response - The failed response.
+ * @param sentCorrelationId - The correlation ID this client sent, if any.
+ * @returns The ID to show as the tracking ID, or `undefined` when there is none.
+ */
+export function getResponseReferenceId(
+  response: Response,
+  sentCorrelationId?: string,
+): string | undefined {
+  return (
+    response.headers.get(CORRELATION_ID_HEADER)?.trim() ||
+    response.headers.get(CF_RAY_HEADER)?.trim() ||
+    sentCorrelationId
+  );
+}

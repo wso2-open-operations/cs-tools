@@ -170,7 +170,7 @@ func (f *crFlow) probe(r visRepos, ctx context.Context, id, project string) seen
 	s.detail = visible("GetChangeRequestByID", err)
 	_, err = r.cr.GetChangeRequestApprovals(ctx, id)
 	s.approvals = visible("GetChangeRequestApprovals", err)
-	_, _, err = r.comments.SearchComments(ctx, id, domain.ReferenceTypeChangeRequest, nil, true, domain.Pagination{Limit: 10})
+	_, _, err = r.comments.SearchComments(ctx, id, domain.ReferenceTypeChangeRequest, nil, true, false, domain.Pagination{Limit: 10})
 	s.comments = visible("SearchComments", err)
 	_, _, err = r.cases.SearchWorkItemAttachments(ctx, id, domain.ReferenceTypeChangeRequest, domain.Pagination{Limit: 10})
 	s.attachments = visible("SearchWorkItemAttachments", err)

@@ -36,6 +36,11 @@ import (
 // DeployedProductRepository defines the persistence operations for the
 // deployed_product table (migration 0019).
 type DeployedProductRepository interface {
+	// ProjectIDsForDeployedProductReads resolves a deployed product id and a
+	// deployment id to their owning project ids (two entries, in that order);
+	// "" marks an id that matches no record.
+	ProjectIDsForDeployedProductReads(ctx context.Context, deployedProductID, deploymentID string) ([]string, error)
+
 	// SearchDeployedProducts returns a filtered, paginated slice of enriched deployed-product
 	// views together with the total count of matching rows before pagination.
 	// COUNT and SELECT are executed concurrently on separate pool connections.
@@ -473,6 +478,25 @@ func (r *deployedProductRepo) SearchDeployedProductUsageCounts(ctx context.Conte
 
 type deployedProductRepo struct {
 	db *Scoped
+}
+
+// ProjectIDsForDeployedProductReads implements DeployedProductRepository.
+func (r *deployedProductRepo) ProjectIDsForDeployedProductReads(ctx context.Context, deployedProductID, deploymentID string) ([]string, error) {
+	var viaProduct, viaDeployment *string
+	err := r.db.QueryRow(ctx, `SELECT
+		(SELECT d.project_id::text FROM deployed_product dp JOIN deployment d ON d.id = dp.deployment_id WHERE dp.id = $1::uuid),
+		(SELECT d.project_id::text FROM deployment d WHERE d.id = $2::uuid)`, deployedProductID, deploymentID).Scan(&viaProduct, &viaDeployment)
+	if err != nil {
+		return nil, fmt.Errorf("resolve deployed product projects: %w", err)
+	}
+	out := []string{"", ""}
+	if viaProduct != nil {
+		out[0] = *viaProduct
+	}
+	if viaDeployment != nil {
+		out[1] = *viaDeployment
+	}
+	return out, nil
 }
 
 // NewDeployedProductRepository constructs a DeployedProductRepository whose

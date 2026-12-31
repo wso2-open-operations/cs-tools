@@ -45,11 +45,11 @@ func (c *Client) RegisterInvitedMemberships(ctx context.Context) error {
 	return err
 }
 
-// PatchMe calls PATCH /users/me to update the caller's own row (timezone
-// and/or phone number). Fields left nil in req are not sent.
+// PatchMe calls PATCH /users/me to update the caller's own row (timezone).
+// Fields left nil in req are not sent.
 func (c *Client) PatchMe(ctx context.Context, req PatchUserMeRequest) (PatchUserMeResponse, error) {
 	var out PatchUserMeResponse
-	// Your own time zone and phone number stay editable in the read-only view.
+	// Your own time zone stays editable in the read-only view.
 	err := c.patchJSON(WithoutViewAllReadOnly(ctx), "/users/me", req, &out)
 	return out, err
 }

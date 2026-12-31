@@ -2012,6 +2012,19 @@ type SearchProjectsRequest struct {
 	// UsageSourceAPICall (reported live) or UsageSourceFileUpload (an uploaded
 	// offline report).
 	UsageSource string `json:"usageSource,omitempty"`
+	// ProductIDs, ProductVersionIDs and DeploymentTypes keep the projects that
+	// have an active deployment running an active deployed product that matches
+	// ALL the lists that are set, on the SAME deployment (so "IS 5.2.0 in a
+	// primary production deployment" does not match a project that has IS 5.2.0 in
+	// QA and some other product in production). Within one list any value matches.
+	// ProductIDs are product ids, ProductVersionIDs product version ids, and
+	// DeploymentTypes the lower-case deployment types (DeploymentType*), matched
+	// ignoring case. With only DeploymentTypes set, a project matches when it has
+	// an active deployment of that type, whether or not it runs a product. A
+	// deactivated deployment or deployed product never counts. Postgres only.
+	ProductIDs        []string `json:"productIds,omitempty"`
+	ProductVersionIDs []string `json:"productVersionIds,omitempty"`
+	DeploymentTypes   []string `json:"deploymentTypes,omitempty"`
 }
 
 // Values of SearchProjectsRequest.UsageSource, the daily_usage_summary
@@ -4346,11 +4359,9 @@ type WatchListUser struct {
 	// appears once, as the Locked copy.
 	Locked bool `json:"locked"`
 	// User is the canonical user reference for this watcher, a sibling of the
-	// flat id/userName/name/email fields. Its id is always null: a watch-list
-	// entry is not guaranteed to point at a user record (the list collapses
-	// several upstream lists, which may also name groups), so emitting the
-	// entry's own id here could hand a consumer an id that is not a user's.
-	// See UserReference.
+	// flat id/userName/name/email fields. Its id is the watcher's user id (the
+	// same value as the entry's own id): every entry is read from the user table,
+	// so a consumer needs no email lookup to link the person. See UserReference.
 	User *UserReference `json:"user"`
 }
 
@@ -4565,6 +4576,10 @@ type SearchCaseCommentsRequest struct {
 	CaseID     string          `json:"-"`
 	Filters    *CommentFilters `json:"filters"`
 	Pagination Pagination      `json:"pagination"`
+	// ExcludeWorkNotes leaves WORK_NOTE comments out of both the rows and the
+	// total. The service sets it for a customer-side caller; it is not part of
+	// the request body.
+	ExcludeWorkNotes bool `json:"-"`
 }
 
 // CommentFilters holds optional filter criteria for searching case comments.

@@ -26,7 +26,7 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import RelativeDate from "@components/RelativeDate";
-import { isBlankHtml, sanitizeRichTextHtml } from "@utils/sanitizeHtml";
+import { isBlankHtml, sanitizeRichTextHtmlWithoutImages } from "@utils/sanitizeHtml";
 import {
   billableLabel,
   LEAD_COMMENT_MAX,
@@ -72,7 +72,7 @@ function Field({ label, value }: { label: string; value: string }): JSX.Element 
  */
 function WorkLogComment({ html }: { html?: string }): JSX.Element | null {
   if (!html || isBlankHtml(html)) return null;
-  const safeHtml = sanitizeRichTextHtml(html);
+  const safeHtml = sanitizeRichTextHtmlWithoutImages(html);
   return (
     <Box>
       <Typography variant="caption" color="text.secondary">

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/middleware"
 )
 
 type mockCreateCaseClient struct {
@@ -75,10 +76,80 @@ func TestCreateCase_SuspendedProject_Forbidden(t *testing.T) {
 	}
 }
 
+func TestCreateCase_RestrictedProject_Forbidden(t *testing.T) {
+	restricted := "Restricted"
+	mock := &mockCreateCaseClient{
+		project: entity.ProjectDetailsView{
+			ID:                   "11111111-1111-1111-1111-111111111111",
+			ProjectClosureFields: entity.ProjectClosureFields{ClosureState: &restricted},
+		},
+	}
+	h := NewCaseHandler(mock)
+
+	req := authedRequest(http.MethodPost, "/cases", `{"projectId":"11111111-1111-1111-1111-111111111111","title":"Test Case","description":"Details"}`)
+	rec := httptest.NewRecorder()
+	h.CreateCase(rec, req)
+
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "restricted") {
+		t.Fatalf("expected 403 naming the restricted project, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// An open project, or one with no state, creates cases exactly as before.
+func TestCreateCase_OpenProject_Unaffected(t *testing.T) {
+	open := "Open"
+	for name, state := range map[string]*string{"open": &open, "no state": nil} {
+		mock := &mockCreateCaseClient{project: entity.ProjectDetailsView{
+			ID:                   "11111111-1111-1111-1111-111111111111",
+			ProjectClosureFields: entity.ProjectClosureFields{ClosureState: state},
+		}}
+		h := NewCaseHandler(mock)
+		req := authedRequest(http.MethodPost, "/cases", `{"projectId":"11111111-1111-1111-1111-111111111111","title":"Test Case","description":"Details"}`)
+		rec := httptest.NewRecorder()
+		h.CreateCase(rec, req)
+		if rec.Code == http.StatusForbidden {
+			t.Errorf("%s: an open project must create cases as before, got %d: %s", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+type staffStubChecker struct{ staff bool }
+
+func (s staffStubChecker) IsStaff(context.Context) (bool, error) { return s.staff, nil }
+
+// Staff are unrestricted in entity-service, so a restricted project does not stop
+// them creating a case; a customer, and a caller whose staff check is unknown, are refused.
+func TestCreateCase_RestrictedProject_StaffAreExempt(t *testing.T) {
+	restricted := "Restricted"
+	for name, tc := range map[string]struct {
+		staff middleware.StaffChecker
+		want  int
+	}{
+		"staff":      {staffStubChecker{true}, http.StatusCreated},
+		"a customer": {staffStubChecker{false}, http.StatusForbidden},
+		"no checker": {nil, http.StatusForbidden},
+	} {
+		mock := &mockCreateCaseClient{
+			project: entity.ProjectDetailsView{
+				ID:                   "11111111-1111-1111-1111-111111111111",
+				ProjectClosureFields: entity.ProjectClosureFields{ClosureState: &restricted},
+			},
+		}
+		h := NewCaseHandler(mock).WithStaffChecker(tc.staff)
+		req := authedRequest(http.MethodPost, "/cases", `{"projectId":"11111111-1111-1111-1111-111111111111","title":"Test Case","description":"Details"}`)
+		rec := httptest.NewRecorder()
+		h.CreateCase(rec, req)
+		if rec.Code != tc.want && !(tc.want == http.StatusCreated && rec.Code == http.StatusOK) {
+			t.Errorf("%s: status = %d, want %d: %s", name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+}
+
 // A lapsed contract used to be refused here, which stopped a customer raising a
 // case the moment their contract expired. Per customer request an expired
-// project creates cases exactly like an active one; only an explicit suspended
-// closure state refuses (see TestCreateCase_SuspendedProject_Forbidden).
+// project creates cases exactly like an active one; only an explicit suspended or
+// restricted closure state refuses (see TestCreateCase_SuspendedProject_Forbidden
+// and TestCreateCase_RestrictedProject_Forbidden).
 func TestCreateCase_ExpiredProject_Success(t *testing.T) {
 	pastDate := time.Date(2026, 4, 26, 0, 0, 0, 0, time.UTC)
 	mock := &mockCreateCaseClient{

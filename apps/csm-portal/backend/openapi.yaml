@@ -51,8 +51,8 @@ paths:
         liveness probe): this checks SCIM Service, Updates Service, CSM
         Notification Service, CSM Integration Service, Engineering Entity
         Service, CSM AI Integration Service and this backend's own core
-        Entity Service (each optional except SCIM/Updates/Entity Service).
-        The Entity Service check hits its dependency-free GET /health, so it
+        Customer Entity Service (each optional except SCIM/Updates/Customer Entity Service).
+        The Customer Entity Service check hits its dependency-free GET /health, so it
         proves the service is up, not that its database is. Do not wire this up as the
         liveness/restart probe — a downstream blip here must not restart or
         drain an otherwise-healthy instance.
@@ -23468,13 +23468,13 @@ components:
             properties:
               name:
                 type: string
-                enum: [SCIM Service, Updates Service, CSM Notification Service, CSM Integration Service, Engineering Entity Service, CSM AI Integration Service, Entity Service]
+                enum: [SCIM Service, Updates Service, CSM Notification Service, CSM Integration Service, Engineering Entity Service, CSM AI Integration Service, Customer Entity Service]
               status:
                 type: string
                 description: >-
                   "down" only ever means a real check failed; "not_configured"
                   means this deployment has no base URL for that dependency
-                  (SCIM/Updates/Entity Service are always configured, so only see "ok"/"down").
+                  (SCIM/Updates/Customer Entity Service are always configured, so only see "ok"/"down").
                   No failure detail is included — this endpoint is
                   unauthenticated and public.
                 enum: [ok, down, not_configured]
@@ -27378,6 +27378,38 @@ components:
             Only projects whose overall closure state is any of these values (the
             include-side counterpart of excludeClosureStates; a project with no
             recorded closure state matches none). Postgres data sources only.
+        productIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+          description: >
+            Only projects with an active deployment running an active deployed
+            product of any of these products. Together with productVersionIds and
+            deploymentTypes it must hold for the same deployment (IS 5.2.0 in QA
+            does not match "IS 5.2.0 in a primary production deployment").
+            Postgres data sources only.
+        productVersionIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+          description: >
+            Only projects with an active deployment running an active deployed
+            product of any of these product versions. Same-deployment rule as
+            productIds.
+        deploymentTypes:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            enum: [primary_production, staging, qa, stress, uat, development]
+          description: >
+            Only projects with an active deployment of any of these types (matched
+            ignoring case). On its own it does not need a product; with productIds
+            or productVersionIds it applies to the same deployment.
         regions:
           type: array
           items:

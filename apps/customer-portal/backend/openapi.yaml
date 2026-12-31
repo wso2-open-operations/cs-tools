@@ -100,13 +100,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
     patch:
-      summary: Update the logged-in user's phone number and/or time zone.
-      description: >
-        phoneNumber is updated via SCIM; timeZone is updated via
-        entity-service. At least one field is required.
+      summary: "Update the logged-in user's time zone."
+      description: "timeZone is updated via entity-service and is required."
       operationId: patchUsersMe
       requestBody:
-        description: User update payload — at least one field required.
+        description: "User update payload."
         content:
           application/json:
             schema:
@@ -6727,17 +6725,14 @@ components:
 
     UserUpdateRequest:
       type: object
+      required: [timeZone]
       properties:
-        phoneNumber:
-          type: string
         timeZone:
           type: string
 
     UserUpdateResponse:
       type: object
       properties:
-        phoneNumber:
-          type: string
         timeZone:
           type: string
     # ---- projects ----

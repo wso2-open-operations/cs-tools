@@ -57,7 +57,7 @@ entity-service/
 ├── internal/
 │   ├── config/              # Environment-driven Config: Load(), Validate(), DSN()
 │   ├── server/              # NewRouter (routes.go), health listener, middleware chain, wiring
-│   ├── middleware/          # Correlation id, panic recovery, access log, user-token capture, timeout
+│   ├── middleware/          # Correlation id, User-Agent, panic recovery, access log, user-token capture, timeout
 │   ├── auth/                # Token validation (JWKS), caller identity
 │   ├── handler/             # HTTP layer: decode and validate input, call a service, write JSON
 │   ├── service/             # Business rules, the data-source variants of each service, workers
@@ -89,7 +89,7 @@ registers the routes.
 
 ```text
 HTTP request
-  └── CorrelationID → Recovery → Logger → UserIDToken → auth.Middleware (validate tokens)
+  └── CorrelationID → UserAgent → Recovery → Logger → UserIDToken → auth.Middleware (validate tokens)
         └── Timeout (REQUEST_TIMEOUT)
               └── caller identity middleware (resolve the caller's access scope)
                     └── ServeMux route → Handler (decode, validate)

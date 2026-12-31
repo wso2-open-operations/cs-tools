@@ -23,8 +23,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/aichatagent"
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/dto"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/middleware"
@@ -85,6 +87,30 @@ func (h *AIChatHandler) resolveAccountID(ctx context.Context, projectID string) 
 		return projectID, nil
 	}
 	return project.Account.ID, nil
+}
+
+// conversationReader is the one entity-client method
+// requireConversationInProject needs; AIChatHandler's entityConversationClient
+// and WebSocketHandler's entityCommentCreator both satisfy it.
+type conversationReader interface {
+	GetConversation(ctx context.Context, id string) (entity.ConversationDetails, error)
+}
+
+// requireConversationInProject reads the conversation with the caller's own
+// access and confirms it belongs to projectID. It must pass before a
+// conversation id taken from a request is handed to the AI chat agent, which
+// has no knowledge of who may see which conversation. A conversation under
+// another project is reported as not found, the same as one the caller cannot
+// read, so the two cases are indistinguishable to the caller.
+func requireConversationInProject(ctx context.Context, client conversationReader, projectID, conversationID string) error {
+	conv, err := client.GetConversation(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	if conv.Project == nil || !strings.EqualFold(conv.Project.ID, projectID) {
+		return &apierror.Error{StatusCode: http.StatusNotFound}
+	}
+	return nil
 }
 
 // ClassifyCase handles POST /cases/classify.
@@ -209,7 +235,7 @@ func (h *AIChatHandler) GetConversationMessages(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	limit, offset, ok := parseLimitOffset(w, r)
+	limit, offset, ok := parseLimitOffsetMax(w, r, maxConversationMessagesLimit)
 	if !ok {
 		return
 	}
@@ -446,6 +472,12 @@ func (h *AIChatHandler) SendConversationMessage(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if err := requireConversationInProject(r.Context(), h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(r.Context(), "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to process conversation message.")
+		return
+	}
+
 	chatResp, err := h.ai.CreateChat(r.Context(), aichatagent.ChatPayload{
 		Message:        req.Message,
 		AccountID:      accountID,
@@ -590,6 +622,12 @@ func (h *AIChatHandler) GetConversationSummary(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if err := requireConversationInProject(r.Context(), h.entity, projectID, conversationID); err != nil {
+		slog.WarnContext(r.Context(), "conversation is not available under the project", "userID", user.UserID, "projectID", projectID, "conversationID", conversationID, "err", summarizeErr(err))
+		mapUpstreamError(w, err, "Failed to retrieve conversation summary.")
+		return
+	}
+
 	result, err := h.ai.GetConversationSummary(r.Context(), projectID, conversationID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "aichatagent GetConversationSummary failed", "userID", user.UserID, "conversationID", conversationID, "err", summarizeErr(err))
@@ -600,17 +638,30 @@ func (h *AIChatHandler) GetConversationSummary(w http.ResponseWriter, r *http.Re
 	writeJSONValue(w, http.StatusOK, dto.MapConversationSummary(result))
 }
 
-// parseLimitOffset parses the limit/offset query parameters, defaulting to
-// 20/0. Writes a 400 response and returns ok=false on an invalid value.
 // maxConversationMessagesLimit caps GetConversationMessages' limit query
-// param, matching this backend's other search endpoints' page-size ceiling.
-const maxConversationMessagesLimit = 100
+// param. Messages are served by entity-service's comment search, which rejects
+// anything above dto.MaxEntityCommentSearchLimit, so the two must stay equal:
+// a limit that cannot be honoured gets a 400 here instead of a silent
+// truncation.
+const maxConversationMessagesLimit = dto.MaxEntityCommentSearchLimit
 
+// defaultMaxListLimit is the page-size ceiling of parseLimitOffset for the
+// endpoints that have no tighter upstream cap.
+const defaultMaxListLimit = 100
+
+// parseLimitOffset parses the limit/offset query parameters, defaulting to
+// 20/0, with a limit ceiling of defaultMaxListLimit. Writes a 400 response and
+// returns ok=false on an invalid value.
 func parseLimitOffset(w http.ResponseWriter, r *http.Request) (limit, offset int, ok bool) {
+	return parseLimitOffsetMax(w, r, defaultMaxListLimit)
+}
+
+// parseLimitOffsetMax is parseLimitOffset with an explicit limit ceiling.
+func parseLimitOffsetMax(w http.ResponseWriter, r *http.Request, maxLimit int) (limit, offset int, ok bool) {
 	limit, offset = 20, 0
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		v, err := strconv.Atoi(raw)
-		if err != nil || v < 1 || v > maxConversationMessagesLimit {
+		if err != nil || v < 1 || v > maxLimit {
 			writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 			return 0, 0, false
 		}

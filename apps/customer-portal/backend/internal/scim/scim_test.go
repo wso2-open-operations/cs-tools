@@ -71,14 +71,13 @@ func newTestClient(t *testing.T) (*Client, func() []string) {
 	}
 }
 
-func TestSearchUserAndUpdateUserPhoneUseOrgByEmail(t *testing.T) {
+func TestSearchUserUsesOrgByEmail(t *testing.T) {
 	cases := []struct {
 		email      string
 		searchPath string
-		patchPath  string
 	}{
-		{"jane.doe@wso2.com", "/organizations/internal/users/search", "/organizations/internal/users/u1"},
-		{"jane.doe@example.com", "/organizations/external/users/search", "/organizations/external/users/u1"},
+		{"jane.doe@wso2.com", "/organizations/internal/users/search"},
+		{"jane.doe@example.com", "/organizations/external/users/search"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.email, func(t *testing.T) {
@@ -86,12 +85,9 @@ func TestSearchUserAndUpdateUserPhoneUseOrgByEmail(t *testing.T) {
 			if _, err := c.SearchUser(context.Background(), tc.email); err != nil {
 				t.Fatalf("SearchUser: %v", err)
 			}
-			if _, err := c.UpdateUserPhone(context.Background(), "u1", tc.email, "+10000000000"); err != nil {
-				t.Fatalf("UpdateUserPhone: %v", err)
-			}
 			paths := got()
-			if len(paths) != 2 || paths[0] != tc.searchPath || paths[1] != tc.patchPath {
-				t.Errorf("paths = %v, want [%s %s]", paths, tc.searchPath, tc.patchPath)
+			if len(paths) != 1 || paths[0] != tc.searchPath {
+				t.Errorf("paths = %v, want [%s]", paths, tc.searchPath)
 			}
 		})
 	}

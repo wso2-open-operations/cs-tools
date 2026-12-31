@@ -19,6 +19,7 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -109,5 +110,25 @@ func TestCORSActualRequestPassesThrough(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://anything.example.com" {
 		t.Fatalf("expected Allow-Origin echoed when allow-list empty, got %q", got)
+	}
+}
+
+// The frontend shows a Cloudflare ray ID as the support tracking ID when a
+// response did not come from this backend, so CF-Ray must be readable from
+// cross-origin JavaScript.
+func TestCORSExposesTheCloudflareRayAndCorrelationHeaders(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	handler := CORS([]string{"https://frontend.example.com"})(next)
+
+	req := httptest.NewRequest(http.MethodGet, "/projects", nil)
+	req.Header.Set("Origin", "https://frontend.example.com")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	exposed := rec.Header().Get("Access-Control-Expose-Headers")
+	for _, h := range []string{"X-CSM-Correlation-ID", "CF-Ray"} {
+		if !strings.Contains(exposed, h) {
+			t.Errorf("Access-Control-Expose-Headers = %q, missing %s", exposed, h)
+		}
 	}
 }

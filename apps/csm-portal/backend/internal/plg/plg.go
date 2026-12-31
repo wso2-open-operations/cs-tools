@@ -219,13 +219,15 @@ func register(
 	// outside, and a caller whose roles are wrong is refused before the identity
 	// resolver makes its entity-service call.
 	add := func(pattern string, perm csmhandler.Permission, fn http.HandlerFunc) {
-		// Both forwarders wrap identity rather than the other way round: the
+		// The forwarders wrap identity rather than the other way round: the
 		// identity resolver makes an entity-service call of its own, and it
-		// should be correlated AND attributed like every other hop. See their
-		// doc comments.
+		// should be correlated, attributed and show the user's browser like
+		// every other hop. See their doc comments.
 		route(pattern, perm,
 			plgmw.ForwardCorrelationID(
-				plgmw.ForwardUserIDToken(identity(fn)),
+				plgmw.ForwardUserAgent(
+					plgmw.ForwardUserIDToken(identity(fn)),
+				),
 			).ServeHTTP)
 	}
 

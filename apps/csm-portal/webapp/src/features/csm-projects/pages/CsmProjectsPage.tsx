@@ -46,6 +46,7 @@ import { useNavTransition } from "@hooks/useNavTransition";
 import { useSearchProjects } from "@features/csm-projects/api/useSearchProjects";
 import ClosureStateChip from "@features/csm-projects/components/ClosureStateChip";
 import ProjectOnboardingStatusChip from "@features/csm-projects/components/ProjectOnboardingStatusChip";
+import ProjectDefaultFilters from "@features/csm-projects/components/ProjectDefaultFilters";
 import ProjectsAdvancedFilters, {
   ProjectFilterChips,
 } from "@features/csm-projects/components/ProjectsAdvancedFilters";
@@ -330,6 +331,8 @@ export default function CsmProjectsPage(): JSX.Element {
           </Button>
         )}
       </Box>
+
+      <ProjectDefaultFilters filters={filters} onChange={handleFiltersChange} />
 
       <ProjectFilterChips filters={filters} panelOpen={filtersOpen} onChange={handleFiltersChange} />
 

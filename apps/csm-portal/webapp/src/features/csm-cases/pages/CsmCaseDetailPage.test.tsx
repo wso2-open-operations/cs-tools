@@ -780,12 +780,18 @@ vi.mock("@features/csm-cases/components/CaseDetailWidgets", () => ({
     entityKind,
     watchers,
     onChange,
+    currentUserId,
   }: {
     entityKind: string;
     watchers: Array<{ id: string; name: string }>;
     onChange?: (change: { userId: string; action: "add" | "remove" }) => void;
+    currentUserId?: string;
   }) => (
-    <div data-testid="watchers-widget" data-entity-kind={entityKind}>
+    <div
+      data-testid="watchers-widget"
+      data-entity-kind={entityKind}
+      data-current-user-id={currentUserId ?? ""}
+    >
       <button
         type="button"
         onClick={() => onChange?.({ userId: NEW_WATCHER_ID, action: "add" })}
@@ -2325,6 +2331,26 @@ describe("CsmCaseDetailPage — Watchers tab", () => {
       "data-entity-kind",
       "case",
     );
+  });
+
+  function openWatchersOfCase(state: "open" | "closed"): void {
+    useGetCsmCaseDetailMock.mockImplementation((id: string | undefined) => ({
+      data: id ? buildCase(id, { state }) : undefined,
+      isLoading: false,
+      isError: false,
+    }));
+    renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: /watchers/i }));
+  }
+
+  it("offers Follow (hands the widget the viewer's id) on an open case", () => {
+    openWatchersOfCase("open");
+    expect(screen.getByTestId("watchers-widget").getAttribute("data-current-user-id")).not.toBe("");
+  });
+
+  it("offers no Follow/Unfollow on a closed case (the widget gets no viewer id)", () => {
+    openWatchersOfCase("closed");
+    expect(screen.getByTestId("watchers-widget")).toHaveAttribute("data-current-user-id", "");
   });
 
   it("PATCHes only the added user, never a whole list that could drop a concurrent watcher", () => {

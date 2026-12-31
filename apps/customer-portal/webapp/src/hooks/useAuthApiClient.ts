@@ -16,6 +16,7 @@
 
 import { useAsgardeo } from "@asgardeo/react";
 import { ASGARDEO_UNAUTHENTICATED_CODE } from "@constants/apiConstants";
+import { CF_RAY_HEADER, CORRELATION_ID_HEADER } from "@utils/correlationId";
 
 // Shared across every caller's hook instance. Each useAuthApiClient() call
 // creates its own authFetch closure, so this lives at module scope to ensure
@@ -49,10 +50,17 @@ const withFriendlyUnavailableMessage = (response: Response): Response => {
   if (!message) {
     return response;
   }
+  const headers = new Headers({ "Content-Type": "application/json" });
+  // Keep the IDs a user can quote to support: the replacement body must not
+  // drop them.
+  for (const name of [CORRELATION_ID_HEADER, CF_RAY_HEADER]) {
+    const value = response.headers.get(name);
+    if (value) headers.set(name, value);
+  }
   return new Response(JSON.stringify({ message }), {
     status: response.status,
     statusText: response.status === 503 ? "Service Unavailable" : "Gateway Timeout",
-    headers: { "Content-Type": "application/json" },
+    headers,
   });
 };
 

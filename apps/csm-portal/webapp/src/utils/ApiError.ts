@@ -22,12 +22,24 @@
 export class ApiError extends Error {
   public readonly status: number;
   public readonly statusText: string;
+  /**
+   * The support reference ID for the failed request (the echoed correlation
+   * ID, or the Cloudflare ray ID; see `getResponseReferenceId`), when the
+   * caller read one. Read it back with `getErrorReferenceId`.
+   */
+  public readonly correlationId?: string;
 
-  constructor(status: number, statusText: string, message?: string) {
+  constructor(
+    status: number,
+    statusText: string,
+    message?: string,
+    correlationId?: string,
+  ) {
     super(message ?? `${status} ${statusText}`);
     this.name = "ApiError";
     this.status = status;
     this.statusText = statusText;
+    this.correlationId = correlationId;
   }
 }
 

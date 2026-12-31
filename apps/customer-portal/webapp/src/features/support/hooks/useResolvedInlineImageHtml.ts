@@ -46,13 +46,12 @@ export const IMAGE_UNAVAILABLE_MESSAGE = "This image is not available.";
 /**
  * Replacement for an inline image that could not be loaded. Never carries the
  * original src (a ServiceNow URL the browser could not use anyway). The message
- * says whether the image was removed or just not available; the attachment id is
- * not shown, only kept in a data attribute for support to read.
+ * says whether the image was removed or just not available. The final comment
+ * sanitiser keeps only plain text here (no style or data attributes).
  */
-function unavailableImageHtml(refId: string, removed: boolean): string {
-  const id = refId.replace(/[^a-zA-Z0-9-]/g, "");
+function unavailableImageHtml(removed: boolean): string {
   const message = removed ? IMAGE_REMOVED_MESSAGE : IMAGE_UNAVAILABLE_MESSAGE;
-  return `<span data-unresolved="true" data-attachment-id="${id}" style="display:inline-block;padding:4px 8px;border:1px dashed currentColor;border-radius:4px;opacity:0.7;font-size:0.85em">${message}</span>`;
+  return `<span data-unresolved="true">${message}</span>`;
 }
 
 /**
@@ -87,7 +86,7 @@ export function useResolvedInlineImageHtml(
             ([id]) => src.includes(id) || id.includes(refId),
           )?.[1];
         const quote = doubleSrc !== undefined ? '"' : singleSrc !== undefined ? "'" : '"';
-        if (!dataUrl) return unavailableImageHtml(refId, removedIds?.has(refId) ?? false);
+        if (!dataUrl) return unavailableImageHtml(removedIds?.has(refId) ?? false);
         return `<img${before} src=${quote}${dataUrl}${quote}${after}>`;
       },
     );

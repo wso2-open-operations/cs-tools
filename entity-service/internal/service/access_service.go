@@ -141,7 +141,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 			if id.UserEmail == "" {
 				return AccessScope{}, &apierror.UnauthorizedError{Msg: "a user token (x-user-id-token) is required for this client"}
 			}
-			scope, err := s.scopeForUser(ctx, id.UserEmail, s.internalViewFor(id))
+			scope, err := s.scopeForUser(ctx, id.UserEmail, s.internalViewFor(id), excludedClosureStates(id))
 			if err != nil {
 				return AccessScope{}, err
 			}
@@ -173,7 +173,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 	if id.UserEmail == "" {
 		return AccessScope{}, &apierror.UnauthorizedError{Msg: "a user token (x-user-id-token) or an authorized internal client credential is required"}
 	}
-	return s.scopeForUser(ctx, id.UserEmail, internalViewStaff)
+	return s.scopeForUser(ctx, id.UserEmail, internalViewStaff, nil)
 }
 
 // internalView is how an INTERNAL-only user is scoped. It never changes what
@@ -241,7 +241,12 @@ func (s *accessService) userTypes(ctx context.Context, email string) (internal, 
 // is ambiguous. An email with no row at all is refused: unlike an internal
 // caller (see ResolveScope), a non-internal caller gets no benefit of the
 // doubt for an unknown user.
-func (s *accessService) scopeForUser(ctx context.Context, email string, view internalView) (AccessScope, error) {
+//
+// excluded are the closure states whose projects are left out of a scope that
+// lists projects (a customer's, or an internal user's contact projects on the
+// customer portal). It is set only for the customer portal backend's client id,
+// and it never widens anything: a scope that is already unrestricted ignores it.
+func (s *accessService) scopeForUser(ctx context.Context, email string, view internalView, excluded []string) (AccessScope, error) {
 	internal, external, other, err := s.userTypes(ctx, email)
 	if err != nil {
 		return AccessScope{}, err
@@ -249,7 +254,7 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 
 	switch {
 	case external:
-		ids, err := s.repo.RegisteredProjectIDs(ctx, email)
+		ids, err := s.registeredProjects(ctx, email, excluded)
 		if err != nil {
 			return AccessScope{}, err
 		}
@@ -258,7 +263,7 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 		// conservative "external wins" rule above, but the caller is still
 		// genuinely WSO2 staff; see AccessScope.HasInternalAccess's own doc
 		// comment for why that distinction has to survive this branch.
-		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: internal}, nil
+		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: internal, ExcludedClosureStates: excluded}, nil
 	case internal && !other && view == internalViewOwnerReadOnly:
 		// Being an account owner is read from the data (the five owner columns of
 		// account), so it cannot drift from a role. An owner sees every project
@@ -270,22 +275,22 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 		if oerr == nil && owns {
 			return AccessScope{Unrestricted: true, ReadOnly: true, HasInternalAccess: true, AuditActor: email}, nil
 		}
-		ids, err := s.repo.RegisteredProjectIDs(ctx, email)
+		ids, err := s.registeredProjects(ctx, email, excluded)
 		if err != nil {
 			return AccessScope{}, err
 		}
-		return AccessScope{ProjectIDs: ids, ViewerEmail: email, AuditActor: email}, nil
+		return AccessScope{ProjectIDs: ids, ViewerEmail: email, AuditActor: email, ExcludedClosureStates: excluded}, nil
 	case internal && !other && view == internalViewCustomer:
 		// Set by the customer portal backend for an internal user outside the
 		// write groups (the only caller that reaches here with this view; see
 		// ResolveScope): scoped like an external one, to the projects they are
 		// a registered contact of, with no internal access. This only narrows
 		// what the unrestricted branch below would return.
-		ids, err := s.repo.RegisteredProjectIDs(ctx, email)
+		ids, err := s.registeredProjects(ctx, email, excluded)
 		if err != nil {
 			return AccessScope{}, err
 		}
-		return AccessScope{ProjectIDs: ids, ViewerEmail: email, AuditActor: email}, nil
+		return AccessScope{ProjectIDs: ids, ViewerEmail: email, AuditActor: email, ExcludedClosureStates: excluded}, nil
 	case internal && !other:
 		// AuditActor, not ViewerEmail (which also marks a CSM portal caller, see
 		// user_service.go): staff using a portal are still named in the audit log.
@@ -293,6 +298,29 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 	default:
 		return AccessScope{}, &apierror.ForbiddenError{Msg: "no access for this user"}
 	}
+}
+
+// registeredProjects is the caller's registered projects, without those in an
+// excluded closure state.
+func (s *accessService) registeredProjects(ctx context.Context, email string, excluded []string) ([]string, error) {
+	if len(excluded) > 0 {
+		return s.repo.RegisteredProjectIDsExcluding(ctx, email, excluded)
+	}
+	return s.repo.RegisteredProjectIDs(ctx, email)
+}
+
+// excludedClosureStates lists the closure states a customer portal request leaves
+// out: SUSPENDED when it asked for that, and RESTRICTED too on a write (a
+// restricted project can be read but not changed).
+func excludedClosureStates(id auth.Identity) []string {
+	if !id.ExcludeSuspendedProjects {
+		return nil
+	}
+	states := []string{repository.ClosureStateSuspended}
+	if id.ExcludeRestrictedProjects {
+		states = append(states, repository.ClosureStateRestricted)
+	}
+	return states
 }
 
 // resolveScopeForID is the preamble every scoped by-id read shares: reject a

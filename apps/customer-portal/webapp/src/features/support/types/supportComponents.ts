@@ -116,6 +116,8 @@ export type CaseDetailsSectionProps = {
 };
 
 export type ChatMessageCardProps = {
+  /** Exact resolved attachment image URLs this message may keep (see `inlineAttachmentImageSrcs`). */
+  allowedImageSrcs?: ReadonlySet<string>;
   htmlContent: string;
   markdownContent?: string;
   renderAsMarkdown?: boolean;

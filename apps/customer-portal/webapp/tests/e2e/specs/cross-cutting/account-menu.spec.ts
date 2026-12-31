@@ -95,8 +95,8 @@ test.describe("Account menu", () => {
 
     // It describes the signed-in user rather than rendering empty.
     //
-    // Read from the FIELD VALUES, not the modal's text: Full Name, Email and
-    // Mobile Number are disabled `textbox`es, so their contents are input
+    // Read from the FIELD VALUES, not the modal's text: Full Name and Email
+    // are disabled `textbox`es, so their contents are input
     // values and `getByText` cannot see them — asserting on text here finds
     // nothing however well the modal is populated. Verified live.
     //
