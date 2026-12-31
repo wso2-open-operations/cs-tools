@@ -4,7 +4,7 @@ Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`
 
 ## Change requests: approval stages (parent section starts in [change-requests-overview.md](change-requests-overview.md))
 
-### Approval stages mirrored from ServiceNow (no `checkpoint_label`), and "nobody is eligible"
+### Approval stages mirrored from the previous system (no `checkpoint_label`), and "nobody is eligible"
 
 A stage this service provisions always has its `checkpoint_label`. A stage with **none** is
 one csm-sync-service mirrored from ServiceNow (`sysapproval_group` / `sysapproval_approver`),

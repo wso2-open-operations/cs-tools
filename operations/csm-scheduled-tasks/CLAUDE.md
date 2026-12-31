@@ -6,7 +6,7 @@ binary fresh on its own trigger, `main` runs exactly one `engine.Engine.Tick` ov
 task list, and exits. There is no internal ticker/cron loop; Choreo's own trigger IS the driver.
 
 This process has no database of its own — durable claim/retry state lives in entity-service's
-`scheduled_task_run` table (see that repo's own `CLAUDE.md`, "Scheduled task runs"), the same
+`scheduled_task_run` table (see "Scheduled task runs" in [`entity-service/docs/agent-notes/configuration-and-operations.md`](../../entity-service/docs/agent-notes/configuration-and-operations.md#scheduled-task-runs)), the same
 division of labor `integrations/csm-notification-service`'s `internal/slaengine` uses.
 
 ## How this file is organised
@@ -81,12 +81,12 @@ first real one, and doubles as the worked example for adding another:
 2. Add a `registry.Task{Name, Schedule, Handler, ...}` entry to the `tasks` slice in
    `cmd/server/main.go`, with a sensible default `Schedule` hardcoded in code. `Name` is the
    entity-service ledger key **and** the key both `SUB_CRON_SCHEDULES` and `SUB_CRON_RECIPIENTS`
-   below look it up by — treat a rename like a breaking API change: it orphans the task's prior
+   (step 4) look it up by — treat a rename like a breaking API change: it orphans the task's prior
    history in entity-service, and silently stops matching any existing schedule *or* recipients
    override in either config (they're two separate JSON maps — see step 4 — but both keyed on this
    same exact `Name`, so a rename has to be updated in both at once).
 3. Leave `To`/`Cc` unset in the struct literal itself — they're populated from config, not
-   hardcoded (see step 4 and "Alerting" below).
+   hardcoded (see step 4, and "Alerting" in [`docs/agent-notes/housekeeping-run-now-alerting.md`](docs/agent-notes/housekeeping-run-now-alerting.md)).
 4. Wire up both config surfaces for it, by exact `Name`:
    - Schedule: `scheduleFor(scheduleOverrides, "<task.Name>", "<default>")` for the task's
      `Schedule` field, where `scheduleOverrides := parseSubCronSchedules(os.Getenv("SUB_CRON_SCHEDULES"))`
@@ -105,7 +105,7 @@ sub-cron added here. `scheduleFor`/`recipientsFor` look up each task's override 
 
 ## Retry backoff
 
-`registry.Task.RetryBackoff` defaults to the driver's own interval (`DRIVER_INTERVAL`, see below)
+`registry.Task.RetryBackoff` defaults to the driver's own interval (`DRIVER_INTERVAL`, see [`docs/agent-notes/environment-and-branding.md`](docs/agent-notes/environment-and-branding.md))
 when zero — there is no point backing off shorter than how often this process even runs. Set it
 explicitly only if a specific task needs to back off harder than "every tick."
 
@@ -113,7 +113,7 @@ explicitly only if a specific task needs to back off harder than "every tick."
 attempted, the first run included. A failed attempt that reaches it gets no retry: the ledger has
 no "give up" state, so the engine gives it a retry time ten years out, the next period's claim
 supersedes the row as usual, and the failure alert says no retry is coming. Only for a task whose
-retry repeats something outward (today `acp_closure`, 2: see "ACP closure").
+retry repeats something outward (today `acp_closure`, 2: see "ACP closure" in [`docs/agent-notes/acp-closure-and-reopen-check.md`](docs/agent-notes/acp-closure-and-reopen-check.md)).
 
 ## `cmd/server` is the ONLY package main in this component
 

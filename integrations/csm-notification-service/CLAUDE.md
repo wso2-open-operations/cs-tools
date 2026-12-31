@@ -54,13 +54,13 @@ here and they are not interchangeable: `case.comment_added` and
 `incident.comment_added` are different payloads about different entities.
 `dispatch` reacts to the case events; `internal/paging` reacts to both: CRE
 paging starts from customer cases, SRE paging from SRE incidents and from a
-case at S0 (see "Case Paging from customer cases" below).
+case at S0 (see [`docs/agent-notes/case-paging.md`](docs/agent-notes/case-paging.md)).
 
 **"SRE incident" is not a third thing.** `integrations/sre-alert-ingestion-service`
 turns a vendor alert (Azure, Grafana, Site24x7, OpenSearch) into a platform
 incident through that same `POST /incidents`, so an alert-born incident is
 exactly what the `incident.*` events describe, and the call-escalation ladder
-below escalates it like any other. There is no separate SRE entity.
+(see [`docs/agent-notes/incident-call-escalation.md`](docs/agent-notes/incident-call-escalation.md)) escalates it like any other. There is no separate SRE entity.
 
 ## Running locally
 
@@ -95,7 +95,7 @@ govulncheck ./...         # checks dependencies against Go's official vulnerabil
 1. **Client** (`internal/notifications/<channel>.go`) — add `<Name>Config`/`<Name>Client`/`Send<Thing>` following `email.go`'s or `googlechat.go`'s shape, whichever auth scheme is closer
 2. **`cmd/server/main.go`** — construct the new client from env vars (use `os.Getenv`, not `mustEnv`, unless the channel truly must be configured for the service to start), and pass it into `dispatch.NewDispatcher`
 3. **`dispatch.Dispatcher`** — add a field for the new client, and call it from whichever `handle<Type>` method(s) should trigger it (a new field on an existing event's payload if it needs new caller-supplied data, or a new event type entirely — see "Adding a new event type")
-4. **Payload fields**, if the new channel needs new ones on an existing event — add them to the relevant `*Payload` struct in `internal/events/events.go`; there's no `openapi.yaml` schema for these anymore (it only documents `/health` now — see "Event-driven notifications"), so that struct's own doc comments are the source of truth for the wire shape
+4. **Payload fields**, if the new channel needs new ones on an existing event — add them to the relevant `*Payload` struct in `internal/events/events.go`; there's no `openapi.yaml` schema for these anymore (it only documents `/health` now — see "Event-driven notifications" in [`docs/agent-notes/event-pipeline.md`](docs/agent-notes/event-pipeline.md)), so that struct's own doc comments are the source of truth for the wire shape
 5. **Tests** — add dispatch tests for the new channel's send path, following the existing per-type cases in `dispatch_test.go`
 
 ## Security

@@ -222,7 +222,7 @@ The ordering above makes every invitation fail with 503 while
 sales/sales-entity-service (or Salesforce behind it) is down, and a customer
 admin can do nothing about that. With `SALESFORCE_DEFERRED_WRITES_ENABLED=true`
 a **first invitation** survives the outage; everything else keeps failing fast.
-The Salesforce half then runs in **sales-entity-service** (digiops-sales,
+The Salesforce half then runs in **sales-entity-service** (its
 `membershipwrite` package), the service that owns the Salesforce connection;
 this service keeps the decision, the ledger and both CSM transactions.
 
@@ -327,7 +327,7 @@ Two contract details that are easy to get wrong:
   keeps the id it already held.
 
 **Dependency**: the two create endpoints are being added to
-`digiops-sales/sales-entity-service` in a parallel change (branch
+`sales-entity-service` in a parallel change (branch
 `sales-entity-contact-create`) to exactly this contract. Until they are
 deployed, `CSM_MIGRATION_PORTAL_WRITES_ENABLED` must stay off — which is why
 the flag not registering the routes at all is the right default: a portal

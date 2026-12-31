@@ -5,14 +5,15 @@ registered task to the engine. This page is the tour of those tasks: what trigge
 each one, what it reads and writes, how it decides, and what happens when it
 fails. The mechanism they all share (period keys, the run ledger, retries) is in
 the component [README](../README.md#period-keys-retry-and-supersede). The
-operational settings and review history are in the component's `CLAUDE.md`; the
+operational settings and review history are in the component's topic files under
+[agent-notes/](agent-notes/), which [`CLAUDE.md`](../CLAUDE.md) indexes; the
 code is in `cmd/server/main.go` (registration and defaults) and one package per
 task under `internal/`.
 
 The Account Closure Process has its own page, [acp-closure.md](acp-closure.md).
 This page only summarises it.
 
-Everything below was checked against the code. Where a task has no `CLAUDE.md`
+Everything below was checked against the code. Where a task has no agent-notes
 section, the package's doc comments are the deepest source.
 
 ## 1. How a tick reaches a task
@@ -118,7 +119,7 @@ task succeed without doing any work, and suppresses every email.
 - **Failure and idempotency:** a failed call is retried on the next tick. Deleting the same rows twice is harmless.
 - **Config:** `HOUSEKEEPING_RETENTION_DAYS` (default 30, a plain integer).
 - **Watch for:** a task removed from the registry while it has an open failed row leaves that row orphaned, because nothing ever supersedes it and this task never deletes open rows. It has to be resolved in entity-service by hand.
-- **Detail:** `CLAUDE.md` "Housekeeping", `internal/housekeeping/`.
+- **Detail:** [agent-notes/housekeeping-run-now-alerting.md](agent-notes/housekeeping-run-now-alerting.md) "Housekeeping", `internal/housekeeping/`.
 
 ## 4. Case reports
 
@@ -134,7 +135,7 @@ behalf.
 - **Sends:** one email to the task's `to` and `cc`. If both tables are empty it sends nothing, logs the counts and succeeds.
 - **Fails when:** the fetch or the send errors (retried every tick). An entity-service without the endpoint answers 404, so deploy entity-service first.
 - **Config:** `SUB_CRON_RECIPIENTS` (the audience), `CSM_PORTAL_WEB_BASE_URL` (case links; plain text when unset).
-- **Detail:** `CLAUDE.md` "Stale cases report", `internal/stalecases/`.
+- **Detail:** [agent-notes/case-reports-closure-and-maintenance.md](agent-notes/case-reports-closure-and-maintenance.md) "Stale cases report", `internal/stalecases/`.
 
 ### `open_cases_report`
 
@@ -142,7 +143,7 @@ behalf.
 - **Reads:** `POST /cases/search` for cases whose state is exactly `open` and whose creation time is before the start of yesterday. The boundary is a UTC calendar day, independent of `TZ`.
 - **Sends:** one email, oldest first, to the task's `to` and `cc`. The handler has no empty-result guard, so it sends even when the list is empty.
 - **Fails when:** the search or the send errors.
-- **Detail:** `CLAUDE.md` "Open cases report", `internal/opencases/`.
+- **Detail:** [agent-notes/case-reports-closure-and-maintenance.md](agent-notes/case-reports-closure-and-maintenance.md) "Open cases report", `internal/opencases/`.
 
 ### `migration_case_report`
 
@@ -151,7 +152,7 @@ behalf.
 - **Sends:** one email, always, empty tables included. The audience is the task's own `to` and `cc` merged with the team mail groups that entity-service derives from its team table, de-duplicated ignoring case with To winning over Cc.
 - **Fails when:** the merged audience is empty. This one fails rather than skips, because a scan nobody receives looks exactly like a quiet week. It also fails on fetch or send errors.
 - **Config:** `MIGRATION_CASE_REPORT_OLDER_THAN_DAYS` (default 180, startup refuses more than 3650), `MIGRATION_CASE_REPORT_LINK_BASE_URL` (https, optional).
-- **Detail:** `CLAUDE.md` "Per-task report emails", `internal/migrationscan/`.
+- **Detail:** [agent-notes/housekeeping-run-now-alerting.md](agent-notes/housekeeping-run-now-alerting.md) "Per-task report emails", `internal/migrationscan/`.
 
 ### `unresolved_products_digest`
 
@@ -159,7 +160,7 @@ behalf.
 - **Reads:** `GET /instances/unresolved-products` for nodes seen in the last 24 hours whose product or version is not in the catalogue (a fixed window, tied to the daily schedule).
 - **Sends:** one email to the task's `to` and `cc`. It sends nothing when the list is empty: the email exists to prompt an action, and a daily "nothing to do" would train readers to ignore it. A node stays listed every day until its catalogue entry exists, on purpose.
 - **Fails when:** the listing or the send errors.
-- **Detail:** `CLAUDE.md` "Unresolved products digest", `internal/unresolvedproducts/`.
+- **Detail:** [agent-notes/case-reports-closure-and-maintenance.md](agent-notes/case-reports-closure-and-maintenance.md) "Unresolved products digest", `internal/unresolvedproducts/`.
 
 ### Failure and idempotency for the four
 
@@ -212,7 +213,7 @@ recompute walks every opportunity in service and every project linked to each.
 - **Why three tasks:** one handler constructor runs over a variant (key, label, product list), registered three times so each report keeps its own schedule and recipients entry by exact name.
 - **Fails when:** the fetch or send errors. With no `to` it skips.
 - **Config:** `PRODUCT_REGRESSION_REPORT_PRODUCTS` (JSON object of variant key to product names, replaces the built-in lists; an unknown key or an empty list refuses to start), `PRODUCT_REGRESSION_REPORT_LINK_BASE_URL` (https, optional).
-- **Detail:** `CLAUDE.md` "Monthly product regression reports", `internal/regressionscan/`.
+- **Detail:** [agent-notes/periodic-usage-and-time-card-reports.md](agent-notes/periodic-usage-and-time-card-reports.md) "Monthly product regression reports", `internal/regressionscan/`.
 
 ## 8. Time card report
 
@@ -224,7 +225,7 @@ recompute walks every opportunity in service and every project linked to each.
 - **Fails when:** any project fails. Projects are independent, and the run returns one error naming every failed project key.
 - **Retry and idempotency:** the handler remembers nothing it sent, so a retry mails the projects that already succeeded again. The only brake is `MaxAttempts: 2`. To re-send one project, run it on demand with a project key.
 - **Config:** `TIME_CARD_REPORT_PROJECT_KEYS` (empty or unset is a logged no-op). The task's `SUB_CRON_RECIPIENTS` `to` and `cc` are the failure-alert audience, never customer addresses.
-- **Detail:** `CLAUDE.md` "Monthly time card report", `internal/timecardreport/`, `internal/timecards/`.
+- **Detail:** [agent-notes/periodic-usage-and-time-card-reports.md](agent-notes/periodic-usage-and-time-card-reports.md) "Monthly time card report", `internal/timecardreport/`, `internal/timecards/`.
 
 ## 9. Publishing and status
 
@@ -261,7 +262,7 @@ component holds no database credentials.
 - **Does:** `POST /internal/availability/sweep` with a five-minute timeout.
 - **Fails when:** the call errors, any subject failed (entity-service returns 200 on a partial sweep, so the handler checks the counts), or zero subjects were found, which is what an unmapped commitment table looks like. A quiet success on an empty sweep would hide that.
 - **Idempotency:** a rerun recomputes the same periods. It rewrites rows, so the pairing rule above is what keeps it from doubling them.
-- **Detail:** `CLAUDE.md` "Availability recalculation", `internal/availability/`.
+- **Detail:** [agent-notes/rota-holiday-availability.md](agent-notes/rota-holiday-availability.md) "Availability recalculation", `internal/availability/`.
 
 ### `usage_rollup_daily` and `usage_rollup_monthly`
 
@@ -270,7 +271,7 @@ component holds no database credentials.
 - **Does:** `POST /instances/usage-rollups/daily` for each of the last `USAGE_ROLLUP_DAILY_LOOKBACK_DAYS` UTC days before today, newest first (default 2); `POST /instances/usage-rollups/monthly` for last month, then the current one. Today is left out of the daily run because ingestion keeps it current.
 - **Decision logic:** the dates come from the **period start**, not the wall clock, so a retry after midnight or a month boundary rebuilds the days it was owed. One failing day or month does not stop the others; all failures are returned together and the whole run retries.
 - **Idempotency:** high. A rerun over unchanged rows writes nothing, so the overlap between runs is free.
-- **Detail:** `CLAUDE.md` "Usage rollups", `internal/usagerollup/`.
+- **Detail:** [agent-notes/case-reports-closure-and-maintenance.md](agent-notes/case-reports-closure-and-maintenance.md) "Usage rollups", `internal/usagerollup/`.
 
 ## 11. Rota reminders
 
@@ -300,7 +301,7 @@ never saved the card gets no scheduled reminder.
   - The weekday rota check's email to the rota admins has a "Teams not marked" column and, for a short Evening only, copies those teams' leads: the teams that took the Evening in the eight weeks before and have nobody on it that day. Leads come from the catalogue's `leads` (a lead who also holds a management role on another team included; from an older entity-service, members with role `lead` and the team's heads); one marked `isActive: false` (who left) is not copied. The Morning rows and the weekend emails to the rota admins name no team and copy no lead.
 - **Failure and idempotency:** the run fails only when no email went out, which repeats nothing. When some windows went out and others failed, the run succeeds and the handler itself emails the task's alert audience a "partly failed" notice, because the handler keeps no record of weekday sends and a retry would re-send every window. A failed settings read fails the run, so a reminder is never sent with settings somebody turned off. A manual request claimed but never reported is claimable again after 2 hours, so a crash can send its emails twice.
 - **Config:** `ROTA_REMINDER_FAMILY`, `ROTA_REMINDER_WEEKDAY_SHIFTS`, `ROTA_REMINDER_WEEKEND_SHIFTS`, `ROTA_REMINDER_WEEKEND_REQUIRED`, `ROTA_REMINDER_WEEKDAY_REQUIRED`, `ROTA_REMINDER_WINDOWS`, `ROTA_REMINDER_TIME_ZONE`, `ROTA_REMINDER_INVITES_ENABLED` (needs `EMAIL_FROM_ADDRESS` as the organizer), `ROTA_REMINDER_SCHEDULE_URL`, `ROTA_REMINDER_COPY_TASK_RECIPIENTS`, `ROTA_REMINDER_REDIRECT_TO` (sends every reminder to a test inbox instead). A task's `SUB_CRON_RECIPIENTS` get its failure alerts, and are copied on emails only with the copy flag.
-- **Detail:** `CLAUDE.md` "Rota reminders", `internal/rotareminder/`, `internal/teamschedule/`.
+- **Detail:** [agent-notes/rota-holiday-availability.md](agent-notes/rota-holiday-availability.md) "Rota reminders", `internal/rotareminder/`, `internal/teamschedule/`.
 
 ## 12. Case auto-closure
 
@@ -312,7 +313,7 @@ never saved the card gets no scheduled reminder.
 - **Decision logic and safety:** a failure on one case never stops the others; a failed listing does not stop other stages. Cases that fail a stage three times in seven days are quarantined by entity-service and logged as a warning, without failing the run, so a permanent quarantine does not become permanent alert noise.
 - **Failure and idempotency:** the run returns an error if anything failed, and the retry is safe: advanced cases are no longer due, each advance is a compare-and-set claim, and the day's limit is counted from entity-service's audit table.
 - **Config:** `AUTOCLOSURE_INTERVAL_DAYS` (7), `AUTOCLOSURE_DAILY_LIMIT` (500, 0 for no cap), `AUTOCLOSURE_DRY_RUN`, `AUTOCLOSURE_STATES`, `AUTOCLOSURE_TEMPLATES`, `AUTOCLOSURE_SCHEDULED`. A malformed value refuses to start. A tryout of this task is always forced to a dry run.
-- **Detail:** `CLAUDE.md` "Case auto-closure", `internal/autoclosure/`.
+- **Detail:** [agent-notes/case-reports-closure-and-maintenance.md](agent-notes/case-reports-closure-and-maintenance.md) "Case auto-closure", `internal/autoclosure/`.
 
 ## 13. Account Closure Process
 
@@ -344,7 +345,7 @@ day (`MaxAttempts` 2).
 - **Registered when:** `ACP_ENABLED=true`. A dry run unless `ACP_DRY_RUN=false`.
 - **Triggers:** weekdays at 04:00 (09:30 in Colombo); the handler also succeeds without acting on a Colombo weekend.
 - **Does:** lists every Open project, and per project reads Salesforce data, runs the subscription end date cascade and the unpaid invoice cascade (windows at 90, 60, 30, 15, 7 and 0 days), sends the notice, records it in CSM, and suspends at day 0.
-- **Full detail:** [acp-closure.md](acp-closure.md), `CLAUDE.md` "ACP closure", `internal/acp/`.
+- **Full detail:** [acp-closure.md](acp-closure.md), [agent-notes/acp-closure-and-reopen-check.md](agent-notes/acp-closure-and-reopen-check.md) "ACP closure", `internal/acp/`.
 
 ## 14. Running a task outside the schedule
 

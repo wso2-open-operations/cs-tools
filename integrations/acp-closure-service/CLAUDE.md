@@ -66,21 +66,21 @@ session, ever, so that code path would be permanently dead here.
   signal to nudge the Account Manager instead). Each tier returns **every**
   match, not the first; `HasBusinessContacts` reports whether tier 1 alone
   resolves, so callers can skip fetching account contacts — see "The customer notice goes to every customer
-  contact" below. `AccountManagerEmail`
+  contact" in [`docs/agent-notes/notices-and-email.md`](docs/agent-notes/notices-and-email.md). `AccountManagerEmail`
   extracts an email from an already-fetched `PersonRef`, treating "no AM
   assigned" and "AM assigned but no email" both as legitimate absence
   (`""`), not errors — many real accounts have incomplete role assignments.
   `Contact` (`{Name, Email}`) is the resolved-recipient shape shared with
   `notify.Recipients`.
 - `internal/suspensionstate` — translates between
-  `suspensionProcessState`'s real wire shape (see below) and
+  `suspensionProcessState`'s real wire shape (see [`docs/agent-notes/cascade-rules.md`](docs/agent-notes/cascade-rules.md)) and
   `closure.NoticeWindow`. `WithSubscriptionEndDateState` only ever touches
   the `based_on_subscription_end_date` key; `based_on_due_invoices` and
   `based_on_compliance` (Phase 2, legacy-owned) must survive every write
   byte-for-byte untouched — this is covered by a dedicated regression test
   using a realistic multi-section payload, not a trivial empty case.
 - `internal/notify` — `Notice`/`Recipients` shape, `LoggingNotifier`, and
-  `EmailNotifier` (real sending — see "Real email sending" below).
+  `EmailNotifier` (real sending — see "Real email sending" in [`docs/agent-notes/notices-and-email.md`](docs/agent-notes/notices-and-email.md)).
 - `internal/emailservice` — HTTP client for WSO2's internal email
   notification service, satisfying `EmailNotifier`'s `Sender` interface.
 - `internal/sweep` — orchestration. `Run` paginates `/projects/search` (or,

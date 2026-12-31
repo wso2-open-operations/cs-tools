@@ -62,7 +62,7 @@ cost of changing the sweep's decision code.
 |---|---|---|
 | Notice sent (`suspensionProcessState`) | CSM | `PATCH /projects/{csmId}` |
 | Suspension (`endDateClosureState: Closed` / `invoiceDueDateClosureState: Suspended`) | CSM | `PATCH /projects/{csmId}` |
-| `State__c = Suspended`, after the CSM suspension succeeded | Salesforce | sales-entity-service `PATCH /projects/{sfId}` `{"status":"Suspended"}` (digiops-sales #1725) |
+| `State__c = Suspended`, after the CSM suspension succeeded | Salesforce | sales-entity-service `PATCH /projects/{sfId}` `{"status":"Suspended"}` |
 
 `suspend` and `suspendInvoice` call `suspendInSalesforce` after their CSM write;
 the suspend guard that skips the CSM write skips this too. `sweep.Writer`

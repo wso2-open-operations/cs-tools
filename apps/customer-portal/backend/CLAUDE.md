@@ -8,8 +8,7 @@ backend's own CLAUDE.md too if something here is underspecified.
 **Status: in progress.** 107 routes are wired up so far, across seven upstream services:
 entity-service, the WSO2 Updates service, SCIM, the AI chat agent, the product-consumption
 service, the registry (robot-account) service, and the project-contact onboarding service (see
-"The AI chat agent", "The product-consumption service", "The registry service", and "The
-project-contact onboarding service" below — none of the last four is entity-service-backed at
+[`docs/agent-notes/upstream-services.md`](docs/agent-notes/upstream-services.md) for each of the last four, none of which is entity-service-backed at
 all). Route list: `GET /health`, `GET`/`PATCH /users/me`, `POST /accounts/search`,
 `GET /accounts/{id}`, `POST /projects/search`, `GET /projects/{id}`,
 `POST /projects/{id}/cases/search`,
@@ -43,11 +42,11 @@ all). Route list: `GET /health`, `GET`/`PATCH /users/me`, `POST /accounts/search
 `GET /metadata`, `POST /search`, `GET /products/vulnerabilities/meta`,
 `GET /cases/{id}/feedback`, `POST /cases/{id}/feedback`, `GET /cases/{id}/attachments`,
 `GET /deployments/{deploymentId}/attachments`, and the Azure attachment routes listed under
-"Stored attachments" below,
+"Stored attachments" in [`docs/agent-notes/attachments-and-cutover-flags.md`](docs/agent-notes/attachments-and-cutover-flags.md),
 `POST /deployments/{deploymentId}/products/{productId}/metrics/search`,
 `POST /deployments/{deploymentId}/products/{productId}/metrics/usage-counts/search`,
 `POST /cases/{caseId}/escalations`, `POST /cases/{caseId}/escalations/search`, the 15-route
-instances fan-out (see "Instances — fan-out, not passed through" below),
+instances fan-out (see "Instances — fan-out, not passed through" in [`docs/agent-notes/response-shaping-details.md`](docs/agent-notes/response-shaping-details.md)),
 `POST /projects/{id}/registry-tokens`, `POST /projects/{id}/registry-tokens/search`,
 `DELETE /registry-tokens/{id}`, `POST /registry-tokens/{id}/regenerate`,
 `GET /projects/{id}/integration-users`, `GET /projects/{id}/contacts`,
@@ -79,7 +78,7 @@ This file holds only what applies to every change in this backend. Feature notes
 ## Which entity-service
 
 This backend targets **`cs-tools/entity-service`** (this repo, `../../../entity-service`), *not*
-the earlier entity service that `apps/customer-portal/backend` (the original implementation)
+the earlier entity service that the original Ballerina implementation of this backend
 calls. The two are different services with overlapping but not identical APIs — before porting an
 endpoint, verify it actually exists on `cs-tools/entity-service` (check
 `entity-service/internal/server/routes.go` and `entity-service/openapi.yaml`), and note that many
@@ -139,7 +138,7 @@ the rationale of each layer. `middleware.ConfigureLogger()` must be called at st
 8081) runs a shorter chain — `SecurityHeaders → CorrelationID → UserAgent → Logger → NormalizeSysIDs → Mux` — with **no `Auth`
 and no `CORS`**: `Auth` is impossible there (a browser cannot send `x-jwt-assertion` on a WebSocket
 handshake, so `WebSocketHandler` authenticates the token itself), and `CORS` is irrelevant since a
-WebSocket handshake is not subject to preflight. See "The AI chat agent" above.
+WebSocket handshake is not subject to preflight. See "The AI chat agent" in [`docs/agent-notes/upstream-services.md`](docs/agent-notes/upstream-services.md).
 
 ## Response shaping — the "wrapper" pattern
 
@@ -260,7 +259,7 @@ a comment on the DTO struct (see `internal/dto/case.go` for examples).
 - **JWT is the only inbound auth mechanism** — every non-health endpoint must go through
   `middleware.Auth`, with exactly one exception: `GET /ws`, which cannot receive the
   `x-jwt-assertion` header at all and so validates its own token through the same
-  `middleware.TokenValidator` instead (see "The AI chat agent"). It is still JWT-authenticated —
+  `middleware.TokenValidator` instead (see "The AI chat agent" in [`docs/agent-notes/upstream-services.md`](docs/agent-notes/upstream-services.md)). It is still JWT-authenticated —
   do not add a second exception without the same browser-level justification.
 - **Run gosec on every change** — `gosec -fmt=text ./...` must report 0 issues before opening a PR.
 
