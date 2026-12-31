@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import { Autocomplete, TextField } from "@wso2/oxygen-ui";
 import { useMemo, useState, type JSX } from "react";
 import type * as React from "react";
@@ -158,7 +159,7 @@ export default function AsyncUserIdSingleSelect({
             : "No approvers found"
       }
       renderInput={(params) => (
-        <TextField {...params} label={label} placeholder={value ? undefined : placeholder} />
+        <TextField {...params} inputProps={{ ...params.inputProps, maxLength: SEARCH_QUERY_MAX_LENGTH }} label={label} placeholder={value ? undefined : placeholder} />
       )}
     />
   );

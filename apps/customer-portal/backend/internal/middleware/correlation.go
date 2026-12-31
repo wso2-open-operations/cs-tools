@@ -94,6 +94,11 @@ func (h ctxHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h ctxHandler) Handle(ctx context.Context, r slog.Record) error {
+	// A failure that only follows from the client cancelling the request is
+	// not something to alert on.
+	if r.Level > slog.LevelWarn && clientAborted(ctx) {
+		r.Level = slog.LevelWarn
+	}
 	if id := CorrelationIDFromContext(ctx); id != "" {
 		r.AddAttrs(slog.String("correlationID", id))
 	}

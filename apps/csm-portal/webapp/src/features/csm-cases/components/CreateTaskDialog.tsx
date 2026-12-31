@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   AdapterDateFns,
   Avatar,
@@ -211,6 +212,7 @@ export default function CreateTaskDialog({
                   fullWidth
                   disabled={isSaving}
                   slotProps={{
+                    htmlInput: { maxLength: SEARCH_QUERY_MAX_LENGTH },
                     input: {
                       startAdornment: (
                         <InputAdornment position="start">

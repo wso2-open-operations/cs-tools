@@ -144,4 +144,15 @@ describe("EditDeploymentModal", () => {
 
     expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
   });
+
+  it("limits the name and description to 255 characters", () => {
+    render(<EditDeploymentModal {...defaultProps} />);
+
+    for (const label of [/Deployment Name/i, /^Description/i]) {
+      expect(screen.getByRole("textbox", { name: label })).toHaveAttribute(
+        "maxlength",
+        "255",
+      );
+    }
+  });
 });

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/plg/apierror"
 )
 
@@ -137,9 +138,10 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		slog.WarnContext(r.Context(), "request timeout",
 			"method", r.Method, "path", sanitizeLog(r.URL.Path))
 		apierror.WriteJSON(w, http.StatusRequestTimeout, "request timed out")
-	case errors.Is(err, context.Canceled):
+	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
 		slog.InfoContext(r.Context(), "request canceled by the caller",
 			"method", r.Method, "path", sanitizeLog(r.URL.Path))
+		w.WriteHeader(middleware.StatusClientClosedRequest)
 	default:
 		slog.ErrorContext(r.Context(), "internal error",
 			"method", r.Method, "path", sanitizeLog(r.URL.Path), "err", sanitizeLog(err.Error()))

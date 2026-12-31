@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Alert,
   Avatar,
@@ -287,7 +288,10 @@ export default function ShareCustomDashboardDialog({
               fullWidth
               autoFocus
               slotProps={{
-                htmlInput: { "aria-label": mode === "people" ? "Search people" : "Filter teams" },
+                htmlInput: {
+                  "aria-label": mode === "people" ? "Search people" : "Filter teams",
+                  maxLength: SEARCH_QUERY_MAX_LENGTH,
+                },
                 input: {
                   startAdornment: (
                     <InputAdornment position="start">

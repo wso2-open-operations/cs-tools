@@ -17,6 +17,7 @@
 package middleware
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -26,10 +27,16 @@ import (
 // by the downstream handler so it can be included in the access log.
 type responseWriter struct {
 	http.ResponseWriter
+	ctx    context.Context
 	status int
 }
 
+// WriteHeader records and sends the status. A 5xx written after the client has
+// cancelled the request is not a server failure, so it becomes 499.
 func (rw *responseWriter) WriteHeader(code int) {
+	if code >= http.StatusInternalServerError && clientAborted(rw.ctx) {
+		code = StatusClientClosedRequest
+	}
 	rw.status = code
 	rw.ResponseWriter.WriteHeader(code)
 }
@@ -53,7 +60,8 @@ func (rw *responseWriter) Flush() {
 func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		rw := &responseWriter{ResponseWriter: w, status: http.StatusOK}
+		r = r.WithContext(withInboundContext(r.Context()))
+		rw := &responseWriter{ResponseWriter: w, ctx: r.Context(), status: http.StatusOK}
 		next.ServeHTTP(rw, r)
 		slog.InfoContext(r.Context(), "request completed",
 			"method", r.Method,

@@ -4041,8 +4041,11 @@ paths:
         - name: limit
           in: query
           required: false
+          description: "Page size. A value from 51 to 100 is lowered to 50, and a value above 100 is refused. The response reports the limit used."
           schema:
             type: integer
+            minimum: 1
+            maximum: 100
             default: 20
         - name: offset
           in: query
@@ -4205,8 +4208,11 @@ paths:
             format: uuid
         - name: limit
           in: query
+          description: "Page size. A value from 51 to 100 is lowered to 50, and a value above 100 is refused. The response reports the limit used."
           schema:
             type: integer
+            minimum: 1
+            maximum: 100
         - name: offset
           in: query
           schema:

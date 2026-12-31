@@ -15,6 +15,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import { useSearchInternalUsersByName } from "@api/useSearchUsersByName";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
@@ -444,6 +445,7 @@ function PersonSearch({
     <div className="ra-search">
       <input
         type="search"
+        maxLength={SEARCH_QUERY_MAX_LENGTH}
         className="ra-input"
         placeholder="+ Add by name or email"
         aria-label={label}

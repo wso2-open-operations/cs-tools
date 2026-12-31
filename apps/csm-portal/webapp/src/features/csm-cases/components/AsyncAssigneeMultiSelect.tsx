@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Autocomplete,
   Box,
@@ -231,6 +232,7 @@ export default function AsyncAssigneeMultiSelect({
       renderInput={(params) => (
         <TextField
           {...params}
+          inputProps={{ ...params.inputProps, maxLength: SEARCH_QUERY_MAX_LENGTH }}
           label={label}
           placeholder={values.length ? undefined : "Search engineers…"}
         />

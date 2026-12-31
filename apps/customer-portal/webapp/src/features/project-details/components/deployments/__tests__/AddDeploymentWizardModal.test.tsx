@@ -208,4 +208,17 @@ describe("AddDeploymentWizardModal", () => {
     await waitFor(() => expect(mockPostProductMutateAsync).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
+
+  it("limits the name and description to 255 characters", () => {
+    renderWithProviders(
+      <AddDeploymentWizardModal open={true} projectId="proj-1" onClose={vi.fn()} />,
+    );
+
+    for (const label of [/Deployment Name/i, /^Description/i]) {
+      expect(screen.getByRole("textbox", { name: label })).toHaveAttribute(
+        "maxlength",
+        "255",
+      );
+    }
+  });
 });

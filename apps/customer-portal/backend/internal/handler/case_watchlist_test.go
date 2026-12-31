@@ -19,9 +19,12 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 )
@@ -44,6 +47,10 @@ func (f *fakeWatchListEntityClient) SearchUsers(ctx context.Context, req entity.
 	f.searchCalls++
 	if f.searchUsersErr != nil {
 		return entity.SearchUsersResponse{}, f.searchUsersErr
+	}
+	// The limits entity-service enforces on a user search.
+	if len(req.Filters.Emails) > 50 || req.Pagination.Limit > 50 {
+		return entity.SearchUsersResponse{}, &apierror.Error{StatusCode: http.StatusBadRequest, Body: "limit cannot exceed 50"}
 	}
 	var users []entity.UserSummary
 	for _, email := range req.Filters.Emails {
@@ -306,5 +313,31 @@ func TestPatchCase_WatchDelta_Refusals(t *testing.T) {
 				t.Fatalf("entity UpdateCase must not be called, got %+v", fake.gotUpdateCaseReq)
 			}
 		})
+	}
+}
+
+func TestResolveWatchListUserIDs_BatchesLongLists(t *testing.T) {
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{}}
+	emails := make([]string, 0, 120)
+	for i := range 120 {
+		email := fmt.Sprintf("watcher%d@example.com", i)
+		emails = append(emails, email)
+		fake.usersByEmail[email] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i)
+	}
+
+	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(), emails)
+	if err != nil {
+		t.Fatalf("resolveWatchListUserIDs() error = %v, want nil", err)
+	}
+	if fake.searchCalls != 3 {
+		t.Errorf("search calls = %d, want 3", fake.searchCalls)
+	}
+	if len(got) != len(emails) {
+		t.Fatalf("resolved %d watchers, want %d", len(got), len(emails))
+	}
+	for i, id := range got {
+		if want := fake.usersByEmail[emails[i]]; id != want {
+			t.Fatalf("id[%d] = %q, want %q", i, id, want)
+		}
 	}
 }

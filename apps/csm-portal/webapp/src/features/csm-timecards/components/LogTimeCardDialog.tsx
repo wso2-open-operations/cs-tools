@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import { useMemo, useState, type JSX, type KeyboardEvent } from "react";
 import {
   AdapterDateFns,
@@ -702,6 +703,7 @@ export default function LogTimeCardDialog({
                       : "Any one of the approvers you pick can approve or reject this card."
                   }
                   slotProps={{
+                    htmlInput: { maxLength: SEARCH_QUERY_MAX_LENGTH },
                     input: {
                       startAdornment: (
                         <InputAdornment position="start">

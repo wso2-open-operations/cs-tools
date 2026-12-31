@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { clampSearchQuery } from "@utils/searchQuery";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useAuthApiClient } from "@hooks/useAuthApiClient";
 import { apiConfig } from "@config/apiConfig";
@@ -38,13 +39,17 @@ import {
  */
 export function useSearchUsers(request: SearchUsersRequest, enabled = true) {
   const authFetch = useAuthApiClient();
+  const searchQuery = request.filters?.searchQuery;
+  const body: SearchUsersRequest = searchQuery
+    ? { ...request, filters: { ...request.filters, searchQuery: clampSearchQuery(searchQuery) } }
+    : request;
 
   return useQuery<SearchUsersResponse, Error, NormalizedUserSearchResult>({
-    queryKey: ["csm-users-search", request],
+    queryKey: ["csm-users-search", body],
     queryFn: async () => {
       const res = await authFetch(`${apiConfig.backendUrl}/users/search`, {
         method: "POST",
-        body: JSON.stringify(request),
+        body: JSON.stringify(body),
       });
       if (!res.ok) {
         const body = await res.text();

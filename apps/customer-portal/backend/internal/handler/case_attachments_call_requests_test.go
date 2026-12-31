@@ -224,3 +224,27 @@ func TestPatchCallRequest_BareSysIDSupported(t *testing.T) {
 		t.Fatalf("id = %q, want %q", body.ID, wantID)
 	}
 }
+
+// entity-service serves at most 50 attachments a page, so a larger limit this
+// backend accepts is lowered rather than forwarded and refused upstream.
+func TestSearchCaseAttachments_LimitClampedToEntityMaximum(t *testing.T) {
+	for query, want := range map[string]int{"limit=50": 50, "limit=51": 50, "limit=100": 50} {
+		fake := &fakeEntityCaseClient{}
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /cases/{id}/attachments", NewCaseHandler(fake).SearchCaseAttachments)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedRequest(http.MethodGet, "/cases/"+testCaseID+"/attachments?"+query, ""))
+
+		if rec.Code != http.StatusOK || fake.gotSearchAttachmentsReq.Pagination.Limit != want {
+			t.Errorf("%s: status %d, forwarded limit %d, want 200 and %d", query, rec.Code, fake.gotSearchAttachmentsReq.Pagination.Limit, want)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /cases/{id}/attachments", NewCaseHandler(&fakeEntityCaseClient{}).SearchCaseAttachments)
+	mux.ServeHTTP(rec, authedRequest(http.MethodGet, "/cases/"+testCaseID+"/attachments?limit=101", ""))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("limit=101: status %d, want 400", rec.Code)
+	}
+}

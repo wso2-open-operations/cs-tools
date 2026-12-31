@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { DEPLOYMENT_TEXT_MAX_LENGTH } from "@features/project-details/constants/projectDetailsConstants";
 import {
   Box,
   Button,
@@ -294,6 +295,7 @@ export default function AddDeploymentWizardModal({
             <>
               <TextField
                 id="deployment-name"
+                slotProps={{ htmlInput: { maxLength: DEPLOYMENT_TEXT_MAX_LENGTH } }}
                 label="Deployment Name *"
                 placeholder="e.g., Production US-East"
                 value={deploymentForm.name}
@@ -346,6 +348,7 @@ export default function AddDeploymentWizardModal({
 
               <TextField
                 id="deployment-description"
+                slotProps={{ htmlInput: { maxLength: DEPLOYMENT_TEXT_MAX_LENGTH } }}
                 label="Description *"
                 placeholder="Describe this deployment environment..."
                 value={deploymentForm.description}

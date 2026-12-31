@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import { Autocomplete, Box, Checkbox, ListItemText, TextField, Tooltip } from "@wso2/oxygen-ui";
 import { useMemo, useState, type JSX } from "react";
 import type * as React from "react";
@@ -259,6 +260,7 @@ export default function AsyncUserIdMultiSelect({
       renderInput={(params) => (
         <TextField
           {...params}
+          inputProps={{ ...params.inputProps, maxLength: SEARCH_QUERY_MAX_LENGTH }}
           label={label}
           placeholder={values.length ? undefined : "Search engineers…"}
         />

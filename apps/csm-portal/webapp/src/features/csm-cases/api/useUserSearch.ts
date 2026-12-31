@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { clampSearchQuery } from "@utils/searchQuery";
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -87,7 +88,7 @@ export function useInfiniteUserSearch(
   scope?: UserSearchScope,
 ): InfiniteUserSearch {
   const api = useBackendApi();
-  const q = query.trim();
+  const q = clampSearchQuery(query);
 
   const result = useInfiniteQuery<NormalizedUserSearchResult, Error>({
     queryKey: ["csm-users", "assignee-search", q, scope?.roleIds, scope?.userTypes, scope?.active],

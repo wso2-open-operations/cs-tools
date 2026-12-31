@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Box,
   Button,
@@ -201,7 +202,12 @@ export default function CsmUsersPage(): JSX.Element {
           placeholder="Search users by username, email or ID"
           value={searchText}
           onChange={handleSearchChange}
-          slotProps={{ htmlInput: { "aria-label": "Search users by username, email or ID" } }}
+          slotProps={{
+            htmlInput: {
+              "aria-label": "Search users by username, email or ID",
+              maxLength: SEARCH_QUERY_MAX_LENGTH,
+            },
+          }}
           sx={{ minWidth: 280, flex: 1 }}
         />
 

@@ -45,7 +45,7 @@ interface EditDeploymentDialogProps {
 }
 
 const NAME_MAX = 200;
-const DESCRIPTION_MAX = 4000;
+const DESCRIPTION_MAX = 255;
 
 const DEPLOYMENT_TYPES: BeDeploymentType[] = [
   "primary_production",

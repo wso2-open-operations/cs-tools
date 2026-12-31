@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Autocomplete,
   Box,
@@ -221,6 +222,7 @@ export default function AsyncEntityMultiSelect<T>({
       renderInput={(params) => (
         <TextField
           {...params}
+          inputProps={{ ...params.inputProps, maxLength: SEARCH_QUERY_MAX_LENGTH }}
           label={label}
           slotProps={shrinkLabel ? { inputLabel: { ...params.InputLabelProps, shrink: true } } : undefined}
           placeholder={values.length ? undefined : placeholder}

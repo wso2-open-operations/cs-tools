@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,6 +93,10 @@ func NewCaseHandlerWithAgent(entity entityCaseClient, agent agentNotifier) *Case
 	return &CaseHandler{entity: entity, agent: agent}
 }
 
+// userSearchBatchSize is the most emails, and the largest page, that
+// entity-service accepts in one user search.
+const userSearchBatchSize = 50
+
 // resolveWatchListUserIDs translates a caller-supplied watch list — email
 // addresses, picked from the project-contact onboarding service (a Salesforce-backed
 // identity space, not entity-service's own) — into entity-service's own "user"
@@ -113,17 +118,18 @@ func (h *CaseHandler) resolveWatchListUserIDs(ctx context.Context, emails []stri
 		return nil, nil
 	}
 
-	resp, err := h.entity.SearchUsers(ctx, entity.SearchUsersRequest{
-		Pagination: entity.Pagination{Limit: len(emails), Offset: 0},
-		Filters:    entity.SearchUsersFilters{Emails: emails},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("resolve watch-list emails: %w", err)
-	}
-
-	byEmail := make(map[string]string, len(resp.Users))
-	for _, u := range resp.Users {
-		byEmail[strings.ToLower(u.Email)] = u.ID
+	byEmail := make(map[string]string, len(emails))
+	for batch := range slices.Chunk(emails, userSearchBatchSize) {
+		resp, err := h.entity.SearchUsers(ctx, entity.SearchUsersRequest{
+			Pagination: entity.Pagination{Limit: userSearchBatchSize, Offset: 0},
+			Filters:    entity.SearchUsersFilters{Emails: batch},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("resolve watch-list emails: %w", err)
+		}
+		for _, u := range resp.Users {
+			byEmail[strings.ToLower(u.Email)] = u.ID
+		}
 	}
 
 	ids := make([]string, 0, len(emails))
@@ -194,7 +200,7 @@ func (h *CaseHandler) SearchCaseAttachments(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	limit, offset, ok := parseLimitOffset(w, r)
+	limit, offset, ok := parseAttachmentPage(w, r)
 	if !ok {
 		return
 	}
