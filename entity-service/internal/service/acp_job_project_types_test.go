@@ -25,10 +25,8 @@ import (
 
 // TestACPJobProjectTypes compares this service's subscription types with the
 // copy the account closure job validates ACP_EXCLUDED_PROJECT_TYPES against.
-//
-// Current gap, documented rather than fixed: the job does not know
-// internal_app_support, so it cannot be named in that list (the job refuses to
-// start) and such projects are not excluded by type.
+// The two lists must hold the same types: the job refuses to start when asked
+// to exclude a type it does not know.
 func TestACPJobProjectTypes(t *testing.T) {
 	b, err := os.ReadFile("../../../operations/csm-scheduled-tasks/internal/acp/testdata/contract/project_types.json")
 	if err != nil {
@@ -44,8 +42,9 @@ func TestACPJobProjectTypes(t *testing.T) {
 			missing = append(missing, string(st))
 		}
 	}
-	if !slices.Equal(missing, []string{"internal_app_support"}) {
-		t.Errorf("types the job does not know = %v, want only internal_app_support (the known gap)", missing)
+	if len(missing) != 0 {
+		slices.Sort(missing)
+		t.Errorf("types the job does not know = %v, want none", missing)
 	}
 	for _, name := range job {
 		found := false

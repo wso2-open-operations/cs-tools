@@ -60,6 +60,7 @@ var knownSubscriptionTypes = map[string]bool{
 	"subscription":               true,
 	"cloud_evaluation_support":   true,
 	"internal":                   true,
+	"internal_app_support":       true,
 	"platformer_subscription":    true,
 	"cloud_support":              true,
 	"professional_services":      true,
@@ -67,14 +68,17 @@ var knownSubscriptionTypes = map[string]bool{
 
 // DefaultExcludedProjectTypes returns the project types ACP never evaluates
 // unless ACP_EXCLUDED_PROJECT_TYPES says otherwise, as the legacy process
-// did not: evaluation, cloud support, cloud evaluation support and internal
-// projects. A new map on every call, so no caller can change the default.
+// did not (evaluation, cloud support, cloud evaluation support and internal
+// projects), and internal app support projects, which are never to be
+// suspended automatically. A new map on every call, so no caller can
+// change the default.
 func DefaultExcludedProjectTypes() map[string]bool {
 	return map[string]bool{
 		"evaluation_subscription":  true,
 		"cloud_support":            true,
 		"cloud_evaluation_support": true,
 		"internal":                 true,
+		"internal_app_support":     true,
 	}
 }
 
@@ -187,7 +191,7 @@ func logFiltered(ctx context.Context, result Result, excludedTypes map[string]bo
 }
 
 // sortedTypes returns the active excluded types in sorted order, the default
-// four for nil, so the log line reads the same on every run.
+// list for nil, so the log line reads the same on every run.
 func sortedTypes(m map[string]bool) []string {
 	if m == nil {
 		m = DefaultExcludedProjectTypes()

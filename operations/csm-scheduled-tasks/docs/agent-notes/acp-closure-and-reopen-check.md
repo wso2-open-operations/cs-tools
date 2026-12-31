@@ -252,7 +252,7 @@ both places.
     from the project read, before the Salesforce read). The list is `ACP_EXCLUDED_PROJECT_TYPES`, a
     comma-separated list of entity-service `SubscriptionType` values (trimmed, lowercased, blanks and
     duplicates dropped). **Unset** (variable absent) is the default `evaluation_subscription`,
-    `cloud_support`, `cloud_evaluation_support`, `internal`. **Set but empty** (or only spaces and commas)
+    `cloud_support`, `cloud_evaluation_support`, `internal`, `internal_app_support`. **Set but empty** (or only spaces and commas)
     excludes no type. An entry that is not a known `SubscriptionType` value refuses to start, naming it
     (`sweep.ParseExcludedProjectTypes`; the known list is a copy of the enum, since this is a separate Go
     module). A `ACP_TEST_PROJECT_ID` run uses the same list. The active list is on the "starting" line
@@ -281,8 +281,8 @@ both places.
   A customer contact's email must match `^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$` as stored
   (`recipients.validEmail`, both tiers); a malformed one counts as no address, so its tier falls through.
   Checked and already matching, no change: partner accounts are never selected by the previous process either
-  (a customer with a primary partner is, and keeps the grace-period rule); the four excluded project types are
-  the same set; its internal-account special case never applies, since that account has no `Customer` status
+  (a customer with a primary partner is, and keeps the grace-period rule); its four excluded project types are
+  all excluded here, plus `internal_app_support`; its internal-account special case never applies, since that account has no `Customer` status
   and is filtered by the status rule above. entity-service's reopen copy still reads "reopen only above 0
   days" (`acpDaysBetween`'s comment): that is safe (a project is never suspended on day 0 now) but is
   conservative by one day for a paid project.
