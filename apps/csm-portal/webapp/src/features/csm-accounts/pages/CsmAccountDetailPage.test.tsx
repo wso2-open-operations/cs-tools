@@ -140,6 +140,20 @@ function renderPage(ui: ReactElement, extraRoutes: string[] = []): ReturnType<ty
   );
 }
 
+function renderPageAfter(previous: string, state?: { from: string }): ReturnType<typeof render> {
+  return render(
+    <MemoryRouter
+      initialEntries={[previous, { pathname: "/customers/accounts/acct-1", state }]}
+      initialIndex={1}
+    >
+      <Routes>
+        <Route path="/customers/accounts/:id" element={<CsmAccountDetailPage />} />
+        <Route path="*" element={<LocationProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 describe("CsmAccountDetailPage", () => {
   beforeEach(() => {
     patchMutateMock.mockReset();
@@ -421,5 +435,25 @@ describe("CsmAccountDetailPage", () => {
       expect(screen.queryByRole("checkbox", { name: "AI tool usage" })).not.toBeInTheDocument();
       expect(screen.getByText("Disabled")).toBeInTheDocument();
     });
+  });
+  it("Back returns to the page the account was opened from when nothing names it", () => {
+    mockAccount({ data: BASE_ACCOUNT });
+    renderPageAfter("/customers/projects/p-1");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("location-probe")).toHaveTextContent("/customers/projects/p-1");
+  });
+
+  it("Back prefers the page named in the link's state over the previous one", () => {
+    mockAccount({ data: BASE_ACCOUNT });
+    renderPageAfter("/customers/projects/p-1", { from: "/customers/cases/c-1" });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("location-probe")).toHaveTextContent("/customers/cases/c-1");
+  });
+
+  it("Back goes to the accounts list when the page was opened directly", () => {
+    mockAccount({ data: BASE_ACCOUNT });
+    renderPage(<CsmAccountDetailPage />, ["/customers/accounts"]);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("location-probe")).toHaveTextContent("/customers/accounts");
   });
 });
