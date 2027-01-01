@@ -156,7 +156,7 @@ Concretely:
   - Salesforce/internal IDs (e.g. `ProjectDetailsView.SfID`)
   - CSM/WSO2-internal-only fields that entity-service itself documents as such (e.g.
     `CaseView`'s `BestCaseFixEta`/`MostLikelyFixEta`/`WorstCaseFixEta` — see the comments in
-    `entity-service/internal/domain/entity.go` on `CaseView`)
+    `entity-service/internal/domain/case.go` on `CaseView`)
   - WSO2-internal team routing (e.g. `AccountRef.CreTeam`/`SreTeam`)
   - Internal opaque identifiers not meaningful to a customer (e.g. `SearchCaseView.InternalID`,
     though `CaseDetails.internalId` on the single-case read path IS exposed — the frontend's own
@@ -183,8 +183,8 @@ a comment on the DTO struct (see `internal/dto/case.go` for examples).
    it's Postgres-only, ServiceNow-only, or both (see "Which entity-service" above). If it doesn't
    exist, stop and add a comment instead of faking it.
 2. **Entity types** (`internal/entity/types.go`) — add the request/response structs, copied field-
-   for-field (name, type, `json` tag) from `entity-service/internal/domain/entity.go`. Don't guess
-   — read the actual struct.
+   for-field (name, type, `json` tag) from the struct's file under `entity-service/internal/domain/`
+   (one file per aggregate). Don't guess — read the actual struct.
 3. **Entity client method** (`internal/entity/<feature>.go`) — add a method on `Client` using
    `c.getJSON`/`c.postJSON`; `url.PathEscape()` every path parameter.
 4. **Portal DTO** (`internal/dto/<feature>.go`) — add the trimmed response struct and a `Map*`

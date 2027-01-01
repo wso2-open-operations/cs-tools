@@ -70,7 +70,7 @@ page time is the sum of every widget's own `POST /cases/search`, and a count or 
 request was 46.5% of the dashboard's database time in that test (51% of it the `COUNT(*)`, 49%
 the page query) -- for a response whose only use is `total`.
 
-**`countOnly`** (`SearchCasesRequest.CountOnly`, `entity.go`) is the mirror image of the existing
+**`countOnly`** (`SearchCasesRequest.CountOnly`, `case_search.go`) is the mirror image of the existing
 `SkipTotal`: `true` runs only the `COUNT(*)` query and returns `Cases` as an empty, non-nil slice
 (never `nil` -- `cases: []`, not `cases: null`, on the wire) without ever building or sending the
 page query at all. Rejected together with `SkipTotal` (`caseService.SearchCases`,
@@ -335,7 +335,7 @@ has that side). Everything here is new to these fields, so no request that worke
 
 ## Case search `excludeFields`
 
-`SearchCasesRequest.ExcludeFields` (`entity.go`) lets a list leave a heavy field out of every row. Only
+`SearchCasesRequest.ExcludeFields` (`case_search.go`) lets a list leave a heavy field out of every row. Only
 `"description"` is supported (rich text, megabytes on some cases; a 20-row page was ~1.25 MB, almost all
 of it descriptions); anything else is a 400 from `validateSearchExcludeFields`, from `validateSearchExcludeFields`. Default (field absent) is byte-for-byte unchanged:
 `SearchCaseView.Description` keeps its no-`omitempty` tag, so an excluded description serialises as

@@ -211,7 +211,7 @@ func (r *deploymentRepo) SearchDeployments(ctx context.Context, req domain.Searc
 			//
 			// ToLower: deployment_type_enum's Postgres labels are UPPER_SNAKE
 			// ("STAGING"), but domain.DeploymentType's canonical form is
-			// lowercase (domain/entity.go's DeploymentTypeStaging = "staging"
+			// lowercase (domain/deployment.go's DeploymentTypeStaging = "staging"
 			// etc.) -- without this, every DeploymentView.Type read back from
 			// Postgres carried the wrong case, which backend-v2's
 			// deploymentTypeRef (keyed lowercase) would silently fail to

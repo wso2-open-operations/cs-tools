@@ -82,7 +82,7 @@ Tables are audited by database triggers. Before adding a table, changing the key
 
 Follow these steps in order:
 
-1. **Domain types** (`internal/domain/entity.go`) — add request/response structs and any enums; keep all types in this one file
+1. **Domain types** (`internal/domain/<aggregate>.go`) — add request/response structs and any enums to the file of their aggregate (`case.go`, `incident.go`, ...)
 2. **Repository** (`internal/repository/<entity>_repo.go`) — define the `<Entity>Repository` interface in the same file, then implement it against pgx; use parameterized queries only, never string-interpolate user-supplied values
 3. **Service** (`internal/service/<entity>_service.go`) — implement the business logic (validation, pagination normalization); register the interface in `internal/service/interfaces.go`
 4. **Handler** (`internal/handler/<entity>_handler.go`) — follow the handler pattern below
@@ -142,7 +142,7 @@ func (h *WidgetHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 
 ## Domain types
 
-All shared types live in `internal/domain/entity.go`. Conventions:
+Types live in `internal/domain`, one file per aggregate; `entity.go` keeps only the types several aggregates share. Conventions:
 
 - JSON field names use camelCase (`json:"fieldName"`)
 - Request structs include only the fields a caller can supply; ID fields injected from path params use `json:"-"`
@@ -201,7 +201,7 @@ Key conventions enforced at the DB level:
 
 ## Pagination response conventions
 
-All search responses must use `total` (not `totalRecords`) as the JSON field name for the count of matched records. This applies to every `SearchXxxResponse` struct in `internal/domain/entity.go`.
+All search responses must use `total` (not `totalRecords`) as the JSON field name for the count of matched records. This applies to every `SearchXxxResponse` struct in `internal/domain`.
 
 ## Security
 

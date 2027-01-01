@@ -297,7 +297,7 @@ support tier. Trimming for customers is done by the portals. (**Confirm**, see 1
 | Service request text and acknowledgement | `internal/service/case_sr_text.go`, `internal/service/sr_notice_service.go` |
 | Security report files and images | `internal/service/report_drafts.go` |
 | "Case created" event | `internal/service/sn_case_service.go` (publish helper) |
-| Detail read | `internal/service/case_service.go`, `internal/repository/case_repo.go`, `internal/domain/entity.go` (case view) |
+| Detail read | `internal/service/case_service.go`, `internal/repository/case_repo.go`, `internal/domain/case.go` (case view) |
 | Visibility and scope | `internal/service/access_service.go`, migration `100008_case_adjacent_rls.sql` |
 | Routes | `POST /cases`, `GET /cases/{id}` |
 | Tests | `internal/service/case_service_test.go`, `internal/repository/case_repo_test.go` |

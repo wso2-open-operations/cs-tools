@@ -242,7 +242,7 @@ cases, not cards.
 |---|---|
 | Validation, approval rules, side effects | `internal/service/time_card_service.go` |
 | Create, edit, approve, delete, search, counts | `internal/repository/time_card_repo.go` |
-| Request and response shapes, limits | `internal/domain/entity.go` |
+| Request and response shapes, limits | `internal/domain/time_card.go` |
 | Who sees which cards | row-level security migration for time cards |
 | Internal-only gate | `internal/server/internal_only.go` |
 | Routes | `POST /time-cards/search`, `POST /time-cards/aggregate`, `POST /cases/time-cards/search`, `POST /time-cards`, `PATCH /time-cards/{id}`, `DELETE /time-cards/{id}` |

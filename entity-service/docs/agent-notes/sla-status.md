@@ -6,7 +6,7 @@ Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`
 
 **Replaces the old `sla_clocks` table entirely** (removed in migration
 `000079`) — see that migration's own comment, and the history below, for
-why. `GET /sla-status` (`internal/domain/entity.go`'s `SLAStatus`,
+why. `GET /sla-status` (`internal/domain/sla.go`'s `SLAStatus`,
 `internal/repository/sla_status_repo.go`, `internal/service/sla_status_service.go`)
 now reads SLA state **live from the `sla` table** (migration `0048`), which
 ServiceNow's own SLA engine populates via sync — real
