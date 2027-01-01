@@ -118,10 +118,19 @@ func parseServerPackage(t *testing.T) (*token.FileSet, []*ast.File) {
 //     string constants;
 //   - a local helper closure that takes the pattern as its first parameter and
 //     forwards it (the `internal` and `serviceRoute` helpers in plg_routes.go):
-//     each call to the helper is a registration carrying the guards found in
-//     the helper's body.
+//     each call to the helper is a registration carrying the helper's guards.
+//     helperGuards lists the bodies a helper may have.
+//
+// A registration function (a mux method, a helper, or a function parameter that
+// takes a pattern) may only be called. Stored or passed on, it could register a
+// route under another name, so that is reported too.
 func collectRegistrations(fset *token.FileSet, files []*ast.File) (regs []registration, unreadable []string) {
-	consts := stringConstants(files)
+	consts, ambiguous := stringConstants(files)
+	for guard := range guardPolicies {
+		if ambiguous[guard] {
+			unreadable = append(unreadable, fmt.Sprintf("%s is also declared as a variable or parameter, so a call to it may not be the guard", guard))
+		}
+	}
 	for _, f := range files {
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
@@ -141,9 +150,10 @@ func collectRegistrations(fset *token.FileSet, files []*ast.File) (regs []regist
 // has one possible meaning: a name also declared as another value, an
 // expression, a variable or a parameter anywhere in files is dropped, and a
 // pattern built from it is reported as unreadable instead of resolved wrongly.
-func stringConstants(files []*ast.File) map[string]string {
-	out := map[string]string{}
-	ambiguous := map[string]bool{}
+// The second result holds the names dropped.
+func stringConstants(files []*ast.File) (out map[string]string, ambiguous map[string]bool) {
+	out = map[string]string{}
+	ambiguous = map[string]bool{}
 	drop := func(e ast.Expr) {
 		if id, ok := e.(*ast.Ident); ok {
 			ambiguous[id.Name] = true
@@ -197,7 +207,7 @@ func stringConstants(files []*ast.File) map[string]string {
 	for name := range ambiguous {
 		delete(out, name)
 	}
-	return out
+	return out, ambiguous
 }
 
 // dropFields marks the names declared in a parameter, result or receiver list.
@@ -257,44 +267,44 @@ func stringParams(ft *ast.FuncType) map[string]bool {
 }
 
 // guardsAround returns the known guard names wrapping a handler expression,
-// outermost first. It stops at the first call that is not a known guard: that
-// call builds the handler, it does not guard it.
-func guardsAround(e ast.Expr) []string {
-	var out []string
+// outermost first, and the expression they wrap. It stops at the first call
+// that is not a known guard: that call builds the handler, it does not guard it.
+func guardsAround(e ast.Expr) (guards []string, handler ast.Expr) {
 	for {
 		call, ok := e.(*ast.CallExpr)
 		if !ok || len(call.Args) == 0 {
-			return out
+			return guards, e
 		}
 		id, ok := call.Fun.(*ast.Ident)
 		if !ok {
-			return out
+			return guards, e
 		}
 		if _, policy := guardPolicies[id.Name]; !policy && !nonPolicyGuards[id.Name] {
-			return out
+			return guards, e
 		}
-		out = append(out, id.Name)
+		guards = append(guards, id.Name)
 		e = call.Args[len(call.Args)-1]
 	}
 }
 
-// guardsCalledIn returns the known guards called anywhere in body, in source
-// order. Used for a helper closure, whose guard sits inside a nested literal.
-func guardsCalledIn(body ast.Node) []string {
+// paramNames returns the parameter names of ft in order.
+func paramNames(ft *ast.FuncType) []string {
 	var out []string
-	ast.Inspect(body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
+	if ft.Params == nil {
+		return nil
+	}
+	for _, field := range ft.Params.List {
+		for _, name := range field.Names {
+			out = append(out, name.Name)
 		}
-		if id, ok := call.Fun.(*ast.Ident); ok {
-			if _, policy := guardPolicies[id.Name]; policy || nonPolicyGuards[id.Name] {
-				out = append(out, id.Name)
-			}
-		}
-		return true
-	})
+	}
 	return out
+}
+
+// isName reports whether e is the identifier name.
+func isName(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
 }
 
 // forwardsFirstParam reports whether lit passes its first string parameter on
@@ -350,26 +360,66 @@ func appliesForwardedGuard(lit *ast.FuncLit, call *ast.CallExpr) bool {
 	if onlyCall(lit) != call || len(call.Args) != 2 {
 		return false
 	}
-	var names []string
-	for _, field := range lit.Type.Params.List {
-		for _, name := range field.Names {
-			names = append(names, name.Name)
-		}
-	}
-	isParam := func(e ast.Expr, i int) bool {
-		id, ok := e.(*ast.Ident)
-		return ok && id.Name == names[i]
-	}
+	names := paramNames(lit.Type)
 	wrapped, ok := call.Args[1].(*ast.CallExpr)
 	return ok && len(names) == 3 && len(wrapped.Args) == 1 &&
-		isParam(call.Args[0], 0) && isParam(wrapped.Fun, 1) && isParam(wrapped.Args[0], 2)
+		isName(call.Args[0], names[0]) && isName(wrapped.Fun, names[1]) && isName(wrapped.Args[0], names[2])
+}
+
+// helperGuards returns the guards a registration helper applies, and false
+// unless lit takes (pattern, h) and its whole body is one of
+//
+//	mux.HandleFunc(pattern, guard(access, h))
+//	handle(pattern, func(next http.HandlerFunc) http.HandlerFunc { return guard(access, next) }, h)
+//
+// where guard is any nesting of the known guards, or none. Anything else could
+// leave the guard out for some routes.
+func helperGuards(lit *ast.FuncLit) ([]string, bool) {
+	call, names := onlyCall(lit), paramNames(lit.Type)
+	if call == nil || len(names) != 2 || len(call.Args) < 2 || !isName(call.Args[0], names[0]) {
+		return nil, false
+	}
+	if len(call.Args) == 2 {
+		guards, inner := guardsAround(call.Args[1])
+		return guards, isName(inner, names[1])
+	}
+	callback, ok := call.Args[1].(*ast.FuncLit)
+	if !ok || len(call.Args) != 3 || !isName(call.Args[2], names[1]) || len(callback.Body.List) != 1 {
+		return nil, false
+	}
+	ret, ok := callback.Body.List[0].(*ast.ReturnStmt)
+	next := paramNames(callback.Type)
+	if !ok || len(ret.Results) != 1 || len(next) != 1 {
+		return nil, false
+	}
+	guards, inner := guardsAround(ret.Results[0])
+	return guards, isName(inner, next[0])
+}
+
+// patternFuncParams returns the names of ft's parameters that are functions
+// taking a string first: a registrar handed in, such as `handle`.
+func patternFuncParams(ft *ast.FuncType) map[string]bool {
+	out := map[string]bool{}
+	if ft.Params == nil {
+		return out
+	}
+	for _, field := range ft.Params.List {
+		f, ok := field.Type.(*ast.FuncType)
+		if !ok || f.Params == nil || len(f.Params.List) == 0 || !isName(f.Params.List[0].Type, "string") {
+			continue
+		}
+		for _, name := range field.Names {
+			out[name.Name] = true
+		}
+	}
+	return out
 }
 
 // registrationHelper is a local closure that registers the pattern it is given.
 type registrationHelper struct {
 	guards []string
-	// readable is false when the body is more than one call, so the guards
-	// found in it may not apply to every pattern.
+	// readable is false when helperGuards does not know the body, or the name
+	// is assigned more than once.
 	readable bool
 }
 
@@ -377,6 +427,9 @@ type registrationHelper struct {
 func collectFromFunc(fset *token.FileSet, fn *ast.FuncDecl, consts map[string]string) (regs []registration, unreadable []string) {
 	// Pass 1: local registration helpers, by name, with the guards they apply.
 	helpers := map[string]registrationHelper{}
+	registrars := patternFuncParams(fn.Type)
+	// The identifiers and selectors that are allowed where they stand.
+	allowed := map[ast.Node]bool{}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		as, ok := n.(*ast.AssignStmt)
 		if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
@@ -387,7 +440,13 @@ func collectFromFunc(fset *token.FileSet, fn *ast.FuncDecl, consts map[string]st
 			return true
 		}
 		if lit, ok := as.Rhs[0].(*ast.FuncLit); ok && forwardsFirstParam(lit) {
-			helpers[name.Name] = registrationHelper{guards: guardsCalledIn(lit.Body), readable: onlyCall(lit) != nil}
+			guards, readable := helperGuards(lit)
+			if readable {
+				allowed[onlyCall(lit).Fun] = true
+			}
+			_, again := helpers[name.Name]
+			helpers[name.Name] = registrationHelper{guards: guards, readable: readable && !again}
+			allowed[name] = true
 		}
 		return true
 	})
@@ -408,7 +467,20 @@ func collectFromFunc(fset *token.FileSet, fn *ast.FuncDecl, consts map[string]st
 				}
 				walk(v.Body, inner, v)
 				return false
+			case *ast.SelectorExpr:
+				allowed[v.Sel] = true // a field or method, not one of the names below
+				if (v.Sel.Name == "HandleFunc" || v.Sel.Name == "Handle") && !allowed[v] {
+					unreadable = append(unreadable, fmt.Sprintf("%s: %s is used without being called", fset.Position(v.Pos()), v.Sel.Name))
+				}
+			case *ast.Ident:
+				if _, helper := helpers[v.Name]; (helper || registrars[v.Name]) && !allowed[v] {
+					unreadable = append(unreadable, fmt.Sprintf(
+						"%s: %s registers routes and is used in a way the parser does not read", fset.Position(v.Pos()), v.Name))
+				}
 			case *ast.CallExpr:
+				if id, ok := v.Fun.(*ast.Ident); !ok || !registrars[id.Name] {
+					allowed[v.Fun] = true
+				}
 				if len(v.Args) == 0 {
 					return true
 				}
@@ -424,7 +496,9 @@ func collectFromFunc(fset *token.FileSet, fn *ast.FuncDecl, consts map[string]st
 						return true
 					}
 					if resolved {
-						regs = append(regs, registration{Pattern: pattern, Guards: guardsAround(v.Args[1]), Pos: pos})
+						guards, h := guardsAround(v.Args[1])
+						allowed[h] = true // the handler itself may be a method named Handle
+						regs = append(regs, registration{Pattern: pattern, Guards: guards, Pos: pos})
 						return true
 					}
 					if id, ok := v.Args[0].(*ast.Ident); ok && params[id.Name] && forwardingRegistrars[fn.Name.Name] {
@@ -449,7 +523,7 @@ func collectFromFunc(fset *token.FileSet, fn *ast.FuncDecl, consts map[string]st
 						}
 						if !helper.readable {
 							unreadable = append(unreadable, fmt.Sprintf(
-								"%s: helper %s does more than one call, so its guard may not apply to %q", pos, fun.Name, pattern))
+								"%s: helper %s has a body the parser does not know, so its guard may not apply to %q", pos, fun.Name, pattern))
 							return true
 						}
 						regs = append(regs, registration{Pattern: pattern, Guards: helper.guards, Pos: pos})
@@ -642,6 +716,7 @@ func build(mux *http.ServeMux, on bool) {
 	const local = "GET " + "/local"
 	mux.HandleFunc("GET /plain", h.Plain)
 	mux.Handle("GET /handle", h)
+	mux.HandleFunc("GET /method", h.Handle)
 	mux.HandleFunc("GET /internal", internalOnly(accessSvc, h.Internal))
 	mux.HandleFunc("GET /service", serviceOnly(accessSvc, h.Service))
 	mux.HandleFunc("GET /member", projectMemberOnly(accessSvc, h.Member))
@@ -671,6 +746,7 @@ func build(mux *http.ServeMux, on bool) {
 	want := map[string]string{
 		"GET /plain":       "",
 		"GET /handle":      "",
+		"GET /method":      "",
 		"GET /internal":    "internalOnly",
 		"GET /service":     "serviceOnly",
 		"GET /member":      "projectMemberOnly",
@@ -760,6 +836,65 @@ func registerPLGRoutes(mux *http.ServeMux) {
 `)
 			if _, unreadable := collectRegistrations(fset, files); (len(unreadable) == 0) != tc.read {
 				t.Errorf("unreadable = %v, want read = %v", unreadable, tc.read)
+			}
+		})
+	}
+}
+
+// TestCollectRegistrations_ForwardedRegistrar checks the helpers that register
+// through a function they are handed, in the shape of registerPLGRoutesWith.
+func TestCollectRegistrations_ForwardedRegistrar(t *testing.T) {
+	const internal = `internal := func(pattern string, h http.HandlerFunc) {
+			handle(pattern, func(next http.HandlerFunc) http.HandlerFunc { return internalOnly(access, next) }, h)
+		}
+		`
+	for name, tc := range map[string]struct {
+		body string
+		read bool
+	}{
+		"a helper with its guard": {internal + `internal("GET /x", h.X)`, true},
+		"a callback that returns the bare handler on one branch": {`internal := func(pattern string, h http.HandlerFunc) {
+			handle(pattern, func(next http.HandlerFunc) http.HandlerFunc {
+				if open {
+					return next
+				}
+				return internalOnly(access, next)
+			}, h)
+		}
+		internal("GET /x", h.X)`, false},
+		"a callback that guards another handler": {`internal := func(pattern string, h http.HandlerFunc) {
+			handle(pattern, func(next http.HandlerFunc) http.HandlerFunc { return internalOnly(access, other) }, h)
+		}
+		internal("GET /x", h.X)`, false},
+		"a variable pattern given to the registrar": {`p := "GET /x"
+		handle(p, func(next http.HandlerFunc) http.HandlerFunc { return internalOnly(access, next) }, h.X)`, false},
+		"a literal pattern given to the registrar": {`handle("GET /x", guard, h.X)`, false},
+		"the registrar under another name": {`other := handle
+		other(p, guard, h.X)`, false},
+		"a helper under another name": {internal + `other := internal
+		other(p, h.X)`, false},
+		"a helper assigned again": {internal + `internal = func(pattern string, h http.HandlerFunc) {
+			handle(pattern, func(next http.HandlerFunc) http.HandlerFunc { return next }, h)
+		}
+		internal("GET /x", h.X)`, false},
+		"a mux method under another name": {`other := mux.HandleFunc
+		other(p, h.X)`, false},
+		"a guard name declared again": {internal + `internalOnly := open
+		internal("GET /x", h.X)`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fset, files := parseSnippet(t, `package server
+
+func registerWith(handle func(pattern string, guard routeGuard, h http.HandlerFunc)) {
+		`+tc.body+`
+}
+`)
+			regs, unreadable := collectRegistrations(fset, files)
+			if (len(unreadable) == 0) != tc.read {
+				t.Errorf("unreadable = %v, want read = %v", unreadable, tc.read)
+			}
+			if tc.read && (len(regs) != 1 || strings.Join(regs[0].Guards, ",") != "internalOnly") {
+				t.Errorf("registrations = %v, want one guarded by internalOnly", regs)
 			}
 		})
 	}
