@@ -24,7 +24,7 @@
 # A broader, randomized set of dummy data is generated separately by the
 # "seed-generator" compose service (scripts/csm-compose/seed-generator),
 # chained to run after this script completes -- it isn't an extra step in
-# this script because this container's image (postgres:16-alpine) has no Go
+# this script because this container's image (postgres:18-alpine) has no Go
 # toolchain to build or run that program.
 set -eu
 

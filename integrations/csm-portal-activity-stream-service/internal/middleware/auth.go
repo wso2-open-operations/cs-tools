@@ -52,6 +52,9 @@ const userInfoKey contextKey = "user-info"
 type UserInfo struct {
 	Email  string
 	UserID string
+	// Roles is the token's "roles" claim, checked against the configured
+	// case-stream read roles (see handler.StreamHandler.WithReadRoles).
+	Roles  []string
 	Groups []string
 }
 
@@ -67,10 +70,34 @@ type Config struct {
 // jwtClaims defines the expected JWT payload fields, mirroring the Ballerina
 // CustomJwtPayload in the authorization module.
 type jwtClaims struct {
-	Email  string   `json:"email"`
-	UserID string   `json:"userid"`
-	Groups []string `json:"groups"`
+	Email  string     `json:"email"`
+	UserID string     `json:"userid"`
+	Roles  stringList `json:"roles"`
+	Groups []string   `json:"groups"`
 	jwt.RegisteredClaims
+}
+
+// stringList decodes a claim that the identity provider emits as a bare string
+// when it holds one value and as an array when it holds several, the same two
+// shapes apps/csm-portal/backend accepts. Unlike there, any other shape yields
+// no values instead of failing the token: roles only ever widen access here, so
+// a caller with an unreadable claim is left to the entity-service check.
+type stringList []string
+
+func (l *stringList) UnmarshalJSON(b []byte) error {
+	*l = nil
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		if one != "" {
+			*l = []string{one}
+		}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err == nil {
+		*l = many
+	}
+	return nil
 }
 
 // Auth returns an HTTP middleware that validates the x-jwt-assertion header on
@@ -247,6 +274,7 @@ func extractUserInfo(tokenStr string, cfg Config, keyFunc jwt.Keyfunc) (*UserInf
 	return &UserInfo{
 		Email:  c.Email,
 		UserID: c.UserID,
+		Roles:  []string(c.Roles),
 		Groups: c.Groups,
 	}, nil
 }

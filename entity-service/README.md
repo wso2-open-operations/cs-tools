@@ -83,7 +83,7 @@ Dependencies point inwards: `handler` depends on service interfaces declared in 
 (`interfaces.go` and the per-entity service files), `service` depends on repository types, and
 `repository` depends on `pgx`. `server/routes.go` is the composition root. It builds every
 repository, service and handler, picks the implementation for the configured data source, and
-registers the routes.
+calls the per-family functions in `server/routes_*.go` that register the routes.
 
 ### Request flow
 
@@ -137,7 +137,7 @@ gateway forwards and then decides what the caller may see from data in PostgreSQ
   `HEALTH_PORT`).
 
 `internal/server/routes_contract_test.go` fails the build when a route is registered in
-`routes.go` but missing from `openapi.yaml`, because a gateway that routes only declared operations
+`routes.go` or a `routes_*.go` file but missing from `openapi.yaml`, because a gateway that routes only declared operations
 would otherwise answer 404 for it in a deployed environment. Keep the two in sync in the same change.
 
 ### Health probes
@@ -197,7 +197,7 @@ separate scheduled-task component that calls this service's `/scheduled-tasks/at
 ### Prerequisites
 
 - Go, at the version in the `go` directive of [`go.mod`](go.mod)
-- PostgreSQL 15 or newer, with `psql` on your `PATH` (the Makefile migrates through `psql`)
+- PostgreSQL 18 or newer (migrations use `uuidv7()`), with `psql` on your `PATH` (the Makefile migrates through `psql`)
 - `make` and a POSIX shell (`bash`)
 - Optional: Redis (user cache), a Kafka-compatible broker (event publishing), Docker (local database
   or the full local stack)
@@ -346,9 +346,11 @@ Work from the database upwards, and prove each layer before building on it.
 5. **Handler.** Add `internal/handler/<entity>_handler.go`: decode and validate the request, call the
    service, and map errors through `internal/apierror`.
 6. **Route.** In `internal/server/routes.go`, construct the repository, service and handler and
-   register the route with a method-and-path pattern, for example
-   `mux.HandleFunc("GET /widgets/{id}", widgetHandler.GetWidget)`. Gate registration on `db != nil`
-   if the feature is PostgreSQL-only.
+   declare the handler in `routeDeps` (`routes_deps.go`) and set it in `NewRouter`'s `routeDeps`
+   literal. Register the route in the matching `routes_<family>.go` with a method-and-path pattern,
+   for example `mux.HandleFunc("GET /widgets/{id}", d.widgetHandler.GetWidget)`. If you add a family
+   file, also call its `register<Family>Routes` from `NewRouter`, or its routes answer 404. Gate
+   registration on `db != nil` if the feature is PostgreSQL-only.
 7. **Contract.** Add the operation to [`openapi.yaml`](openapi.yaml). `TestEveryRegisteredRouteIsPublished`
    fails if you forget. Prefer adding over changing: existing consumers depend on current shapes.
 8. **Tests.** Add unit tests beside each layer; add an integration test (gated on a test DSN, as
@@ -544,10 +546,9 @@ The connection variables are all-or-nothing (`SALES_ENTITY_SCOPES` is optional).
 
 **Read this before relying on the flag defaults.** `internal/config/config.go` evaluates every
 `CSM_MIGRATION_*` flag with `envFlagOn`: it is **on unless the value is `false`** (case-insensitive),
-so an unset variable means enabled. The Go doc comments, `.env.example`, and `openapi.yaml`
-describe these flags as defaulting to off. The code is the behavior; set `=false` explicitly to
-disable a path. A path still needs its other prerequisites (a PostgreSQL-authoritative data source,
-and for writes a complete connection) before its routes are registered.
+so an unset variable means enabled; set `=false` explicitly to disable a path. A path still needs
+its other prerequisites (a database, and for the sales-record paths the complete `SALES_ENTITY_*`
+connection) before its routes are registered.
 
 | Variable | Required | Default | Description | Example |
 | -------- | -------- | ------- | ----------- | ------- |

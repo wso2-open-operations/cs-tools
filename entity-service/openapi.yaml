@@ -2,6 +2,9 @@ openapi: 3.0.1
 info:
   title: Entity Service API
   version: 1.0.0
+  description: >-
+    PostgreSQL is the only data source and there is no dual-write mode. Where an operation or
+    field below still distinguishes between data sources, only the PostgreSQL behaviour applies.
 servers:
   - url: "{server}:{port}/"
     variables:
@@ -23,7 +26,7 @@ paths:
     post:
       summary: >-
         Ingest a Salesforce change event from sales-apex-trigger-subscriber.
-        Entity Account, only when CSM_MIGRATION_SALESFORCE_ACCOUNT_INGEST_ENABLED=true
+        Entity Account, unless CSM_MIGRATION_SALESFORCE_ACCOUNT_INGEST_ENABLED=false
         (otherwise acknowledged and ignored): fetches the Account via REST
         sales/sales-entity-service POST /customer-search (isRealTime true), not GraphQL
         sales/entity-graphql-service, and upserts the csm-platform account table
@@ -31,8 +34,8 @@ paths:
         a replay whose lastModifiedDate is not newer than the ledger is a 204 no-op,
         a customer without a name is a 204 recorded FAILED in the ledger, and
         DELETED sets account.deleted_on (RESTORED clears it) instead of deleting.
-        Entity Project_Contact__c (also accepted as Project_Contact), only when
-        CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=true: CREATED/UPDATED/RESTORED fetch
+        Entity Project_Contact__c (also accepted as Project_Contact), unless
+        CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=false: CREATED/UPDATED/RESTORED fetch
         the membership and its Contact (POST /project-contacts/search,
         POST /contacts/search) and upsert user, user_role, account_contact,
         project_contact and project_contact_group in one transaction, record the
@@ -40,21 +43,21 @@ paths:
         resulting state is INVITED or RE-INVITED; DELETED marks the
         project_contact DEACTIVATED (never deletes). Entity Contact, UPDATED only:
         re-runs the membership upsert for each of the contact's memberships.
-        Entity Project__c, only when CSM_MIGRATION_SALESFORCE_PROJECT_INGEST_ENABLED=true:
+        Entity Project__c, unless CSM_MIGRATION_SALESFORCE_PROJECT_INGEST_ENABLED=false:
         CREATED/UPDATED/RESTORED fetch the project (POST /projects/search) and
         update the Salesforce-owned project columns of the row found by sf_id or
         else by key; the ingest is update-only (a project CSM does not have is
-        recorded FAILED and re-run by the delayed-retry job) unless
-        CSM_MIGRATION_SALESFORCE_PROJECT_INSERT_ENABLED=true also lets it insert;
+        recorded FAILED and re-run by the delayed-retry job) only when
+        CSM_MIGRATION_SALESFORCE_PROJECT_INSERT_ENABLED=false; otherwise it also inserts;
         a project without Project_Key__c is a 204 recorded FAILED; DELETED sets
         project.is_active false (RESTORED sets it true).
-        Entity Linked_Opportunity__c (also accepted as Linked_Opportunity), only when
-        CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED=true: CREATED/UPDATED/RESTORED
+        Entity Linked_Opportunity__c (also accepted as Linked_Opportunity), unless
+        CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED=false: CREATED/UPDATED/RESTORED
         fetch the link (POST /linked-opportunities/search), resolve its opportunity
         and project, and upsert sf_opportunity_link by link_sf_id; DELETED
         hard-deletes by link_sf_id.
-        Entity Invoice__c (also accepted as Invoice), only when
-        CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED=true: CREATED/UPDATED/RESTORED
+        Entity Invoice__c (also accepted as Invoice), unless
+        CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED=false: CREATED/UPDATED/RESTORED
         fetch the invoice (POST /invoices/search), ingest its opportunity first when
         missing, and upsert sf_invoice by sf_id; DELETED hard-deletes by sf_id.
         Entity OpportunityLineItem, under the same flag, does the same for one
@@ -115,9 +118,9 @@ paths:
         row (partner to customer) and its reverse "Is Customer Of" mirror per
         partner, missing partner accounts ingested first, rows of every other
         label untouched. The same refresh runs after Account events and after
-        partner-contact membership events. Internal (M2M) callers only. Registered only when
-        CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED=true
-        and REST sales-entity-service config is present; 404 otherwise.
+        partner-contact membership events. Internal (M2M) callers only. Registered unless
+        CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED=false, and only when
+        REST sales-entity-service config is present; 404 otherwise.
       operationId: refreshSalesforceAccountPartners
       parameters:
         - name: sfId
@@ -171,8 +174,8 @@ paths:
         and write it, even when the ingest ledger already records that version (an Account
         event for it would be skipped as a duplicate). Used to backfill columns added after
         an account was last written, such as the primary partner. Partner links are not
-        refreshed (see refresh-partners). Internal (M2M) callers only. Registered only when
-        CSM_MIGRATION_SALESFORCE_ACCOUNT_INGEST_ENABLED=true and REST
+        refreshed (see refresh-partners). Internal (M2M) callers only. Registered unless
+        CSM_MIGRATION_SALESFORCE_ACCOUNT_INGEST_ENABLED=false, and only when REST
         sales-entity-service config is present; 404 otherwise.
       operationId: refreshSalesforceAccount
       parameters:
@@ -217,8 +220,8 @@ paths:
         ServiceNow processAllocationEvent): for allocationType 76 or 83 (firefighting),
         find the engagement by engagementId or create it; for any other type, find it by
         line item (productId) or skip. Then upsert the allocation resource. One transaction; repeating an event is safe. Internal
-        clients only (M2M_CLIENT_IDS). Registered only when
-        CSM_MIGRATION_CUSTOMER_ENGAGEMENT_INGEST_ENABLED=true and PostgreSQL is authoritative.
+        clients only (M2M_CLIENT_IDS). Registered unless
+        CSM_MIGRATION_CUSTOMER_ENGAGEMENT_INGEST_ENABLED=false.
       operationId: processAllocationEvent
       requestBody:
         required: true
@@ -3384,7 +3387,6 @@ paths:
       summary: Get the profile of the currently authenticated user.
       description: >
         Returns profile fields for the user identified by the x-user-id-token header.
-        Supported by the ServiceNow data source only.
       operationId: getUserMe
       responses:
         "200":
@@ -3409,11 +3411,9 @@ paths:
       summary: Update the profile of the currently authenticated user.
       description: >
         Updates mutable profile fields for the user identified by the x-user-id-token header;
-        only the caller's own profile can be written. With the PostgreSQL data source, send
+        only the caller's own profile can be written. Send
         `timeZone`, `phone` or both (at least one); a field that is omitted or null is left
-        untouched. The alternate (non-PostgreSQL) data source applies `timeZone` and accepts but
-        ignores `phone`; a phone-only request there succeeds as a no-op (200 with a message and
-        empty `user` fields).
+        untouched.
       operationId: patchUserMe
       requestBody:
         required: true
@@ -3457,8 +3457,8 @@ paths:
     post:
       summary: Mark the caller's still-invited memberships as registered.
       description: >
-        Postgres-only, and registered only when CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED
-        is "true" (404 otherwise). Called by the Customer Portal on every profile
+        Registered unless CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED is "false", and only
+        with the SALES_ENTITY_* settings and the membership ingest on (404 otherwise). Called by the Customer Portal on every profile
         load for the user identified by the x-user-id-token header. For each of
         that user's project memberships still in state INVITED or RE-INVITED, it
         clears the Salesforce Contact's lockout flag and then sets the membership
@@ -4384,8 +4384,7 @@ paths:
       summary: Create a new user.
       description: >
         Inserts a new "user" row and, if `roles` is supplied, grants each role
-        via `user_role` in the same transaction. Postgres-only — always
-        404s on the ServiceNow data source. The acting caller is resolved
+        via `user_role` in the same transaction. The acting caller is resolved
         from `x-user-id-token` and stamped as `createdBy`/`updatedBy`.
         `roles` also decides `userType`, since `recompute_user_type`'s trigger
         derives it from role membership rather than a plain settable column —
@@ -4454,10 +4453,9 @@ paths:
       summary: Get one user's full profile.
       description: >
         Returns the user row plus group and team membership, and for external contacts
-        their per-project access with the reason access is or is not granted. Served by
-        both data sources: `SNUserDetail` on ServiceNow, `UserDetail` on postgres (which
-        has no lock-out, time zone or per-project notification data, so those fields are
-        omitted rather than reported). A deactivated user is still returned — that state
+        their per-project access with the reason access is or is not granted. The response
+        is `UserDetail`; lock-out, time zone and per-project notification data are not
+        held, so those fields are omitted rather than reported. A deactivated user is still returned — that state
         is usually the answer the caller is looking for.
       operationId: getUser
       tags: [Users]
@@ -4575,10 +4573,8 @@ paths:
     post:
       summary: Search users with optional filters, sort, and pagination.
       description: >
-        Returns a paginated list of users. When the data source is ServiceNow
-        the response uses `SNUser` (name, timeZone, active, roles); when the
-        data source is postgres it uses `User` (firstName, lastName, userType).
-        Both data sources accept `sortBy`; on postgres `name` sorts
+        Returns a paginated list of users. The response uses `User`
+        (firstName, lastName, userType). With `sortBy`, `name` sorts
         case-insensitively on the display name, falling back to first + last name
         and then the user name for the few rows with no display name, and the
         default with no `sortBy` is newest first.
@@ -5594,6 +5590,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /acp/projects/search:
+    post:
+      summary: "Bulk read of open projects for the account closure process."
+      description: "One keyset page of the projects whose closure state is Open, ordered by id, each with its account, the linked opportunities that have at least one unpaid invoice, and those invoices. No closure rules are applied. For any internal service credential (a client in M2M_CLIENT_IDS); a user token, internal or not, is refused. Its caller is csm-scheduled-tasks."
+      security:
+        - clientAssertion: []
+      operationId: searchAcpProjects
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchACPProjectsRequest"
+      responses:
+        "200":
+          description: "One page of open projects."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchACPProjectsResponse"
+        "400":
+          description: "Invalid body, limit or cursor."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: "Missing or invalid credentials."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: "The caller is not a service credential: not an internal caller, or a user token was sent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/search:
     post:
       summary: Search projects by name, key, or subscription type.
@@ -5668,8 +5709,8 @@ paths:
         domains listed in `metadata` (`internal_invitation_allowed_domains`), else 400.
 
 
-        Postgres data source only, and registered only when
-        CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true" — the path 404s otherwise.
+        Registered unless CSM_MIGRATION_PORTAL_WRITES_ENABLED is "false", and only with the
+        SALES_ENTITY_* settings. The path 404s otherwise.
         A customer must be REGISTERED on the project (else 404) and hold customer_admin or
         partner_admin (else 403); their own email is the inviter. Internal callers pass.
       operationId: inviteProjectContact
@@ -5922,8 +5963,7 @@ paths:
         the allowed-domain list in `metadata` and the existing-contact rule.
 
 
-        Registered and gated exactly like the invitation: Postgres data source,
-        CSM_MIGRATION_PORTAL_WRITES_ENABLED exactly "true", same authorization as the invitation.
+        Registered and gated exactly like the invitation, with the same authorization as the invitation.
       operationId: validateProjectContact
       tags: [Projects]
       parameters:
@@ -5992,9 +6032,8 @@ paths:
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id — the
-        same key the invite and role-change operations use. Postgres data source only,
-        registered only when CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true".
-        Same authorization as POST /projects/{id}/contacts.
+        same key the invite and role-change operations use. Registered and gated like the
+        invitation. Same authorization as POST /projects/{id}/contacts.
       operationId: resendProjectContactInvitation
       tags: [Projects]
       parameters:
@@ -6070,7 +6109,7 @@ paths:
       summary: Get one contact's attributes for a single project.
       description: >
         Returns the contact's roles on this project, their registration state and their
-        notification preference. ServiceNow data source only. Returns 404 when the contact is
+        notification preference. Returns 404 when the contact is
         not a contact on this project — including when their row has no linked contact record
         and therefore no id to match.
       operationId: getProjectContact
@@ -6131,8 +6170,8 @@ paths:
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id —
         the key a membership is addressed by, unlike the GET on this same path, which
-        takes the contact's platform user id. Postgres data source only, registered
-        only when CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true". Same
+        takes the contact's platform user id. Registered and gated like the
+        invitation. Same
         authorization as POST /projects/{id}/contacts.
       operationId: updateProjectContactRoles
       tags: [Projects]
@@ -6219,8 +6258,8 @@ paths:
 
 
         Here contactId is the contact's E-MAIL ADDRESS (URL-encoded), not a user id.
-        Postgres data source only, registered only when
-        CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true". Same authorization as POST /projects/{id}/contacts.
+        Registered and gated like the invitation.
+        Same authorization as POST /projects/{id}/contacts.
       operationId: deactivateProjectContact
       tags: [Projects]
       parameters:
@@ -7040,9 +7079,7 @@ paths:
       summary: Search products by name.
       description: >
         Returns a paginated list of products matching the search query.
-        When the ServiceNow data source is active the response uses
-        SearchSNProductsResponse (no timestamp fields; class is a ServiceNow label).
-        Otherwise the response uses SearchProductsResponse.
+        The response uses SearchProductsResponse.
       operationId: searchProducts
       requestBody:
         required: true
@@ -8100,9 +8137,7 @@ paths:
       description: |
         Updates exactly one field of the case. Provide exactly one of: `state`, `severity`,
         `workState`, `watchList`, `assigneeEmail`, `acknowledge`, `bestCaseFixEta`,
-        `mostLikelyFixEta`, or `worstCaseFixEta`. `bestCaseFixEta`, `mostLikelyFixEta`, and
-        `worstCaseFixEta` are supported only when the ServiceNow data source is active;
-        `watchList`, `assigneeEmail`, and `acknowledge` are supported by every data source.
+        `mostLikelyFixEta`, or `worstCaseFixEta`.
       operationId: patchCase
       parameters:
         - name: id
@@ -8256,8 +8291,7 @@ paths:
         (id, number, internalId, type, subject, state, createdOn, updatedOn, createdBy
         and project); every other field of the case view is null. total equals the
         number returned. More than 10,000 matches is a 400 rather than a truncated
-        list. Available on the Postgres data source only; on the ServiceNow data source
-        the route does not exist and the registry pages POST /cases/search instead.
+        list.
       operationId: searchAnnouncementRegistryCases
       requestBody:
         required: true
@@ -8407,13 +8441,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal server error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "503":
-          description: >-
-            groupBy is only supported for the ServiceNow data source.
           content:
             application/json:
               schema:
@@ -9858,8 +9885,7 @@ paths:
         transitions, scheduling (with meetingDate, durationInMinutes,
         assignee), rejection or cancellation (with cancellationReason), or
         conclusion with post-call notes (notes, plan, attendees, actionItems,
-        actualDurationMin). On the Postgres data source cancellationReason is
-        rejected with 400, because customer_call has no column to store it.
+        actualDurationMin).
 
         Concluding needs no notes ("Mark as completed"). On the Postgres data
         source a conclude with no (or blank) notes is restricted to WSO2 staff
@@ -19083,12 +19109,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        "503":
-          description: Vulnerability metadata is only supported for the ServiceNow data source.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
 
   /conversations/{id}:
     get:
@@ -25078,9 +25098,7 @@ components:
     PatchUserMeRequest:
       type: object
       description: >
-        At least one of `timeZone` or `phone` is required with the PostgreSQL data source;
-        `timeZone` is required with the alternate (non-PostgreSQL) data source unless `phone`
-        is sent, which that source accepts and ignores.
+        At least one of `timeZone` or `phone` is required.
       properties:
         timeZone:
           type: string
@@ -25093,8 +25111,7 @@ components:
             value must be E.164 (`+` and 8 to 15 digits, first digit not 0, no spaces or
             separators, e.g. `+14155552671`); anything else, including longer than 32
             characters, is a 400. Values are not normalized. An empty (or whitespace-only)
-            value clears it. Omit or send null to leave it unchanged. Accepted but ignored
-            by the alternate (non-PostgreSQL) data source.
+            value clears it. Omit or send null to leave it unchanged.
       anyOf:
         - required: [timeZone]
           properties:
@@ -28288,8 +28305,6 @@ components:
         four fields may be sent together in one request (e.g. all three fix-ETA estimates plus
         `workaroundProvided` in the same call) — they must not be combined with any of the
         exclusive fields above, though.
-        The combinable group is supported only for the ServiceNow data source. `watchList`,
-        `assigneeEmail`, and `acknowledge` are supported by every data source.
         `resolutionCode`, `cause`, and `closeNotes` may only be provided alongside `state` when the
         state is `closed` or `solution_proposed`. When a case of type `case` is moved to one of
         those states, an internal caller must send all three (`closeNotes` not blank) and an
@@ -29467,6 +29482,103 @@ components:
           type: string
           format: uuid
           description: Restrict to opportunities linked to this account.
+
+    SearchACPProjectsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        limit:
+          type: integer
+          default: 50
+          maximum: 100
+          description: "Page size."
+        afterId:
+          type: string
+          description: "The nextAfterId of the previous page. Empty or absent for the first page."
+
+    SearchACPProjectsResponse:
+      type: object
+      required: [projects, nextAfterId]
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/ACPProject"
+        nextAfterId:
+          type: string
+          format: uuid
+          nullable: true
+          description: "Cursor of the next page, null on the last one."
+
+    ACPProject:
+      type: object
+      required: [id, name, key, sfId, subscriptionType, startDate, endDate, closureState, endDateClosureState, invoiceDueDateClosureState, complianceViolationClosureState, complianceViolationDate, suspensionProcessState, suspensionProcessOverridden, account, opportunities]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        key: { type: string }
+        sfId: { type: string, nullable: true }
+        subscriptionType: { type: string, description: "Empty when the project has no type." }
+        startDate: { type: string, format: date-time, nullable: true }
+        endDate: { type: string, format: date-time, nullable: true }
+        closureState: { type: string, nullable: true }
+        endDateClosureState: { type: string, nullable: true }
+        invoiceDueDateClosureState: { type: string, nullable: true }
+        complianceViolationClosureState: { type: string, nullable: true }
+        complianceViolationDate: { type: string, format: date, nullable: true }
+        suspensionProcessState: { type: object, nullable: true, additionalProperties: true }
+        suspensionProcessOverridden: { type: boolean }
+        account:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ACPAccount"
+          nullable: true
+          description: "Null when the project has no linked account."
+        opportunities:
+          type: array
+          description: "Linked opportunities with at least one unpaid invoice, each once."
+          items:
+            $ref: "#/components/schemas/ACPOpportunity"
+
+    ACPAccount:
+      type: object
+      # Nullable here too: every allOf member must accept the null, and this
+      # schema is used only by ACPProject.account, which may be null.
+      nullable: true
+      required: [id, name, isPartner, hasPrimaryPartner, lifeCycle, accountManager, renewalAccountManager, technicalOwner]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        isPartner: { type: boolean, nullable: true }
+        hasPrimaryPartner: { type: boolean, nullable: true }
+        lifeCycle: { type: string, nullable: true }
+        accountManager:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+        renewalAccountManager:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+        technicalOwner:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/PersonRef"
+          nullable: true
+
+    ACPOpportunity:
+      allOf:
+        - $ref: "#/components/schemas/Opportunity"
+        - type: object
+          required: [invoices]
+          properties:
+            invoices:
+              type: array
+              description: "The opportunity's invoices that have no paid date."
+              items:
+                $ref: "#/components/schemas/Invoice"
 
     Opportunity:
       type: object
@@ -35783,8 +35895,8 @@ components:
           type: string
           pattern: '.*\S.*'
           description: >-
-            Salesforce sObject name. Each family is processed only when its
-            flag is true; otherwise, like every other value, it is acknowledged
+            Salesforce sObject name. Each family is processed unless its
+            flag is false; otherwise, like every other value, it is acknowledged
             with 204 and ignored. Account: CSM_MIGRATION_SALESFORCE_ACCOUNT_INGEST_ENABLED.
             Project_Contact__c (also accepted as Project_Contact) and Contact:
             CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED. Project__c:

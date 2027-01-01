@@ -5552,8 +5552,8 @@ paths:
         through server-side; `truncated` is true if the ledger held more
         pages than the server was willing to walk. A project with no recorded
         steps returns an empty list. Only registered when the
-        `CSM_MIGRATION_ONBOARDING_STATUS_ENABLED` feature flag is exactly
-        `true` — otherwise the path is unknown to the server and 404s.
+        `CSM_MIGRATION_ONBOARDING_STATUS_ENABLED` feature flag is not
+        `false` — otherwise the path is unknown to the server and 404s.
       operationId: getProjectsIdOnboardingSteps
       parameters:
         - name: id

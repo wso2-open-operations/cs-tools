@@ -24,6 +24,7 @@ This file holds only what applies to every change in this backend. Feature notes
 5. No secrets in source, no request bodies, token payloads or personal data in logs, and no upstream error detail in responses. The exceptions are the handlers named under "Upstream errors" in "Handler conventions" below (the PATCH and update handlers such as `PatchCase`, and the other writes listed there, which use `mapUpstreamError`) and those in [`docs/agent-notes/handler-error-exceptions.md`](docs/agent-notes/handler-error-exceptions.md): they keep an upstream message that was written for the caller (see "Security" below).
 6. Before opening a pull request run `make test`, `gosec -fmt=text ./...` and `govulncheck ./...`.
 7. When a change makes a note in a topic file wrong, correct that topic file in the same pull request. Add new feature notes to a topic file, not to this file.
+8. Never compare the token's `userid` claim (`UserInfo.UserID`, the identity provider's id) with a platform user id or record id such as `assignedEngineer.id`: they are different id spaces and never match. Resolve the caller's platform id through `GET /users/me` (`resolveCurrentUserID`) and compare ids. Compare email addresses (case-insensitively) only where the record carries nothing else, as comment authorship does: `user.email` is not unique, so an email match can name a different user row.
 
 ## Middleware chain
 

@@ -55,6 +55,19 @@ Two remotes exist and they are not interchangeable: `upstream` is
 whose `dev-app-csm-portal` may be thousands of commits stale. Check against
 `upstream`.
 
+A clean `merge-tree` (exit 0) only means there is no textual conflict. The merged
+result can still fail to build or fail tests, so merge the target in and run the
+tests of every component you touched. The full PR test suite
+(`.github/workflows/pr-test-suite.yml`) runs only when someone dispatches it by
+hand, so do not read a green pull request as proof that it ran.
+
+## OpenAPI specs: quote every free-text value
+
+Double-quote every free-text YAML value (`description`, `summary`, `example`,
+`title`), above all inside a one-line flow mapping, where an unquoted comma ends
+the value and turns the rest into a new key. After editing a spec run
+`python3 .github/scripts/check-openapi-specs.py` (needs PyYAML).
+
 ## Migrations are keyed by filename — renaming one makes it new
 
 `entity-service/migrations/` is `NNNN_<description>.sql`, forward-only, one file

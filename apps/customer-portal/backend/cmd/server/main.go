@@ -200,9 +200,8 @@ func main() {
 	// listener, so the JWKS is fetched and refreshed once per process.
 	tokenValidator := middleware.NewTokenValidator(authCfg)
 
-	// CSM_MIGRATION_* flags belong to the ServiceNow-to-CSM cutover: opt-in,
-	// off unless the value is exactly "true", and off means the portal
-	// behaves exactly as it does today.
+	// CSM_MIGRATION_* flags are cutover switches: on unless the value is
+	// "false". Off means the pre-cutover behaviour.
 	csmMigrationFirstAccess := !strings.EqualFold(strings.TrimSpace(os.Getenv("CSM_MIGRATION_FIRST_ACCESS_ENABLED")), "false")
 	if csmMigrationFirstAccess {
 		slog.Info("CSM_MIGRATION_FIRST_ACCESS_ENABLED=true; an invited user's first profile load will complete their onboarding")

@@ -26,9 +26,9 @@ Strict four-layer stack — no shortcuts across layers:
 Handler → Service → Repository → PostgreSQL (pgx/v5)
 ```
 
-All wiring happens explicitly in `internal/server/routes.go` (no DI framework). The full dependency graph is built there: `NewRepository(db) → NewService(repo) → NewHandler(svc)`, then registered on a `net/http.ServeMux`.
+All wiring happens explicitly in `internal/server/routes.go` (no DI framework). The dependency graph is built there: `NewRepository(db) → NewService(repo) → NewHandler(svc)`, collected in `routeDeps` (`routes_deps.go`), then registered on a `net/http.ServeMux` by one `register<Family>Routes` function per family (`routes_<family>.go`). The announcement registry, product repository mapping and audit log handlers are the exception: their registrars build them next to their routes.
 
-Middleware chain wraps the mux: **CorrelationID → UserAgent → Recovery → Logger → UserIDToken → auth.Middleware → Timeout** (10 s per request; see [`docs/agent-notes/auth-and-access.md`](docs/agent-notes/auth-and-access.md) for what `auth.Middleware` does).
+Middleware chain wraps the mux: **CorrelationID → UserAgent → Recovery → Logger → UserIDToken → auth.Middleware → Timeout** (60 s per request by default, `REQUEST_TIMEOUT`; see [`docs/agent-notes/auth-and-access.md`](docs/agent-notes/auth-and-access.md) for what `auth.Middleware` does).
 
 `CorrelationID` reads the `X-CSM-Correlation-ID` request header forwarded by the portal BFF, or generates a UUID v4 if absent. The ID is stored in the request context and echoed in the response header. All access log lines and panic logs include the correlation ID for end-to-end request tracing.
 
@@ -72,6 +72,8 @@ The complete rules are in [`docs/agent-notes/auth-and-access.md`](docs/agent-not
 - What a caller may see is decided in this service by `AccessService`, next to the data, and the scope filter belongs in the query's `WHERE` clause.
 - A project or case outside the caller's scope is a 404, the same as one that does not exist. It is never a 403.
 - A new route that returns customer data must be wired to the same scoping.
+- Several tables force row level security, driven by the caller identity set on the database session. Through `repository.Scoped`, a query with no identity on the context fails (`ErrNoCallerIdentity`); SQL sent any other way (the raw pool) gets **zero rows and no error** from those tables. Code with no request behind it (workers, drainers, startup jobs) must pass `repository.WithSystemIdentity(ctx)`.
+- Test such queries as a `NOSUPERUSER NOBYPASSRLS` role. A superuser skips every policy, so a test run as `postgres` proves nothing about access.
 - Staff who use the customer portal are scoped by the `x-scope-to-memberships` and `x-view-all-read-only` headers. Those rules are in the "Staff on the customer portal" item of [`docs/agent-notes/audit-log.md`](docs/agent-notes/audit-log.md#what-is-logged).
 
 ## Audit log
@@ -82,11 +84,11 @@ Tables are audited by database triggers. Before adding a table, changing the key
 
 Follow these steps in order:
 
-1. **Domain types** (`internal/domain/entity.go`) — add request/response structs and any enums; keep all types in this one file
+1. **Domain types** (`internal/domain/<aggregate>.go`) — add request/response structs and any enums to the file of their aggregate (`case.go`, `incident.go`, ...)
 2. **Repository** (`internal/repository/<entity>_repo.go`) — define the `<Entity>Repository` interface in the same file, then implement it against pgx; use parameterized queries only, never string-interpolate user-supplied values
 3. **Service** (`internal/service/<entity>_service.go`) — implement the business logic (validation, pagination normalization); register the interface in `internal/service/interfaces.go`
 4. **Handler** (`internal/handler/<entity>_handler.go`) — follow the handler pattern below
-5. **Route** (`internal/server/routes.go`) — wire repo → svc → handler, then register routes using Go 1.22 method-prefixed patterns (e.g. `"POST /widgets/{id}/search"`)
+5. **Route** — wire repo → svc → handler in `internal/server/routes.go`, declare the handler in `routeDeps` (`routes_deps.go`) and set it in `NewRouter`'s `routeDeps` literal, then register routes in the matching `routes_<family>.go` using Go 1.22 method-prefixed patterns (e.g. `"POST /widgets/{id}/search"`). A new family file's `register<Family>Routes` must also be called from `NewRouter`, or its routes answer 404
 6. **OpenAPI spec** (`openapi.yaml`) — document every new path; declare 400/404/500 responses on every endpoint
 
 ## Adding a new endpoint to an existing entity
@@ -94,7 +96,7 @@ Follow these steps in order:
 1. Add the method to the repository interface and implement it
 2. Add the method to the service interface (`interfaces.go`) and implement it in the service
 3. Add the handler func
-4. Register the route in `routes.go`
+4. Register the route in its family's `routes_<family>.go` (`internal/server`)
 5. Document in `openapi.yaml`
 
 ## Handler conventions
@@ -119,7 +121,7 @@ func (h *WidgetHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 ```
 
 - `decodeRequest` (in `internal/handler/decode.go`) enforces a 1 MiB body cap, rejects unknown fields, and rejects trailing data after the JSON object
-- `writeServiceError` (same file) maps `ValidationError` → 400, `NotFoundError` → 404, `ServiceUnavailableError` → 503, `context.DeadlineExceeded` → 408; everything else → 500
+- `writeServiceError` (same file) maps the `apierror` types to their statuses (see "Error types" below), a read-only view violation and `repository.ErrNoCallerIdentity` → 403, `context.DeadlineExceeded` → 408; a canceled request gets no response; everything else → 500
 - Never write custom status mappings inline in a handler
 
 ## Service conventions
@@ -142,7 +144,7 @@ func (h *WidgetHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 
 ## Domain types
 
-All shared types live in `internal/domain/entity.go`. Conventions:
+Types live in `internal/domain`, one file per aggregate; `entity.go` keeps only the types several aggregates share. Conventions:
 
 - JSON field names use camelCase (`json:"fieldName"`)
 - Request structs include only the fields a caller can supply; ID fields injected from path params use `json:"-"`
@@ -160,6 +162,12 @@ All shared types live in `internal/domain/entity.go`. Conventions:
 | `*ValidationError`      | 400         | Invalid input supplied by the caller     |
 | `*NotFoundError`        | 404         | Requested resource does not exist        |
 | `*ServiceUnavailableError` | 503      | Downstream dependency temporarily down   |
+| `*UnauthorizedError`    | 401         | Caller is not authenticated              |
+| `*ForbiddenError`       | 403         | Authenticated but not permitted          |
+| `*ConflictError`        | 409         | Conflicts with the resource's current state |
+| `*GoneError`            | 410         | Removed on purpose                       |
+| `*TooManyRequestsError` | 429         | Repeated inside a cooldown               |
+| `*DownstreamError`      | 500         | Dependency refused and gave a caller-safe reason, which is returned |
 
 `apierror.WriteJSON(w, status, msg)` writes `{"code": <status>, "message": "<msg>"}`.
 
@@ -180,10 +188,10 @@ The full rules, with the history behind them, are in [`docs/agent-notes/migratio
 - Copy the SQL of a mirrored file, never its license header. Every migration here opens with the Apache 2.0 header.
 - `ALTER TYPE ... ADD VALUE` is the only statement in its file. Files are applied with autocommit, never inside one wrapping transaction.
 
-Each migration creates its PostgreSQL enums, sequences, and tables in a single transaction (aside from the `ALTER TYPE ... ADD VALUE` exception above). Apply them in ascending order before starting the service — `make migrate` does this.
+The runner adds no transaction, so a file that must apply all or nothing writes its own `BEGIN;` and `COMMIT;`. Apply migrations in order before starting the service: `make migrate` does this (PostgreSQL 18 or newer).
 
 Key conventions enforced at the DB level:
-- Primary keys are `UUID DEFAULT gen_random_uuid()`
+- Primary keys are `UUID DEFAULT uuidv7()` (migration 0179 moved the existing defaults)
 - Human-readable IDs (e.g. `CASE-001`, `WSO2-001`) are generated from dedicated sequences via column defaults
 - Enum types (e.g. `case_state_enum`, `case_priority_enum`) enforce valid values at the DB level; Go enum validation in the service layer is an additional guard
 - Triggers enforce relational constraints that foreign keys alone cannot express (e.g. deployment must belong to the same project as the case)
@@ -201,7 +209,7 @@ Key conventions enforced at the DB level:
 
 ## Pagination response conventions
 
-All search responses must use `total` (not `totalRecords`) as the JSON field name for the count of matched records. This applies to every `SearchXxxResponse` struct in `internal/domain/entity.go`.
+All search responses must use `total` (not `totalRecords`) as the JSON field name for the count of matched records. This applies to every `SearchXxxResponse` struct in `internal/domain`.
 
 ## Security
 

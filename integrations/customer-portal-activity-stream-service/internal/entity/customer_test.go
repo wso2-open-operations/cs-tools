@@ -160,7 +160,19 @@ func TestCustomerEntityClient_ContextValuesForwarded(t *testing.T) {
 	if got := headers.Get("x-user-id-token"); got != "test-id-token" {
 		t.Errorf("x-user-id-token = %q, want %q", got, "test-id-token")
 	}
-	if got := headers.Get("X-Customer-Portal-Correlation-ID"); got != "test-correlation-id" {
-		t.Errorf("X-Customer-Portal-Correlation-ID = %q, want %q", got, "test-correlation-id")
+	if got := headers.Get("X-CSM-Correlation-ID"); got != "cp-test-correlation-id" {
+		t.Errorf("X-CSM-Correlation-ID = %q, want %q", got, "cp-test-correlation-id")
+	}
+	if got := headers.Get("X-Customer-Portal-Correlation-ID"); got != "" {
+		t.Errorf("X-Customer-Portal-Correlation-ID = %q, want it unset", got)
+	}
+
+	// An already prefixed ID must not be prefixed twice.
+	if _, err := client.GetCase(WithCorrelationID(ctx, "cp-test-correlation-id"), "CASE-1"); err != nil {
+		t.Fatalf("GetCase failed: %v", err)
+	}
+	headers = <-capturedHeaders
+	if got := headers.Get("X-CSM-Correlation-ID"); got != "cp-test-correlation-id" {
+		t.Errorf("X-CSM-Correlation-ID = %q, want %q", got, "cp-test-correlation-id")
 	}
 }

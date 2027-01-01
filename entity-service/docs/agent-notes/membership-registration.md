@@ -19,11 +19,11 @@ carries an end-user token and the caller is resolved exactly the way
 `x-user-id-token` (`middleware.UserIDTokenFromContext` → `emailFromJWT`).
 A missing header is a 401, an undecodable token a 400 — no new convention.
 
-**Postgres-only and off by default.** `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` must
-be exactly `"true"` (same parse as every other flag here); while it is off
-`routes.go` does not register the route at all, so it 404s and nothing on this
+**Postgres-only and on by default.** `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` is
+on unless `"false"` (same parse as every `CSM_MIGRATION_*` flag here); while it is off
+`routes_users.go` does not register the route at all, so it 404s and nothing on this
 path can reach Salesforce. It also needs what it depends on — a pool, the four
-`SALES_ENTITY_*` vars, and `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=true` for the
+`SALES_ENTITY_*` vars, and `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED` not `false` for the
 re-ingest — so with the ingest off this 404s too, rather than flipping
 Salesforce with no matching database write.
 

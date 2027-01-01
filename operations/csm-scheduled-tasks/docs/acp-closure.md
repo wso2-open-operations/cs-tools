@@ -42,6 +42,37 @@ trigger supplies the cadence and the engine retries a failed run (section 7).
 
 The two are written by ACP itself. Nothing syncs CSM to Salesforce.
 
+### Bulk reads
+
+`ACP_BULK_READS=on` (default `off`, and only with `ACP_SALES_ENTITY_READS=off`)
+replaces the project listing with `POST /acp/projects/search`: pages of up to 100
+Open projects by id, each with its account, its opportunities that have an unpaid
+invoice, and those invoices. The run puts them in the listing's usual order (end
+date ascending, none last), so `ACP_DAILY_LIMIT` picks the same projects.
+
+The copy is used only to find projects with nothing to do. For each one the normal
+evaluation code runs over the copy, with a writer and a notifier that can only
+record that they were called. The project is skipped only if that trial does
+nothing at all. Anything else (a notice, a write, a suspension, a reset, an error,
+a warning about bad data, or a read the copy cannot answer, such as contacts)
+sends the project down the normal path, which reads it again. So nothing is sent
+or written from the copy.
+
+Deploy an entity-service that has the route before turning this on. If the
+listing fails in any way (no such route, an error, a missing field, a cursor that
+does not advance, a repeated project, an empty result), the run logs one WARN and
+reads as it does with the setting off. One INFO line, "acp: bulk reads done",
+counts the pages and the projects skipped and read.
+
+What differs with the setting on:
+
+- A project with nothing to do is not read on its own, so a read of it that would
+  have failed no longer fails the run.
+- The decision to skip uses data as of the listing. A project that becomes due
+  while the run is going is handled by the next run.
+- The response carries no total, so a listing that ends early with a well formed
+  last page cannot be told apart from a complete one.
+
 ## 2. The decision: one cascade, two anchors
 
 Every cascade counts the days between now and an **anchor date** and fires on the
@@ -187,6 +218,7 @@ Consequences of the order:
 | `ACP_DRY_RUN` | true (unset or malformed too) | Decide and log. Nothing written to CSM or Salesforce |
 | `ACP_EMAIL_SEND_ENABLED` | false | Notices are only logged |
 | `ACP_TEST_PROJECT_ID` | unset | Scope the run to one project |
+| `ACP_BULK_READS` | off | List projects in bulk and read only those with something to do (section 1). No effect unless `ACP_SALES_ENTITY_READS=off` |
 | `ACP_EXCLUDED_PROJECT_IDS` | empty | Skip listed projects entirely. For verified business exclusions only, not for data bugs |
 | `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` | 30 | A project more than this many days past its end date is suspended without the customer notice (internal notice only). 0 is no limit. A malformed or negative value stops startup |
 | `ACP_OVERDUE_GRACE_DAYS` | 7 | Calendar days between the internal warning for a project found past its end date and its suspension. 0 suspends in the next run. A malformed or negative value stops startup |
@@ -256,6 +288,7 @@ reopen check reopen it.
 |---|---|
 | Task wiring, config, weekend check | `internal/acp/task.go`, `cmd/server/acp_config.go` |
 | Sweep, listing, re-read, failure handling | `internal/acp/sweep/run.go` |
+| Bulk listing and the trial run that skips idle projects | `internal/acp/sweep/bulk.go` |
 | Cascades, notices, record and suspension writes | `internal/acp/sweep/sweep.go`, `invoice_orchestrate.go`, `invoice_resolve.go` |
 | Window and date arithmetic | `internal/acp/closure/` |
 | `suspensionProcessState` reads and writes | `internal/acp/suspensionstate/` |

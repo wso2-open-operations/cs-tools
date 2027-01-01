@@ -126,7 +126,7 @@ A Go REST service that manages customer entity data backed by PostgreSQL. Provid
 |-------|------------|
 | Language | Go |
 | Framework | Gin |
-| Database | PostgreSQL 15+ |
+| Database | PostgreSQL 18+ |
 
 See the [Entity Service README](./entity-service/README.md) for full setup and usage documentation.
 

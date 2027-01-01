@@ -134,6 +134,11 @@ type Config struct {
 	// off. The State__c write of a suspension is a write and stays. The zero
 	// value is reads on.
 	NoSalesEntityReads bool
+	// BulkReads (ACP_BULK_READS=on) lists the open projects with POST
+	// /acp/projects/search and reads live only the projects the run has
+	// something to do for. It applies only with NoSalesEntityReads. The zero
+	// value is off.
+	BulkReads bool
 }
 
 // repairFor is the run's repair setup, nil when repair is off.
@@ -183,6 +188,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 			"screening", cfg.Screening,
 			"repair", cfg.Repair && cfg.RepairMaxEvents > 0 && !cfg.NoSalesEntityReads,
 			"salesEntityReads", !cfg.NoSalesEntityReads,
+			"bulkReads", cfg.BulkReads && cfg.NoSalesEntityReads,
 			"standingRecipientsCount", len(cfg.StandingRecipients),
 		)
 
@@ -224,12 +230,16 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 		}
 
 		var details sweep.DetailSource
+		var bulk sweep.BulkReader
 		screening, whyNot := screeningApplies(cfg, now)
 		repair := repairFor(clients, cfg)
 		if cfg.NoSalesEntityReads {
 			// Nothing live to confirm or compare against.
 			details = sweep.CSMOnlyDetails(clients.CSM, clients.CSM)
 			screening, whyNot, repair = false, "", nil
+			if cfg.BulkReads {
+				bulk = clients.CSM
+			}
 		} else {
 			if clients.SalesEntity == nil {
 				return fmt.Errorf("acp run %s: no sales-entity-service client: set ACP_SALES_ENTITY_* or ACP_SALES_ENTITY_READS=off in a dry run", runID)
@@ -244,7 +254,7 @@ func Run(clients Clients, cfg Config) func(ctx context.Context) error {
 		}
 		ctx = entity.WithCorrelationID(ctx, runID)
 		result, err := sweep.RunWith(ctx, clients.CSM, details, updater, ntf, now, cfg.TestProjectID, cfg.ExcludedProjectIDs,
-			sweep.Options{Limit: cfg.DailyLimit, ExcludedTypes: cfg.ExcludedProjectTypes, OverdueGraceDays: cfg.OverdueGraceDays, CustomerEmailMaxOverdueDays: cfg.CustomerEmailMaxOverdueDays, Screening: screening, Repair: repair})
+			sweep.Options{Limit: cfg.DailyLimit, ExcludedTypes: cfg.ExcludedProjectTypes, OverdueGraceDays: cfg.OverdueGraceDays, CustomerEmailMaxOverdueDays: cfg.CustomerEmailMaxOverdueDays, Screening: screening, Repair: repair, Bulk: bulk})
 
 		slog.InfoContext(ctx, "acp: finished",
 			"runID", runID,

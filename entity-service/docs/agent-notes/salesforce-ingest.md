@@ -117,8 +117,8 @@ the tie-break lives in `internal/repository/sf_id_resolve.go`. Deletes still hit
 
 The same `POST /salesforce/events` endpoint also ingests customer **memberships**
 — Salesforce `Project_Contact__c` (a Contact's membership of a project) and
-`Contact` — when `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=true`. Off by default:
-`routes.go` then constructs the service with `NewSalesforceEventService`, which
+`Contact` — unless `CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=false` (on by default).
+Off, `routes.go` constructs the service with `NewSalesforceEventService`, which
 acknowledges those entities with 204 and ignores them (the behaviour before this
 branch existed). On, it uses `NewSalesforceEventServiceWithMembershipIngest`
 with a `service.MembershipIngest` (membership repo, onboarding-step repo, the
@@ -382,7 +382,7 @@ failed envelope five times within seconds, but a new project reaches CSM through
 the ServiceNow sync up to five minutes later, so a membership on a brand-new project
 dead-letters before its project exists. Started from `routes.go` (it needs the
 membership-ingest-enabled service, publisher included) only when
-`CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED=true` and
+`CSM_MIGRATION_SALESFORCE_MEMBERSHIP_INGEST_ENABLED` is not `false` and
 `SALESFORCE_INGEST_RETRY_INTERVAL` > 0; stopped by the `closePublishers` func
 `cmd/api/main.go` calls on shutdown, before the producers close. Every tick (the
 first one after one interval) it reads DATABASE steps with status FAILED, a
@@ -400,20 +400,20 @@ hour at the default. FAILED ledger rows are read the same way
 registered-retrier, missing-parent and attempt-cap filters in SQL before the batch
 limit, so a backlog of rows the job would skip cannot starve eligible ones) and handed to
 `EntityRetriers[entity]`; `opportunity`, `linked_opportunity`, `invoice` and `opportunity_line_item` register one each
-(`RetryOpportunityIngest`, `RetryLinkedOpportunityIngest`, `RetryInvoiceIngest`, `RetryOpportunityLineItemIngest`) when `CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED=true`, `project` one
-(`RetryProjectIngest`) when `CSM_MIGRATION_SALESFORCE_PROJECT_INGEST_ENABLED=true`, and `contact` always
+(`RetryOpportunityIngest`, `RetryLinkedOpportunityIngest`, `RetryInvoiceIngest`, `RetryOpportunityLineItemIngest`) unless `CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED=false`, `project` one
+(`RetryProjectIngest`) unless `CSM_MIGRATION_SALESFORCE_PROJECT_INGEST_ENABLED=false`, and `contact` always
 registers one (`RetryContactIngest`: the whole Contact writer as UPDATED, fan-out
 included; it runs under the membership flag the job already requires), and
 `account_partners` registers one (`RetryPartnerRefresh`) when
-`CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED=true`. Other
+`CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED` is not `false`. Other
 entities are only counted (the Account ingest records FAILED rows but has no parent to wait for, so it
 registers none).
 
 ## Salesforce Opportunity ingest
 
 `POST /salesforce/events` acts on `Opportunity` envelopes when
-`CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED=true` (off by default: they are
-acknowledged and ignored). Code: `internal/service/salesforce_opportunity_ingest.go`
+`CSM_MIGRATION_SALESFORCE_OPPORTUNITY_INGEST_ENABLED` is not `false` (on by default; off, they
+are acknowledged and ignored). Code: `internal/service/salesforce_opportunity_ingest.go`
 (attached to the event service with `WithOpportunityIngest` in `routes.go`),
 `internal/repository/sf_opportunity_repo.go`, `GetOpportunity` in
 `internal/salesentity/opportunity.go`. Plan: `docs/customer-onboarding/SALESFORCE_SYNC_PLAN.md` §7.
@@ -477,8 +477,8 @@ acknowledged and ignored). Code: `internal/service/salesforce_opportunity_ingest
 ## Salesforce Project ingest
 
 `POST /salesforce/events` acts on `Project__c` envelopes when
-`CSM_MIGRATION_SALESFORCE_PROJECT_INGEST_ENABLED=true` (off by default: acknowledged and
-ignored). Code: `internal/service/salesforce_project_ingest.go` (`WithProjectIngest` in
+`CSM_MIGRATION_SALESFORCE_PROJECT_INGEST_ENABLED` is not `false` (on by default; off,
+acknowledged and ignored). Code: `internal/service/salesforce_project_ingest.go` (`WithProjectIngest` in
 `routes.go`), `internal/repository/salesforce_project_repo.go`, `GetProject` in
 `internal/salesentity/project.go`. Plan: `docs/customer-onboarding/SALESFORCE_SYNC_PLAN.md` §6.
 
@@ -494,7 +494,7 @@ ignored). Code: `internal/service/salesforce_project_ingest.go` (`WithProjectIng
   writes it to Salesforce, decision D4, so this mirrors it back), plus `updated_on`/`updated_by`.
   Closure states, `wso2_closure_state`, hour counters, onboarding fields, credentials,
   `number`, `is_active` are never in the UPDATE (`TestSalesforceProjectSQL_ColumnList`).
-- **Update-only by default:** with `CSM_MIGRATION_SALESFORCE_PROJECT_INSERT_ENABLED` off a
+- **Update-only mode:** with `CSM_MIGRATION_SALESFORCE_PROJECT_INSERT_ENABLED=false` a
   project CSM does not have is `NotFoundError` "project not found for sfId ..." plus a FAILED
   ledger row, which the delayed-retry job re-runs. On, it is inserted with
   `is_active = TRUE` and an id chosen as in the next bullet.
@@ -570,7 +570,7 @@ the linked-opportunity, invoice and line-item families).
 
 The partner links in `account_relationship` ("partner **Is Partner Of** customer",
 read by the invitation validator through `AccountPartnerRepository`) are refreshed
-from Salesforce when `CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED=true` (off by
+from Salesforce when `CSM_MIGRATION_SALESFORCE_PARTNER_INGEST_ENABLED` is not `false` (on by
 default). Code: `RefreshPartners` in `internal/service/salesforce_partner_ingest.go`
 (attached with `WithPartnerIngest` in `routes.go`),
 `internal/repository/account_partner_write_repo.go`, `GetCustomerPartners` in

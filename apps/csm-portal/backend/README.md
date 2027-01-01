@@ -551,12 +551,7 @@ Notes:
 
 | Variable | Default | Description |
 |---|---|---|
-| `CSM_MIGRATION_ONBOARDING_STATUS_ENABLED` | **on** | Registers `GET /projects/{id}/onboarding-steps` (per-contact onboarding status). Unlike the other flags, anything except `false` (case-insensitive, trimmed) leaves it **on**, including unset; set `false` to disable, in which case the path 404s. See the note below |
-
-> The inline comments in `cmd/server` and `.env.example` describe
-> `CSM_MIGRATION_ONBOARDING_STATUS_ENABLED` as "off unless exactly `true`", but the implementation
-> (`onboardingStatusEnabled`) and its unit test make it on unless `false`. This README documents the
-> implemented behavior.
+| `CSM_MIGRATION_ONBOARDING_STATUS_ENABLED` | **on** | Registers `GET /projects/{id}/onboarding-steps` (per-contact onboarding status). Anything except `false` (case-insensitive, trimmed) leaves it **on**, including unset; set `false` to disable, in which case the path 404s. |
 
 ### Directory vocabularies
 

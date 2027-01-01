@@ -174,7 +174,7 @@ changed.
   watcher (there's no `work_item_watcher` row to add or remove), so a
   Locked entry can only ever come or go via the account's own stakeholder
   columns changing, never via an add/remove request. See that field's own
-  doc comment in `entity.go`.
+  doc comment in `case_write.go`.
 
   **A case's watch list now also gains whoever comments on it, scoped to
   that one case.** `caseService.createCaseCommentAs` (the Postgres comment

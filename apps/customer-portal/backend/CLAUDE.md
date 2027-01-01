@@ -81,7 +81,7 @@ This backend targets **`cs-tools/entity-service`** (this repo, `../../../entity-
 the earlier entity service that the original Ballerina implementation of this backend
 calls. The two are different services with overlapping but not identical APIs — before porting an
 endpoint, verify it actually exists on `cs-tools/entity-service` (check
-`entity-service/internal/server/routes.go` and `entity-service/openapi.yaml`), and note that many
+`entity-service/internal/server/routes*.go` and `entity-service/openapi.yaml`), and note that many
 of its routes are only registered under particular settings (see
 `entity-service/internal/config/config.go`) — a deployment without them will 404. If the existing
 backend has an endpoint with no `cs-tools/entity-service`
@@ -156,7 +156,7 @@ Concretely:
   - Salesforce/internal IDs (e.g. `ProjectDetailsView.SfID`)
   - CSM/WSO2-internal-only fields that entity-service itself documents as such (e.g.
     `CaseView`'s `BestCaseFixEta`/`MostLikelyFixEta`/`WorstCaseFixEta` — see the comments in
-    `entity-service/internal/domain/entity.go` on `CaseView`)
+    `entity-service/internal/domain/case.go` on `CaseView`)
   - WSO2-internal team routing (e.g. `AccountRef.CreTeam`/`SreTeam`)
   - Internal opaque identifiers not meaningful to a customer (e.g. `SearchCaseView.InternalID`,
     though `CaseDetails.internalId` on the single-case read path IS exposed — the frontend's own
@@ -179,12 +179,12 @@ a comment on the DTO struct (see `internal/dto/case.go` for examples).
 
 ## Adding a new endpoint
 
-1. **Confirm the route exists on `cs-tools/entity-service`** — check `routes.go` and note whether
+1. **Confirm the route exists on `cs-tools/entity-service`** — check `internal/server/routes*.go` and note whether
    it's Postgres-only, ServiceNow-only, or both (see "Which entity-service" above). If it doesn't
    exist, stop and add a comment instead of faking it.
 2. **Entity types** (`internal/entity/types.go`) — add the request/response structs, copied field-
-   for-field (name, type, `json` tag) from `entity-service/internal/domain/entity.go`. Don't guess
-   — read the actual struct.
+   for-field (name, type, `json` tag) from the struct's file under `entity-service/internal/domain/`
+   (one file per aggregate). Don't guess — read the actual struct.
 3. **Entity client method** (`internal/entity/<feature>.go`) — add a method on `Client` using
    `c.getJSON`/`c.postJSON`; `url.PathEscape()` every path parameter.
 4. **Portal DTO** (`internal/dto/<feature>.go`) — add the trimmed response struct and a `Map*`

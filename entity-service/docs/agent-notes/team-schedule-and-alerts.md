@@ -224,7 +224,7 @@ Code: `internal/holidays` (the two clients), `service/public_holiday_service.go`
 ## Stopping call alerts by hand (`POST /call-alert-stops`, migration 0325)
 
 `CallAlertStopService` (`internal/service/call_alert_stop_service.go`) lets an allowed person stop a
-call chain that is ringing now. Routes (registered with the paging chain routes in `routes.go`):
+call chain that is ringing now. Routes (registered with the paging chain routes in `routes_team_schedule.go`):
 `GET /call-alert-stops/permission[?targetType=]` (`{canStop}`) and `POST /call-alert-stops` (`{targetType, targetId,
 reason}` → 202 with the saved stop). The CSM portal backend proxies both behind `PermView` (a rota
 admin may hold only the view role), so this check is the only one.

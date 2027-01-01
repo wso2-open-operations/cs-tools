@@ -1556,11 +1556,10 @@ func main() {
 
 // loadOnboardingConfig wires the project_contact.invited handler (the
 // customer onboarding flow's identity + invitation-email steps — see
-// dispatch.OnboardingConfig). Both steps are behind their own opt-in flag,
-// CSM_MIGRATION_ONBOARD_IDENTITY_ENABLED / CSM_MIGRATION_ONBOARD_EMAIL_ENABLED (`== "true"`, default
-// off — the opt-in convention EMAIL_DEBUG_MODE uses, since shipping this
-// dark is the point), so a deployment without them records both steps as
-// SKIPPED on entity-service's ledger and does nothing else.
+// dispatch.OnboardingConfig). Each step has its own flag,
+// CSM_MIGRATION_ONBOARD_IDENTITY_ENABLED / CSM_MIGRATION_ONBOARD_EMAIL_ENABLED,
+// on unless set to "false"; a step that is off is recorded as SKIPPED on
+// entity-service's ledger.
 //
 // The SCIM operations service client authenticates with the same shared
 // OAUTH2_* app as the email and entity clients above (the deployment it
@@ -1581,7 +1580,7 @@ func main() {
 // requires this service's OAuth2 client id to be in its
 // AUTH_INTERNAL_CLIENT_IDS for that endpoint.
 func loadOnboardingConfig(steps *entity.CustomerEntityClient, emailClient *notifications.EmailClient) dispatch.OnboardingConfig {
-	// CSM_MIGRATION_* flags are opt-in: off unless exactly "true".
+	// On unless set to "false".
 	identityEnabled := envBool("CSM_MIGRATION_ONBOARD_IDENTITY_ENABLED", true)
 	emailEnabled := envBool("CSM_MIGRATION_ONBOARD_EMAIL_ENABLED", true)
 

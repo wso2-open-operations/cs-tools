@@ -1,0 +1,944 @@
+{
+ "GET /accounts/00000000-0000-4000-8000-0000000000a1": {
+  "accountManager": {
+   "email": "am@wso2.com",
+   "id": "00000000-0000-4000-8000-000000000081",
+   "name": "Am Person"
+  },
+  "activationDate": null,
+  "arrToday": null,
+  "city": null,
+  "classification": "",
+  "country": null,
+  "creTeam": null,
+  "createdBy": "",
+  "createdOn": "0001-01-01T00:00:00Z",
+  "customerSuccessManager": null,
+  "deactivationDate": null,
+  "driveLocation": null,
+  "hasAgent": false,
+  "hasKbReferences": false,
+  "hasPrimaryPartner": false,
+  "id": "00000000-0000-4000-8000-0000000000a1",
+  "isInternal": false,
+  "isPartner": false,
+  "lifeCycle": "Customer",
+  "name": "Example a1",
+  "number": "ACCa1",
+  "pod": null,
+  "region": null,
+  "renewalAccountManager": {
+   "email": "rm@wso2.com",
+   "id": "00000000-0000-4000-8000-000000000082",
+   "name": "Rm Person"
+  },
+  "sfId": "001a1",
+  "sreTeam": null,
+  "supportTier": null,
+  "technicalOwner": {
+   "email": "to@wso2.com",
+   "id": "00000000-0000-4000-8000-000000000083",
+   "name": "To Person"
+  },
+  "updatedOn": "0001-01-01T00:00:00Z"
+ },
+ "GET /accounts/00000000-0000-4000-8000-0000000000a2": {
+  "accountManager": {
+   "email": "am@wso2.com",
+   "id": "00000000-0000-4000-8000-000000000081",
+   "name": "Am Person"
+  },
+  "activationDate": null,
+  "arrToday": null,
+  "city": null,
+  "classification": "",
+  "country": null,
+  "creTeam": null,
+  "createdBy": "",
+  "createdOn": "0001-01-01T00:00:00Z",
+  "customerSuccessManager": null,
+  "deactivationDate": null,
+  "driveLocation": null,
+  "hasAgent": false,
+  "hasKbReferences": false,
+  "hasPrimaryPartner": false,
+  "id": "00000000-0000-4000-8000-0000000000a2",
+  "isInternal": false,
+  "isPartner": false,
+  "lifeCycle": "Customer",
+  "name": "Example a2",
+  "number": "ACCa2",
+  "pod": null,
+  "region": null,
+  "renewalAccountManager": {
+   "email": "rm@wso2.com",
+   "id": "00000000-0000-4000-8000-000000000082",
+   "name": "Rm Person"
+  },
+  "sfId": "001a2",
+  "sreTeam": null,
+  "supportTier": null,
+  "technicalOwner": {
+   "email": "to@wso2.com",
+   "id": "00000000-0000-4000-8000-000000000083",
+   "name": "To Person"
+  },
+  "updatedOn": "0001-01-01T00:00:00Z"
+ },
+ "GET /opportunities/00000000-0000-4000-8000-000000000051": {
+  "account": null,
+  "eulaVersion": "EULA 3.4",
+  "eulaVersionDecimal": "3.4",
+  "id": "00000000-0000-4000-8000-000000000051",
+  "name": "Example Opportunity",
+  "sfId": "006X",
+  "stage": "50 - Closed Won"
+ },
+ "GET /projects/00000000-0000-4000-8000-000000000001": {
+  "account": {
+   "activationDate": null,
+   "agentEnabled": false,
+   "deactivationDate": null,
+   "id": "00000000-0000-4000-8000-0000000000a1",
+   "isPartner": false,
+   "kbReferencesEnabled": false,
+   "name": "Example a1",
+   "number": "",
+   "ownerEmail": null,
+   "region": null,
+   "technicalOwnerEmail": null,
+   "tier": ""
+  },
+  "closureState": "Open",
+  "complianceViolationClosureState": null,
+  "complianceViolationDate": null,
+  "consumedOnboardingHours": null,
+  "consumedQueryHours": null,
+  "createdOn": "0001-01-01T00:00:00Z",
+  "endDate": "2027-01-10T00:00:00Z",
+  "endDateClosureState": "Open",
+  "goLiveDate": null,
+  "goLivePlanDate": null,
+  "hasSr": false,
+  "id": "00000000-0000-4000-8000-000000000001",
+  "invoiceDueDateClosureState": "Open",
+  "key": "OLD",
+  "name": "Old Lapsed",
+  "onboardingExpiryDate": null,
+  "onboardingOwner": null,
+  "onboardingPackagePrice": null,
+  "onboardingStartDate": null,
+  "onboardingStatus": null,
+  "productionReadinessCompletionDate": null,
+  "remainingOnboardingHours": null,
+  "remainingQueryHours": null,
+  "sfId": "a0POLD",
+  "startDate": "2026-01-01T00:00:00Z",
+  "subscriptionType": "subscription",
+  "suspensionProcessOverridden": false,
+  "suspensionProcessState": {
+   "based_on_subscription_end_date": {
+    "actionSendEmailNotification": "SUCCESSFUL",
+    "event_type": "7_days_notice"
+   }
+  },
+  "totalOnboardingHours": null,
+  "totalQueryHours": null,
+  "updatedOn": "0001-01-01T00:00:00Z",
+  "verificationEnabled": false
+ },
+ "GET /projects/00000000-0000-4000-8000-000000000002": {
+  "account": {
+   "activationDate": null,
+   "agentEnabled": false,
+   "deactivationDate": null,
+   "id": "00000000-0000-4000-8000-0000000000a1",
+   "isPartner": false,
+   "kbReferencesEnabled": false,
+   "name": "Example a1",
+   "number": "",
+   "ownerEmail": null,
+   "region": null,
+   "technicalOwnerEmail": null,
+   "tier": ""
+  },
+  "closureState": "Open",
+  "complianceViolationClosureState": null,
+  "complianceViolationDate": null,
+  "consumedOnboardingHours": null,
+  "consumedQueryHours": null,
+  "createdOn": "0001-01-01T00:00:00Z",
+  "endDate": "2027-01-20T00:00:00Z",
+  "endDateClosureState": "Open",
+  "goLiveDate": null,
+  "goLivePlanDate": null,
+  "hasSr": false,
+  "id": "00000000-0000-4000-8000-000000000002",
+  "invoiceDueDateClosureState": "Open",
+  "key": "UNWARNED",
+  "name": "Unwarned",
+  "onboardingExpiryDate": null,
+  "onboardingOwner": null,
+  "onboardingPackagePrice": null,
+  "onboardingStartDate": null,
+  "onboardingStatus": null,
+  "productionReadinessCompletionDate": null,
+  "remainingOnboardingHours": null,
+  "remainingQueryHours": null,
+  "sfId": "a0PUNWARNED",
+  "startDate": "2026-01-01T00:00:00Z",
+  "subscriptionType": "subscription",
+  "suspensionProcessOverridden": false,
+  "suspensionProcessState": null,
+  "totalOnboardingHours": null,
+  "totalQueryHours": null,
+  "updatedOn": "0001-01-01T00:00:00Z",
+  "verificationEnabled": false
+ },
+ "GET /projects/00000000-0000-4000-8000-000000000003": {
+  "account": {
+   "activationDate": null,
+   "agentEnabled": false,
+   "deactivationDate": null,
+   "id": "00000000-0000-4000-8000-0000000000a2",
+   "isPartner": false,
+   "kbReferencesEnabled": false,
+   "name": "Example a2",
+   "number": "",
+   "ownerEmail": null,
+   "region": null,
+   "technicalOwnerEmail": null,
+   "tier": ""
+  },
+  "closureState": "Open",
+  "complianceViolationClosureState": null,
+  "complianceViolationDate": null,
+  "consumedOnboardingHours": null,
+  "consumedQueryHours": null,
+  "createdOn": "0001-01-01T00:00:00Z",
+  "endDate": "2027-03-08T00:00:00Z",
+  "endDateClosureState": "Open",
+  "goLiveDate": null,
+  "goLivePlanDate": null,
+  "hasSr": false,
+  "id": "00000000-0000-4000-8000-000000000003",
+  "invoiceDueDateClosureState": "Open",
+  "key": "LAPSED",
+  "name": "Lapsed",
+  "onboardingExpiryDate": null,
+  "onboardingOwner": null,
+  "onboardingPackagePrice": null,
+  "onboardingStartDate": null,
+  "onboardingStatus": null,
+  "productionReadinessCompletionDate": null,
+  "remainingOnboardingHours": null,
+  "remainingQueryHours": null,
+  "sfId": "a0PLAPSED",
+  "startDate": "2026-01-01T00:00:00Z",
+  "subscriptionType": "subscription",
+  "suspensionProcessOverridden": false,
+  "suspensionProcessState": {
+   "based_on_compliance": {
+    "event_type": "open"
+   },
+   "based_on_subscription_end_date": {
+    "event_type": "7_days_notice"
+   }
+  },
+  "totalOnboardingHours": null,
+  "totalQueryHours": null,
+  "updatedOn": "0001-01-01T00:00:00Z",
+  "verificationEnabled": false
+ },
+ "GET /projects/00000000-0000-4000-8000-000000000004": {
+  "account": {
+   "activationDate": null,
+   "agentEnabled": false,
+   "deactivationDate": null,
+   "id": "00000000-0000-4000-8000-0000000000a1",
+   "isPartner": false,
+   "kbReferencesEnabled": false,
+   "name": "Example a1",
+   "number": "",
+   "ownerEmail": null,
+   "region": null,
+   "technicalOwnerEmail": null,
+   "tier": ""
+  },
+  "closureState": "Open",
+  "complianceViolationClosureState": null,
+  "complianceViolationDate": null,
+  "consumedOnboardingHours": null,
+  "consumedQueryHours": null,
+  "createdOn": "0001-01-01T00:00:00Z",
+  "endDate": "2027-03-17T00:00:00Z",
+  "endDateClosureState": "Open",
+  "goLiveDate": null,
+  "goLivePlanDate": null,
+  "hasSr": false,
+  "id": "00000000-0000-4000-8000-000000000004",
+  "invoiceDueDateClosureState": "Open",
+  "key": "REMIND",
+  "name": "Reminder",
+  "onboardingExpiryDate": null,
+  "onboardingOwner": null,
+  "onboardingPackagePrice": null,
+  "onboardingStartDate": null,
+  "onboardingStatus": null,
+  "productionReadinessCompletionDate": null,
+  "remainingOnboardingHours": null,
+  "remainingQueryHours": null,
+  "sfId": "a0PREMIND",
+  "startDate": "2026-01-01T00:00:00Z",
+  "subscriptionType": "subscription",
+  "suspensionProcessOverridden": false,
+  "suspensionProcessState": null,
+  "totalOnboardingHours": null,
+  "totalQueryHours": null,
+  "updatedOn": "0001-01-01T00:00:00Z",
+  "verificationEnabled": false
+ },
+ "GET /projects/00000000-0000-4000-8000-000000000005": {
+  "account": {
+   "activationDate": null,
+   "agentEnabled": false,
+   "deactivationDate": null,
+   "id": "00000000-0000-4000-8000-0000000000a2",
+   "isPartner": false,
+   "kbReferencesEnabled": false,
+   "name": "Example a2",
+   "number": "",
+   "ownerEmail": null,
+   "region": null,
+   "technicalOwnerEmail": null,
+   "tier": ""
+  },
+  "closureState": "Open",
+  "complianceViolationClosureState": null,
+  "complianceViolationDate": null,
+  "consumedOnboardingHours": null,
+  "consumedQueryHours": null,
+  "createdOn": "0001-01-01T00:00:00Z",
+  "endDate": "2027-12-31T00:00:00Z",
+  "endDateClosureState": "Open",
+  "goLiveDate": null,
+  "goLivePlanDate": null,
+  "hasSr": false,
+  "id": "00000000-0000-4000-8000-000000000005",
+  "invoiceDueDateClosureState": "Open",
+  "key": "INVOICED",
+  "name": "Invoiced",
+  "onboardingExpiryDate": null,
+  "onboardingOwner": null,
+  "onboardingPackagePrice": null,
+  "onboardingStartDate": null,
+  "onboardingStatus": null,
+  "productionReadinessCompletionDate": null,
+  "remainingOnboardingHours": null,
+  "remainingQueryHours": null,
+  "sfId": "a0PINVOICED",
+  "startDate": "2026-01-01T00:00:00Z",
+  "subscriptionType": "subscription",
+  "suspensionProcessOverridden": false,
+  "suspensionProcessState": null,
+  "totalOnboardingHours": null,
+  "totalQueryHours": null,
+  "updatedOn": "0001-01-01T00:00:00Z",
+  "verificationEnabled": false
+ },
+ "GET /projects/00000000-0000-4000-8000-000000000006": {
+  "account": {
+   "activationDate": null,
+   "agentEnabled": false,
+   "deactivationDate": null,
+   "id": "00000000-0000-4000-8000-0000000000a1",
+   "isPartner": false,
+   "kbReferencesEnabled": false,
+   "name": "Example a1",
+   "number": "",
+   "ownerEmail": null,
+   "region": null,
+   "technicalOwnerEmail": null,
+   "tier": ""
+  },
+  "closureState": "Open",
+  "complianceViolationClosureState": null,
+  "complianceViolationDate": null,
+  "consumedOnboardingHours": null,
+  "consumedQueryHours": null,
+  "createdOn": "0001-01-01T00:00:00Z",
+  "endDate": "2028-01-01T00:00:00Z",
+  "endDateClosureState": "Open",
+  "goLiveDate": null,
+  "goLivePlanDate": null,
+  "hasSr": false,
+  "id": "00000000-0000-4000-8000-000000000006",
+  "invoiceDueDateClosureState": "Open",
+  "key": "RENEWED",
+  "name": "Renewed",
+  "onboardingExpiryDate": null,
+  "onboardingOwner": null,
+  "onboardingPackagePrice": null,
+  "onboardingStartDate": null,
+  "onboardingStatus": null,
+  "productionReadinessCompletionDate": null,
+  "remainingOnboardingHours": null,
+  "remainingQueryHours": null,
+  "sfId": "a0PRENEWED",
+  "startDate": "2026-01-01T00:00:00Z",
+  "subscriptionType": "subscription",
+  "suspensionProcessOverridden": false,
+  "suspensionProcessState": {
+   "based_on_subscription_end_date": {
+    "event_type": "30_days_notice"
+   }
+  },
+  "totalOnboardingHours": null,
+  "totalQueryHours": null,
+  "updatedOn": "0001-01-01T00:00:00Z",
+  "verificationEnabled": false
+ },
+ "PATCH /projects/00000000-0000-4000-8000-000000000001": {
+  "message": "Project updated successfully",
+  "project": {
+   "closureState": null,
+   "complianceViolationClosureState": null,
+   "endDateClosureState": null,
+   "id": "00000000-0000-4000-8000-000000000001",
+   "invoiceDueDateClosureState": null,
+   "suspensionProcessState": null,
+   "updatedBy": "internal-client",
+   "updatedOn": "0001-01-01T00:00:00Z"
+  }
+ },
+ "POST /accounts/00000000-0000-4000-8000-0000000000a2/contacts/search": {
+  "contacts": [
+   {
+    "email": "pat@customer.example",
+    "isPrimary": true,
+    "name": "Pat Primary"
+   }
+  ],
+  "limit": 50,
+  "offset": 0,
+  "total": 1
+ },
+ "POST /accounts/search": {
+  "accounts": [
+   {
+    "accountManager": {
+     "email": "am@wso2.com",
+     "id": "00000000-0000-4000-8000-000000000081",
+     "name": "Am Person"
+    },
+    "activationDate": null,
+    "arrToday": null,
+    "city": null,
+    "classification": "",
+    "country": null,
+    "creTeam": null,
+    "createdBy": "",
+    "createdOn": "0001-01-01T00:00:00Z",
+    "customerSuccessManager": null,
+    "deactivationDate": null,
+    "driveLocation": null,
+    "hasAgent": false,
+    "hasKbReferences": false,
+    "hasPrimaryPartner": false,
+    "id": "00000000-0000-4000-8000-0000000000a1",
+    "isInternal": false,
+    "isPartner": false,
+    "lifeCycle": "Customer",
+    "name": "Example a1",
+    "number": "ACCa1",
+    "pod": null,
+    "region": null,
+    "renewalAccountManager": {
+     "email": "rm@wso2.com",
+     "id": "00000000-0000-4000-8000-000000000082",
+     "name": "Rm Person"
+    },
+    "sfId": "001a1",
+    "sreTeam": null,
+    "subRegion": null,
+    "supportTier": null,
+    "technicalOwner": {
+     "email": "to@wso2.com",
+     "id": "00000000-0000-4000-8000-000000000083",
+     "name": "To Person"
+    },
+    "updatedOn": "0001-01-01T00:00:00Z"
+   },
+   {
+    "accountManager": {
+     "email": "am@wso2.com",
+     "id": "00000000-0000-4000-8000-000000000081",
+     "name": "Am Person"
+    },
+    "activationDate": null,
+    "arrToday": null,
+    "city": null,
+    "classification": "",
+    "country": null,
+    "creTeam": null,
+    "createdBy": "",
+    "createdOn": "0001-01-01T00:00:00Z",
+    "customerSuccessManager": null,
+    "deactivationDate": null,
+    "driveLocation": null,
+    "hasAgent": false,
+    "hasKbReferences": false,
+    "hasPrimaryPartner": false,
+    "id": "00000000-0000-4000-8000-0000000000a2",
+    "isInternal": false,
+    "isPartner": false,
+    "lifeCycle": "Customer",
+    "name": "Example a2",
+    "number": "ACCa2",
+    "pod": null,
+    "region": null,
+    "renewalAccountManager": {
+     "email": "rm@wso2.com",
+     "id": "00000000-0000-4000-8000-000000000082",
+     "name": "Rm Person"
+    },
+    "sfId": "001a2",
+    "sreTeam": null,
+    "subRegion": null,
+    "supportTier": null,
+    "technicalOwner": {
+     "email": "to@wso2.com",
+     "id": "00000000-0000-4000-8000-000000000083",
+     "name": "To Person"
+    },
+    "updatedOn": "0001-01-01T00:00:00Z"
+   }
+  ],
+  "hasMore": false,
+  "limit": 50,
+  "offset": 0,
+  "total": 2
+ },
+ "POST /acp/reopen-check cursor=": {
+  "checked": 5,
+  "failed": 0,
+  "failedProjectIds": [],
+  "finished": 1,
+  "more": true,
+  "nextCursor": "00000000-0000-4000-8000-000000000005",
+  "reopened": 1,
+  "skippedSetByHand": 1
+ },
+ "POST /acp/reopen-check cursor=00000000-0000-4000-8000-000000000005": {
+  "checked": 1,
+  "failed": 1,
+  "failedProjectIds": [
+   "00000000-0000-4000-8000-000000000006"
+  ],
+  "finished": 0,
+  "more": false,
+  "nextCursor": "",
+  "reopened": 0,
+  "skippedSetByHand": 0
+ },
+ "POST /invoices/search opportunityId=": {
+  "hasMore": false,
+  "invoices": [
+   {
+    "classification": "CL",
+    "id": "00000000-0000-4000-8000-000000000091",
+    "invoiceDate": "2027-01-02",
+    "invoiceOriginalDueDate": null,
+    "invoicedAmount": null,
+    "invoicedDueDate": "2027-02-01",
+    "invoicedPaidDate": null,
+    "name": "US00000001",
+    "opportunity": {
+     "id": "00000000-0000-4000-8000-000000000051",
+     "name": "Example Opportunity"
+    },
+    "sfId": "a0I1"
+   }
+  ],
+  "limit": 50,
+  "offset": 0,
+  "total": 1
+ },
+ "POST /invoices/search opportunityId=00000000-0000-4000-8000-000000000051": {
+  "hasMore": false,
+  "invoices": [
+   {
+    "classification": "CL",
+    "id": "00000000-0000-4000-8000-000000000091",
+    "invoiceDate": "2027-01-02",
+    "invoiceOriginalDueDate": null,
+    "invoicedAmount": null,
+    "invoicedDueDate": "2027-02-01",
+    "invoicedPaidDate": null,
+    "name": "US00000001",
+    "opportunity": {
+     "id": "00000000-0000-4000-8000-000000000051",
+     "name": "Example Opportunity"
+    },
+    "sfId": "a0I1"
+   }
+  ],
+  "limit": 50,
+  "offset": 0,
+  "total": 1
+ },
+ "POST /project-opportunity-links/search opportunityId=00000000-0000-4000-8000-000000000051": {
+  "hasMore": false,
+  "limit": 50,
+  "links": [
+   {
+    "id": "00000000-0000-4000-8000-000000000061",
+    "opportunity": {
+     "id": "00000000-0000-4000-8000-000000000051",
+     "name": "Example Opportunity"
+    },
+    "project": {
+     "id": "00000000-0000-4000-8000-000000000005",
+     "name": "Invoiced"
+    },
+    "sfId": "a0L1"
+   }
+  ],
+  "offset": 0,
+  "total": 1
+ },
+ "POST /project-opportunity-links/search projectId=00000000-0000-4000-8000-000000000001": {
+  "hasMore": false,
+  "limit": 50,
+  "links": [],
+  "offset": 0,
+  "total": 0
+ },
+ "POST /project-opportunity-links/search projectId=00000000-0000-4000-8000-000000000002": {
+  "hasMore": false,
+  "limit": 50,
+  "links": [],
+  "offset": 0,
+  "total": 0
+ },
+ "POST /project-opportunity-links/search projectId=00000000-0000-4000-8000-000000000003": {
+  "hasMore": false,
+  "limit": 50,
+  "links": [],
+  "offset": 0,
+  "total": 0
+ },
+ "POST /project-opportunity-links/search projectId=00000000-0000-4000-8000-000000000004": {
+  "hasMore": false,
+  "limit": 50,
+  "links": [],
+  "offset": 0,
+  "total": 0
+ },
+ "POST /project-opportunity-links/search projectId=00000000-0000-4000-8000-000000000005": {
+  "hasMore": false,
+  "limit": 50,
+  "links": [
+   {
+    "id": "00000000-0000-4000-8000-000000000061",
+    "opportunity": {
+     "id": "00000000-0000-4000-8000-000000000051",
+     "name": "Example Opportunity"
+    },
+    "project": {
+     "id": "00000000-0000-4000-8000-000000000005",
+     "name": "Invoiced"
+    },
+    "sfId": "a0L1"
+   }
+  ],
+  "offset": 0,
+  "total": 1
+ },
+ "POST /project-opportunity-links/search projectId=00000000-0000-4000-8000-000000000006": {
+  "hasMore": false,
+  "limit": 50,
+  "links": [],
+  "offset": 0,
+  "total": 0
+ },
+ "POST /projects/00000000-0000-4000-8000-000000000001/contacts/search": {
+  "contacts": [],
+  "limit": 50,
+  "offset": 0,
+  "total": 0
+ },
+ "POST /projects/00000000-0000-4000-8000-000000000002/contacts/search": {
+  "contacts": [],
+  "limit": 50,
+  "offset": 0,
+  "total": 0
+ },
+ "POST /projects/00000000-0000-4000-8000-000000000003/contacts/search": {
+  "contacts": [],
+  "limit": 50,
+  "offset": 0,
+  "total": 0
+ },
+ "POST /projects/00000000-0000-4000-8000-000000000004/contacts/search": {
+  "contacts": [
+   {
+    "accountRoles": [],
+    "customerContactPresent": true,
+    "email": "bea@customer.example",
+    "grantsCaseAccess": true,
+    "id": "00000000-0000-4000-8000-000000000071",
+    "isCsIntegrationUser": false,
+    "name": "Bea Business",
+    "notificationsEnabled": true,
+    "registrationState": "REGISTERED",
+    "roles": [
+     "BUSINESS_CONTACT"
+    ]
+   }
+  ],
+  "limit": 50,
+  "offset": 0,
+  "total": 1
+ },
+ "POST /projects/00000000-0000-4000-8000-000000000005/contacts/search": {
+  "contacts": [],
+  "limit": 50,
+  "offset": 0,
+  "total": 0
+ },
+ "POST /projects/00000000-0000-4000-8000-000000000006/contacts/search": {
+  "contacts": [],
+  "limit": 50,
+  "offset": 0,
+  "total": 0
+ },
+ "POST /projects/search": {
+  "hasMore": false,
+  "limit": 50,
+  "offset": 0,
+  "projects": [
+   {
+    "account": {
+     "arrToday": null,
+     "id": "00000000-0000-4000-8000-0000000000a1",
+     "isPartner": false,
+     "name": "Example a1",
+     "region": null,
+     "subRegion": null
+    },
+    "activeCasesCount": 0,
+    "closureState": "Open",
+    "complianceViolationClosureState": null,
+    "complianceViolationDate": null,
+    "createdOn": "0001-01-01T00:00:00Z",
+    "endDate": "2027-01-10T00:00:00Z",
+    "endDateClosureState": "Open",
+    "goLiveDate": null,
+    "goLivePlanDate": null,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "invoiceDueDateClosureState": "Open",
+    "key": "OLD",
+    "name": "Old Lapsed",
+    "onboardingExpiryDate": null,
+    "onboardingOwner": null,
+    "onboardingStartDate": null,
+    "onboardingStatus": null,
+    "productionReadinessCompletionDate": null,
+    "sfId": "a0POLD",
+    "startDate": "2026-01-01T00:00:00Z",
+    "subscriptionType": "subscription",
+    "suspensionProcessOverridden": false,
+    "suspensionProcessState": {
+     "based_on_subscription_end_date": {
+      "actionSendEmailNotification": "SUCCESSFUL",
+      "event_type": "7_days_notice"
+     }
+    },
+    "verificationEnabled": false
+   },
+   {
+    "account": {
+     "arrToday": null,
+     "id": "00000000-0000-4000-8000-0000000000a1",
+     "isPartner": false,
+     "name": "Example a1",
+     "region": null,
+     "subRegion": null
+    },
+    "activeCasesCount": 0,
+    "closureState": "Open",
+    "complianceViolationClosureState": null,
+    "complianceViolationDate": null,
+    "createdOn": "0001-01-01T00:00:00Z",
+    "endDate": "2027-01-20T00:00:00Z",
+    "endDateClosureState": "Open",
+    "goLiveDate": null,
+    "goLivePlanDate": null,
+    "id": "00000000-0000-4000-8000-000000000002",
+    "invoiceDueDateClosureState": "Open",
+    "key": "UNWARNED",
+    "name": "Unwarned",
+    "onboardingExpiryDate": null,
+    "onboardingOwner": null,
+    "onboardingStartDate": null,
+    "onboardingStatus": null,
+    "productionReadinessCompletionDate": null,
+    "sfId": "a0PUNWARNED",
+    "startDate": "2026-01-01T00:00:00Z",
+    "subscriptionType": "subscription",
+    "suspensionProcessOverridden": false,
+    "suspensionProcessState": null,
+    "verificationEnabled": false
+   },
+   {
+    "account": {
+     "arrToday": null,
+     "id": "00000000-0000-4000-8000-0000000000a2",
+     "isPartner": false,
+     "name": "Example a2",
+     "region": null,
+     "subRegion": null
+    },
+    "activeCasesCount": 0,
+    "closureState": "Open",
+    "complianceViolationClosureState": null,
+    "complianceViolationDate": null,
+    "createdOn": "0001-01-01T00:00:00Z",
+    "endDate": "2027-03-08T00:00:00Z",
+    "endDateClosureState": "Open",
+    "goLiveDate": null,
+    "goLivePlanDate": null,
+    "id": "00000000-0000-4000-8000-000000000003",
+    "invoiceDueDateClosureState": "Open",
+    "key": "LAPSED",
+    "name": "Lapsed",
+    "onboardingExpiryDate": null,
+    "onboardingOwner": null,
+    "onboardingStartDate": null,
+    "onboardingStatus": null,
+    "productionReadinessCompletionDate": null,
+    "sfId": "a0PLAPSED",
+    "startDate": "2026-01-01T00:00:00Z",
+    "subscriptionType": "subscription",
+    "suspensionProcessOverridden": false,
+    "suspensionProcessState": {
+     "based_on_compliance": {
+      "event_type": "open"
+     },
+     "based_on_subscription_end_date": {
+      "event_type": "7_days_notice"
+     }
+    },
+    "verificationEnabled": false
+   },
+   {
+    "account": {
+     "arrToday": null,
+     "id": "00000000-0000-4000-8000-0000000000a1",
+     "isPartner": false,
+     "name": "Example a1",
+     "region": null,
+     "subRegion": null
+    },
+    "activeCasesCount": 0,
+    "closureState": "Open",
+    "complianceViolationClosureState": null,
+    "complianceViolationDate": null,
+    "createdOn": "0001-01-01T00:00:00Z",
+    "endDate": "2027-03-17T00:00:00Z",
+    "endDateClosureState": "Open",
+    "goLiveDate": null,
+    "goLivePlanDate": null,
+    "id": "00000000-0000-4000-8000-000000000004",
+    "invoiceDueDateClosureState": "Open",
+    "key": "REMIND",
+    "name": "Reminder",
+    "onboardingExpiryDate": null,
+    "onboardingOwner": null,
+    "onboardingStartDate": null,
+    "onboardingStatus": null,
+    "productionReadinessCompletionDate": null,
+    "sfId": "a0PREMIND",
+    "startDate": "2026-01-01T00:00:00Z",
+    "subscriptionType": "subscription",
+    "suspensionProcessOverridden": false,
+    "suspensionProcessState": null,
+    "verificationEnabled": false
+   },
+   {
+    "account": {
+     "arrToday": null,
+     "id": "00000000-0000-4000-8000-0000000000a2",
+     "isPartner": false,
+     "name": "Example a2",
+     "region": null,
+     "subRegion": null
+    },
+    "activeCasesCount": 0,
+    "closureState": "Open",
+    "complianceViolationClosureState": null,
+    "complianceViolationDate": null,
+    "createdOn": "0001-01-01T00:00:00Z",
+    "endDate": "2027-12-31T00:00:00Z",
+    "endDateClosureState": "Open",
+    "goLiveDate": null,
+    "goLivePlanDate": null,
+    "id": "00000000-0000-4000-8000-000000000005",
+    "invoiceDueDateClosureState": "Open",
+    "key": "INVOICED",
+    "name": "Invoiced",
+    "onboardingExpiryDate": null,
+    "onboardingOwner": null,
+    "onboardingStartDate": null,
+    "onboardingStatus": null,
+    "productionReadinessCompletionDate": null,
+    "sfId": "a0PINVOICED",
+    "startDate": "2026-01-01T00:00:00Z",
+    "subscriptionType": "subscription",
+    "suspensionProcessOverridden": false,
+    "suspensionProcessState": null,
+    "verificationEnabled": false
+   },
+   {
+    "account": {
+     "arrToday": null,
+     "id": "00000000-0000-4000-8000-0000000000a1",
+     "isPartner": false,
+     "name": "Example a1",
+     "region": null,
+     "subRegion": null
+    },
+    "activeCasesCount": 0,
+    "closureState": "Open",
+    "complianceViolationClosureState": null,
+    "complianceViolationDate": null,
+    "createdOn": "0001-01-01T00:00:00Z",
+    "endDate": "2028-01-01T00:00:00Z",
+    "endDateClosureState": "Open",
+    "goLiveDate": null,
+    "goLivePlanDate": null,
+    "id": "00000000-0000-4000-8000-000000000006",
+    "invoiceDueDateClosureState": "Open",
+    "key": "RENEWED",
+    "name": "Renewed",
+    "onboardingExpiryDate": null,
+    "onboardingOwner": null,
+    "onboardingStartDate": null,
+    "onboardingStatus": null,
+    "productionReadinessCompletionDate": null,
+    "sfId": "a0PRENEWED",
+    "startDate": "2026-01-01T00:00:00Z",
+    "subscriptionType": "subscription",
+    "suspensionProcessOverridden": false,
+    "suspensionProcessState": {
+     "based_on_subscription_end_date": {
+      "event_type": "30_days_notice"
+     }
+    },
+    "verificationEnabled": false
+   }
+  ],
+  "total": 6
+ }
+}

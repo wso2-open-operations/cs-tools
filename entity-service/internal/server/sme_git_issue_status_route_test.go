@@ -17,7 +17,6 @@
 package server
 
 import (
-	"os"
 	"regexp"
 	"testing"
 )
@@ -26,10 +25,7 @@ import (
 // with what GitHub's webhook said about an issue: a service credential only
 // (a user token, internal or not, gets 403 from serviceOnly).
 func TestSMEGitIssueStatusRouteIsServiceOnly(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	if !regexp.MustCompile(`HandleFunc\("GET /sme-git-issues/status",\s*serviceOnly\(accessSvc,`).Match(src) {
 		t.Error(`GET /sme-git-issues/status must be registered wrapped in serviceOnly`)
 	}
