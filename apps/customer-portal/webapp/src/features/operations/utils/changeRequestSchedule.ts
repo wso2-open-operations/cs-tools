@@ -183,7 +183,7 @@ export const PROPOSED_WINDOW_MESSAGES = {
   unchanged:
     "This is the same as the current schedule. Choose a different start.",
   alreadyProposed:
-    "That time is already proposed and is waiting for WSO2's response. Choose a different start.",
+    "That time is already proposed and is waiting for Choreo Labs' response. Choose a different start.",
   noWindow:
     "This change request has no planned time yet, so a new time cannot be proposed for it.",
 } as const;
@@ -306,8 +306,8 @@ export function getProposalCopy(
       ? `The planned length of ${formatPlannedLength(durationMs)} stays the same. `
       : "";
   return {
-    notice: `You are proposing a new start time, not approving one. WSO2 will either accept it or suggest a different time. ${lengthText}To ask for a different length, contact WSO2.`,
+    notice: `You are proposing a new start time, not approving one. Choreo Labs will either accept it or suggest a different time. ${lengthText}To ask for a different length, contact Choreo Labs.`,
     success:
-      "New time proposed. WSO2 will accept it or suggest a different time, and the answer will appear on this page.",
+      "New time proposed. Choreo Labs will accept it or suggest a different time, and the answer will appear on this page.",
   };
 }

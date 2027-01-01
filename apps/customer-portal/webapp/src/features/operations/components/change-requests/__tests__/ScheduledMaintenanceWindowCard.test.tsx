@@ -170,7 +170,7 @@ describe("ScheduledMaintenanceWindowCard", () => {
     it("shows the proposed start under the planned start while WSO2 has not answered, and keeps the planned window as it is", () => {
       renderCard({ state: approval, customerProposal: proposal("pending") });
       expect(screen.getByText("Planned Maintenance Window")).toBeInTheDocument();
-      expect(screen.getByText(/^Proposed start: .*March 2, 2026.* \(waiting for WSO2\)$/)).toBeInTheDocument();
+      expect(screen.getByText(/^Proposed start: .*March 2, 2026.* \(waiting for Choreo Labs\)$/)).toBeInTheDocument();
       expect(screen.getByText(/February 28, 2026/)).toBeInTheDocument();
     });
 
@@ -181,14 +181,14 @@ describe("ScheduledMaintenanceWindowCard", () => {
         customerProposal: proposal("agreed"),
       });
       expect(screen.getByText("Scheduled Maintenance Window")).toBeInTheDocument();
-      expect(screen.getByText(/^WSO2 accepted the proposed start, .*March 2, 2026.*\.$/)).toBeInTheDocument();
-      expect(screen.queryByText(/waiting for WSO2/)).not.toBeInTheDocument();
+      expect(screen.getByText(/^Choreo Labs accepted the proposed start, .*March 2, 2026.*\.$/)).toBeInTheDocument();
+      expect(screen.queryByText(/waiting for Choreo Labs/)).not.toBeInTheDocument();
     });
 
     it("does not say WSO2 accepted it when the change request is back in Customer Approval (the customers are asked again)", () => {
       renderCard({ state: approval, customerProposal: proposal("agreed") });
       expect(screen.getByText("Planned Maintenance Window")).toBeInTheDocument();
-      expect(screen.queryByText(/WSO2 accepted/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Choreo Labs accepted/)).not.toBeInTheDocument();
       expect(screen.queryByText(/Proposed start:/)).not.toBeInTheDocument();
     });
 
@@ -196,7 +196,7 @@ describe("ScheduledMaintenanceWindowCard", () => {
       for (const customerProposal of [proposal("disagreed"), proposal("unanswered"), null, undefined]) {
         const { unmount } = renderCard({ state: approval, customerProposal });
         expect(screen.queryByText(/Proposed start:/)).not.toBeInTheDocument();
-        expect(screen.queryByText(/WSO2 accepted/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Choreo Labs accepted/)).not.toBeInTheDocument();
         unmount();
       }
     });

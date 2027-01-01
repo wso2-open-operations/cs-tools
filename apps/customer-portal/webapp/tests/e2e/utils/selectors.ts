@@ -985,7 +985,7 @@ export const CHANGE_REQUEST_DETAILS = {
       "This request was already answered or is no longer waiting for your answer.",
     /** The toast after a proposal (the same for every change type: there is no CAB round trip). */
     proposed:
-      "New time proposed. WSO2 will accept it or suggest a different time, and the answer will appear on this page.",
+      "New time proposed. Choreo Labs will accept it or suggest a different time, and the answer will appear on this page.",
     /** HTTP 409 on an answer: the schedule moved while the page was open. */
     scheduleChanged:
       "The schedule of this change request changed after you opened it. Review the updated schedule, then answer again.",
@@ -998,29 +998,29 @@ export const CHANGE_REQUEST_DETAILS = {
     approvalGroup: "Answer this change request",
     /** Beside a Propose New Time that is switched off because WSO2 holds the change. */
     onHold:
-      "WSO2 has this change request on hold, so a new time cannot be proposed right now. You can still approve or reject it.",
+      "Choreo Labs has this change request on hold, so a new time cannot be proposed right now. You can still approve or reject it.",
     /**
      * Kept on the page for a proposal made BEFORE proposals waited in Customer Approval (the change went back to
      * Authorize for a fresh CAB approval and finishes through it): a new proposal never shows it.
      */
     internalReview:
-      "WSO2 is reviewing this change request internally. You will be asked to approve the schedule once it is confirmed.",
+      "Choreo Labs is reviewing this change request internally. You will be asked to approve the schedule once it is confirmed.",
     /** Kept on the page (not a five-second toast) while a proposed time waits for WSO2: the id of the status note. */
     waitingNoteId: "cr-proposal-waiting-note",
     /** ...in the proposer's own words, or neutrally for a colleague's / an unrecorded proposer. */
-    waitingOwn: "Waiting for WSO2 to respond to your proposed time",
-    waitingOther: "was proposed for this change request and is waiting for WSO2's response",
+    waitingOwn: "Waiting for Choreo Labs to respond to your proposed time",
+    waitingOther: "was proposed for this change request and is waiting for Choreo Labs' response",
     /** Said to a customer who can still answer: Approve approves the CURRENT schedule. */
     approvingNow: "Approving now approves the current schedule",
     /** WSO2 did not accept the proposed time (it asked for another or kept its own): the id of the note. */
     notAcceptedNoteId: "cr-proposal-not-accepted-note",
-    notAccepted: "WSO2 did not accept the proposed time",
+    notAccepted: "Choreo Labs did not accept the proposed time",
     /** ...says "current", never "new": a decline leaves the window as it was. */
     notAcceptedBelow: "The current planned window is shown below: approve it, reject it, or propose another start.",
     /** Under the planned start while a proposal waits (id), and the note once WSO2 accepted it (id). */
     windowProposedStartId: "cr-window-proposed-start",
     windowAcceptedId: "cr-window-proposal-accepted",
-    windowAccepted: "WSO2 accepted the proposed start",
+    windowAccepted: "Choreo Labs accepted the proposed start",
     /** Beside a Propose New Time that is off because the change has no window to move. */
     noWindow:
       "This change request has no planned time yet, so a new time cannot be proposed for it. You can still approve or reject it.",
@@ -1028,9 +1028,9 @@ export const CHANGE_REQUEST_DETAILS = {
   /** What the lifecycle panel says under the Customer Approval step while a proposed time is in play. */
   stageCaptions: {
     customerApproval: "Customer approval received",
-    waitingOwn: "Waiting for WSO2 to respond to your proposed time",
-    waitingOther: "A proposed time is waiting for WSO2's response",
-    accepted: "Proposed time accepted by WSO2",
+    waitingOwn: "Waiting for Choreo Labs to respond to your proposed time",
+    waitingOther: "A proposed time is waiting for Choreo Labs' response",
+    accepted: "Proposed time accepted by Choreo Labs",
   },
   /** The window card's title: a plan until the change is scheduled. */
   windowCard: {
@@ -1045,7 +1045,7 @@ export const CHANGE_REQUEST_DETAILS = {
       "If you only need a different time, go back and use Propose New Time instead.",
     /** What the hint says instead while WSO2 has the change on hold (Propose New Time is off). */
     approvalHintOnHold:
-      "A new time cannot be proposed right now because WSO2 has this change request on hold.",
+      "A new time cannot be proposed right now because Choreo Labs has this change request on hold.",
     approvalConfirm: "Reject change request",
     reviewTitle: "Mark this change as unsuccessful?",
     reviewMessage: "Marking it unsuccessful sends the change into rollback.",
@@ -1062,7 +1062,7 @@ export const CHANGE_REQUEST_DETAILS = {
     cancel: "Cancel",
     /** The same for every change type (no CAB round trip, no second approval is promised). */
     notice:
-      "You are proposing a new start time, not approving one. WSO2 will either accept it or suggest a different time.",
+      "You are proposing a new start time, not approving one. Choreo Labs will either accept it or suggest a different time.",
     lengthStaysTheSame: "stays the same",
     errors: {
       startRequired: "Enter the proposed start date and time.",
@@ -1071,7 +1071,7 @@ export const CHANGE_REQUEST_DETAILS = {
       unchanged: "This is the same as the current schedule. Choose a different start.",
       /** The start equals the time that already waits for WSO2 (the backend refuses it too). */
       alreadyProposed:
-        "That time is already proposed and is waiting for WSO2's response. Choose a different start.",
+        "That time is already proposed and is waiting for Choreo Labs' response. Choose a different start.",
       /** HTTP 409 on a proposal: nothing to move, the change has no planned window. */
       noWindow: "This change request has no planned time yet, so a new time cannot be proposed for it.",
       /** HTTP 409 on a proposal: WSO2 has the change on hold (an answer is still taken). */

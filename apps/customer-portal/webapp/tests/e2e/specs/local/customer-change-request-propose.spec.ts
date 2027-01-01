@@ -232,7 +232,7 @@ test.describe("Local stack — a customer proposes a new implementation time and
       await expect(dave.banner(UI.banners.proposed)).toBeHidden({ timeout: 20_000 });
       await expect(dave.proposalWaitingNote()).toContainText(UI.notes.waitingOwn);
       await expect(dave.proposalWaitingNote()).toContainText(UI.notes.approvingNow);
-      await expect(dave.windowProposedStart()).toContainText("waiting for WSO2");
+      await expect(dave.windowProposedStart()).toContainText("waiting for Choreo Labs");
       await expect(dave.stageCaption(UI.stageCaptions.waitingOwn)).toBeVisible();
       await expect(dave.internalReviewNote()).toHaveCount(0);
       await expect(dave.windowCardTitle(UI.windowCard.planned)).toBeVisible();

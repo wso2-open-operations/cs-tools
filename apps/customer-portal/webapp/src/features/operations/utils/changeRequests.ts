@@ -477,8 +477,8 @@ export function getProposalNote(
   if (isProposalPending(changeRequest)) {
     const lead =
       proposal.proposedByViewer === true
-        ? `Waiting for WSO2 to respond to your proposed time (${proposed}).`
-        : `A new time (${proposed}) was proposed for this change request and is waiting for WSO2's response.`;
+        ? `Waiting for Choreo Labs to respond to your proposed time (${proposed}).`
+        : `A new time (${proposed}) was proposed for this change request and is waiting for Choreo Labs' response.`;
     const caution = canAnswer
       ? ` Approving now approves the current schedule (${formatChangeRequestDisplayDate(changeRequest.startDate)}), not the proposed time.`
       : "";
@@ -486,7 +486,7 @@ export function getProposalNote(
   }
 
   if (isProposalNotAccepted(changeRequest)) {
-    const lead = `WSO2 did not accept the proposed time (${proposed}).`;
+    const lead = `Choreo Labs did not accept the proposed time (${proposed}).`;
     return {
       kind: "not-accepted",
       text: canAnswer
@@ -513,7 +513,7 @@ const REJECT_HINTS: Record<ProposeNewTimeAvailability, string | undefined> = {
   available:
     "If you only need a different time, go back and use Propose New Time instead.",
   on_hold:
-    "A new time cannot be proposed right now because WSO2 has this change request on hold.",
+    "A new time cannot be proposed right now because Choreo Labs has this change request on hold.",
   unavailable: undefined,
 };
 
@@ -690,11 +690,11 @@ const BAD_REQUEST_MESSAGES: ReadonlyArray<readonly [needle: string, message: str
   ],
   [
     "is already proposed and is waiting",
-    "That time is already proposed and is waiting for WSO2's response. Choose a different start.",
+    "That time is already proposed and is waiting for Choreo Labs' response. Choose a different start.",
   ],
   [
     "asked for a different time than that one",
-    "WSO2 asked for a different time than that one. Choose another start.",
+    "Choreo Labs asked for a different time than that one. Choose another start.",
   ],
   // The end the proposal implies (start + the planned length) would pass the last
   // year the service accepts: a start that far ahead is not a real proposal.
@@ -812,10 +812,10 @@ export function describeChangeRequestActionError(
 function describeCustomerApprovalStage(changeRequest: ChangeRequestDetails): string {
   if (isProposalPending(changeRequest)) {
     return getCustomerProposal(changeRequest)?.proposedByViewer === true
-      ? "Waiting for WSO2 to respond to your proposed time"
-      : "A proposed time is waiting for WSO2's response";
+      ? "Waiting for Choreo Labs to respond to your proposed time"
+      : "A proposed time is waiting for Choreo Labs' response";
   }
-  if (isProposalAccepted(changeRequest)) return "Proposed time accepted by WSO2";
+  if (isProposalAccepted(changeRequest)) return "Proposed time accepted by Choreo Labs";
   return "Customer approval received";
 }
 

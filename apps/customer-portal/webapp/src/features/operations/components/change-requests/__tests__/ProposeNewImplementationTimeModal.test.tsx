@@ -128,9 +128,9 @@ describe("ProposeNewImplementationTimeModal", () => {
     const dialog = screen.getByRole("dialog", { name: "Propose New Implementation Time" });
     expect(dialog).toBeInTheDocument();
     expect(within(dialog).getByText(/proposing a new start time, not approving one/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/WSO2 will either accept it or suggest a different time/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Choreo Labs will either accept it or suggest a different time/)).toBeInTheDocument();
     expect(within(dialog).getByText(/planned length of 2 hours stays the same/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/To ask for a different length, contact WSO2/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/To ask for a different length, contact Choreo Labs/)).toBeInTheDocument();
     const notice = within(dialog).getByRole("note");
     expect(notice).not.toHaveTextContent(/internal/i);
     expect(notice).not.toHaveTextContent(/approval again/i);
@@ -146,7 +146,7 @@ describe("ProposeNewImplementationTimeModal", () => {
           changeRequest={{ ...(changeRequest as object), type: { id: label, label } } as never}
         />,
       );
-      expect(screen.getByRole("note"), label).toHaveTextContent(/WSO2 will either accept it or suggest a different time/);
+      expect(screen.getByRole("note"), label).toHaveTextContent(/Choreo Labs will either accept it or suggest a different time/);
       expect(screen.getByRole("note"), label).not.toHaveTextContent(/internally/);
       unmount();
     }
@@ -250,7 +250,7 @@ describe("ProposeNewImplementationTimeModal", () => {
       plannedEndOn: "2026-06-11 12:00:00",
     });
     expect(mocks.showSuccess).toHaveBeenCalledWith(
-      "New time proposed. WSO2 will accept it or suggest a different time, and the answer will appear on this page.",
+      "New time proposed. Choreo Labs will accept it or suggest a different time, and the answer will appear on this page.",
     );
     expect(mocks.showError).not.toHaveBeenCalled();
   });
@@ -261,7 +261,7 @@ describe("ProposeNewImplementationTimeModal", () => {
     submit();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(mocks.showSuccess).toHaveBeenCalledWith(
-      "New time proposed. WSO2 will accept it or suggest a different time, and the answer will appear on this page.",
+      "New time proposed. Choreo Labs will accept it or suggest a different time, and the answer will appear on this page.",
     );
   });
 
@@ -318,7 +318,7 @@ describe("ProposeNewImplementationTimeModal", () => {
 
     it("shows the standing proposal beside the current schedule, in the viewer's zone", () => {
       renderModal(waiting({ proposedByViewer: true }));
-      expect(screen.getByText("Proposed start waiting for WSO2")).toBeInTheDocument();
+      expect(screen.getByText("Proposed start waiting for Choreo Labs")).toBeInTheDocument();
       expect(screen.getByText(/Friday, June 12, 2026 at 10:00 AM GMT\+5:30/)).toBeInTheDocument();
       // The field still starts from what is planned now.
       expect(local(startInput())).toBe("2026-06-10T10:00");
@@ -333,7 +333,7 @@ describe("ProposeNewImplementationTimeModal", () => {
             changeRequest={{ ...(changeRequest as object), ...waiting({ answer }) } as never}
           />,
         );
-        expect(screen.queryByText("Proposed start waiting for WSO2"), answer).not.toBeInTheDocument();
+        expect(screen.queryByText("Proposed start waiting for Choreo Labs"), answer).not.toBeInTheDocument();
         unmount();
       }
     });
@@ -343,7 +343,7 @@ describe("ProposeNewImplementationTimeModal", () => {
       setValue(startInput(), "2026-06-12T10:00");
       submit();
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "That time is already proposed and is waiting for WSO2's response. Choose a different start.",
+        "That time is already proposed and is waiting for Choreo Labs' response. Choose a different start.",
       );
       expect(mocks.mutateAsync).not.toHaveBeenCalled();
     });

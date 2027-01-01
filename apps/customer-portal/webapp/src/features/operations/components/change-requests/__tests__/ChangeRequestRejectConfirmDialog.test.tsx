@@ -52,7 +52,7 @@ describe("ChangeRequestRejectConfirmDialog", () => {
     expect(screen.getByText("Rejecting cancels this change request.")).toBeInTheDocument();
     expect(screen.queryByText(/use Propose New Time instead/)).not.toBeInTheDocument();
     expect(
-      screen.getByText("A new time cannot be proposed right now because WSO2 has this change request on hold."),
+      screen.getByText("A new time cannot be proposed right now because Choreo Labs has this change request on hold."),
     ).toBeInTheDocument();
     // The answer itself is not held back: it can still be confirmed.
     expect(screen.getByRole("button", { name: "Reject change request" })).toBeEnabled();
@@ -69,7 +69,7 @@ describe("ChangeRequestRejectConfirmDialog", () => {
     renderDialog({ proposeNewTime: "on_hold" });
     const description = document.getElementById("cr-reject-confirm-description");
     expect(description).toHaveTextContent("Rejecting cancels this change request.");
-    expect(description).toHaveTextContent("WSO2 has this change request on hold");
+    expect(description).toHaveTextContent("Choreo Labs has this change request on hold");
     expect(screen.getByRole("dialog")).toHaveAttribute("aria-describedby", "cr-reject-confirm-description");
   });
 

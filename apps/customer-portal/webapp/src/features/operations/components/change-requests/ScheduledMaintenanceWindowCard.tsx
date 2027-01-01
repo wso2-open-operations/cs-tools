@@ -130,7 +130,7 @@ export default function ScheduledMaintenanceWindowCard({
                 display="block"
                 sx={{ mt: 0.5 }}
               >
-                {`Proposed start: ${formatChangeRequestDisplayDate(proposal.startDate)} (waiting for WSO2)`}
+                {`Proposed start: ${formatChangeRequestDisplayDate(proposal.startDate)} (waiting for Choreo Labs)`}
               </Typography>
             )}
           </Box>
@@ -166,7 +166,7 @@ export default function ScheduledMaintenanceWindowCard({
             color="text.secondary"
             sx={{ mt: 2 }}
           >
-            {`WSO2 accepted the proposed start, ${formatChangeRequestDisplayDate(proposal.startDate)}.`}
+            {`Choreo Labs accepted the proposed start, ${formatChangeRequestDisplayDate(proposal.startDate)}.`}
           </Typography>
         )}
       </Box>
