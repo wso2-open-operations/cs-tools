@@ -68,7 +68,7 @@ private schema; `IT_SERVICE_TEST_DSN`, skipped without it).
 **`GetProjectMetadata` has its own narrow interface**, `service.ProjectMetadataService`, and its own
 handler, `ProjectMetadataHandler` (`internal/handler/project_metadata_handler.go`), separate from the
 `/projects/{id}/stats/*` endpoints' `ProjectStatsService`. `GET /projects/{id}/metadata` is registered
-in `routes.go` and backed by `projectMetadataService`.
+in `routes_projects.go` and backed by `projectMetadataService`.
 
 **`ReferenceDataRepository`** (`internal/repository/reference_data_repo.go`)
 backs both endpoints:

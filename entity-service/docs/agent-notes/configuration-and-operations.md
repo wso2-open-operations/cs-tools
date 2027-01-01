@@ -192,7 +192,7 @@ clustering policy.
 
 ## Scheduled task runs
 
-`scheduled_task_run` (migration `0108`, `internal/domain/entity.go`'s
+`scheduled_task_run` (migration `0108`, `internal/domain/scheduled_task_run.go`'s
 `ScheduledTaskRun`, `internal/repository/scheduled_task_run_repo.go`,
 `internal/service/scheduled_task_run_service.go`) is durable claim/retry
 state for `operations/csm-scheduled-tasks` — a single Choreo Scheduled Task

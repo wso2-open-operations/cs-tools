@@ -87,6 +87,7 @@ services:
       - --location
       - /data
       - --skipApiVersionCheck
+      - --disableTelemetry
     volumes:
       - csm-azurite-data:/data
     ports:
