@@ -140,11 +140,10 @@ func TestSetCompanyName_ReplacesEveryBakedPhrase(t *testing.T) {
 		t.Errorf("stale default copyright phrase still present in alertTemplate")
 	}
 
-	// humanizeState's "wso2" -> "WSO2" mapping is deliberately NOT routed
-	// through CompanyName -- see that function's own doc comment for why
-	// (internal-only report audience, no branding reason to vary it).
-	if humanized := humanizeState("waiting_on_wso2"); humanized != "Waiting On WSO2" {
-		t.Errorf("humanizeState(waiting_on_wso2) = %q, want unchanged %q", humanized, "Waiting On WSO2")
+	// The state label is fixed wording, so a configured company name does not
+	// change it.
+	if humanized := humanizeState("waiting_on_wso2"); humanized != "Waiting on Choreo Labs" {
+		t.Errorf("humanizeState(waiting_on_wso2) = %q, want %q", humanized, "Waiting on Choreo Labs")
 	}
 }
 

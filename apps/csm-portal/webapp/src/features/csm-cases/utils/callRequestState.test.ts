@@ -147,7 +147,7 @@ describe("caseAcceptsCallRequests / callRequestCaseStateBlockReason", () => {
       const reason = callRequestCaseStateBlockReason(state);
       expect(reason).toContain("Work in progress");
       expect(reason).toContain("Awaiting info");
-      expect(reason).toContain("Waiting on WSO2");
+      expect(reason).toContain("Waiting on Choreo Labs");
       expect(reason).toContain("Solution proposed");
       expect(reason).toContain("Reopened");
     }

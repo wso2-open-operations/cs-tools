@@ -36,7 +36,7 @@ import {
 } from "@wso2/oxygen-ui-icons-react";
 import type { BeCallRequestStateKey, BeWidgetResourceType } from "@api/backend/types";
 import { CURRENT_USER_PLACEHOLDER } from "@features/csm-dashboard/utils/currentUserFilterPlaceholder";
-import { humanizeState } from "@features/csm-dashboard/utils/abtDashboard";
+import { humanizeState, stateLabel } from "@features/csm-dashboard/utils/abtDashboard";
 import type { CaseState } from "@features/csm-dashboard/types/abtDashboard";
 import {
   casesHref,
@@ -882,7 +882,7 @@ function caseDetailHref(item: WidgetItem): string | undefined {
  * NOT incident, which has no state field and uses `priority` instead). */
 function stateSecondaryLabel(item: WidgetItem): string | undefined {
   const state = asString(item.state);
-  return state ? humanizeState(state) : undefined;
+  return state ? stateLabel(state) : undefined;
 }
 
 /** `incident_task`-only secondary label: unlike `stateSecondaryLabel`, this

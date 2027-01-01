@@ -15,7 +15,11 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { humanizeState, stateLabel } from "./abtDashboard";
+import {
+  humanizeState,
+  stateLabel,
+  relabelWaitingState,
+} from "./abtDashboard";
 
 describe("humanizeState", () => {
   it("title-cases a lowercase snake_case key", () => {
@@ -49,5 +53,20 @@ describe("stateLabel", () => {
 
   it("degrades to a humanized key for an unrecognized state", () => {
     expect(stateLabel("PENDING_CUSTOMER_REVIEW")).toBe("Pending customer review");
+  });
+});
+
+describe("waiting_on_wso2 display name", () => {
+  it.each(["waiting_on_wso2", "WAITING_ON_WSO2", "Waiting on WSO2", "Waiting On Wso2"])(
+    "labels %s with the current name",
+    (raw) => {
+      expect(stateLabel(raw)).toBe("Waiting on Choreo Labs");
+      expect(relabelWaitingState(raw)).toBe("Waiting on Choreo Labs");
+    },
+  );
+
+  it("relabels only the state name inside a dashboard title", () => {
+    expect(relabelWaitingState("Team A: Waiting on WSO2 Cases")).toBe("Team A: Waiting on Choreo Labs Cases");
+    expect(relabelWaitingState("At WSO2 Incidents")).toBe("At WSO2 Incidents");
   });
 });

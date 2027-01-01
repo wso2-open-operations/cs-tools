@@ -145,7 +145,7 @@ const DEFAULT_TARGET_CONFIG: TargetConfig = {
 const TRANSITION_LABEL: Partial<Record<CaseState, string>> = {
   solution_proposed: "Propose solution",
   awaiting_info: "Request information",
-  waiting_on_wso2: "Wait on WSO2",
+  waiting_on_wso2: "Wait on Choreo Labs",
   closed: "Close",
   reopened: "Create related case",
 };
@@ -403,7 +403,7 @@ function buildSecondaryItems(
       tooltip: caseClosed
         ? "This case is closed — it's read-only."
         : gitIssueStateBlocked
-          ? "Git issues can only be raised while the case is Open, Work in progress, Waiting on WSO2, or Reopened."
+          ? "Git issues can only be raised while the case is Open, Work in progress, Waiting on Choreo Labs, or Reopened."
           : undefined,
     },
     {

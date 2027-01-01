@@ -130,7 +130,7 @@ describe("CaseActionBar — nextStates-driven buttons", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /change state/i }));
-    expect(screen.getByRole("menuitem", { name: /wait on wso2/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /wait on choreo labs/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^close$/i })).toBeInTheDocument();
   });
 
@@ -147,7 +147,7 @@ describe("CaseActionBar — nextStates-driven buttons", () => {
     fireEvent.click(screen.getByRole("button", { name: /change state/i }));
     expect(screen.getByRole("menuitem", { name: /propose solution/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /request information/i })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /wait on wso2/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /wait on choreo labs/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^close$/i })).not.toBeInTheDocument();
   });
 
@@ -159,7 +159,7 @@ describe("CaseActionBar — nextStates-driven buttons", () => {
         onAction={() => {}}
       />,
     );
-    expect(screen.getByRole("button", { name: /wait on wso2/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /wait on choreo labs/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /resume/i })).not.toBeInTheDocument();
     unmount();
 
@@ -171,7 +171,7 @@ describe("CaseActionBar — nextStates-driven buttons", () => {
         onAction={() => {}}
       />,
     );
-    expect(screen.getByRole("button", { name: /wait on wso2/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /wait on choreo labs/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /resume/i })).not.toBeInTheDocument();
   });
 
@@ -185,7 +185,7 @@ describe("CaseActionBar — nextStates-driven buttons", () => {
     );
     // "Wait on WSO2" has no confirm dialog, so it dispatches immediately, and
     // the target must be the real backend nextState.
-    fireEvent.click(screen.getByRole("button", { name: /wait on wso2/i }));
+    fireEvent.click(screen.getByRole("button", { name: /wait on choreo labs/i }));
     expect(onAction).toHaveBeenCalledWith("wait_on_wso2", "waiting_on_wso2");
   });
 
@@ -216,7 +216,7 @@ describe("CaseActionBar — nextStates-driven buttons", () => {
     );
     expect(screen.queryByRole("button", { name: /propose solution/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /request information/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /wait on wso2/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /wait on choreo labs/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^close$/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /more/i })).toBeInTheDocument();
   });
@@ -249,7 +249,7 @@ describe("CaseActionBar — nextStates-driven buttons", () => {
         onAction={() => {}}
       />,
     );
-    expect(screen.queryByRole("button", { name: /wait on wso2/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /wait on choreo labs/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /reopened/i })).not.toBeInTheDocument();
     // The state-independent "More" overflow is unaffected.
     expect(screen.getByRole("button", { name: /more/i })).toBeInTheDocument();
@@ -671,7 +671,7 @@ describe("CaseActionBar — advisory close-gate (open task)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /change state/i }));
     const closeItem = screen.getByRole("menuitem", { name: /^close$/i });
-    const waitItem = screen.getByRole("menuitem", { name: /wait on wso2/i });
+    const waitItem = screen.getByRole("menuitem", { name: /wait on choreo labs/i });
     expect(closeItem).toHaveAttribute("aria-disabled", "true");
     expect(waitItem).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(closeItem);

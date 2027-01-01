@@ -16,7 +16,7 @@ You can narrow the list with:
 
 - **Search**: matches subject or number.
 - **State**: filter to one or more states (open, work in progress, solution
-  proposed, awaiting info, waiting on WSO2, closed).
+  proposed, awaiting info, waiting on Choreo Labs, closed).
 - **Project**: filter to one or more projects.
 
 All filters default to "show all"; changing any filter resets the list back

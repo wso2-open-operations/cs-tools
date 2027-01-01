@@ -21,7 +21,7 @@ import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useElementVisibleOnce } from "@hooks/useElementVisibleOnce";
 import { useRelativeTimeTick } from "@components/RelativeTime";
-import { formatRelativeTime } from "@features/csm-dashboard/utils/abtDashboard";
+import { formatRelativeTime, relabelWaitingState } from "@features/csm-dashboard/utils/abtDashboard";
 import { invalidateWidgetQueries } from "@features/csm-dashboard/utils/invalidateWidgetQueries";
 import type {
   BeDashboardDistinctByConfig,
@@ -416,8 +416,11 @@ function DashboardWidgetTile({
   // props in this component reads the resolved value, never the raw one, so
   // the token never leaks into the UI (or the "View more"/preview-page href,
   // which carries `displayName` verbatim — see `buildWidgetPreviewHref`).
-  const resolvedDisplayName = resolveWidgetText(displayName, selectedTeamLabel) ?? displayName;
-  const resolvedDescription = resolveWidgetText(description, selectedTeamLabel);
+  const resolvedDisplayName = relabelWaitingState(
+    resolveWidgetText(displayName, selectedTeamLabel) ?? displayName,
+  );
+  const rawDescription = resolveWidgetText(description, selectedTeamLabel);
+  const resolvedDescription = rawDescription && relabelWaitingState(rawDescription);
   // Per-widget refresh control: icon plus a "Last refreshed …" label,
   // matching the section-level `RefreshButton`'s own layout (label to the
   // left of the icon) and its "only after a manual click" gating —

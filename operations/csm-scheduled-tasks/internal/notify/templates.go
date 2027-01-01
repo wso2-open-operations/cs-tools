@@ -662,25 +662,17 @@ func orDash(s string) string {
 }
 
 // humanizeState turns entity-service's snake_case case state (e.g.
-// "work_in_progress") into a display form ("Work In Progress"). "wso2" is
-// special-cased to the all-caps brand form ("WSO2") rather than the
-// title-case default ("Wso2") every other word gets — the only state value
-// (CaseStateWaitingOnWSO2 = "waiting_on_wso2") that contains it.
-// Deliberately NOT routed through CompanyName/SetCompanyName: this label
-// only ever appears in stale_cases_report/open_cases_report, both sent only
-// to whatever address list a task's own SUB_CRON_RECIPIENTS names -- an
-// internal, operator-configured audience by both design and code (neither
-// report has any customer-contact derivation at all, unlike the genuinely
-// customer-facing time_card_report) -- so there's no branding reason to
-// make it configurable.
+// "work_in_progress") into a display form ("Work In Progress"). The
+// "waiting_on_wso2" state is shown as "Waiting on Choreo Labs": only the
+// wording in the email changes, the state value itself does not. That label is
+// fixed, not routed through CompanyName/SetCompanyName.
 func humanizeState(state string) string {
+	if strings.EqualFold(state, "waiting_on_wso2") {
+		return "Waiting on Choreo Labs"
+	}
 	words := strings.Split(state, "_")
 	for i, w := range words {
 		if w == "" {
-			continue
-		}
-		if strings.EqualFold(w, "wso2") {
-			words[i] = "WSO2"
 			continue
 		}
 		words[i] = strings.ToUpper(w[:1]) + w[1:]

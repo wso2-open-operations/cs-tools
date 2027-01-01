@@ -46,7 +46,7 @@ An engagement's detail page is the same case detail page used for support cases,
 service requests, and security reports, so it carries the same building blocks:
 
 - **Header**: case/engagement number, engagement-type chip, lifecycle state chip (Open, Work
-  in progress, Solution proposed, Awaiting info, Waiting on WSO2, Closed, Reopened), and, while
+  in progress, Solution proposed, Awaiting info, Waiting on Choreo Labs, Closed, Reopened), and, while
   in progress, a sub-state chip (ongoing/paused) plus an auto-closure hold indicator if
   applicable. No severity chip is shown.
 - **Overview**: project, deployment, deployed product, and other case metadata.

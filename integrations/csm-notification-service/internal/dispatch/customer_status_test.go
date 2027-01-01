@@ -110,8 +110,8 @@ func TestDispatcher_Handle_StatusChanged_CustomerSeesInProgress(t *testing.T) {
 	if !strings.Contains(got[customerEmail], "In Progress") || strings.Contains(got[customerEmail], "Waiting on WSO2") {
 		t.Errorf("customer email should say In Progress and not Waiting on WSO2")
 	}
-	if !strings.Contains(got[staffEmail], "Waiting on WSO2") {
-		t.Errorf("staff email should keep the real status")
+	if !strings.Contains(got[staffEmail], "Waiting on Choreo Labs") || strings.Contains(got[staffEmail], "Waiting on WSO2") {
+		t.Errorf("staff email should show the real status under its new name")
 	}
 }
 
@@ -148,6 +148,27 @@ func TestDispatcher_Handle_StatusChanged_NoPreviousStatusStillEmailsCustomer(t *
 	got := emailsByRecipient(mock)
 	if !strings.Contains(got[customerEmail], "In Progress") {
 		t.Errorf("customer should still be emailed, with In Progress")
+	}
+}
+
+// A publisher that sends no case title gets the state in the subject, which
+// must use the new name too.
+func TestDispatcher_Handle_StatusChanged_FallbackSubjectUsesNewStateName(t *testing.T) {
+	mock := &mockEmailSender{}
+	d := newSplitAudienceDispatcher(mock)
+
+	record := statusChangedRecord("Awaiting Info", "Waiting on WSO2")
+	record.Value = []byte(strings.Replace(string(record.Value), `"caseTitle":"Login error",`, "", 1))
+	if err := d.Handle(context.Background(), record); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	if len(mock.calls) == 0 {
+		t.Fatal("no email sent")
+	}
+	for _, c := range mock.calls {
+		if !strings.Contains(c.subject, "Status changed to Waiting on Choreo Labs") {
+			t.Errorf("subject = %q, want the new state name", c.subject)
+		}
 	}
 }
 

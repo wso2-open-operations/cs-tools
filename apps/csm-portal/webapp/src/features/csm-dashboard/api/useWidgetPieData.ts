@@ -21,6 +21,7 @@ import { postCountingOnly } from "@api/backend/postCountingOnly";
 import type { BeDashboardPieSlice, BeWidgetResourceType } from "@api/backend/types";
 import { isPlgResourceType, WIDGET_RESOURCE_CONFIG } from "@features/csm-dashboard/config/widgetResourceConfig";
 import { mergeWidgetFilters } from "@features/csm-dashboard/utils/widgetFilterMerge";
+import { relabelWaitingState } from "@features/csm-dashboard/utils/abtDashboard";
 import {
   hasTeamPlaceholder,
   resolveTeamPlaceholder,
@@ -227,6 +228,8 @@ export function useWidgetPieData(
     queries.some((q) => (q.error as { status?: unknown } | null)?.status === 403);
   const results: PieSliceResult[] = slices.map((slice, i) => ({
     ...slice,
+    // A configured slice label can carry the state's old name.
+    label: relabelWaitingState(slice.label),
     value: queries[i]?.data ?? 0,
   }));
   const total = results.reduce((sum, s) => sum + s.value, 0);

@@ -261,7 +261,7 @@ const LIFECYCLE_TOAST: Record<CaseLifecycleAction, string> = {
   assign_to_me: "Assigned to you.",
   propose_solution: "Solution proposed to the customer.",
   request_info: "Requested additional info from the customer.",
-  wait_on_wso2: "Marked as waiting on internal WSO2 dependency.",
+  wait_on_wso2: "Marked as waiting on an internal Choreo Labs dependency.",
   resume_work: "Resumed work on this case.",
   close: "Case closed.",
   close_no_response: "Closed (no response received).",
@@ -1445,7 +1445,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
         // otherwise see the case pause on them, or a solution appear, with no
         // explanation of why or what's proposed. Only these two transitions
         // are gated (mirrors the defect report); every other transition
-        // (Wait on WSO2, Close, etc.) proceeds as before. Must run before
+        // (Wait on Choreo Labs, Close, etc.) proceeds as before. Must run before
         // `proceedLifecycleTransition`, which is exactly what "Proceed
         // anyway" on the confirm dialog goes on to call.
         //
