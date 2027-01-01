@@ -118,6 +118,10 @@ const (
 	maxCaseAlertSummary    = 32 << 10
 )
 
+// caseAlertTestPostTimeout bounds the test card post, and separately the
+// record of its outcome.
+const caseAlertTestPostTimeout = 15 * time.Second
+
 var caseAlertLadders = []string{familyCRE, familySRE}
 
 // caseAlertRoomLadders are the ladders with chat rooms here: CRE's and SRE's,
@@ -718,12 +722,18 @@ func (s *caseAlertSettingsService) SendTestCard(ctx context.Context, roomID stri
 
 	text := fmt.Sprintf("Test card for %s, sent from the Team Schedule's Alert Settings tab by %s. No action needed.", r.Label, c.email)
 	status := caseAlertTestDelivered
-	if perr := s.poster.Post(ctx, webhook, text); perr != nil {
+	// The test is claimed (committed), so the card and its outcome do not
+	// depend on the caller staying.
+	postCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), caseAlertTestPostTimeout)
+	defer cancel()
+	if perr := s.poster.Post(postCtx, webhook, text); perr != nil {
 		status = caseAlertTestFailed
 		// perr never carries the URL (httpChatPoster).
 		slog.WarnContext(ctx, "case alerts: test card not delivered", "roomId", r.ID, "reason", perr.Error())
 	}
-	if err := s.repo.RecordTest(ctx, c.email, r.ID, status, now); err != nil {
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), caseAlertTestPostTimeout)
+	defer cancelRecord()
+	if err := s.repo.RecordTest(recordCtx, c.email, r.ID, status, now); err != nil {
 		return domain.CaseAlertTestCardResponse{}, err
 	}
 	return domain.CaseAlertTestCardResponse{LastTestStatus: status, LastTestAt: now}, nil

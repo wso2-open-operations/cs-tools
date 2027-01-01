@@ -662,16 +662,20 @@ func (s *caseService) CreateCase(ctx context.Context, req domain.CreateCaseReque
 	if s.slaEngine != nil && slaClockEligibleCreateTypes[req.Type] {
 		s.slaEngine.RegisterCaseClocks(ctx, c.ID, &req.Severity, req.ProjectID)
 	}
+	// The case is committed, and these watchers decide who case.created is
+	// addressed to, so a caller that has gone must not stop them being added.
+	watchCtx, cancelWatch := context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+	defer cancelWatch()
 	if len(watcherIDs) > 0 {
 		// updated_by on the watcher write is the caller's email, taken from
 		// the token validateCreateWatchList already accepted.
 		callerEmail, _ := emailFromJWT(middleware.UserIDTokenFromContext(ctx))
-		s.addRequestedWatchers(ctx, c.ID, callerEmail, watcherIDs)
+		s.addRequestedWatchers(watchCtx, c.ID, callerEmail, watcherIDs)
 	}
 	// An announcement has no watch list (it is addressed to project contacts by
 	// role, see announcementAudience), so its author is not subscribed.
 	if req.Type != "announcement" {
-		s.subscribeCreatorToWatchList(ctx, c.ID, c.CreatedBy)
+		s.subscribeCreatorToWatchList(watchCtx, c.ID, c.CreatedBy)
 	}
 	// Watchers are persisted first (immediately above) because
 	// publishCaseCreatedEvent's own GetCaseByID re-fetch needs them already
@@ -1186,7 +1190,11 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 		return domain.CreateCaseCommentResponse{}, err
 	}
 
-	s.subscribeCommenterToWatchList(ctx, req.CaseID, actorEmail)
+	// The comment is committed. The watch list and the author's role below are
+	// part of case.comment_added, so they outlive a caller that has gone.
+	subscribeCtx, cancelSubscribe := context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+	defer cancelSubscribe()
+	s.subscribeCommenterToWatchList(subscribeCtx, req.CaseID, actorEmail)
 
 	if s.imageLinker != nil {
 		s.imageLinker.LinkFromContent(ctx, c.ID, req.CaseID, actorEmail, req.Content)
@@ -1200,7 +1208,9 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 	// no extra lookup on every comment.
 	var isSupportEngineerResponse bool
 	if req.Type == domain.CommentTypeComment && (s.slaEngine != nil || s.publisher != nil) {
-		isSupportEngineerResponse = s.isSupportEngineerAuthor(ctx, req.CaseID, actorEmail)
+		roleCtx, cancelRole := context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+		isSupportEngineerResponse = s.isSupportEngineerAuthor(roleCtx, req.CaseID, actorEmail)
+		cancelRole()
 	}
 
 	// Best-effort, in-process only -- deliberately not gated on s.publisher
@@ -1214,11 +1224,13 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 	// publishCaseCreatedEvent's own doc comment for why. authorName reuses
 	// the actor already resolved above.
 	if s.publisher != nil {
-		if cv, err := s.GetCaseByID(ctx, req.CaseID); err != nil {
+		pubCtx, cancelPub := context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+		defer cancelPub()
+		if cv, err := s.GetCaseByID(pubCtx, req.CaseID); err != nil {
 			slog.ErrorContext(ctx, "create comment: enrich case for case.comment_added publish failed", "caseId", req.CaseID)
 		} else {
-			cv.WatchList = s.caseEventWatchList(ctx, cv, cv.WatchList)
-			publishCommentAddedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.ProjectOnboardingInfo, cv, req, c.ID, authorName, actorEmail, isSupportEngineerResponse)
+			cv.WatchList = s.caseEventWatchList(pubCtx, cv, cv.WatchList)
+			publishCommentAddedEvent(pubCtx, s.publisher, s.AccountDefaultWatcherEmails, s.ProjectOnboardingInfo, cv, req, c.ID, authorName, actorEmail, isSupportEngineerResponse)
 		}
 	}
 
@@ -1979,12 +1991,16 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// comment.
 	if req.State != nil && before != nil && derefState(before.State) != *req.State && !adminReopen {
 		if label, ok := caseStateDisplayLabel[*req.State]; ok {
-			before.WatchList = s.caseEventWatchList(ctx, *before, before.WatchList)
-			publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, req.ID, label, *before)
+			pubCtx, cancelPub := context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+			defer cancelPub()
+			before.WatchList = s.caseEventWatchList(pubCtx, *before, before.WatchList)
+			publishStatusChangedEvent(pubCtx, s.publisher, s.AccountDefaultWatcherEmails, req.ID, label, *before)
 		}
 	}
 	if req.Severity != nil && c.Severity != nil && derefSeverity(oldSeverity) != *c.Severity {
-		if cv, err := s.GetCaseByID(ctx, req.ID); err != nil {
+		readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+		defer cancelRead()
+		if cv, err := s.GetCaseByID(readCtx, req.ID); err != nil {
 			slog.ErrorContext(ctx, "update case: enrich case for case.severity_changed publish failed", "caseId", req.ID)
 		} else {
 			// Clocks are revised BEFORE the publish below, not after -- same
@@ -2016,8 +2032,10 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 					s.slaEngine.ApplyCaseStateEffects(ctx, req.ID, *cv.State)
 				}
 			}
-			cv.WatchList = s.caseEventWatchList(ctx, cv, cv.WatchList)
-			publishSeverityChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req.ID, string(derefSeverity(oldSeverity)), string(*c.Severity), cv)
+			pubCtx, cancelPub := context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+			defer cancelPub()
+			cv.WatchList = s.caseEventWatchList(pubCtx, cv, cv.WatchList)
+			publishSeverityChangedEvent(pubCtx, s.publisher, s.AccountDefaultWatcherEmails, s.AccountSRETeam, req.ID, string(derefSeverity(oldSeverity)), string(*c.Severity), cv)
 		}
 	}
 
@@ -2604,7 +2622,7 @@ func (s *caseService) publishCaseAssigned(ctx context.Context, caseID, assigneeN
 	if s.publisher == nil || assigneeEmail == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishCaseAssignedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishCaseAssignedTimeout)
 	defer cancel()
 
 	cv, err := s.GetCaseByID(ctx, caseID)
@@ -2700,7 +2718,7 @@ func (s *caseService) publishCaseAcknowledged(ctx context.Context, caseID, ackno
 	if s.publisher == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, publishCaseAcknowledgedTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishCaseAcknowledgedTimeout)
 	defer cancel()
 
 	cv, err := s.GetCaseByID(ctx, caseID)

@@ -445,6 +445,23 @@ produced no entry in the case's own activity feed at all — a real, reported ga
   name. The rest of the plain-field bundle (Subject/Description/
   DeploymentID/DeployedProductID/RelatedCaseID) writes no activity entry.
 
+**Post-commit publishes and their payload preparation run on a detached
+context.** A caller that disconnects cancels the request's context, so these use
+`context.WithTimeout(context.WithoutCancel(ctx), ...)`: context values are kept
+and each step has its own bound. Covered: the case, incident and service request
+events, `kb.article_published`, the paging stop and test call requests, the alert
+room test card and the first publish of a queued Git issue event, with the reads
+and watch-list writes their payloads are built from. A new post-commit publisher
+does the same, with a case in `post_commit_publish_test.go`.
+
+Other work after a write is not covered and still uses the request's context:
+
+- SLA clock registration, revision and state effects.
+- The move to Waiting on WSO2 after a customer reply or attachment (and so its
+  `case.status_changed` if the move fails).
+- Activity feed entries.
+- The description's first comment and inline image linking.
+
 Every helper above runs **synchronously** (not detached/async the way
 `apps/csm-portal/backend`'s own `internal/handler/cases.go` `publishAsync`
 is), each bounded by its own 5s `context.WithTimeout`

@@ -195,12 +195,16 @@ func (s *callAlertStopService) Stop(ctx context.Context, req domain.CallAlertSto
 	if err != nil {
 		return domain.CallAlertStop{}, fmt.Errorf("marshal stop request: %w", err)
 	}
-	if err := s.publisher.Publish(ctx, events.TypePagingStopRequested, target, payload); err != nil {
+	// The stop request is committed, so the publish and its mark outlive a
+	// caller that has gone: without the publish the calls go on.
+	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishStopRequestedTimeout)
+	defer cancel()
+	if err := s.publisher.Publish(pubCtx, events.TypePagingStopRequested, target, payload); err != nil {
 		slog.ErrorContext(ctx, "call alert stop: publish failed; nothing was stopped",
 			"stopId", stop.ID, "targetType", req.TargetType)
 		return domain.CallAlertStop{}, &apierror.ServiceUnavailableError{Msg: "the stop could not be sent; the calls go on. Try again."}
 	}
-	if err := s.stops.MarkPublished(ctx, stop.ID, s.now().UTC()); err != nil {
+	if err := s.stops.MarkPublished(pubCtx, stop.ID, s.now().UTC()); err != nil {
 		// The stop went out; only the audit row's mark is missing.
 		slog.WarnContext(ctx, "call alert stop: published, but the audit row was not marked", "stopId", stop.ID)
 	}
@@ -208,6 +212,10 @@ func (s *callAlertStopService) Stop(ctx context.Context, req domain.CallAlertSto
 	stop.Status = domain.CallAlertStopSent
 	return stop, nil
 }
+
+// publishStopRequestedTimeout bounds the paging stop publish and the audit
+// row's mark.
+const publishStopRequestedTimeout = 5 * time.Second
 
 // normalizeStopTarget checks the target and returns its id as stored and
 // published: a UUID for a case or incident, owner/repo#n in lower case for a
