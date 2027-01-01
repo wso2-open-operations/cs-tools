@@ -20,6 +20,10 @@ import (
 	"context"
 	"net/http"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/config"
 )
 
 const guardCreatedUserEmail = "route.guard.created@example.com"
@@ -79,5 +83,68 @@ func TestInternalPortalUserWithoutAUserRowCanStillBeProvisioned(t *testing.T) {
 	body := `{"firstName":"John","lastName":"Roe","email":"` + callerStaff.email + `","systemProvisioned":true}`
 	if rec := h.do(t, callerStaff, http.MethodPost, "/users", body); rec.Code != http.StatusCreated {
 		t.Errorf("POST /users as %s: %d %s, want 201", callerStaff.name, rec.Code, excerpt(rec))
+	}
+}
+
+// withoutPortalSettings is a deployment that sets neither
+// CSM_PORTAL_BACKEND_CLIENT_ID nor CSM_PORTAL_USER_DOMAIN: every portal user
+// resolves from their own user record.
+func withoutPortalSettings(cfg *config.Config) {
+	cfg.CSMPortalBackendClientID, cfg.CSMPortalUserDomain = "", ""
+}
+
+// Without the two settings nothing but the user record says who is internal,
+// so first-login provisioning needs them: a user with no record is refused,
+// and one whose record exists is admitted.
+func TestWithoutThePortalSettingsAnInternalUserNeedsAUserRow(t *testing.T) {
+	_, pool := newGuardHarnessWithDatabase(t)
+	h := newGuardHarnessOn(t, pool, withoutPortalSettings)
+	ctx := context.Background()
+	remove := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM "user" WHERE email IN ($1, $2)`, callerStaff.email, guardCreatedUserEmail); err != nil {
+			t.Errorf("remove the user fixtures: %v", err)
+		}
+	}
+	remove()
+	t.Cleanup(remove)
+
+	body := `{"firstName":"John","lastName":"Roe","email":"` + callerStaff.email + `","systemProvisioned":true}`
+	if rec := h.do(t, callerStaff, http.MethodPost, "/users", body); !refusedByGuard(rec) {
+		t.Errorf("POST /users with no user row: %d %s, want the guard's refusal", rec.Code, excerpt(rec))
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM "user" WHERE email = $1`, callerStaff.email).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("user rows after the refusal = %d (err %v), want 0", rows, err)
+	}
+
+	if _, err := pool.Exec(ctx, `INSERT INTO "user" (created_on, updated_on, user_name, name, email, is_active)
+		VALUES (NOW(), NOW(), $1, 'John Roe', $1, TRUE)`, callerStaff.email); err != nil {
+		t.Fatalf("seed the staff fixture: %v", err)
+	}
+	// Set after the insert, whose trigger derives the type from the roles.
+	if _, err := pool.Exec(ctx, `UPDATE "user" SET user_type = 'INTERNAL'::user_type_enum WHERE email = $1`, callerStaff.email); err != nil {
+		t.Fatalf("mark the staff fixture internal: %v", err)
+	}
+	create := `{"firstName":"New","lastName":"User","email":"` + guardCreatedUserEmail + `"}`
+	if rec := h.do(t, callerStaff, http.MethodPost, "/users", create); rec.Code != http.StatusCreated {
+		t.Errorf("POST /users with an internal user row: %d %s, want 201", rec.Code, excerpt(rec))
+	}
+}
+
+// The harness tells a guard that could not read the caller's record from a
+// handler error: both answer 500 with the same body.
+func TestGuardHarnessReportsAGuardThatCouldNotDecide(t *testing.T) {
+	decided := newGuardHarness(t)
+	if rec, undecided := decided.send(t, callerStaff, http.MethodGet, "/users/00000000-0000-0000-0000-000000000000", ""); undecided {
+		t.Errorf("handler error reported as the guard's: %d %s", rec.Code, excerpt(rec))
+	}
+	pool, err := pgxpool.New(context.Background(), "postgres://unused:unused@127.0.0.1:1/unused?sslmode=disable")
+	if err != nil {
+		t.Fatalf("construct pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	h := newGuardHarnessOn(t, pool, withoutPortalSettings)
+	if rec, undecided := h.send(t, callerStaff, http.MethodGet, "/users/00000000-0000-0000-0000-000000000000", ""); !undecided {
+		t.Errorf("guard failure not reported: %d %s", rec.Code, excerpt(rec))
 	}
 }

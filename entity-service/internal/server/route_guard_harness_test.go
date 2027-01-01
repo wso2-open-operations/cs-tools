@@ -17,8 +17,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,7 +103,9 @@ func newGuardHarnessWithDatabase(t *testing.T) (*guardHarness, *pgxpool.Pool) {
 	return newGuardHarnessOn(t, pool), pool
 }
 
-func newGuardHarnessOn(t *testing.T, pool *pgxpool.Pool) *guardHarness {
+// newGuardHarnessOn builds the router over pool. configure, if given, changes
+// the settings before the router is built.
+func newGuardHarnessOn(t *testing.T, pool *pgxpool.Pool, configure ...func(*config.Config)) *guardHarness {
 	t.Helper()
 	cfg := &config.Config{
 		DBUser:                        "unused",
@@ -120,6 +125,9 @@ func newGuardHarnessOn(t *testing.T, pool *pgxpool.Pool) *guardHarness {
 	cfg.AuthIssuer, cfg.AuthJWKSURL, h.key = testAuthConfigWithKey(t)
 	cfg.AuthUserTokenAudiences = []string{"test-spa"}
 	h.issuer = cfg.AuthIssuer
+	for _, change := range configure {
+		change(cfg)
+	}
 	router, cleanup := NewRouter(pool, cfg)
 	t.Cleanup(cleanup)
 	h.router = router
@@ -139,8 +147,21 @@ func (h *guardHarness) sign(t *testing.T, claims jwt.MapClaims) string {
 	return s
 }
 
-// do sends one request through the whole router as c.
+// do sends one request through the whole router as c. It fails the test when
+// the guard could not decide: that answer is neither a refusal nor the handler.
 func (h *guardHarness) do(t *testing.T, c guardCaller, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec, undecided := h.send(t, c, method, path, body)
+	if undecided {
+		t.Errorf("%s %s as %s: the guard could not resolve the caller: %d %s", method, path, c.name, rec.Code, excerpt(rec))
+	}
+	return rec
+}
+
+// send is do without the check: undecided reports that the guard answered 500
+// or 503 itself. Its 500 has the same body as a handler's, so the line it logs
+// tells the two apart.
+func (h *guardHarness) send(t *testing.T, c guardCaller, method, path, body string) (rec *httptest.ResponseRecorder, undecided bool) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	if body != "" {
@@ -154,9 +175,15 @@ func (h *guardHarness) do(t *testing.T, c guardCaller, method, path, body string
 			"aud": []string{"test-spa"}, "sub": "test-subject", "userid": "00000000-0000-0000-0000-000000000000", "email": c.email,
 		}))
 	}
-	rec := httptest.NewRecorder()
+	var logged bytes.Buffer
+	original := log.Writer()
+	log.SetOutput(io.MultiWriter(original, &logged))
+	rec = httptest.NewRecorder()
 	h.router.ServeHTTP(rec, req)
-	return rec
+	log.SetOutput(original)
+	undecided = strings.Contains(logged.String(), "internalOnly: resolve scope") ||
+		(rec.Code == http.StatusServiceUnavailable && strings.Contains(rec.Body.String(), "results cannot be scoped to the caller"))
+	return rec, undecided
 }
 
 // guardRefusals are the answers only internalOnly and serviceOnly give. A
@@ -166,6 +193,7 @@ var guardRefusals = []string{
 	"is not in an authorized domain",
 	"only available to internal callers",
 	"only available to a service credential",
+	"no access for this user",
 }
 
 // refusedByGuard reports whether rec is a route guard turning the caller away,
