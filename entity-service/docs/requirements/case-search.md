@@ -274,6 +274,6 @@ bucket's filter applied, because both use the same rules.
 | Search, groupBy, aggregate, options | `internal/service/case_service.go` |
 | Filters to queries, sorting, counts, buckets | `internal/repository/case_repo.go`, `internal/repository/case_field_predicates.go` |
 | Who sees which cases | `internal/service/access_service.go`; row-level security migrations on work items |
-| Request and response shapes | `internal/domain/entity.go` |
+| Request and response shapes | `internal/domain/case_search.go` |
 | Routes | `POST /cases/search`, `POST /cases/aggregate` |
 | Tests | `case_service_test.go`, `case_filters_test.go`, `case_repo_test.go` |

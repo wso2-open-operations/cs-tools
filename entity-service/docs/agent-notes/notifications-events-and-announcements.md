@@ -144,7 +144,7 @@ touched, since each of them is reachable by more than just csm-portal-backend
 
 ## Announcement requests
 
-`announcement_requests` (migration `0042`, `internal/domain/entity.go`'s
+`announcement_requests` (migration `0042`, `internal/domain/announcement_request.go`'s
 `AnnouncementRequest`, `internal/repository/announcement_request_repo.go`,
 `internal/service/announcement_request_service.go`) is durable state for an
 announcement that hasn't been published yet — `draft -> pending_approval ->
