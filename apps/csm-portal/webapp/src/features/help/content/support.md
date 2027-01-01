@@ -136,7 +136,7 @@ The **Call requests** tab on a case tracks calls with the customer. The list sho
 default; use **Filter by state** to see finished ones.
 
 **Create call request** raises one on the customer's behalf. Give a duration (15 to 240 minutes),
-a reason, and up to three preferred times in your own timezone. Each time needs some notice,
+a reason, and one to three preferred times in your own timezone. Each time needs some notice,
 depending on severity: 15 minutes for S0, 30 for S1, 1 hour for S2, 90 minutes for S3, 2 hours
 for S4, and 5 hours if the severity isn't set.
 

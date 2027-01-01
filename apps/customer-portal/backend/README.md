@@ -190,7 +190,7 @@ A separate service (not entity-service, not SCIM) — see
 
 ### ServiceNow-to-CSM cutover
 
-Every flag for that cutover is named `CSM_MIGRATION_*`, is opt-in (on only when the value is exactly `true`), and is off in every environment until cutover day. Off means the portal behaves exactly as it does today: the guarded code is never entered, so no extra request leaves the process.
+Every flag for that cutover is named `CSM_MIGRATION_*` and is on unless the value is `false` (trimmed, any case), so leaving one unset turns it on. Set it to `false` to roll back: the guarded code is then never entered, so no extra request leaves the process.
 
 | Variable | Description |
 |---|---|

@@ -108,10 +108,13 @@ Contacts are managed in Salesforce, or by a customer admin in the customer porta
 
 - **Sending an invitation again**: this tab has no resend button. A customer admin can resend
   from user management in the customer portal while the person is invited or re-invited, at
-  most once every 5 minutes. Otherwise, resend from Salesforce.
+  most once every 5 minutes. If they don't see a resend action, or for anyone else, resend from
+  Salesforce.
 - **Same person, new email address**: change the email on their existing contact in Salesforce.
-  They are invited again at the new address and sign in with it. The change is refused if
-  another user already has that address, so tell the customer before you make it.
+  They are invited again at the new address and sign in with it, as long as invitation sending
+  is switched on. If another user already has that address, Salesforce still accepts the edit
+  but the portal refuses to apply it, so the two keep different addresses until both records
+  are corrected. Check the new address is free before you make the change.
 - **A different person replacing someone**: deactivate the old membership and invite the new
   person as a new contact. Don't reuse the old contact by changing its email, or the new person
   inherits the old person's record.
