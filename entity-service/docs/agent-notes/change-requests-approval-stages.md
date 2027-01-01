@@ -132,7 +132,7 @@ The Approval tab's *Assignment group* is a link: it opens the group the stage wa
 provisioned from and lists who is in it, like ServiceNow's group form and its
 "Group Members" tab. Code: `group_detail_repo.go` (`GetGroupDetail`),
 `service/group_detail_service.go`, `handler/group_detail_handler.go`; route in
-`routes.go`. The route is not registered without a
+`routes_users.go`. The route is not registered without a
 pool, like `GET /teams/{id}/members`.
 
 * **`GET /change-requests/{id}/approvals` gained `assignmentGroup`** on each stage:

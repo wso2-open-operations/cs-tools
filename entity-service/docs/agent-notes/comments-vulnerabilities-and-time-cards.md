@@ -145,7 +145,7 @@ implementation for each.
   own Postgres `admin`-role lookup still exists and is unchanged, but only
   backs `resolveCommentCallerVisibility` (`SearchComments`' soft-deleted-comment
   display logic) — a separate, read-time concern from this write/history
-  path. **The route itself is `internalOnly`** (`routes.go`), unlike
+  path. **The route itself is `internalOnly`** (`routes_comments.go`), unlike
   `POST /comments`/`POST /comments/search` (open to any validated caller,
   since customers post and read comments on their own cases): with no
   check left inside the service, an external/customer caller could otherwise
