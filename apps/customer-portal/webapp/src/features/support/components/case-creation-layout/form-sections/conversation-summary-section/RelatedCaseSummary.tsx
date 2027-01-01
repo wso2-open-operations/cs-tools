@@ -20,6 +20,7 @@ import { FileText } from "@wso2/oxygen-ui-icons-react";
 import type { JSX } from "react";
 import DOMPurify from "dompurify";
 import { DESCRIPTION_PURIFY_CONFIG } from "@utils/common";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 /**
  * Sidebar component showing related case details when creating a case from "Open Related Case".
@@ -89,6 +90,7 @@ export function RelatedCaseSummary({
             {description.trim() ? (
               <Box
                 sx={{
+                  ...RICH_TEXT_CONTAINMENT_SX,
                   typography: "body2",
                   whiteSpace: "pre-wrap",
                   wordBreak: "break-word",

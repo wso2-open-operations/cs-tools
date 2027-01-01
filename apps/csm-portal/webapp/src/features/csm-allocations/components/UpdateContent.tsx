@@ -18,6 +18,7 @@ import { Box } from "@wso2/oxygen-ui";
 import { useMemo, type JSX } from "react";
 import { sanitizeRichTextHtml } from "@utils/sanitizeHtml";
 import { looksLikeHtml } from "../utils/allocations";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 /**
  * An update's body. Plain text keeps its line breaks and is rendered as text.
@@ -33,7 +34,12 @@ export default function UpdateContent({ content }: { content: string }): JSX.Ele
     return (
       <Box
         data-testid="update-content-html"
-        sx={{ typography: "body2", overflowWrap: "anywhere", "& img": { maxWidth: "100%" } }}
+        sx={{
+          ...RICH_TEXT_CONTAINMENT_SX,
+          typography: "body2",
+          overflowWrap: "anywhere",
+          "& img": { maxWidth: "100%" },
+        }}
         // Sanitized above with the same policy as case comments.
         dangerouslySetInnerHTML={{ __html: html }}
       />

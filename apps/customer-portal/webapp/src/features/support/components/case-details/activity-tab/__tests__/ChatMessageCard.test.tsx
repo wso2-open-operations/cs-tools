@@ -98,4 +98,12 @@ describe("ChatMessageCard", () => {
     expect(link).not.toBeNull();
     expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
   });
+
+  it("keeps a wide body scrolling inside its own element", () => {
+    renderCard({ htmlContent: '<div style="width: 2000px">Wide block</div>' });
+    const host = screen.getByText("Wide block").parentElement as HTMLElement;
+    const style = getComputedStyle(host);
+    expect(style.overflow).toBe("auto");
+    expect(style.contain).toBe("paint");
+  });
 });

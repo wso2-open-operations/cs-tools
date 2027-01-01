@@ -36,6 +36,7 @@ import type {
   CsmTimeCard,
   TimeCardDecisionInput,
 } from "@features/csm-timecards/types/timeCards";
+import { RICH_TEXT_CONTAINMENT_SX } from "@utils/richTextContainment";
 
 interface TimeCardReviewDialogProps {
   card: CsmTimeCard;
@@ -80,6 +81,7 @@ function WorkLogComment({ html }: { html?: string }): JSX.Element | null {
       </Typography>
       <Box
         sx={{
+          ...RICH_TEXT_CONTAINMENT_SX,
           fontSize: "0.875rem",
           lineHeight: 1.5,
           wordBreak: "break-word",
