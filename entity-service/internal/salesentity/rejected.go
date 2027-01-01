@@ -42,9 +42,19 @@ func (e *RejectedError) Error() string { return e.cause.Error() }
 // Unwrap returns the apierror type for the status.
 func (e *RejectedError) Unwrap() error { return e.cause }
 
-// isTransientStatus reports whether a 4xx asks the caller to try again.
-func isTransientStatus(status int) bool {
-	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
+// transientErrorCodes are Salesforce errors that clear on a retry although
+// they can arrive with a 4xx. A record lock held by another write is one.
+var transientErrorCodes = []string{"UNABLE_TO_LOCK_ROW"}
+
+// isTransientRefusal reports whether a 4xx asks the caller to try again.
+func isTransientRefusal(status int, body []byte) bool {
+	if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests {
+		return true
+	}
+	text := string(body)
+	return slices.ContainsFunc(transientErrorCodes, func(code string) bool {
+		return strings.Contains(text, code)
+	})
 }
 
 // NewRejectedError builds the RejectedError for an upstream status and body.
@@ -75,7 +85,6 @@ var knownRejectionCodes = []string{
 	"MALFORMED_ID",
 	"REQUIRED_FIELD_MISSING",
 	"STRING_TOO_LONG",
-	"UNABLE_TO_LOCK_ROW",
 }
 
 func rejectionReason(body []byte) string {

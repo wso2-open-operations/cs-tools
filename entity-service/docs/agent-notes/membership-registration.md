@@ -92,8 +92,8 @@ is logged with the membership and contact ids. An error is returned only when
 survives) — a partial success is a 204, and the memberships that did not flip
 are still INVITED, so the caller's next profile load retries them.
 
-A **rejection** is the exception. A 4xx from a PATCH (other than 401, 408 and
-429) arrives as `*salesentity.RejectedError` and never fails the request: it is
+A **rejection** is the exception. A 4xx from a PATCH (other than 401, 408, 429
+and a body carrying `UNABLE_TO_LOCK_ROW`) arrives as `*salesentity.RejectedError` and never fails the request: it is
 logged with the upstream status and an allowlisted error code, the step is
 recorded FAILED, and the membership is held back for
 `registrationRejectionCooldown` (1 hour) by an in-process, size-bounded map.

@@ -77,6 +77,21 @@ func TestMutateNotFoundIsARejectionAndStillNotFound(t *testing.T) {
 	}
 }
 
+func TestMutateLockedRowIsNotARejection(t *testing.T) {
+	// The lock code wins even when a wrapping code is in the same body.
+	for _, body := range []string{
+		`{"message":"UNABLE_TO_LOCK_ROW: unable to obtain exclusive access to this record"}`,
+		`{"message":"CANNOT_INSERT_UPDATE_ACTIVATE_ENTITY: caused by UNABLE_TO_LOCK_ROW"}`,
+	} {
+		err := lockoutAgainst(t, http.StatusBadRequest, body)
+		var rejected *RejectedError
+		var downstream *apierror.DownstreamError
+		if errors.As(err, &rejected) || !errors.As(err, &downstream) {
+			t.Errorf("body %s: error = %T %v, want a retryable DownstreamError", body, err, err)
+		}
+	}
+}
+
 func TestMutateTransientStatusIsNotARejection(t *testing.T) {
 	for _, status := range []int{http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
 		err := lockoutAgainst(t, status, "")
