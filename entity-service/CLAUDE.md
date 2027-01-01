@@ -26,7 +26,7 @@ Strict four-layer stack — no shortcuts across layers:
 Handler → Service → Repository → PostgreSQL (pgx/v5)
 ```
 
-All wiring happens explicitly in `internal/server/routes.go` (no DI framework). The full dependency graph is built there: `NewRepository(db) → NewService(repo) → NewHandler(svc)`, collected in `routeDeps` (`routes_deps.go`), then registered on a `net/http.ServeMux` by one `register<Family>Routes` function per family (`routes_<family>.go`).
+All wiring happens explicitly in `internal/server/routes.go` (no DI framework). The dependency graph is built there: `NewRepository(db) → NewService(repo) → NewHandler(svc)`, collected in `routeDeps` (`routes_deps.go`), then registered on a `net/http.ServeMux` by one `register<Family>Routes` function per family (`routes_<family>.go`). The announcement registry, product repository mapping and audit log handlers are the exception: their registrars build them next to their routes.
 
 Middleware chain wraps the mux: **CorrelationID → UserAgent → Recovery → Logger → UserIDToken → auth.Middleware → Timeout** (10 s per request; see [`docs/agent-notes/auth-and-access.md`](docs/agent-notes/auth-and-access.md) for what `auth.Middleware` does).
 
@@ -86,7 +86,7 @@ Follow these steps in order:
 2. **Repository** (`internal/repository/<entity>_repo.go`) — define the `<Entity>Repository` interface in the same file, then implement it against pgx; use parameterized queries only, never string-interpolate user-supplied values
 3. **Service** (`internal/service/<entity>_service.go`) — implement the business logic (validation, pagination normalization); register the interface in `internal/service/interfaces.go`
 4. **Handler** (`internal/handler/<entity>_handler.go`) — follow the handler pattern below
-5. **Route** — wire repo → svc → handler in `internal/server/routes.go`, add the handler to `routeDeps` (`routes_deps.go`), then register routes in the matching `routes_<family>.go` using Go 1.22 method-prefixed patterns (e.g. `"POST /widgets/{id}/search"`)
+5. **Route** — wire repo → svc → handler in `internal/server/routes.go`, declare the handler in `routeDeps` (`routes_deps.go`) and set it in `NewRouter`'s `routeDeps` literal, then register routes in the matching `routes_<family>.go` using Go 1.22 method-prefixed patterns (e.g. `"POST /widgets/{id}/search"`). A new family file's `register<Family>Routes` must also be called from `NewRouter`, or its routes answer 404
 6. **OpenAPI spec** (`openapi.yaml`) — document every new path; declare 400/404/500 responses on every endpoint
 
 ## Adding a new endpoint to an existing entity

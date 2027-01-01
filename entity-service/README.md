@@ -346,10 +346,11 @@ Work from the database upwards, and prove each layer before building on it.
 5. **Handler.** Add `internal/handler/<entity>_handler.go`: decode and validate the request, call the
    service, and map errors through `internal/apierror`.
 6. **Route.** In `internal/server/routes.go`, construct the repository, service and handler and
-   add the handler to `routeDeps` (`routes_deps.go`). Register the route in the matching
-   `routes_<family>.go` with a method-and-path pattern, for example
-   `mux.HandleFunc("GET /widgets/{id}", d.widgetHandler.GetWidget)`. Gate registration on `db != nil`
-   if the feature is PostgreSQL-only.
+   declare the handler in `routeDeps` (`routes_deps.go`) and set it in `NewRouter`'s `routeDeps`
+   literal. Register the route in the matching `routes_<family>.go` with a method-and-path pattern,
+   for example `mux.HandleFunc("GET /widgets/{id}", d.widgetHandler.GetWidget)`. If you add a family
+   file, also call its `register<Family>Routes` from `NewRouter`, or its routes answer 404. Gate
+   registration on `db != nil` if the feature is PostgreSQL-only.
 7. **Contract.** Add the operation to [`openapi.yaml`](openapi.yaml). `TestEveryRegisteredRouteIsPublished`
    fails if you forget. Prefer adding over changing: existing consumers depend on current shapes.
 8. **Tests.** Add unit tests beside each layer; add an integration test (gated on a test DSN, as
