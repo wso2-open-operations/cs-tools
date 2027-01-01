@@ -143,9 +143,11 @@ red test the related-tests run did not reach, or a broken production build.
 
 GitHub only fires `schedule` from the workflow file on the repository's
 default branch. The nightly run therefore starts only once this file is on
-the default branch, and it uses the default branch's copy of the suite
-scripts and lists for both branches: an allow-list or baseline updated only
-on `dev-app-csm-portal` is not seen until it is merged to the default branch.
+the default branch, and a scheduled run uses the default branch's copy of the
+suite scripts and lists for both branches: an allow-list or baseline updated
+only on `dev-app-csm-portal` is not seen until it is merged to the default
+branch. A run started by hand uses the copy on the ref chosen in "Use workflow
+from", whatever its `branches` input says.
 Scheduled runs are limited to the upstream repository; a manual dispatch
 (with an optional `branches` input) works anywhere the file is on the default
 branch.
@@ -240,8 +242,12 @@ Each `_pr-*.yml` is `workflow_call` only, with two required string inputs:
 `repository` (owner/name) and `ref` (an exact 40-hex commit sha). They must
 validate the sha format before checkout. Each checks out its scripts and lists
 from `github.sha` of the calling run: the dispatching ref for the manual
-suite, the default branch for the nightly run, the test merge commit for the
-gate.
+suite and for a nightly run started by hand, the default branch for the
+scheduled nightly run, the test merge commit for the gate.
+
+Every artifact name contains `ref`, because the nightly run calls
+each workflow once per commit within one run and artifact names must be unique
+in a run. Downloads are limited to the same `ref`.
 
 Optional inputs, used by the gate and defaulting to the full behaviour:
 

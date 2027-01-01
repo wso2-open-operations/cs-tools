@@ -150,6 +150,8 @@ CROSS_MODULE_READERS = (
      ("apps/csm-portal/backend", "operations/csm-scheduled-tasks")),
     ("entity-service/internal/handler/schedule_reminder_handler.go",
      ("operations/csm-scheduled-tasks",)),
+    ("operations/csm-scheduled-tasks/internal/acp/testdata/contract/**",
+     ("entity-service",)),
     ("integrations/csm-ai-integration-service/internal/catalogue/**",
      ("apps/csm-portal/backend",)),
     ("apps/csm-portal/webapp/src/features/csm-cases/utils/githubIssueOptions.json",

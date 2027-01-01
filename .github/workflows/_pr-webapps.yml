@@ -54,8 +54,10 @@ on:
 permissions:
   contents: read
 
+# The calling workflow is part of the group, so the gate and a manual suite on
+# the same commit never cancel each other (github.workflow is the caller's).
 concurrency:
-  group: pr-webapps-${{ inputs.repository }}-${{ inputs.ref }}
+  group: pr-webapps-${{ github.workflow }}-${{ inputs.repository }}-${{ inputs.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -294,7 +296,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: webapp-${{ matrix.app }}-results
+          name: webapp-${{ inputs.ref }}-${{ matrix.app }}-results
           path: ${{ runner.temp }}/webapp-results
           if-no-files-found: warn
           retention-days: 14
@@ -333,7 +335,7 @@ jobs:
       - name: Download leg results
         uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         with:
-          pattern: webapp-*-results
+          pattern: webapp-${{ inputs.ref }}-*-results
           path: legs
 
       - name: Write summary table

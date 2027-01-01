@@ -47,8 +47,9 @@ import sys
 CODE_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
 SKIP_DIRS = {"node_modules", "dist", ".git"}
 
-# A string literal whose content has a path, then "?", then a query.
-QUERY_SPEC = re.compile(r"""["'`]([^"'`\s?]+)\?[A-Za-z][^"'`\s]*["'`]""")
+# A string literal whose content has a path, then "?", then a query. The path
+# may hold spaces (a file name can), the query may not.
+QUERY_SPEC = re.compile(r"""["'`]([^"'`\r\n\t?]+)\?[A-Za-z][^"'`\s]*["'`]""")
 STRING = re.compile(r"""["'`]([^"'`\n]+)["'`]""")
 
 

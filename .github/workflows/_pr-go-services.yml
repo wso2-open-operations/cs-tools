@@ -62,8 +62,10 @@ on:
 permissions:
   contents: read
 
+# The calling workflow is part of the group, so the gate and a manual suite on
+# the same commit never cancel each other (github.workflow is the caller's).
 concurrency:
-  group: pr-go-services-${{ inputs.repository }}-${{ inputs.ref }}
+  group: pr-go-services-${{ github.workflow }}-${{ inputs.repository }}-${{ inputs.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -218,7 +220,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: go-result-${{ matrix.name }}
+          name: go-result-${{ inputs.ref }}-${{ matrix.name }}
           path: ${{ runner.temp }}/go-result/result.json
           if-no-files-found: ignore
           retention-days: 7
@@ -227,7 +229,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: go-logs-${{ matrix.name }}
+          name: go-logs-${{ inputs.ref }}-${{ matrix.name }}
           path: ${{ runner.temp }}/go-result/
           retention-days: 7
 
@@ -241,7 +243,7 @@ jobs:
       - name: Download results
         uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         with:
-          pattern: go-result-*
+          pattern: go-result-${{ inputs.ref }}-*
           path: results
 
       - name: Write summary

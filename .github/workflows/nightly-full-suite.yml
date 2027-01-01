@@ -23,9 +23,10 @@
 #
 # GitHub only fires `schedule` from the workflow file on the repository's
 # default branch, so this file has to be on the default branch to run at all.
-# The suite scripts and lists it uses are the default branch's (github.sha)
-# for BOTH branches under test: a list that is only updated on the other
-# branch is not seen here until it is merged.
+# The suite scripts and lists a scheduled run uses are the default branch's
+# (github.sha) for BOTH branches under test: a list that is only updated on the
+# other branch is not seen here until it is merged. A manual dispatch uses the
+# ones on the ref it is started from.
 #
 # No secrets, read-only token, no cache. Scheduled runs are limited to the
 # upstream repository so forks do not burn minutes; a manual dispatch works

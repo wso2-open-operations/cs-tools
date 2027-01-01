@@ -65,6 +65,11 @@ class QueryImporterTest(unittest.TestCase):
             importers, _ = find(["src/a/icon.svg"], files)
             self.assertEqual(importers, ["src/a/user.ts"], suffix)
 
+    def test_file_name_with_spaces(self):
+        for name in ("overview.md", "release notes.md"):
+            files = {"src/a/help.ts": f'import a from "../x";\nimport x from "./{name}?raw";\n'}
+            self.assertEqual(find([f"src/a/{name}"], files)[0], ["src/a/help.ts"], name)
+
     def test_plain_import_is_left_to_the_runner(self):
         files = {"src/a/user.ts": 'import "./style.css";\nconst u = "/api/x?y=1";\n'}
         self.assertEqual(find(["src/a/style.css"], files)[0], [])

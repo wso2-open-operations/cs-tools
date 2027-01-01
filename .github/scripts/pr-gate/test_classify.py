@@ -482,6 +482,14 @@ class TierTest(unittest.TestCase):
         self.assertEqual(out["webapp_fast_apps"], ["csm-portal"])
         self.assertEqual(fast_dirs(out), ["apps/csm-portal/backend"])
 
+    def test_scheduler_contract_fixture_touches_the_entity_service(self):
+        contract = "operations/csm-scheduled-tasks/internal/acp/testdata/contract/"
+        tree = TREE + ["operations/csm-scheduled-tasks/go.mod",
+                       "operations/csm-scheduled-tasks/internal/acp/wire_test.go"]
+        for name in ("requests.json", "responses.json", "project_types.json"):
+            out, _ = c.classify([contract + name], tree, "main", [])
+            self.assertEqual(fast_dirs(out), ["entity-service", "operations/csm-scheduled-tasks"], name)
+
     def test_unowned_fixture_read_by_a_module_touches_the_reader(self):
         out, why = run(["scripts/csm-compose/paging-alert.minimal.yaml"])
         self.assertEqual(fast_dirs(out), ["integrations/csm-notification-service"])
