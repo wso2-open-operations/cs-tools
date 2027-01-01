@@ -4,7 +4,7 @@ Agent notes for `entity-service`, moved verbatim from `entity-service/CLAUDE.md`
 
 ## Portal-driven membership writes
 
-`CSM_MIGRATION_PORTAL_WRITES_ENABLED=true` (exactly `"true"`, off by default)
+`CSM_MIGRATION_PORTAL_WRITES_ENABLED` (on unless `"false"`; also needs the `SALES_ENTITY_*` set)
 registers four write endpoints under the existing `/projects/{id}/contacts`
 namespace. They are how **both** portals change who is a contact on a project:
 the Customer Portal when a customer admin manages their own users, and the CSM
@@ -329,8 +329,8 @@ Two contract details that are easy to get wrong:
 **Dependency**: the two create endpoints are being added to
 `sales-entity-service` in a parallel change (branch
 `sales-entity-contact-create`) to exactly this contract. Until they are
-deployed, `CSM_MIGRATION_PORTAL_WRITES_ENABLED` must stay off — which is why
-the flag not registering the routes at all is the right default: a portal
+deployed, `CSM_MIGRATION_PORTAL_WRITES_ENABLED` must be set to `false`: the
+routes are then not registered at all, so a portal
 built against them fails loudly with a 404 instead of writing one system and
 not the other.
 
