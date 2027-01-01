@@ -88,6 +88,8 @@ type UserSummary struct {
 // SearchUsersResponse is entity-service's paginated response for POST /users/search.
 type SearchUsersResponse struct {
 	Users []UserSummary `json:"users"`
+	// HasMore is set when further pages follow this one.
+	HasMore bool `json:"hasMore"`
 }
 
 // PatchUserMeRequest is the request body for PATCH /users/me. A nil field is

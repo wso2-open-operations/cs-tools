@@ -42,6 +42,7 @@ type fakeWatchListEntityClient struct {
 	searchUsersErr error
 	searchCalls    int
 	searched       []string
+	secondUser     map[string]string
 	deadlines      []time.Time
 
 	gotCreateCaseReq entity.CreateCaseRequest
@@ -65,8 +66,14 @@ func (f *fakeWatchListEntityClient) SearchUsers(ctx context.Context, req entity.
 		if id, ok := f.usersByEmail[email]; ok {
 			users = append(users, entity.UserSummary{ID: id, Email: email})
 		}
+		if id, ok := f.secondUser[email]; ok {
+			users = append(users, entity.UserSummary{ID: id, Email: email})
+		}
 	}
-	return entity.SearchUsersResponse{Users: users}, nil
+	// One page of the matching rows, as entity-service returns them.
+	start := min(req.Pagination.Offset, len(users))
+	end := min(start+req.Pagination.Limit, len(users))
+	return entity.SearchUsersResponse{Users: users[start:end], HasMore: end < len(users)}, nil
 }
 
 func (f *fakeWatchListEntityClient) GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error) {
@@ -392,15 +399,39 @@ func TestPatchCase_WatcherChangeOverLimitRefusedBeforeAnyLookup(t *testing.T) {
 	}
 }
 
-func TestResolveWatchListUserIDs_DeduplicatesIgnoringCase(t *testing.T) {
-	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"alice@example.com": "11111111-1111-1111-1111-111111111111"}}
+// entity-service matches emails exactly, so only the stored spelling finds the
+// user, wherever it comes in the request.
+func TestResolveWatchListUserIDs_CaseVariantsAllLookedUp(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"Alice@Example.com": id}}
 	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(),
-		[]string{"alice@example.com", "Alice@Example.com", "ALICE@EXAMPLE.COM"})
+		[]string{"alice@example.com", "Alice@Example.com", "alice@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fake.searched) != 1 || len(got) != 1 {
-		t.Fatalf("searched %v, resolved %v, want one of each", fake.searched, got)
+	if len(got) != 1 || got[0] != id {
+		t.Fatalf("resolved %v, want the one user", got)
+	}
+	if len(fake.searched) != 2 {
+		t.Errorf("searched %v, want each spelling once", fake.searched)
+	}
+}
+
+func TestResolveWatchListUserIDs_SharedEmailDoesNotCrowdOutOthers(t *testing.T) {
+	emails := watcherEmails("w", 50)
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{}}
+	for i, email := range emails {
+		fake.usersByEmail[email] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i)
+	}
+	// A second user on the first address makes 51 rows for 50 emails.
+	fake.secondUser = map[string]string{emails[0]: "99999999-9999-9999-9999-999999999999"}
+
+	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(), emails)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(emails) {
+		t.Fatalf("resolved %d watchers, want %d", len(got), len(emails))
 	}
 }
 

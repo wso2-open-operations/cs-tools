@@ -60,7 +60,7 @@ func (rw *responseWriter) Flush() {
 func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		r = r.WithContext(withInboundContext(r.Context()))
+		r = trackInbound(r)
 		rw := &responseWriter{ResponseWriter: w, ctx: r.Context(), status: http.StatusOK}
 		next.ServeHTTP(rw, r)
 		slog.InfoContext(r.Context(), "request completed",

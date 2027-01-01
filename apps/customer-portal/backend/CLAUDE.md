@@ -131,7 +131,7 @@ converts every bare 32-hex sysid to a dashed lowercase UUID before entity-servic
 Do not add a path route that carries an id issued by another service without excluding it from
 `NormalizeSysIDs`, since it must go back in whatever form it was issued.
 
-A 5xx written after the client cancelled the request is recorded and sent as 499 (`client_abort.go`), and ERROR records logged with that cancelled context drop to WARN. Deadlines, cancellations this service causes itself and work detached with `context.WithoutCancel` stay 5xx and ERROR.
+A 5xx written after the client cancelled the request is recorded and sent as 499 (`client_abort.go`), and ERROR records logged with that cancelled context drop to WARN. Deadlines (including the server's body read deadline) and cancellations this service causes itself stay 5xx and ERROR. Work detached with `context.WithoutCancel` keeps its ERROR log level, but the response status follows the request, so it can still be recorded as 499.
 
 Apart from `CORS`, identical to `apps/csm-portal/backend`'s chain — see that backend's CLAUDE.md for
 the rationale of each layer. `middleware.ConfigureLogger()` must be called at startup.

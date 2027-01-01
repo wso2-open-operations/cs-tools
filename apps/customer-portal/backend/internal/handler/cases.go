@@ -106,7 +106,8 @@ const (
 )
 
 // uniqueEmails drops repeats that differ only in letter case, keeping the first
-// spelling of each in order.
+// spelling of each in order. It is for the resolved list only: the lookup needs
+// every spelling, because entity-service matches emails exactly.
 func uniqueEmails(emails []string) []string {
 	seen := make(map[string]struct{}, len(emails))
 	unique := make([]string, 0, len(emails))
@@ -140,21 +141,30 @@ func (h *CaseHandler) resolveWatchListUserIDs(ctx context.Context, emails []stri
 	if len(emails) == 0 {
 		return nil, nil
 	}
-	emails = uniqueEmails(emails)
 
-	byEmail := make(map[string]string, len(emails))
-	for batch := range slices.Chunk(emails, userSearchBatchSize) {
-		resp, err := h.entity.SearchUsers(ctx, entity.SearchUsersRequest{
-			Pagination: entity.Pagination{Limit: userSearchBatchSize, Offset: 0},
-			Filters:    entity.SearchUsersFilters{Emails: batch},
-		})
-		if err != nil {
-			return nil, fmt.Errorf("resolve watch-list emails: %w", err)
-		}
-		for _, u := range resp.Users {
-			byEmail[strings.ToLower(u.Email)] = u.ID
+	// Only identical spellings are dropped here. One email can belong to more
+	// than one user, so a batch can match more rows than one page holds.
+	lookup := slices.Compact(slices.Sorted(slices.Values(emails)))
+	byEmail := make(map[string]string, len(lookup))
+	for batch := range slices.Chunk(lookup, userSearchBatchSize) {
+		for offset := 0; ; {
+			resp, err := h.entity.SearchUsers(ctx, entity.SearchUsersRequest{
+				Pagination: entity.Pagination{Limit: userSearchBatchSize, Offset: offset},
+				Filters:    entity.SearchUsersFilters{Emails: batch},
+			})
+			if err != nil {
+				return nil, fmt.Errorf("resolve watch-list emails: %w", err)
+			}
+			for _, u := range resp.Users {
+				byEmail[strings.ToLower(u.Email)] = u.ID
+			}
+			if !resp.HasMore || len(resp.Users) == 0 {
+				break
+			}
+			offset += len(resp.Users)
 		}
 	}
+	emails = uniqueEmails(emails)
 
 	ids := make([]string, 0, len(emails))
 	unresolved := 0

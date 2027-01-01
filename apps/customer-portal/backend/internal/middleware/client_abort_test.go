@@ -19,7 +19,10 @@ package middleware
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,5 +123,83 @@ func TestLogger_DetachedWorkFailureStaysAnError(t *testing.T) {
 	}))
 	if !strings.Contains(out, "level=ERROR") {
 		t.Errorf("work detached from the request should still log ERROR, got %s", out)
+	}
+}
+
+// uploadThroughLogger sends half of a declared body to a handler behind Logger,
+// then either stalls until the server's read deadline or hangs up. The handler
+// passes the body on to an upstream with the request context, as the chunk
+// upload does, then reports the failure.
+func uploadThroughLogger(t *testing.T, hangUp bool) string {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(ctxHandler{inner: slog.NewTextHandler(&logs, nil)}))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	defer upstream.Close()
+
+	entered, done := make(chan struct{}), make(chan struct{})
+	logged := Logger(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPut, upstream.URL, r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		req.ContentLength = r.ContentLength
+		res, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_ = res.Body.Close()
+			t.Error("the upload should have failed")
+		}
+		<-r.Context().Done()
+		slog.ErrorContext(r.Context(), "upstream call failed")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		logged.ServeHTTP(w, r)
+	}))
+	if !hangUp {
+		srv.Config.ReadTimeout = 200 * time.Millisecond
+	}
+	srv.Start()
+	defer srv.Close()
+
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "PUT / HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nhalf"); err != nil {
+		t.Fatal(err)
+	}
+	if hangUp {
+		<-entered
+		_ = conn.Close()
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not finish")
+	}
+	return logs.String()
+}
+
+func TestLogger_BodyReadDeadlineStaysAServerError(t *testing.T) {
+	out := uploadThroughLogger(t, false)
+	if !strings.Contains(out, "status=503") || !strings.Contains(out, "level=ERROR") {
+		t.Errorf("want 503 logged at ERROR, got %s", out)
+	}
+}
+
+func TestLogger_ClientHangingUpMidUploadIsAnAbort(t *testing.T) {
+	out := uploadThroughLogger(t, true)
+	if !strings.Contains(out, "status=499") || strings.Contains(out, "level=ERROR") {
+		t.Errorf("want 499 without an ERROR, got %s", out)
 	}
 }
