@@ -40,6 +40,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -234,7 +235,30 @@ func (e *acpEvents) HandleEvent(_ context.Context, req domain.SalesforceEventReq
 	return nil
 }
 
-// acpMux serves every operation the job uses, on the patterns routes.go
+// acpRouteSources returns the source of routes.go and of every per-family
+// registration file beside it (routes_*.go), where the patterns are written.
+func acpRouteSources(t *testing.T) string {
+	t.Helper()
+	files, err := filepath.Glob("../server/routes*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Write(src)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+// acpMux serves every operation the job uses, on the patterns internal/server
 // registers them under.
 func acpMux(t *testing.T, events *acpEvents) *http.ServeMux {
 	t.Helper()
@@ -257,14 +281,11 @@ func acpMux(t *testing.T, events *acpEvents) *http.ServeMux {
 		"POST /salesforce/events":                handler.NewSalesforceEventHandler(events).HandleEvent,
 		"POST /acp/reopen-check":                 handler.NewACPReopenCheckHandler(acpReopen{}).Check,
 	}
-	registered, err := os.ReadFile("../server/routes.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	registered := acpRouteSources(t)
 	mux := http.NewServeMux()
 	for pattern, h := range routes {
-		if !strings.Contains(string(registered), `mux.HandleFunc("`+pattern+`"`) {
-			t.Errorf("routes.go no longer registers %q, which the closure job calls", pattern)
+		if !strings.Contains(registered, `mux.HandleFunc("`+pattern+`"`) {
+			t.Errorf("internal/server no longer registers %q, which the closure job calls", pattern)
 		}
 		mux.HandleFunc(pattern, h)
 	}

@@ -160,6 +160,6 @@ health) belongs to the accounts requirements.
 | Rules, validation | `internal/service/customer_health_service.go` |
 | Risks, status, items, comments, locking | `internal/repository/customer_health_repo.go` |
 | Routes | `POST /projects/{id}/risk`, `PUT /risks/{id}/close`, `POST /projects/{id}/mark-healthy`, `POST /projects/{id}/revert-health`, `GET /projects/{id}/risk-history`, `/accounts/{id}/project-health-statuses`, `/accounts/{id}/health-summary`, `/accounts/health-summaries/search`, `/accounts/by-health-status/search`, `/accounts/{id}/init-health-tracking`, `/risks/{id}/action-items`, `/action-items/{id}`, `/action-items/{id}/status`, `/action-items/{id}/comments`, `/accounts/{id}/action-items` |
-| Access check | `internalOnly` on every route in `internal/server/routes.go` |
+| Access check | `internalOnly` on every route in `internal/server/routes_accounts.go` |
 | Tables | migrations `0219`, `0222` |
 | Tests | `customer_health_repo_integration_test.go` |
