@@ -19,7 +19,6 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
@@ -30,10 +29,7 @@ import (
 // at startup, so this registers exactly what routes.go declares and checks each
 // literal path is answered by its own handler, not by the wildcard.
 func TestSkillRoutesDoNotShadowEachOther(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := routeSources(t)
 	mux := http.NewServeMux()
 	var n int
 	for _, m := range handleFuncRE.FindAllStringSubmatch(string(src), -1) {

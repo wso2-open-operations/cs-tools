@@ -339,7 +339,7 @@ mirror and the system it models.
   reads as "never on hold" (`OnHold` nil on the wire) rather than `false` —
   the same "a record predating a column has no opinion on it" posture this
   file already documents for e.g. `account.deleted_on`.
-- **Domain** (`internal/domain/entity.go`): `SearchChangeRequestView` (and
+- **Domain** (`internal/domain/change_request_search.go`, `change_request_write.go`): `SearchChangeRequestView` (and
   therefore `ChangeRequest`, which embeds it) gained `OnHold *bool`/
   `OnHoldReason *string` on the read side.
   `PatchChangeRequestRequest` gained `OnHold *bool`/`OnHoldReason *string` on

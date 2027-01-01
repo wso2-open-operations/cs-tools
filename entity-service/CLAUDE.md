@@ -26,7 +26,7 @@ Strict four-layer stack — no shortcuts across layers:
 Handler → Service → Repository → PostgreSQL (pgx/v5)
 ```
 
-All wiring happens explicitly in `internal/server/routes.go` (no DI framework). The full dependency graph is built there: `NewRepository(db) → NewService(repo) → NewHandler(svc)`, then registered on a `net/http.ServeMux`.
+All wiring happens explicitly in `internal/server/routes.go` (no DI framework). The dependency graph is built there: `NewRepository(db) → NewService(repo) → NewHandler(svc)`, collected in `routeDeps` (`routes_deps.go`), then registered on a `net/http.ServeMux` by one `register<Family>Routes` function per family (`routes_<family>.go`). The announcement registry, product repository mapping and audit log handlers are the exception: their registrars build them next to their routes.
 
 Middleware chain wraps the mux: **CorrelationID → UserAgent → Recovery → Logger → UserIDToken → auth.Middleware → Timeout** (10 s per request; see [`docs/agent-notes/auth-and-access.md`](docs/agent-notes/auth-and-access.md) for what `auth.Middleware` does).
 
@@ -82,11 +82,11 @@ Tables are audited by database triggers. Before adding a table, changing the key
 
 Follow these steps in order:
 
-1. **Domain types** (`internal/domain/entity.go`) — add request/response structs and any enums; keep all types in this one file
+1. **Domain types** (`internal/domain/<aggregate>.go`) — add request/response structs and any enums to the file of their aggregate (`case.go`, `incident.go`, ...)
 2. **Repository** (`internal/repository/<entity>_repo.go`) — define the `<Entity>Repository` interface in the same file, then implement it against pgx; use parameterized queries only, never string-interpolate user-supplied values
 3. **Service** (`internal/service/<entity>_service.go`) — implement the business logic (validation, pagination normalization); register the interface in `internal/service/interfaces.go`
 4. **Handler** (`internal/handler/<entity>_handler.go`) — follow the handler pattern below
-5. **Route** (`internal/server/routes.go`) — wire repo → svc → handler, then register routes using Go 1.22 method-prefixed patterns (e.g. `"POST /widgets/{id}/search"`)
+5. **Route** — wire repo → svc → handler in `internal/server/routes.go`, declare the handler in `routeDeps` (`routes_deps.go`) and set it in `NewRouter`'s `routeDeps` literal, then register routes in the matching `routes_<family>.go` using Go 1.22 method-prefixed patterns (e.g. `"POST /widgets/{id}/search"`). A new family file's `register<Family>Routes` must also be called from `NewRouter`, or its routes answer 404
 6. **OpenAPI spec** (`openapi.yaml`) — document every new path; declare 400/404/500 responses on every endpoint
 
 ## Adding a new endpoint to an existing entity
@@ -94,7 +94,7 @@ Follow these steps in order:
 1. Add the method to the repository interface and implement it
 2. Add the method to the service interface (`interfaces.go`) and implement it in the service
 3. Add the handler func
-4. Register the route in `routes.go`
+4. Register the route in its family's `routes_<family>.go` (`internal/server`)
 5. Document in `openapi.yaml`
 
 ## Handler conventions
@@ -142,7 +142,7 @@ func (h *WidgetHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 
 ## Domain types
 
-All shared types live in `internal/domain/entity.go`. Conventions:
+Types live in `internal/domain`, one file per aggregate; `entity.go` keeps only the types several aggregates share. Conventions:
 
 - JSON field names use camelCase (`json:"fieldName"`)
 - Request structs include only the fields a caller can supply; ID fields injected from path params use `json:"-"`
@@ -201,7 +201,7 @@ Key conventions enforced at the DB level:
 
 ## Pagination response conventions
 
-All search responses must use `total` (not `totalRecords`) as the JSON field name for the count of matched records. This applies to every `SearchXxxResponse` struct in `internal/domain/entity.go`.
+All search responses must use `total` (not `totalRecords`) as the JSON field name for the count of matched records. This applies to every `SearchXxxResponse` struct in `internal/domain`.
 
 ## Security
 
