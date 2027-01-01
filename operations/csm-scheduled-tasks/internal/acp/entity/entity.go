@@ -110,6 +110,13 @@ func (c *Client) GetInvoice(ctx context.Context, id string) ([]byte, error) {
 	return c.do(ctx, http.MethodGet, fmt.Sprintf("/invoices/%s", url.PathEscape(id)), nil)
 }
 
+// SearchACPProjects calls POST /acp/projects/search, one keyset page of the
+// open projects with their accounts, opportunities and unpaid invoices.
+// Response is returned as raw JSON.
+func (c *Client) SearchACPProjects(ctx context.Context, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/acp/projects/search", body)
+}
+
 // ReopenCheck calls POST /acp/reopen-check, one page of entity-service's
 // daily ACP reopen check. Response is returned as raw JSON.
 func (c *Client) ReopenCheck(ctx context.Context, body []byte) ([]byte, error) {

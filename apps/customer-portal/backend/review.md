@@ -92,8 +92,19 @@ failure class turns up during review that isn't on this list, add it here in the
       the internal-write-group gate entirely, and several routes already do this unintentionally
       (see the "Known gap" list in this app's `CLAUDE.md`); don't add a new one to that list.
 
+## Suspended projects
+
+- [ ] A new route addressed by a resource's own id (not a project id in the path) is added to `addressedByResourceID` / `ownerOf` in `suspended_status.go`, or it answers 404 instead of 403 for a suspended project.
+- [ ] A long-lived connection (the chat WebSocket) re-checks the project's state on every message, not only when it opens: a project suspended mid-session otherwise keeps working until the socket closes.
+- [ ] A decision that blocks a request because of a project's state is read live (`SuspendedProjectIndex.Fresh` or entity-service), never from the per-pod cache alone: the cache has no cross-pod invalidation, so a reopened project would stay blocked on a pod holding a stale entry.
+- [ ] A new write route (anything that is not a GET or a `/search`-style POST) is refused for a restricted project by entity-service's scope and the status guard; a handler that writes through a service other than entity-service, or addresses its resource by an id the guard cannot map to a project (a registry token), checks `isProjectRestricted` itself (staff exempt), as `CreateCase`, the chat WebSocket and `authorizeTokenAction` do. A write under `/projects/{id}` is checked live by the status guard, never from its cache hint, and fails closed (503) when the project cannot be read.
+- [ ] A new route that a suspended project's page must call is wrapped in `middleware.AllowSuspendedProjects`; every other new route is closed for a suspended project by default, and a route with no project in it that serves project content is wrapped in `SuspendedMemberGuard`.
+
 ## Logging
 
+- [ ] A request header (or any other value a caller chose) written to a log goes through a sanitizer first and is
+      quoted by the log call: the `User-Agent` is reduced to printable ASCII and capped (`SanitizeUserAgent`), so a CR/LF
+      or ANSI escape cannot forge a line and `status=200`-style text cannot pose as a field.
 - [ ] A new log call uses `summarizeErr(err)`, not a raw error interpolation — an unrecognized
       error's string form can include the full request URL with query params.
 - [ ] In `openapi.yaml`, a new `description`/`enum` is indented under the field it describes, not

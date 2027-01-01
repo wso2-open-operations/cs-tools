@@ -31,6 +31,23 @@ export const PROJECT_ONBOARDING_STATUSES = [
 /** The overall closure states `POST /projects/search` filters on. */
 export const PROJECT_CLOSURE_STATES = ["Open", "Suspended", "Restricted"] as const;
 
+/** The deployment types the list filters on, in the order the picker shows them
+ *  (the API's lower-case values; the picker labels them). */
+export const PROJECT_DEPLOYMENT_TYPES = [
+  "primary_production",
+  "staging",
+  "qa",
+  "stress",
+  "uat",
+  "development",
+] as const;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The most values the search takes in each of the product, product version and
+ *  deployment type lists; more is a 400. The pickers stop at it and a URL is cut to it. */
+export const MAX_PROJECT_DEPLOYMENT_FILTER_VALUES = 100;
+
 /** The date columns the list filters by, each as an inclusive `From`/`To`
  *  pair of `yyyy-MM-dd` request keys (`<key>From`, `<key>To`). */
 export const PROJECT_DATE_FILTER_KEYS = [
@@ -76,6 +93,12 @@ export interface ProjectFilters extends DateRangeFilters {
   regions: string[];
   /** The onboarding owner, any of these platform user ids. */
   onboardingOwnerIds: string[];
+  /** Projects running any of these products (ids) in an active deployment. */
+  productIds: string[];
+  /** ...and any of these product versions (ids); chosen from the versions of `productIds`. */
+  productVersionIds: string[];
+  /** ...in a deployment of any of these types (see {@link PROJECT_DEPLOYMENT_TYPES}). */
+  deploymentTypes: string[];
   /** The onboarding owner, any of these emails; only arrives from a widget click-through. */
   onboardingOwnerEmails: string[];
 }
@@ -87,6 +110,9 @@ export const EMPTY_PROJECT_FILTERS: ProjectFilters = {
   excludeClosureStates: [],
   regions: [],
   onboardingOwnerIds: [],
+  productIds: [],
+  productVersionIds: [],
+  deploymentTypes: [],
   onboardingOwnerEmails: [],
   endDateFrom: "",
   endDateTo: "",
@@ -116,6 +142,9 @@ export const PROJECT_FILTER_PARAM_KEYS: readonly string[] = [
   "regions",
   "onboardingOwnerIds",
   "onboardingOwnerEmails",
+  "productIds",
+  "productVersionIds",
+  "deploymentTypes",
   ...DATE_BOUND_KEYS,
 ];
 
@@ -123,6 +152,10 @@ export const PROJECT_FILTER_PARAM_KEYS: readonly string[] = [
  *  comma-separated lists with each value's own `%` and `,` escaped (so a
  *  region holding a comma stays one value), and sent as they are. */
 const FREE_LIST_KEYS = ["regions", "onboardingOwnerIds", "onboardingOwnerEmails"] as const;
+
+/** The product, version and deployment type lists: ids and fixed values with no
+ *  comma in them, so they are written as plain comma-separated lists. */
+const DEPLOYMENT_FILTER_KEYS = ["productIds", "productVersionIds", "deploymentTypes"] as const;
 
 /** Escapes the list separator and the escape character inside one value. */
 const encodeListValue = (v: string): string => v.replace(/%/g, "%25").replace(/,/g, "%2C");
@@ -150,6 +183,26 @@ function parseCsv(raw: string | null): string[] {
  *  rather than sent to be rejected. */
 function parseClosureStates(raw: string | null): string[] {
   return parseCsv(raw).filter((s) => (PROJECT_CLOSURE_STATES as readonly string[]).includes(s));
+}
+
+/** Only well-formed ids, lower-cased (the API's own spelling, which is what the
+ *  pickers compare against, so an upper-case id from a shared link still matches):
+ *  the search answers 400 for anything else, so a stale or hand-edited value is
+ *  dropped rather than sent. Cut to the search's limit. */
+function parseIds(raw: string | null): string[] {
+  return parseCsv(raw)
+    .filter((s) => UUID_RE.test(s))
+    .map((s) => s.toLowerCase())
+    .slice(0, MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
+}
+
+/** Only the known deployment types, in lower case. */
+function parseDeploymentTypes(raw: string | null): string[] {
+  const known = PROJECT_DEPLOYMENT_TYPES as readonly string[];
+  return parseCsv(raw)
+    .map((s) => s.toLowerCase())
+    .filter((s) => known.includes(s))
+    .slice(0, MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
 }
 
 /** Case, hyphen, underscore and space are ignored by the search endpoint's
@@ -183,6 +236,9 @@ export function readProjectFilters(params: URLSearchParams): ProjectFilters {
     onboardingStatus: parseOnboardingStatuses(params.get("onboardingStatus")),
     closureStates: parseClosureStates(params.get("closureStates")),
     excludeClosureStates: parseClosureStates(params.get("excludeClosureStates")),
+    productIds: parseIds(params.get("productIds")),
+    productVersionIds: parseIds(params.get("productVersionIds")),
+    deploymentTypes: parseDeploymentTypes(params.get("deploymentTypes")),
   };
   for (const k of FREE_LIST_KEYS) out[k] = parseFreeList(params.get(k));
   const single = parseClosureStates(params.get("closureStatus"));
@@ -213,6 +269,9 @@ export function writeProjectFilters(
   for (const k of FREE_LIST_KEYS) {
     if (filters[k].length > 0) next.set(k, filters[k].map(encodeListValue).join(","));
   }
+  for (const k of DEPLOYMENT_FILTER_KEYS) {
+    if (filters[k].length > 0) next.set(k, filters[k].join(","));
+  }
   for (const k of DATE_BOUND_KEYS) {
     if (filters[k]) next.set(k, filters[k]);
   }
@@ -231,6 +290,9 @@ export function projectFiltersToRequest(
   for (const k of FREE_LIST_KEYS) {
     if (filters[k].length > 0) out[k] = filters[k];
   }
+  for (const k of DEPLOYMENT_FILTER_KEYS) {
+    if (filters[k].length > 0) out[k] = filters[k];
+  }
   for (const k of DATE_BOUND_KEYS) {
     if (filters[k]) out[k] = filters[k];
   }
@@ -246,6 +308,9 @@ export function countActiveProjectFilters(filters: ProjectFilters): number {
   if (filters.closureStatus) n++;
   if (filters.excludeClosureStates.length > 0) n++;
   for (const k of FREE_LIST_KEYS) {
+    if (filters[k].length > 0) n++;
+  }
+  for (const k of DEPLOYMENT_FILTER_KEYS) {
     if (filters[k].length > 0) n++;
   }
   for (const k of PROJECT_DATE_FILTER_KEYS) {
@@ -267,7 +332,8 @@ function dateRangeLabel(label: string, from: string, to: string): string {
 
 /** One removable chip per active filter. `withBuilderRows` false
  *  limits it to the filters the builder has no row for, since with the
- *  builder open a chip would duplicate its row. `ownerName` names an
+ *  builder open a chip would duplicate its row. Product, version, deployment
+ *  type and project state have no chip: their pickers are always visible. `ownerName` names an
  *  onboarding owner by id when it is known (else the chip counts them). */
 export function buildProjectFilterChips(
   filters: ProjectFilters,
@@ -319,13 +385,6 @@ export function buildProjectFilterChips(
         ? `Onboarding owner: ${names.join(", ")}`
         : `Onboarding owner: ${filters.onboardingOwnerIds.length} selected`,
       onRemove: (f) => ({ ...f, onboardingOwnerIds: [] }),
-    });
-  }
-  if (filters.closureStates.length > 0) {
-    chips.push({
-      key: "closureStates",
-      label: `Project state: ${filters.closureStates.join(", ")}`,
-      onRemove: (f) => ({ ...f, closureStates: [] }),
     });
   }
   for (const k of PROJECT_DATE_FILTER_KEYS) {

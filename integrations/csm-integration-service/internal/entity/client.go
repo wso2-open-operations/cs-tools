@@ -38,6 +38,14 @@ type ctxKey string
 
 const correlationIDKey ctxKey = "x-csm-correlation-id" // #nosec G101 -- context map key, not a credential
 
+// userAgentHeader carries the calling application's sanitized User-Agent to
+// entity-service.
+const userAgentHeader = "X-CSM-User-Agent"
+
+// userAgentKey keys the caller's sanitized User-Agent in a context. It is
+// forwarded to entity-service only, never to another service.
+const userAgentKey ctxKey = "x-csm-user-agent"
+
 // WithCorrelationID returns a copy of ctx carrying the correlation ID to be
 // forwarded as X-CSM-Correlation-ID on every outgoing entity request.
 func WithCorrelationID(ctx context.Context, id string) context.Context {
@@ -53,6 +61,19 @@ func correlationIDFromContext(ctx context.Context) string {
 // the other upstream clients (alertcore) to forward too; "" when there is none.
 func CorrelationIDFromContext(ctx context.Context) string {
 	return correlationIDFromContext(ctx)
+}
+
+// WithUserAgent returns a copy of ctx carrying the caller's sanitized
+// User-Agent to be forwarded as X-CSM-User-Agent on every outgoing entity
+// request. This service's own requests carry a Go HTTP client User-Agent, so
+// without it entity-service could not tell which application made the call.
+func WithUserAgent(ctx context.Context, ua string) context.Context {
+	return context.WithValue(ctx, userAgentKey, ua)
+}
+
+func userAgentFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(userAgentKey).(string)
+	return v
 }
 
 // Config holds the configuration for the entity service client.
@@ -113,6 +134,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	}
 	if id := correlationIDFromContext(ctx); id != "" {
 		req.Header.Set("X-CSM-Correlation-ID", id)
+	}
+	if ua := userAgentFromContext(ctx); ua != "" {
+		req.Header.Set(userAgentHeader, ua)
 	}
 
 	resp, err := c.http.Do(req)

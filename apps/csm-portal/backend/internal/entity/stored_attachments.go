@@ -74,6 +74,9 @@ func (c *CustomerEntityClient) fileRequest(ctx context.Context, method, path str
 	if id := correlationIDFromContext(ctx); id != "" {
 		req.Header.Set("X-CSM-Correlation-ID", id)
 	}
+	if ua := userAgentFromContext(ctx); ua != "" {
+		req.Header.Set(userAgentHeader, ua)
+	}
 	return req, nil
 }
 

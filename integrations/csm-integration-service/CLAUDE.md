@@ -182,7 +182,7 @@ the reshaping logic is needed again.
 
 ## Middleware chain
 
-`SecurityHeaders → CorrelationID → Logger → Mux`
+`SecurityHeaders → CorrelationID → UserAgent → Logger → Mux`
 
 Requests under `/product-api/` then pass `Deadline` (20s, `productapi.RequestBudget`)
 and the CSM Product API's own mux, with the prefix stripped (`productapi.Mount`).
@@ -197,12 +197,21 @@ and the CSM Product API's own mux, with the prefix stripped (`productapi.Mount`)
   double-prefixing an ID that already has it; stores the ID in context for the
   slog handler and for the entity client to forward; echoes the ID in the
   response header
+- `UserAgent` (`internal/middleware/useragent.go`): sanitizes the request's
+  `User-Agent` (`SanitizeUserAgent`: printable ASCII only, anything else becomes
+  `?`; cut at 256 characters with a trailing `...`), stores it in context for the
+  slog handler (every record carries `userAgent`) and for the entity client, which
+  sends it to entity-service as `X-CSM-User-Agent` so its access log names the
+  calling application, not this service's HTTP client. It is a caller-controlled
+  header, so only the sanitized value is logged or forwarded, and only to
+  entity-service (not the product API or any other upstream). A new outgoing
+  entity-service request builder must set it beside `X-CSM-Correlation-ID`
 - `Logger` (`internal/middleware/logger.go`): logs every completed request (method,
   path, status, elapsed) via slog
 
 `middleware.ConfigureLogger()` must be called at startup — it wraps the default slog
 handler so every `slog.*Context(r.Context(), …)` call automatically includes
-`correlationID=<id>` when the context carries one.
+`correlationID=<id>` (and `userAgent=<value>`) when the context carries one.
 
 ## Upstream service modules
 

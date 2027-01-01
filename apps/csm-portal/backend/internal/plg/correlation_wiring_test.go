@@ -45,6 +45,7 @@ import (
 // would be empty.
 func TestRegister_WiresCorrelationForwardingAroundIdentity(t *testing.T) {
 	const sentID = "99999999-8888-7777-6666-555555555555"
+	const sentUserAgent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/126.0"
 
 	// Guarded because the handler writes on the server's goroutine while the
 	// loop below both resets and reads on the test's own — two writers, not one.
@@ -52,14 +53,19 @@ func TestRegister_WiresCorrelationForwardingAroundIdentity(t *testing.T) {
 	// transport rather than the memory model, and `make test` runs -race with
 	// `make build` depending on it.
 	var (
-		mu               sync.Mutex
-		receivedByEntity string
+		mu                        sync.Mutex
+		receivedByEntity          string
+		userAgentReceivedByEntity string
 	)
-	setReceived := func(v string) { mu.Lock(); defer mu.Unlock(); receivedByEntity = v }
-	getReceived := func() string { mu.Lock(); defer mu.Unlock(); return receivedByEntity }
+	setReceived := func(v, ua string) { mu.Lock(); defer mu.Unlock(); receivedByEntity, userAgentReceivedByEntity = v, ua }
+	getReceived := func() (string, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		return receivedByEntity, userAgentReceivedByEntity
+	}
 
 	entity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setReceived(r.Header.Get("X-CSM-Correlation-ID"))
+		setReceived(r.Header.Get("X-CSM-Correlation-ID"), r.Header.Get("X-CSM-User-Agent"))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"products":[]}`))
 	}))
@@ -94,20 +100,27 @@ func TestRegister_WiresCorrelationForwardingAroundIdentity(t *testing.T) {
 	}
 
 	for _, rt := range all {
-		setReceived("")
+		setReceived("", "")
 		req := httptest.NewRequest(rt.method, rt.path, strings.NewReader("{}"))
 		req.Header.Set("X-CSM-Correlation-ID", sentID)
+		req.Header.Set("User-Agent", sentUserAgent)
 		// admin satisfies both PermUsePlg and PermManagePlaybooks, so every
 		// route reaches the chain rather than stopping at a 403.
 		user := &csm.UserInfo{Email: "adm@example.com", UserID: "sub-1", Roles: []string{"adm"}}
 		req = req.WithContext(csm.WithUserInfo(req.Context(), user))
 
-		// csm.CorrelationID in front, exactly as cmd/server/main.go mounts it.
-		csm.CorrelationID(mux).ServeHTTP(httptest.NewRecorder(), req)
+		// csm.CorrelationID and csm.UserAgent in front, exactly as
+		// cmd/server/main.go mounts them.
+		csm.CorrelationID(csm.UserAgent(mux)).ServeHTTP(httptest.NewRecorder(), req)
 
-		if got := getReceived(); got != sentID {
+		gotID, gotUA := getReceived()
+		if gotID != sentID {
 			t.Errorf("%s %s: entity service received correlation id %q, want %q",
-				rt.method, rt.path, got, sentID)
+				rt.method, rt.path, gotID, sentID)
+		}
+		if gotUA != sentUserAgent {
+			t.Errorf("%s %s: entity service received User-Agent %q, want %q",
+				rt.method, rt.path, gotUA, sentUserAgent)
 		}
 	}
 }

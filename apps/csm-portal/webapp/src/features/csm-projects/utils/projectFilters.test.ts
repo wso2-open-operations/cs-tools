@@ -19,6 +19,7 @@ import {
   buildProjectFilterChips,
   countActiveProjectFilters,
   EMPTY_PROJECT_FILTERS,
+  MAX_PROJECT_DEPLOYMENT_FILTER_VALUES,
   projectFiltersToRequest,
   readProjectFilters,
   writeProjectFilters,
@@ -26,6 +27,10 @@ import {
 } from "@features/csm-projects/utils/projectFilters";
 
 const read = (qs: string): ProjectFilters => readProjectFilters(new URLSearchParams(qs));
+
+const PRODUCT_A = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
+const PRODUCT_B = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb";
+const VERSION_A = "cccccccc-3333-4333-8333-cccccccccccc";
 
 describe("readProjectFilters", () => {
   it("is empty for a bare URL", () => {
@@ -92,6 +97,9 @@ describe("writeProjectFilters / projectFiltersToRequest round trip", () => {
     regions: ["APAC", "EU"],
     onboardingOwnerIds: ["11111111-1111-1111-1111-111111111111"],
     onboardingOwnerEmails: ["owner@example.com"],
+    productIds: [PRODUCT_A, PRODUCT_B],
+    productVersionIds: [VERSION_A],
+    deploymentTypes: ["primary_production", "qa"],
     endDateFrom: "2026-01-01",
     endDateTo: "2026-12-31",
     onboardingStartDateFrom: "2026-02-01",
@@ -121,6 +129,9 @@ describe("writeProjectFilters / projectFiltersToRequest round trip", () => {
     expect(params.get("regions")).toBe("APAC,EU");
     expect(params.get("onboardingOwnerIds")).toBe("11111111-1111-1111-1111-111111111111");
     expect(params.get("onboardingOwnerEmails")).toBe("owner@example.com");
+    expect(params.get("productIds")).toBe(`${PRODUCT_A},${PRODUCT_B}`);
+    expect(params.get("productVersionIds")).toBe(VERSION_A);
+    expect(params.get("deploymentTypes")).toBe("primary_production,qa");
     expect(params.get("goLivePlanDateFrom")).toBe("2026-03-01");
     expect(params.get("productionReadinessCompletionDateTo")).toBe("2026-06-30");
   });
@@ -137,6 +148,55 @@ describe("writeProjectFilters / projectFiltersToRequest round trip", () => {
     const params = writeProjectFilters(new URLSearchParams("keep=1&goLiveDateFrom=2026-01-01"), EMPTY_PROJECT_FILTERS);
     expect(params.toString()).toBe("keep=1");
   });
+});
+
+describe("product, version and deployment type filters", () => {
+  it("reads well-formed ids and known deployment types, dropping anything else", () => {
+    // An upper-case id from a shared link is lower-cased, the API's spelling, so the
+    // version picker (which compares exactly) does not mistake it for a stale one.
+    expect(read(`productIds=${PRODUCT_A},not-a-uuid,${PRODUCT_B.toUpperCase()}`).productIds).toEqual([PRODUCT_A, PRODUCT_B]);
+    expect(read(`productVersionIds=${VERSION_A.toUpperCase()}`).productVersionIds).toEqual([VERSION_A]);
+    expect(read("productVersionIds=5.2.0").productVersionIds).toEqual([]);
+    expect(read("deploymentTypes=QA,Primary_Production,production,uat").deploymentTypes).toEqual([
+      "qa",
+      "primary_production",
+      "uat",
+    ]);
+  });
+
+  it("cuts a list from the URL to the search's limit, which would answer 400 for more", () => {
+    const ids = Array.from({ length: MAX_PROJECT_DEPLOYMENT_FILTER_VALUES + 5 }, (_, i) => `aaaaaaaa-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    expect(read(`productIds=${ids.join(",")}`).productIds).toHaveLength(MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
+    expect(read(`productVersionIds=${ids.join(",")}`).productVersionIds).toHaveLength(MAX_PROJECT_DEPLOYMENT_FILTER_VALUES);
+  });
+
+  it("sends them to the search under the request's own names, omitting empty lists", () => {
+    const f: ProjectFilters = { ...EMPTY_PROJECT_FILTERS, productIds: [PRODUCT_A], deploymentTypes: ["uat"] };
+    expect(projectFiltersToRequest(f)).toEqual({ productIds: [PRODUCT_A], deploymentTypes: ["uat"] });
+    expect(projectFiltersToRequest(EMPTY_PROJECT_FILTERS)).not.toHaveProperty("productVersionIds");
+  });
+
+  it("counts each of the three lists once", () => {
+    const f: ProjectFilters = {
+      ...EMPTY_PROJECT_FILTERS,
+      productIds: [PRODUCT_A, PRODUCT_B],
+      productVersionIds: [VERSION_A],
+      deploymentTypes: ["qa", "uat"],
+    };
+    expect(countActiveProjectFilters(f)).toBe(3);
+  });
+
+  it("has no chip for them: their pickers are always visible", () => {
+    const f: ProjectFilters = {
+      ...EMPTY_PROJECT_FILTERS,
+      productIds: [PRODUCT_A],
+      productVersionIds: [VERSION_A],
+      deploymentTypes: ["qa"],
+      closureStates: ["Open"],
+    };
+    expect(buildProjectFilterChips(f, true)).toEqual([]);
+  });
+
 });
 
 describe("countActiveProjectFilters", () => {

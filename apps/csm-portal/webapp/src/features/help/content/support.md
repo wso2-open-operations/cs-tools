@@ -126,11 +126,41 @@ escalating, optional when de-escalating — and posts a case work note recording
 automatically. Escalating needs an escalation-capable role (admin, CS engineer or escalator). De-escalating is
 restricted to the case's ABT team lead (the lead of the account's CRE team), and needs no
 special role: the **De-escalate** button shows for you if you're one of them, and only then
-(holding an escalation role doesn't substitute). It always returns the case to EL0. Escalation is a ServiceNow data source
-feature only; a non-ServiceNow-backed case shows no escalation level at all. The Cases list
+(holding an escalation role doesn't substitute). It always returns the case to EL0. The Cases list
 also has an optional **Escalation** column
 (via **Customise columns**) that shows the level badge for escalated cases only, left blank for
 everything else.
+
+## Call requests
+
+The **Call requests** tab on a case tracks calls with the customer. The list shows open calls by
+default; use **Filter by state** to see finished ones.
+
+**Create call request** raises one on the customer's behalf. Give a duration (15 to 240 minutes),
+a reason, and one to three preferred times in your own timezone. Each time needs some notice,
+depending on severity: 15 minutes for S0, 30 for S1, 1 hour for S2, 90 minutes for S3, 2 hours
+for S4, and 5 hours if the severity isn't set.
+
+A call can be created, scheduled or rescheduled only while the case is Work in progress,
+Awaiting info, Waiting on WSO2, Solution proposed or Reopened. What you can do with a call
+depends on its state:
+
+- **Pending on WSO2**: **schedule** it (pick a preferred time or enter another, set the duration
+  and optionally an assignee) or **reject** it, with an optional reason.
+- **Pending on customer**: you can only **cancel** it.
+- **Scheduled**: **reschedule** it, mark it completed, or cancel it. Cancelling needs a reason.
+- **Notes pending**: **send call notes** (notes are required; action items, plan, attendees and
+  actual duration are optional) or mark it completed without notes. Either one concludes the
+  call.
+
+Rejected, canceled and concluded calls have no further actions, and on a closed case the list is
+read-only.
+
+## Internal Git issues
+
+**Raise internal Git issue…**, in the case's **More** menu, files an internal issue from the case.
+It is available only while the case is Open, Work in progress, Waiting on WSO2 or Reopened, so it
+is disabled on closed cases and also while a case is Awaiting info or has a solution proposed.
 
 ## Watchers
 

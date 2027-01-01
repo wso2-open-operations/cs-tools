@@ -110,6 +110,15 @@ type WebSocketHandler struct {
 	entity  entityCommentCreator
 	auth    wsTokenValidator
 	upgrade websocket.Upgrader
+	// staff exempts WSO2 staff from the restricted-project refusal, as entity-service
+	// leaves them unrestricted. nil treats every caller as a customer.
+	staff middleware.StaffChecker
+}
+
+// WithStaffChecker returns h with the staff exemption set.
+func (h *WebSocketHandler) WithStaffChecker(c middleware.StaffChecker) *WebSocketHandler {
+	h.staff = c
+	return h
 }
 
 // NewWebSocketHandler creates a WebSocketHandler backed by the given AI chat
@@ -279,11 +288,21 @@ func (h *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 	// Resolved once here, not per message: projectID is fixed for the lifetime
 	// of the connection. Failing before the upgrade also means the caller gets a
 	// real HTTP status instead of an immediate WebSocket close.
-	project, err := h.entity.GetProject(ctx, projectID)
+	//
+	// Asked with suspended projects visible, so a suspended project is answered
+	// with its own 403 instead of a 404 (every other entity-service call leaves
+	// suspended projects out); messages on the open socket are checked again, see
+	// projectOpen.
+	project, err := h.entity.GetProject(entity.WithSuspendedProjectsVisible(ctx), projectID)
 	if err != nil {
 		slog.ErrorContext(ctx, "websocket: failed to resolve project account",
 			"userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to open the chat connection.")
+		return
+	}
+	if isProjectSuspended(project) {
+		slog.WarnContext(ctx, "request blocked: project is suspended", "userID", user.UserID, "projectID", projectID, "path", r.URL.Path)
+		writeError(w, http.StatusForbidden, "This project is suspended.")
 		return
 	}
 	// Fall back to the project ID when entity-service reports no account, which
@@ -342,6 +361,14 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 	if isPing {
 		ts := strconv.FormatInt(time.Now().Unix(), 10)
 		_ = writeWSJSON(conn, wsEvent{Type: "pong", TS: ts})
+		return
+	}
+
+	// A project can be suspended while a socket is open, and the connection check
+	// above ran only once. Every message past the ping (a chat turn or a side
+	// channel) confirms the project is still open before anything reaches the AI
+	// agent or entity-service.
+	if !h.projectOpen(ctx, conn, user, projectID) {
 		return
 	}
 
@@ -524,6 +551,33 @@ func (h *WebSocketHandler) handleMessage(ctx context.Context, conn *websocket.Co
 			slog.ErrorContext(ctx, "entity UpdateConversation failed to auto-resolve", "userID", user.UserID, "conversationID", conversationID, "err", summarizeErr(err))
 		}
 	}
+}
+
+// projectOpen reports whether the connection's project still accepts messages. A
+// suspended or restricted project, or a lookup that fails, refuses the message (fail closed) with
+// an error event, and the AI agent is never called. The read is live: the socket
+// can outlive the suspension by hours.
+func (h *WebSocketHandler) projectOpen(ctx context.Context, conn *websocket.Conn, user *middleware.UserInfo, projectID string) bool {
+	project, err := h.entity.GetProject(entity.WithSuspendedProjectsVisible(ctx), projectID)
+	if err != nil {
+		slog.WarnContext(ctx, "websocket: could not confirm the project is open; message refused",
+			"userID", user.UserID, "projectID", projectID, "err", summarizeErr(err))
+		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "Failed to process message."})
+		return false
+	}
+	if isProjectSuspended(project) {
+		slog.WarnContext(ctx, "request blocked: project is suspended", "userID", user.UserID, "projectID", projectID, "path", "/ws")
+		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "This project is suspended."})
+		return false
+	}
+	// A chat turn writes (a conversation and its comments), and a restricted
+	// project can be read but not changed.
+	if isProjectRestricted(project) && !middleware.CallerIsStaff(ctx, h.staff) {
+		slog.WarnContext(ctx, "request blocked: project is restricted", "userID", user.UserID, "projectID", projectID, "path", "/ws")
+		_ = writeWSJSON(conn, wsEvent{Type: "error", Message: "This project is restricted."})
+		return false
+	}
+	return true
 }
 
 // conversationAllowed reports whether a conversation id supplied by the client

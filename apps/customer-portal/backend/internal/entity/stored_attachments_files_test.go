@@ -171,3 +171,27 @@ func TestFileClientHasNoTotalTimeout(t *testing.T) {
 		t.Errorf("ordinary client timeout = %v, want %v", c.http.Timeout, DefaultTimeout)
 	}
 }
+
+// The streaming calls build their own requests, so they must carry the same
+// caller headers as every other entity-service call.
+func TestFileRequest_CarriesSuspendedExclusionAndUserAgent(t *testing.T) {
+	c := NewClient(Config{BaseURL: "http://entity.invalid", TokenURL: "http://entity.invalid/token", ClientID: "c", ClientSecret: "s"})
+	ctx := WithUserAgent(context.Background(), "browser/1.0")
+	req, err := c.fileRequest(ctx, http.MethodGet, "/attachments/download/a/content", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := req.Header.Get(excludeSuspendedProjectsHeader); got != "true" {
+		t.Errorf("%s = %q, want \"true\"", excludeSuspendedProjectsHeader, got)
+	}
+	if got := req.Header.Get(userAgentHeader); got != "browser/1.0" {
+		t.Errorf("%s = %q", userAgentHeader, got)
+	}
+	req, err = c.fileRequest(WithSuspendedProjectsVisible(context.Background()), http.MethodGet, "/x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := req.Header.Get(excludeSuspendedProjectsHeader); got != "" {
+		t.Errorf("%s = %q on a context that may see suspended projects", excludeSuspendedProjectsHeader, got)
+	}
+}

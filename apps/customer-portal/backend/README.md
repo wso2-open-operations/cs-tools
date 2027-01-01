@@ -7,10 +7,10 @@ A backend-for-frontend
 This is a work in progress — only the 104 routes listed below are implemented so far, across
 entity-service, the WSO2 Updates service, SCIM, the AI chat agent, the product-consumption
 service, the registry (robot-account) service, and the project-contact onboarding service (six
-more separate services — see [CLAUDE.md](./CLAUDE.md#the-ai-chat-agent),
-[CLAUDE.md](./CLAUDE.md#the-product-consumption-service),
-[CLAUDE.md](./CLAUDE.md#the-registry-service), and
-[CLAUDE.md](./CLAUDE.md#the-project-contact-onboarding-service)). Everything else the existing
+more separate services — see [agent notes](./docs/agent-notes/upstream-services.md#the-ai-chat-agent),
+[agent notes](./docs/agent-notes/upstream-services.md#the-product-consumption-service),
+[agent notes](./docs/agent-notes/upstream-services.md#the-registry-service), and
+[agent notes](./docs/agent-notes/upstream-services.md#the-project-contact-onboarding-service)). Everything else the existing
 backend exposes still needs a Go handler; add them following the pattern described in
 [CLAUDE.md](./CLAUDE.md#adding-a-new-endpoint).
 
@@ -135,7 +135,7 @@ Work item, comment-image and deployment attachments are stored in Azure Blob Sto
 
 ### AI chat agent
 
-A separate Python service (not entity-service) — see [CLAUDE.md](./CLAUDE.md#the-ai-chat-agent).
+A separate Python service (not entity-service) — see [agent notes](./docs/agent-notes/upstream-services.md#the-ai-chat-agent).
 
 | Variable | Description |
 |---|---|
@@ -146,7 +146,7 @@ A separate Python service (not entity-service) — see [CLAUDE.md](./CLAUDE.md#t
 
 ### Product-consumption service
 
-Not entity-service — see [CLAUDE.md](./CLAUDE.md#the-product-consumption-service). The
+Not entity-service — see [agent notes](./docs/agent-notes/upstream-services.md#the-product-consumption-service). The
 subscription/license API and the usage-tracking API are two independently configurable base URLs,
 so set both here too.
 
@@ -155,12 +155,12 @@ so set both here too.
 | `PRODUCT_CONSUMPTION_SUBSCRIPTION_URL` | Base URL of the subscription/license API |
 | `PRODUCT_CONSUMPTION_TRACKING_BASE_URL` | Base URL of the usage-tracking API (optional — falls back to `PRODUCT_CONSUMPTION_SUBSCRIPTION_URL` when unset) |
 | `PRODUCT_CONSUMPTION_SCOPES` | Comma-separated OAuth2 scopes (optional) |
-| `PRODUCT_CONSUMPTION_LICENSE_MODE` | `service` (default when unset) or `legacy`; see CLAUDE.md. Any other value fails startup |
-| `PRODUCT_CONSUMPTION_USAGE_IMPORT_MODE` | `service` (default when unset) or `legacy`, independent of the license mode; see CLAUDE.md. Any other value fails startup |
+| `PRODUCT_CONSUMPTION_LICENSE_MODE` | `service` (default when unset) or `legacy`; see [docs/agent-notes/upstream-services.md](docs/agent-notes/upstream-services.md). Any other value fails startup |
+| `PRODUCT_CONSUMPTION_USAGE_IMPORT_MODE` | `service` (default when unset) or `legacy`, independent of the license mode; see [docs/agent-notes/upstream-services.md](docs/agent-notes/upstream-services.md). Any other value fails startup |
 
 ### Registry service
 
-A separate service (not entity-service) — see [CLAUDE.md](./CLAUDE.md#the-registry-service).
+A separate service (not entity-service) — see [agent notes](./docs/agent-notes/upstream-services.md#the-registry-service).
 
 | Variable | Description |
 |---|---|
@@ -170,7 +170,7 @@ A separate service (not entity-service) — see [CLAUDE.md](./CLAUDE.md#the-regi
 ### Project-contact onboarding service
 
 A separate service (not entity-service, not SCIM) — see
-[CLAUDE.md](./CLAUDE.md#the-project-contact-onboarding-service).
+[agent notes](./docs/agent-notes/upstream-services.md#the-project-contact-onboarding-service).
 
 | Variable | Description |
 |---|---|
@@ -190,12 +190,12 @@ A separate service (not entity-service, not SCIM) — see
 
 ### ServiceNow-to-CSM cutover
 
-Every flag for that cutover is named `CSM_MIGRATION_*`, is opt-in (on only when the value is exactly `true`), and is off in every environment until cutover day. Off means the portal behaves exactly as it does today: the guarded code is never entered, so no extra request leaves the process.
+Every flag for that cutover is named `CSM_MIGRATION_*` and is on unless the value is `false` (trimmed, any case), so leaving one unset turns it on. Set it to `false` to roll back: the guarded code is then never entered, so no extra request leaves the process.
 
 | Variable | Description |
 |---|---|
-| `CSM_MIGRATION_FIRST_ACCESS_ENABLED` | After a profile load, ask entity-service (`POST /users/me/memberships/register`) to complete the caller's onboarding: clear their Salesforce lockout flag, set the membership to `REGISTERED`, refresh the CSM database. Runs after the response is written, on its own context; a failure is logged and dropped. entity-service only registers that route when its own `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` and membership-ingest flags are on |
-| `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` | Read the project contact list (`GET /projects/{id}/contacts`) and the admin check behind every contact write from the CSM database through entity-service, and send the writes (invite, role change, remove, and `POST /projects/{id}/contacts/{email}/resend-invitation`) to entity-service, which updates Postgres and Salesforce in one transaction. The invite pre-check `POST /projects/{id}/contacts/validate` asks entity-service's invitation dry run, which runs the same checks as the invite and writes nothing. Off, the list, validate, invite, role change and remove go to the pre-cutover onboarding service unchanged and resend answers `404`. entity-service only registers these routes when its own `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is on |
+| `CSM_MIGRATION_FIRST_ACCESS_ENABLED` | **On unless `false`.** After a profile load, ask entity-service (`POST /users/me/memberships/register`) to complete the caller's onboarding: clear their Salesforce lockout flag, set the membership to `REGISTERED`, refresh the CSM database. Runs after the response is written, on its own context; a failure is logged and dropped. entity-service only registers that route when its own `CSM_MIGRATION_MEMBERSHIP_REGISTRATION_ENABLED` and membership-ingest flags are on |
+| `CSM_MIGRATION_PORTAL_CONTACTS_ENABLED` | **On unless `false`.** Read the project contact list (`GET /projects/{id}/contacts`) and the admin check behind every contact write from the CSM database through entity-service, and send the writes (invite, role change, remove, and `POST /projects/{id}/contacts/{email}/resend-invitation`) to entity-service, which updates Postgres and Salesforce in one transaction. The invite pre-check `POST /projects/{id}/contacts/validate` asks entity-service's invitation dry run, which runs the same checks as the invite and writes nothing. Off, the list, validate, invite, role change and remove go to the pre-cutover onboarding service unchanged and resend answers `404`. entity-service only registers these routes when its own `CSM_MIGRATION_PORTAL_WRITES_ENABLED` is on |
 
 ### Server
 
@@ -290,6 +290,7 @@ backend/
 │   ├── middleware/
 │   │   ├── auth.go              # JWT validation; injects UserInfo into context
 │   │   ├── correlation.go       # X-CSM-Correlation-ID propagation + slog enrichment
+│   │   ├── useragent.go         # sanitized User-Agent: slog field + X-CSM-User-Agent to entity-service
 │   │   ├── logger.go            # Per-request access log
 │   │   └── security_headers.go  # X-Content-Type-Options, CSP, HSTS on every response
 │   └── handler/
@@ -344,7 +345,7 @@ backend/
 - `POST /projects/{id}/cases/search` — search a project's cases
 - `GET /cases/{id}` — get case by ID
 - `POST /cases` — create a case
-- `PATCH /cases/{id}` — update a case (restricted, customer-safe field subset — see CLAUDE.md)
+- `PATCH /cases/{id}` — update a case (restricted, customer-safe field subset — see [docs/agent-notes/response-shaping-details.md](docs/agent-notes/response-shaping-details.md))
 - `POST /cases/{id}/comments` — add a comment to a case (always a plain customer comment)
 - `GET /cases/{id}/feedback` — get feedback previously submitted for a case (ServiceNow data source only)
 - `POST /cases/{id}/feedback` — submit feedback for a case (ServiceNow data source only)
@@ -366,12 +367,12 @@ backend/
 - `POST /change-requests` — create a change request (ServiceNow data source only)
 - `POST /projects/{id}/change-requests/search` — search a project's change requests (ServiceNow data source only)
 - `GET /change-requests/{id}` — get change request by ID (ServiceNow data source only); carries `customerCanAnswer`, the signed-in customer's own "may I approve / reject (or confirm / fail the review of) this now" (absent, not false, when entity-service did not compute it — see CLAUDE.md) and `customerProposal`, the time a customer proposed and WSO2's answer (`pending` / `agreed` / `disagreed` / `unanswered`)
-- `PATCH /change-requests/{id}` — update a change request (restricted, customer-safe field subset — see CLAUDE.md; ServiceNow data source only)
+- `PATCH /change-requests/{id}` — update a change request (restricted, customer-safe field subset — see [docs/agent-notes/response-shaping-details.md](docs/agent-notes/response-shaping-details.md); ServiceNow data source only)
 - `GET /change-requests/{id}/approvals` — get a change request's approval stages (ServiceNow data source only)
 - `POST /change-requests/{id}/approvals/decision` — approve/reject the caller's own pending approval (ServiceNow data source only)
 - `POST /cases/{caseId}/call-requests` — create a call request for a case (ServiceNow data source only)
 - `POST /cases/{caseId}/call-requests/search` — search a case's call requests (ServiceNow data source only)
-- `PATCH /cases/{caseId}/call-requests/{id}` — update a call request (restricted, excludes agent-only fields — see CLAUDE.md; ServiceNow data source only)
+- `PATCH /cases/{caseId}/call-requests/{id}` — update a call request (restricted, excludes agent-only fields — see [docs/agent-notes/response-shaping-details.md](docs/agent-notes/response-shaping-details.md); ServiceNow data source only)
 - `GET /products` — browse products, paginated via `class`/`offset`/`limit` query params (`class` is accepted but not forwarded — entity-service has no class filter)
 - `POST /products/search` — search products
 - `POST /products/{id}/versions/search` — search a product's versions
@@ -395,7 +396,7 @@ backend/
 - `GET /conversations/{id}/messages` — get a conversation's messages (backed by generic comment search)
 - `POST /projects/{projectId}/conversations/{conversationId}/messages` — send a follow-up message on an existing conversation
 - `GET /projects/{id}/conversations/{conversationId}/summary` — get a conversation's summary via the AI chat agent
-- `GET /ws?sessionId={projectId}` — WebSocket: real-time AI chat proxy for an existing conversation (starting a brand-new conversation over this connection isn't supported — use `POST /projects/{id}/conversations` first, see CLAUDE.md). **Served on `WS_PORT` (8081), not `PORT`, and authenticated via the `Sec-WebSocket-Protocol` header rather than `x-jwt-assertion` — see CLAUDE.md for why.**
+- `GET /ws?sessionId={projectId}` — WebSocket: real-time AI chat proxy for an existing conversation (starting a brand-new conversation over this connection isn't supported — use `POST /projects/{id}/conversations` first, see [docs/agent-notes/upstream-services.md](docs/agent-notes/upstream-services.md)). **Served on `WS_PORT` (8081), not `PORT`, and authenticated via the `Sec-WebSocket-Protocol` header rather than `x-jwt-assertion` — see CLAUDE.md for why.**
 - `POST /projects/{projectId}/deployments/{deploymentId}/license` — provision (or resume provisioning) and return a deployment's license via the product-consumption service
 - `POST /deployment-usages` — import a deployment-usage zip file (raw binary body, `Content-Type: application/zip`) via the product-consumption service
 - `GET /updates/product-update-levels` — list product update levels
@@ -421,7 +422,7 @@ backend/
 
 Full request/response schemas are documented in [openapi.yaml](./openapi.yaml). All entity-service
 and SCIM response shapes are portal-owned DTOs (see `internal/dto`) — the raw upstream response is
-never returned verbatim; see [CLAUDE.md](./CLAUDE.md#response-shaping) for what is deliberately
+never returned verbatim; see [CLAUDE.md](./CLAUDE.md#response-shaping--the-wrapper-pattern) for what is deliberately
 excluded from each and why. The `updates` client is the one exception — its own types are already
 portal-shaped camelCase (translated from the upstream snake_case in `internal/updates/mapper.go`),
 so handlers write its return values directly with no further DTO layer.
@@ -616,7 +617,7 @@ curl -X POST http://localhost:8080/projects/<project-id>/conversations/<conversa
 
 curl -H "x-jwt-assertion: $JWT" http://localhost:8080/projects/<project-id>/conversations/<conversation-id>/summary
 
-# WebSocket (real-time chat proxy) — resumes an existing conversation only, see CLAUDE.md.
+# WebSocket (real-time chat proxy) — resumes an existing conversation only, see docs/agent-notes/upstream-services.md.
 # NOTE: this runs on WS_PORT (8081), not 8080, and does NOT use x-jwt-assertion —
 # a browser can't set headers on a WebSocket handshake, so the token travels as the
 # last Sec-WebSocket-Protocol value. websocat sends that via --protocol:

@@ -3251,7 +3251,8 @@ export default function CsmCaseDetailPage(): JSX.Element {
               onRefresh={() => void refetchCaseDetail()}
               isRefreshing={isFetchingCaseDetail}
               refreshedAt={caseDetailUpdatedAt}
-              currentUserId={currentUser?.id}
+              // No Follow/Unfollow on a closed case: the widget omits the control when it has no id.
+              currentUserId={isClosed ? undefined : currentUser?.id}
               // The account manager / technical owner are also auto-added to a
               // case's watch list, but that data isn't on this response (see
               // detailFromBeCase's account-ref comment) — only the assignee
@@ -3414,7 +3415,8 @@ export default function CsmCaseDetailPage(): JSX.Element {
             onRefresh={() => void refetchCaseDetail()}
             isRefreshing={isFetchingCaseDetail}
             refreshedAt={caseDetailUpdatedAt}
-            currentUserId={currentUser?.id}
+            // No Follow/Unfollow on a closed case: the widget omits the control when it has no id.
+            currentUserId={isClosed ? undefined : currentUser?.id}
             // The account manager / technical owner are also auto-added to a
             // case's watch list, but that data isn't on this response (see
             // detailFromBeCase's account-ref comment) — only the assignee

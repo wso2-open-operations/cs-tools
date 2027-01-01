@@ -29,17 +29,18 @@ import (
 // database), and each is wrapped in serviceOnly (a user token, internal or not,
 // gets 403: every call writes to many work items).
 func TestProductDiscussionSyncRoutesAreGatedAndServiceOnly(t *testing.T) {
-	b, err := os.ReadFile("routes.go")
+	// The block is the body of registerProductWorkItemRoutes; the "exactly once"
+	// counts below look at every route file.
+	family, err := os.ReadFile("routes_product_work_items.go")
 	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
+		t.Fatalf("read routes_product_work_items.go: %v", err)
 	}
-	src := string(b)
-	gate := strings.Index(src, "if cfg.GitInternalsServed(db != nil)")
-	end := strings.Index(src[gate+1:], `mux.HandleFunc("GET /cases/{id}/escalations"`)
-	if gate < 0 || end < 0 {
-		t.Fatal("the git internals block was not found in routes.go")
+	src := string(routeSources(t))
+	gate := strings.Index(string(family), "if cfg.GitInternalsServed(db != nil)")
+	if gate < 0 {
+		t.Fatal("the git internals block was not found in routes_product_work_items.go")
 	}
-	block := src[gate : gate+1+end]
+	block := string(family)[gate:]
 	for _, route := range []string{"POST /product-work-items/reconcile", "POST /product-work-items/backfill"} {
 		re := regexp.MustCompile(`mux\.HandleFunc\("` + regexp.QuoteMeta(route) + `",\s*serviceOnly\(`)
 		if !re.MatchString(block) {
@@ -56,17 +57,18 @@ func TestProductDiscussionSyncRoutesAreGatedAndServiceOnly(t *testing.T) {
 // delivers them is started in cmd/api under the very same predicate
 // (Config.GitInternalsServed), so with the flag off neither exists.
 func TestProductDiscussionWriteRoutesAreGatedAndInternalOnly(t *testing.T) {
-	b, err := os.ReadFile("routes.go")
+	// The block is the body of registerProductWorkItemRoutes; the "exactly once"
+	// counts below look at every route file.
+	family, err := os.ReadFile("routes_product_work_items.go")
 	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
+		t.Fatalf("read routes_product_work_items.go: %v", err)
 	}
-	src := string(b)
-	gate := strings.Index(src, "if cfg.GitInternalsServed(db != nil)")
-	end := strings.Index(src[gate+1:], `mux.HandleFunc("GET /cases/{id}/escalations"`)
-	if gate < 0 || end < 0 {
-		t.Fatal("the git internals block was not found in routes.go")
+	src := string(routeSources(t))
+	gate := strings.Index(string(family), "if cfg.GitInternalsServed(db != nil)")
+	if gate < 0 {
+		t.Fatal("the git internals block was not found in routes_product_work_items.go")
 	}
-	block := src[gate : gate+1+end]
+	block := string(family)[gate:]
 	for _, route := range []string{
 		"POST /product-work-items/{id}/comments", "POST /product-work-items/{id}/board-status",
 		"POST /product-work-items/{id}/close", "POST /product-work-items/{id}/commands/{commandId}/retry",

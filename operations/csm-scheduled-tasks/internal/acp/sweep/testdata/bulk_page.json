@@ -1,0 +1,92 @@
+{
+  "projects": [
+    {
+      "id": "d00d00007-0000-4000-8000-000000000efe",
+      "name": "Example Project 1036",
+      "key": "DUMMY1036",
+      "sfId": "a0dDUMMY01036",
+      "subscriptionType": "",
+      "startDate": null,
+      "endDate": "2028-03-22T00:00:00Z",
+      "closureState": "Open",
+      "endDateClosureState": "Open",
+      "invoiceDueDateClosureState": "Open",
+      "complianceViolationClosureState": null,
+      "complianceViolationDate": null,
+      "suspensionProcessState": null,
+      "suspensionProcessOverridden": false,
+      "account": null,
+      "opportunities": []
+    },
+    {
+      "id": "d00d00007-0000-4000-8000-000000007e80",
+      "name": "Example Project 143",
+      "key": "DUMMY143",
+      "sfId": "a0dDUMMY00143",
+      "subscriptionType": "subscription",
+      "startDate": null,
+      "endDate": "2026-12-22T00:00:00Z",
+      "closureState": "Open",
+      "endDateClosureState": null,
+      "invoiceDueDateClosureState": "Open",
+      "complianceViolationClosureState": null,
+      "complianceViolationDate": null,
+      "suspensionProcessState": {},
+      "suspensionProcessOverridden": false,
+      "account": {
+        "id": "d00d00003-0000-4000-8000-00000000008c",
+        "name": "Example Account 140",
+        "isPartner": false,
+        "hasPrimaryPartner": false,
+        "lifeCycle": "Customer",
+        "accountManager": {
+          "id": "d00d00001-0000-4000-8000-000000000077",
+          "name": "Staff 119",
+          "email": null
+        },
+        "renewalAccountManager": {
+          "id": "d00d00001-0000-4000-8000-000000000042",
+          "name": "Staff 66",
+          "email": "staff66@example.com"
+        },
+        "technicalOwner": {
+          "id": "d00d00001-0000-4000-8000-00000000003d",
+          "name": "Staff 61",
+          "email": "staff61@example.com"
+        }
+      },
+      "opportunities": [
+        {
+          "id": "d00d00005-0000-4000-8000-000000000026",
+          "name": "Renewal 38",
+          "account": {
+            "id": "d00d00003-0000-4000-8000-0000000000d9",
+            "name": "Example Account 217"
+          },
+          "eulaVersion": null,
+          "eulaVersionDecimal": null,
+          "stage": "50 - Closed Won",
+          "sfId": "006DUMMY00038",
+          "invoices": [
+            {
+              "id": "d00d00006-0000-4000-8000-00000000002f",
+              "name": "US000047",
+              "invoicedAmount": "10.5",
+              "invoiceDate": "2028-07-16",
+              "invoicedPaidDate": null,
+              "invoicedDueDate": null,
+              "invoiceOriginalDueDate": null,
+              "opportunity": {
+                "id": "d00d00005-0000-4000-8000-000000000026",
+                "name": "Renewal 38"
+              },
+              "classification": null,
+              "sfId": "a0IDUMMY00047"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "nextAfterId": null
+}
