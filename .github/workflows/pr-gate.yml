@@ -92,14 +92,17 @@ jobs:
       run_openapi: ${{ steps.classify.outputs.run_openapi }}
     steps:
       # The test merge commit and its two parents: the base tip and the pull
-      # request head. Only .github/scripts is written to disk; the diff and
-      # the file list below need tree objects, not file contents.
+      # request head. Only the suite's scripts and the workflows (which the
+      # unit tests check) are written to disk; the diff and the file list
+      # below need tree objects, not file contents.
       - name: Checkout merge commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            .github/workflows
           persist-credentials: false
 
       # First parent of the merge commit is the base branch tip, so this diff
