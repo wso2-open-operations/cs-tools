@@ -29,6 +29,10 @@ export type UserDetails = {
   // the accounts they own and change nothing there (their contact projects stay
   // writable as a customer).
   isReadOnly?: boolean;
+  // Only with isReadOnly: the ids of the projects of the accounts the user owns,
+  // per owner role (customerSuccessManager, technicalOwner,
+  // secondaryTechnicalOwner, accountManager, renewalAccountManager).
+  ownedProjects?: Partial<Record<string, string[]>>;
   // Only present for an internal user: the ids of the projects they are a
   // registered contact of. On these projects they have the customer's features.
   contactProjectIds?: string[];
