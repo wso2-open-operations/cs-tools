@@ -60,6 +60,31 @@ func TestSubmitAnnouncementRequest_ForwardsApproverEmails(t *testing.T) {
 		}
 	})
 
+	t.Run("the added people are Cc, the email can be turned off and a note is forwarded", func(t *testing.T) {
+		roles := fakeApproverRoles{members: map[string][]scim.RoleMember{"r": {{Email: "approver@wso2.com"}}}}
+		send := func(body string) approvalEmailFields {
+			client := newClient()
+			r := withUser(httptest.NewRequest(http.MethodPost, "/announcement-requests/"+testAnnouncementRequestID+"/submit", strings.NewReader(body)))
+			r.SetPathValue("id", testAnnouncementRequestID)
+			w := httptest.NewRecorder()
+			NewAnnouncementRequestHandler(client, nil).WithApproverEmails(NewApproverEmailResolver(roles, []string{"r"})).SubmitAnnouncementRequest(w, r)
+			assertStatus(t, w, http.StatusOK)
+			var got approvalEmailFields
+			if err := json.Unmarshal(client.gotSubmitBody, &got); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		got := send(`{"extraRecipients":["friend@wso2.com"],"message":"<p>hi</p>"}`)
+		if !got.SendEmail || len(got.NotifyEmails) != 1 || len(got.CCEmails) != 1 || got.CCEmails[0] != "friend@wso2.com" || got.Message != "<p>hi</p>" {
+			t.Errorf("forwarded %+v", got)
+		}
+		got = send(`{"sendEmail":false,"extraRecipients":["friend@wso2.com"],"message":"<p>hi</p>"}`)
+		if got.SendEmail || len(got.NotifyEmails) != 0 || len(got.CCEmails) != 0 || got.Message != "" {
+			t.Errorf("forwarded %+v", got)
+		}
+	})
+
 	t.Run("a failed lookup still submits, with an empty list", func(t *testing.T) {
 		client := newClient()
 		roles := fakeApproverRoles{errFor: map[string]error{"r": errors.New("scim down")}}

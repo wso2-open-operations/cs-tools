@@ -843,9 +843,12 @@ func (h *AnnouncementRequestHandler) SubmitAnnouncementRequest(w http.ResponseWr
 		return
 	}
 
-	// The body is optional: it may name more people to email beyond the approvers.
+	// The body is optional: it may name more people to email beyond the approvers
+	// (Cc), turn the email off, or add a note to it.
 	var submitReq struct {
 		ExtraRecipients []string `json:"extraRecipients"`
+		SendEmail       *bool    `json:"sendEmail"`
+		Message         string   `json:"message"`
 	}
 	if !bodyIsEmpty(r) && !readStrictJSON(w, r, &submitReq) {
 		return
@@ -853,6 +856,12 @@ func (h *AnnouncementRequestHandler) SubmitAnnouncementRequest(w http.ResponseWr
 	extraRecipients, extraErr := cleanExtraRecipients(submitReq.ExtraRecipients)
 	if extraErr != "" {
 		writeError(w, http.StatusBadRequest, extraErr)
+		return
+	}
+
+	message, msgErr := cleanApprovalMessage(submitReq.Message)
+	if msgErr != "" {
+		writeError(w, http.StatusBadRequest, msgErr)
 		return
 	}
 
@@ -911,10 +920,10 @@ func (h *AnnouncementRequestHandler) SubmitAnnouncementRequest(w http.ResponseWr
 		ResolvedProjectIDs []string `json:"resolvedProjectIds"`
 		ActorID            string   `json:"actorId"`
 		ActorEmail         string   `json:"actorEmail,omitempty"`
-		NotifyEmails       []string `json:"notifyEmails"`
+		approvalEmailFields
 	}{
 		ResolvedProjectIDs: projectIDs, ActorID: user.UserID, ActorEmail: user.Email,
-		NotifyEmails: notifyEmailsOrEmpty(mergeRecipients(h.approvers.Resolve(r.Context(), user.Email), extraRecipients, user.Email)),
+		approvalEmailFields: resolveApprovalEmail(r.Context(), h.approvers, user.Email, submitReq.SendEmail, extraRecipients, message),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)

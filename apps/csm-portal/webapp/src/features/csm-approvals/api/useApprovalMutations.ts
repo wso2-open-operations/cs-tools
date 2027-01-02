@@ -17,6 +17,7 @@
 import { useMutation, useQueryClient, type QueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
 import { ApiQueryKeys } from "@constants/apiConstants";
+import { htmlToPlainText } from "@components/rich-text-editor/richTextEditor";
 import type { ApprovalRequest } from "@features/csm-approvals/types/approvalRequests";
 
 /** A decision changes the list, the request itself, the banners' chips and an announcement's own state. */
@@ -64,25 +65,48 @@ export function useCancelApprovalRequest(): UseMutationResult<ApprovalRequest, E
   });
 }
 
+/** What the requester chose for the request email; see ApprovalEmailOptions. */
+export interface ApprovalEmailInput {
+  /** False sends no email. Omitted means the default, which is to send it. */
+  sendEmail?: boolean;
+  /** People to add to the email (Cc), beyond the approvers. */
+  extraRecipients?: string[];
+  /** An optional note to the approvers, as HTML. */
+  message?: string;
+}
+
+/** The body fields for the choice: nothing extra for the default (email on, nobody added, no note). */
+export function approvalEmailBody(input: ApprovalEmailInput): {
+  sendEmail?: false;
+  extraRecipients?: string[];
+  message?: string;
+} {
+  if (input.sendEmail === false) return { sendEmail: false };
+  return {
+    ...(input.extraRecipients?.length ? { extraRecipients: input.extraRecipients } : {}),
+    ...(htmlToPlainText(input.message ?? "").trim() ? { message: input.message } : {}),
+  };
+}
+
 /** `POST /approval-requests` for a banner. The BFF resolves who to email. */
 export function useRequestBannerApproval(): UseMutationResult<
   ApprovalRequest,
   Error,
-  { bannerId: string; title?: string; extraRecipients?: string[] }
+  { bannerId: string; title?: string } & ApprovalEmailInput
 > {
   const api = useBackendApi();
   const queryClient = useQueryClient();
-  return useMutation<ApprovalRequest, Error, { bannerId: string; title?: string; extraRecipients?: string[] }>({
-    mutationFn: ({ bannerId, title, extraRecipients }) =>
-      api.post<
-        { entityType: "banner"; entityId: string; title?: string; extraRecipients?: string[] },
-        ApprovalRequest
-      >("/approval-requests", {
-        entityType: "banner",
-        entityId: bannerId,
-        ...(title?.trim() ? { title: title.trim() } : {}),
-        ...(extraRecipients?.length ? { extraRecipients } : {}),
-      }),
+  return useMutation<ApprovalRequest, Error, { bannerId: string; title?: string } & ApprovalEmailInput>({
+    mutationFn: ({ bannerId, title, ...email }) =>
+      api.post<{ entityType: "banner"; entityId: string; title?: string } & ReturnType<typeof approvalEmailBody>, ApprovalRequest>(
+        "/approval-requests",
+        {
+          entityType: "banner",
+          entityId: bannerId,
+          ...(title?.trim() ? { title: title.trim() } : {}),
+          ...approvalEmailBody(email),
+        },
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["admin", "portal-banners"] });
       void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.APPROVAL_REQUESTS_SEARCH] });

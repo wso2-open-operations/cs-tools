@@ -15,7 +15,8 @@
 // under the License.
 
 import { useSavedApprovalRecipients } from "@features/csm-approvals/api/useSavedApprovalRecipients";
-import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
+import ApprovalEmailOptions from "@features/csm-approvals/components/ApprovalEmailOptions";
+import ApprovalShareLink from "@features/csm-approvals/components/ApprovalShareLink";
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import {
   AdapterDateFns,
@@ -422,6 +423,8 @@ export default function AnnouncementRequestDialog({
   const savedRecipients = useSavedApprovalRecipients("announcement", request?.id, request?.state === "draft");
   const [editedRecipients, setExtraRecipients] = useState<string[] | null>(null);
   const extraRecipients = editedRecipients ?? savedRecipients;
+  const [sendApprovalEmail, setSendApprovalEmail] = useState(true);
+  const [approvalMessage, setApprovalMessage] = useState("");
   const submittingForApproval = dryRun.runningDryRun || recordDryRun.isPending || submit.isPending;
 
   // "Submit for approval" runs the dry run, records it, and submits in one
@@ -435,7 +438,7 @@ export default function AnnouncementRequestDialog({
     if (!result) return;
     try {
       await recordDryRun.mutateAsync({ id: request.id, caseId: result.caseId });
-      await submit.mutateAsync({ id: request.id, extraRecipients });
+      await submit.mutateAsync({ id: request.id, sendEmail: sendApprovalEmail, extraRecipients, message: approvalMessage });
     } catch {
       /* surfaced inline via recordDryRun.isError / submit.isError below */
     }
@@ -717,6 +720,10 @@ export default function AnnouncementRequestDialog({
             )}
 
             {request.state === "pending_approval" && !pendingApprovalEditUnlocked && (
+              <ApprovalShareLink entityType="announcement" entityId={request.id} onlyWhenNotEmailed />
+            )}
+
+            {request.state === "pending_approval" && !pendingApprovalEditUnlocked && (
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 <Button
                   variant="contained"
@@ -752,9 +759,15 @@ export default function AnnouncementRequestDialog({
             )}
 
             {request.state === "draft" && (
-              <Box sx={{ maxWidth: 560 }}>
-                <ApprovalRecipientsField value={extraRecipients} onChange={setExtraRecipients} disabled={submittingForApproval} />
-              </Box>
+              <ApprovalEmailOptions
+                sendEmail={sendApprovalEmail}
+                onSendEmailChange={setSendApprovalEmail}
+                recipients={extraRecipients}
+                onRecipientsChange={setExtraRecipients}
+                message={approvalMessage}
+                onMessageChange={setApprovalMessage}
+                disabled={submittingForApproval}
+              />
             )}
 
             {request.state === "draft" && (

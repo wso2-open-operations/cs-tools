@@ -56,6 +56,8 @@ const (
 	// MaxApprovalNotifyRecipients covers the portal's approvers (50) plus the
 	// people a requester adds (20), so a merged list is never cut silently.
 	MaxApprovalNotifyRecipients = 70
+	// MaxApprovalMessageRunes bounds the requester's note (HTML) to the approvers.
+	MaxApprovalMessageRunes = 20000
 )
 
 // ApprovalRequest is one row of approval_request. Stale is true for an
@@ -78,9 +80,14 @@ type ApprovalRequest struct {
 	DecisionNote    *string    `json:"decisionNote"`
 	CancelledOn     *time.Time `json:"cancelledOn"`
 	Stale           bool       `json:"stale"`
-	// Recipients is everyone emailed when the request was opened: the approvers
-	// as they were then and anyone the requester added, never the requester.
-	Recipients []string `json:"recipients"`
+	// Recipients are the approvers emailed (To) when the request was opened, as
+	// they were then; CCRecipients are the people the requester added (Cc).
+	// Neither holds the requester. Both are empty when no email was sent.
+	Recipients   []string `json:"recipients"`
+	CCRecipients []string `json:"ccRecipients"`
+	// Message is the requester's note to the approvers (HTML, as the rich text
+	// editor produced it), empty when there is none. Sanitise before rendering.
+	Message string `json:"message"`
 	// ContentHash is internal: it is never put on the wire.
 	ContentHash *string `json:"-"`
 }
@@ -147,11 +154,17 @@ type ApprovalBannerSummary struct {
 
 // CreateApprovalRequestRequest is the body of POST /approval-requests.
 type CreateApprovalRequestRequest struct {
-	EntityType   string   `json:"entityType"`
-	EntityID     string   `json:"entityId"`
-	Title        string   `json:"title,omitempty"`
-	Summary      string   `json:"summary,omitempty"`
+	EntityType string `json:"entityType"`
+	EntityID   string `json:"entityId"`
+	Title      string `json:"title,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	// SendEmail is whether the approvers are emailed; nil means yes. NotifyEmails
+	// are the approvers (To), CCEmails the people the requester added (Cc) and
+	// Message an optional note (HTML) shown in the email.
+	SendEmail    *bool    `json:"sendEmail,omitempty"`
 	NotifyEmails []string `json:"notifyEmails,omitempty"`
+	CCEmails     []string `json:"ccEmails,omitempty"`
+	Message      string   `json:"message,omitempty"`
 }
 
 // ApprovalDecisionRequest is the body of approve, reject and cancel. Note is

@@ -258,6 +258,10 @@ func (s *announcementRequestService) Submit(ctx context.Context, id string, req 
 		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "resolvedProjectIds must not be empty"}
 	}
 
+	email, err := newApprovalEmail(req.SendEmail, req.NotifyEmails, req.CCEmails, req.Message)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
 	current, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.AnnouncementRequest{}, err
@@ -272,14 +276,14 @@ func (s *announcementRequestService) Submit(ctx context.Context, id string, req 
 	if err != nil {
 		return domain.AnnouncementRequest{}, err
 	}
-	s.announceApproval(ctx, submitted.ID, req.NotifyEmails, false)
+	s.announceApproval(ctx, submitted.ID, email, false)
 	return submitted, nil
 }
 
 // announceApproval publishes the approval event for the announcement's newest
 // approval request: requested after a submit, decided after an approval. It
 // never fails the call it follows.
-func (s *announcementRequestService) announceApproval(ctx context.Context, announcementID string, notifyEmails []string, decided bool) {
+func (s *announcementRequestService) announceApproval(ctx context.Context, announcementID string, email approvalEmail, decided bool) {
 	if s.approvals == nil || s.notifier == nil {
 		return
 	}
@@ -296,9 +300,12 @@ func (s *announcementRequestService) announceApproval(ctx context.Context, annou
 		s.notifier.decided(ctx, *row, approvalCreatorEmail(ctx, s.approvals, *row))
 		return
 	}
-	row.Recipients = saveApprovalRecipients(ctx, s.approvals, *row, notifyEmails)
+	*row = saveApprovalEmail(ctx, s.approvals, *row, email)
+	if !email.Send {
+		return
+	}
 	banner, announcement := approvalPreviewForEmail(ctx, s.approvals, *row)
-	s.notifier.requested(ctx, *row, row.Recipients, banner, announcement)
+	s.notifier.requested(ctx, *row, approvalFirstNames(ctx, s.approvals, row.Recipients), banner, announcement)
 }
 
 // Approve implements AnnouncementRequestService. Rejects unless the current
@@ -324,7 +331,7 @@ func (s *announcementRequestService) Approve(ctx context.Context, id, actorID, a
 	if err != nil {
 		return domain.AnnouncementRequest{}, err
 	}
-	s.announceApproval(ctx, approved.ID, nil, true)
+	s.announceApproval(ctx, approved.ID, approvalEmail{}, true)
 	return approved, nil
 }
 

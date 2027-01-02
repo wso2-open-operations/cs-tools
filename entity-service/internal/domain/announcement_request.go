@@ -218,6 +218,10 @@ type SubmitAnnouncementRequestRequest struct {
 	// NotifyEmails are the approvers to email about the new approval request,
 	// resolved by csm-portal-backend. Optional: with none, nobody is emailed.
 	NotifyEmails []string `json:"notifyEmails,omitempty"`
+	// SendEmail, CCEmails and Message are as on CreateApprovalRequestRequest.
+	SendEmail *bool    `json:"sendEmail,omitempty"`
+	CCEmails  []string `json:"ccEmails,omitempty"`
+	Message   string   `json:"message,omitempty"`
 	// ActorEmail is optional — see AnnouncementRequest.CreatedByEmail's own
 	// doc comment for what it's for.
 	ActorEmail string `json:"actorEmail,omitempty"`

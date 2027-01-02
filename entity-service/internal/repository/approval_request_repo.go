@@ -99,8 +99,12 @@ type ApprovalRequestRepository interface {
 	// LatestForEntityType returns the newest request of each entity of the type,
 	// keyed by entity id.
 	LatestForEntityType(ctx context.Context, entityType string) (map[string]domain.ApprovalRequest, error)
-	// SetRecipients records who was emailed about the request.
-	SetRecipients(ctx context.Context, id string, recipients []string) error
+	// SetEmailDetails records who was emailed about the request (to: the
+	// approvers, cc: the people the requester added) and the requester's note.
+	SetEmailDetails(ctx context.Context, id string, to, cc []string, message string) error
+	// FirstNames returns the first name of each listed address that has a user
+	// row with one, keyed by the lower-cased address.
+	FirstNames(ctx context.Context, emails []string) (map[string]string, error)
 }
 
 type approvalRequestRepo struct {
@@ -114,15 +118,18 @@ func NewApprovalRequestRepository(db *pgxpool.Pool) ApprovalRequestRepository {
 
 const approvalRequestColumns = `id::text, entity_type, entity_id::text, title, summary, status, content_hash,
 	requested_by, requested_by_name, requested_on, approved_by, approved_on, rejected_by, rejected_on,
-	decision_note, cancelled_on, recipients`
+	decision_note, cancelled_on, recipients, cc_recipients, COALESCE(request_message, '')`
 
 func scanApprovalRequest(row pgx.Row) (domain.ApprovalRequest, error) {
 	var a domain.ApprovalRequest
 	err := row.Scan(&a.ID, &a.EntityType, &a.EntityID, &a.Title, &a.Summary, &a.Status, &a.ContentHash,
 		&a.RequestedBy, &a.RequestedByName, &a.RequestedOn, &a.ApprovedBy, &a.ApprovedOn, &a.RejectedBy, &a.RejectedOn,
-		&a.DecisionNote, &a.CancelledOn, &a.Recipients)
+		&a.DecisionNote, &a.CancelledOn, &a.Recipients, &a.CCRecipients, &a.Message)
 	if a.Recipients == nil {
 		a.Recipients = []string{}
+	}
+	if a.CCRecipients == nil {
+		a.CCRecipients = []string{}
 	}
 	return a, err
 }
@@ -573,10 +580,49 @@ func (r *approvalRequestRepo) eolProductLabel(ctx context.Context, definition []
 	return strings.TrimSpace(name + " " + version)
 }
 
-func (r *approvalRequestRepo) SetRecipients(ctx context.Context, id string, recipients []string) error {
-	if recipients == nil {
-		recipients = []string{}
+func (r *approvalRequestRepo) SetEmailDetails(ctx context.Context, id string, to, cc []string, message string) error {
+	if to == nil {
+		to = []string{}
 	}
-	_, err := r.db.Exec(ctx, `UPDATE approval_request SET recipients = $2 WHERE id = $1::uuid`, id, recipients)
+	if cc == nil {
+		cc = []string{}
+	}
+	_, err := r.db.Exec(ctx,
+		`UPDATE approval_request SET recipients = $2, cc_recipients = $3, request_message = NULLIF($4::text, '') WHERE id = $1::uuid`,
+		id, to, cc, message)
 	return err
+}
+
+func (r *approvalRequestRepo) FirstNames(ctx context.Context, emails []string) (map[string]string, error) {
+	names := map[string]string{}
+	if len(emails) == 0 {
+		return names, nil
+	}
+	lowered := make([]string, len(emails))
+	for i, e := range emails {
+		lowered[i] = strings.ToLower(strings.TrimSpace(e))
+	}
+	// A person may have more than one row; the lowest id is used, as the other
+	// name lookups by email do.
+	rows, err := r.db.Query(ctx, `
+		SELECT DISTINCT ON (LOWER(email)) LOWER(email),
+		       COALESCE(NULLIF(TRIM(first_name), ''), NULLIF(SPLIT_PART(TRIM(name), ' ', 1), ''))
+		  FROM "user"
+		 WHERE LOWER(email) = ANY($1::text[])
+		 ORDER BY LOWER(email), id`, lowered)
+	if err != nil {
+		return nil, fmt.Errorf("approval first names: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var email string
+		var first *string
+		if err := rows.Scan(&email, &first); err != nil {
+			return nil, fmt.Errorf("approval first names: %w", err)
+		}
+		if first != nil && *first != "" {
+			names[email] = *first
+		}
+	}
+	return names, rows.Err()
 }

@@ -41,7 +41,8 @@ import ResolvedAudienceList from "@features/csm-announcements/components/Resolve
 import type { EolAudienceDefinition } from "@features/csm-announcements/types/announcementRequests";
 import { useSearchProducts } from "@features/csm-projects/api/useSearchProducts";
 import { useSearchProductVersions } from "@features/csm-projects/api/useSearchProductVersions";
-import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
+import ApprovalEmailOptions from "@features/csm-approvals/components/ApprovalEmailOptions";
+import ApprovalLinkDialog from "@features/csm-approvals/components/ApprovalLinkDialog";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { formatDateOnlyForDisplay } from "@utils/dateTime";
 
@@ -80,6 +81,10 @@ export default function CreateEolAnnouncementForm(): JSX.Element {
   const [submittingForApproval, setSubmittingForApproval] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
   const [extraRecipients, setExtraRecipients] = useState<string[]>([]);
+  const [sendApprovalEmail, setSendApprovalEmail] = useState(true);
+  const [approvalMessage, setApprovalMessage] = useState("");
+  // Set when it was sent with no email: the link to hand to an approver is shown before leaving.
+  const [linkFor, setLinkFor] = useState<string | null>(null);
 
   const createDraft = useCreateAnnouncementRequest();
   const updateDraft = useUpdateAnnouncementRequest();
@@ -181,8 +186,9 @@ export default function CreateEolAnnouncementForm(): JSX.Element {
       }
 
       await recordDryRun.mutateAsync({ id, caseId: result.caseId });
-      await submitRequest.mutateAsync({ id, extraRecipients });
-      navigate(PENDING_TARGET);
+      await submitRequest.mutateAsync({ id, sendEmail: sendApprovalEmail, extraRecipients, message: approvalMessage });
+      if (sendApprovalEmail) navigate(PENDING_TARGET);
+      else setLinkFor(id);
     } catch (error) {
       showError(
         error instanceof Error && error.message.trim()
@@ -315,12 +321,29 @@ export default function CreateEolAnnouncementForm(): JSX.Element {
         </Grid>
       </Grid>
 
-      <Box sx={{ mt: 2.5, maxWidth: 560 }}>
-        <ApprovalRecipientsField value={extraRecipients} onChange={setExtraRecipients} disabled={busy} />
+      <Box sx={{ mt: 2.5 }}>
+        <ApprovalEmailOptions
+          sendEmail={sendApprovalEmail}
+          onSendEmailChange={setSendApprovalEmail}
+          recipients={extraRecipients}
+          onRecipientsChange={setExtraRecipients}
+          message={approvalMessage}
+          onMessageChange={setApprovalMessage}
+          disabled={busy}
+        />
         <Typography variant="caption" color="text.secondary">
-          Added people are used when you submit for approval. They are not saved with a draft.
+          These choices are used when you submit for approval. They are not saved with a draft.
         </Typography>
       </Box>
+      <ApprovalLinkDialog
+        open={linkFor !== null}
+        entityType="announcement"
+        entityId={linkFor ?? ""}
+        onClose={() => {
+          setLinkFor(null);
+          navigate(PENDING_TARGET);
+        }}
+      />
 
       <Box
         sx={{

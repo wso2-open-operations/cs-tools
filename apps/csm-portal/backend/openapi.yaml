@@ -4757,7 +4757,14 @@ paths:
                   items:
                     type: string
                     format: email
-                  description: More people to email, beyond the approvers. Only @wso2.com and @choreolabs.com addresses.
+                  description: More people to email (Cc), beyond the approvers (To). Only @wso2.com and @choreolabs.com addresses.
+                sendEmail:
+                  type: boolean
+                  description: Whether the approvers are emailed. Defaults to true; false sends no email and keeps no recipients or message.
+                message:
+                  type: string
+                  maxLength: 20000
+                  description: An optional note to the approvers (HTML from the rich text editor), shown in the email and on the approval page.
       responses:
         "200":
           description: Ok
@@ -35893,7 +35900,16 @@ components:
           items:
             type: string
             format: email
-          description: Everyone emailed when the request was opened - the approvers as they were then and anyone the requester added, never the requester. The decision email goes to the same people, and a banner or announcement sent for approval again starts from this list.
+          description: The approvers emailed (To) when the request was opened, as they were then; never the requester. Empty when no email was sent.
+        ccRecipients:
+          type: array
+          items:
+            type: string
+            format: email
+          description: The people the requester added to the request email (Cc). A banner or announcement sent for approval again starts its "Also notify" field from this list.
+        message:
+          type: string
+          description: The requester's note to the approvers, as HTML; empty when there is none. Sanitise before rendering.
         banner:
           type: object
           nullable: true
@@ -35983,7 +35999,14 @@ components:
           items:
             type: string
             format: email
-          description: More people to email, beyond the approvers. Only @wso2.com and @choreolabs.com addresses.
+          description: More people to email (Cc), beyond the approvers (To). Only @wso2.com and @choreolabs.com addresses.
+        sendEmail:
+          type: boolean
+          description: Whether the approvers are emailed. Defaults to true; false sends no email and keeps no recipients or message.
+        message:
+          type: string
+          maxLength: 20000
+          description: An optional note to the approvers (HTML from the rich text editor), shown in the email and on the approval page.
     ApprovalDecisionBody:
       type: object
       additionalProperties: false

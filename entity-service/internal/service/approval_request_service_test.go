@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -56,9 +57,13 @@ type fakeApprovalRepo struct {
 
 	hashes map[string]string
 	latest map[string]domain.ApprovalRequest
-	// saved is what SetRecipients was last given, savedID the request it named.
-	saved   []string
-	savedID string
+	// saved, savedCC and savedMessage are what SetEmailDetails was last given,
+	// savedID the request it named. names answers FirstNames.
+	saved        []string
+	savedCC      []string
+	savedMessage string
+	savedID      string
+	names        map[string]string
 	// noPreview makes Preview answer that the banner is gone.
 	noPreview bool
 }
@@ -94,9 +99,12 @@ func (f *fakeApprovalRepo) LatestForEntity(_ context.Context, entityType, entity
 func (f *fakeApprovalRepo) LatestForEntityType(context.Context, string) (map[string]domain.ApprovalRequest, error) {
 	return f.latest, nil
 }
-func (f *fakeApprovalRepo) SetRecipients(_ context.Context, id string, recipients []string) error {
-	f.savedID, f.saved = id, recipients
+func (f *fakeApprovalRepo) SetEmailDetails(_ context.Context, id string, to, cc []string, message string) error {
+	f.savedID, f.saved, f.savedCC, f.savedMessage = id, to, cc, message
 	return nil
+}
+func (f *fakeApprovalRepo) FirstNames(context.Context, []string) (map[string]string, error) {
+	return f.names, nil
 }
 func (f *fakeApprovalRepo) CurrentBannerHashes(context.Context, []string) (map[string]string, error) {
 	return f.hashes, nil
@@ -164,7 +172,7 @@ func TestApprovalRequestRoutesOnlyAcceptTheCSMPortalBackendForAPerson(t *testing
 }
 
 func TestApprovalRequestCreateValidatesAndPublishesRequested(t *testing.T) {
-	repo := &fakeApprovalRepo{createRes: pendingBannerRequest()}
+	repo := &fakeApprovalRepo{createRes: pendingBannerRequest(), names: map[string]string{approvalApprover: "Alex"}}
 	pub := &approvalFakePublisher{}
 	svc := newApprovalTestService(repo, pub)
 	ctx := approvalPersonCtx(approvalRequester)
@@ -175,6 +183,7 @@ func TestApprovalRequestCreateValidatesAndPublishesRequested(t *testing.T) {
 		"bad id":            {EntityType: "banner", EntityID: "nope"},
 		"title too long":    {EntityType: "banner", EntityID: approvalBannerID, Title: string(make([]rune, 201))},
 		"summary too long":  {EntityType: "banner", EntityID: approvalBannerID, Summary: string(make([]rune, 2001))},
+		"message too long":  {EntityType: "banner", EntityID: approvalBannerID, Message: string(make([]rune, domain.MaxApprovalMessageRunes+1))},
 		"empty entity type": {EntityID: approvalBannerID},
 	} {
 		var ve *apierror.ValidationError
@@ -189,6 +198,8 @@ func TestApprovalRequestCreateValidatesAndPublishesRequested(t *testing.T) {
 	_, err := svc.Create(ctx, domain.CreateApprovalRequestRequest{
 		EntityType: "banner", EntityID: approvalBannerID, Title: " Maintenance notice ",
 		NotifyEmails: []string{approvalApprover, "APPROVER@example.test", approvalRequester, "not an email", "Name <a@example.test>", " second@example.test "},
+		CCEmails:     []string{"cc@example.test", "SECOND@example.test", approvalRequester, "CC@example.test"},
+		Message:      " <p>Please look at the dates.</p> ",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -210,8 +221,53 @@ func TestApprovalRequestCreateValidatesAndPublishesRequested(t *testing.T) {
 	if got.ApprovalID != approvalRequestID || got.EntityType != "banner" || got.RequestedBy != approvalRequester {
 		t.Fatalf("payload = %+v", got)
 	}
+	if len(got.CCRecipients) != 1 || got.CCRecipients[0] != "cc@example.test" {
+		t.Fatalf("cc = %v, want only cc@example.test (deduplicated, not repeated from To, requester removed)", got.CCRecipients)
+	}
+	if got.Message != "<p>Please look at the dates.</p>" || got.RecipientNames[approvalApprover] != "Alex" {
+		t.Fatalf("message %q, names %v", got.Message, got.RecipientNames)
+	}
 	if repo.savedID != approvalRequestID || len(repo.saved) != 2 || repo.saved[0] != want[0] || repo.saved[1] != want[1] {
 		t.Fatalf("saved %v for %q, want %v for the request", repo.saved, repo.savedID, want)
+	}
+	if len(repo.savedCC) != 1 || repo.savedCC[0] != "cc@example.test" || repo.savedMessage != got.Message {
+		t.Fatalf("saved cc %v, message %q", repo.savedCC, repo.savedMessage)
+	}
+}
+
+func TestApprovalRequestCreateWithoutTheEmailSendsAndSavesNothing(t *testing.T) {
+	repo := &fakeApprovalRepo{createRes: pendingBannerRequest()}
+	pub := &approvalFakePublisher{}
+	no := false
+	row, err := newApprovalTestService(repo, pub).Create(approvalPersonCtx(approvalRequester), domain.CreateApprovalRequestRequest{
+		EntityType: "banner", EntityID: approvalBannerID, SendEmail: &no,
+		NotifyEmails: []string{approvalApprover}, CCEmails: []string{"cc@example.test"}, Message: "<p>hi</p>",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pub.types) != 0 {
+		t.Fatalf("published %v for a request with no email", pub.types)
+	}
+	if repo.savedID != "" || len(row.Recipients) != 0 || len(row.CCRecipients) != 0 || row.Message != "" {
+		t.Fatalf("saved %q, row %+v", repo.savedID, row)
+	}
+}
+
+func TestCleanApprovalListsKeepsTheSplitAndTheCap(t *testing.T) {
+	to, cc := cleanApprovalLists(
+		[]string{"a@example.test", "A@example.test", "me@example.test"},
+		[]string{"a@example.test", "b@example.test", "me@example.test", "bad"}, "me@example.test")
+	if len(to) != 1 || to[0] != "a@example.test" || len(cc) != 1 || cc[0] != "b@example.test" {
+		t.Fatalf("to %v, cc %v", to, cc)
+	}
+	var many []string
+	for i := 0; i < 80; i++ {
+		many = append(many, fmt.Sprintf("u%d@example.test", i))
+	}
+	to, cc = cleanApprovalLists(many[:50], many[50:], "")
+	if len(to)+len(cc) != domain.MaxApprovalNotifyRecipients {
+		t.Fatalf("to %d + cc %d, want %d in all", len(to), len(cc), domain.MaxApprovalNotifyRecipients)
 	}
 }
 
@@ -270,6 +326,7 @@ func TestApprovalRequestDecisions(t *testing.T) {
 	t.Run("the decision goes to the requester and everyone the request was emailed to", func(t *testing.T) {
 		withList := approved
 		withList.Recipients = []string{approvalApprover, "second@example.test", "APPROVER@example.test", approvalRequester}
+		withList.CCRecipients = []string{"cc@example.test"}
 		pub := &approvalFakePublisher{}
 		if _, err := newApprovalTestService(&fakeApprovalRepo{decideRes: withList}, pub).Approve(approvalPersonCtx(approvalApprover), approvalRequestID, ""); err != nil {
 			t.Fatal(err)
@@ -277,6 +334,9 @@ func TestApprovalRequestDecisions(t *testing.T) {
 		var got events.ApprovalDecidedPayload
 		_ = json.Unmarshal(pub.payloads[0], &got)
 		want := []string{approvalRequester, approvalApprover, "second@example.test"}
+		if len(got.CCRecipients) != 1 || got.CCRecipients[0] != "cc@example.test" {
+			t.Fatalf("cc = %v, want the request's Cc list", got.CCRecipients)
+		}
 		if len(got.Recipients) != len(want) {
 			t.Fatalf("recipients = %v, want %v", got.Recipients, want)
 		}
@@ -474,6 +534,25 @@ func TestAnnouncementSubmitAndApprovePublishApprovalEvents(t *testing.T) {
 	}
 	if approvals.savedID != approvalRequestID || len(approvals.saved) != 1 || approvals.saved[0] != approvalApprover {
 		t.Fatalf("saved %v for %q", approvals.saved, approvals.savedID)
+	}
+
+	// Submitted again with the email switched off: nothing more is published.
+	no := false
+	repo.getResult = domain.AnnouncementRequest{ID: announcementID, State: domain.AnnouncementRequestStateDraft, DryRunCaseID: strPtr("case-1")}
+	if _, err := svc.Submit(context.Background(), announcementID, domain.SubmitAnnouncementRequestRequest{
+		ResolvedProjectIDs: []string{"p1"}, ActorID: "idp-1", SendEmail: &no, NotifyEmails: []string{approvalApprover},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(pub.types) != 1 {
+		t.Fatalf("a submit with no email published %v", pub.types)
+	}
+	repo.getResult = domain.AnnouncementRequest{ID: announcementID, State: domain.AnnouncementRequestStateDraft, DryRunCaseID: strPtr("case-1")}
+	var ve *apierror.ValidationError
+	if _, err := svc.Submit(context.Background(), announcementID, domain.SubmitAnnouncementRequestRequest{
+		ResolvedProjectIDs: []string{"p1"}, ActorID: "idp-1", Message: string(make([]rune, domain.MaxApprovalMessageRunes+1)),
+	}); !errors.As(err, &ve) {
+		t.Fatalf("err = %v, want a validation error for a message that is too long", err)
 	}
 
 	approved := pending

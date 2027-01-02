@@ -22,9 +22,10 @@ import {
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
 import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
+import { approvalEmailBody, type ApprovalEmailInput } from "@features/csm-approvals/api/useApprovalMutations";
 
 /**
- * `POST /announcement-requests/{id}/submit` — the body is optional (`extraRecipients`: more people to email). The backend
+ * `POST /announcement-requests/{id}/submit` — the body is optional (`extraRecipients`: more people to email, `sendEmail: false`: no email, `message`: a note to the approvers). The backend
  * resolves the real audience server-side (exclusion denylist applied) and
  * freezes it as `resolvedProjectIds`; the caller only needs the id. Rejected
  * (409) unless the request is a `draft` with a dry run already recorded.
@@ -37,17 +38,18 @@ import type { AnnouncementRequest } from "@features/csm-announcements/types/anno
 export function useSubmitAnnouncementRequest(): UseMutationResult<
   AnnouncementRequest,
   Error,
-  { id: string; extraRecipients?: string[] }
+  { id: string } & ApprovalEmailInput
 > {
   const api = useBackendApi();
   const queryClient = useQueryClient();
 
-  return useMutation<AnnouncementRequest, Error, { id: string; extraRecipients?: string[] }>({
-    mutationFn: ({ id, extraRecipients }): Promise<AnnouncementRequest> => {
+  return useMutation<AnnouncementRequest, Error, { id: string } & ApprovalEmailInput>({
+    mutationFn: ({ id, ...email }): Promise<AnnouncementRequest> => {
       const path = `/announcement-requests/${encodeURIComponent(id)}/submit`;
-      // The body is optional: only sent when more people are to be emailed.
-      return extraRecipients?.length
-        ? api.post<{ extraRecipients: string[] }, AnnouncementRequest>(path, { extraRecipients })
+      // The body is optional: only sent when the choice differs from the default.
+      const body = approvalEmailBody(email);
+      return Object.keys(body).length
+        ? api.post<typeof body, AnnouncementRequest>(path, body)
         : api.postEmpty<AnnouncementRequest>(path);
     },
     onSuccess: (_result, variables) => {

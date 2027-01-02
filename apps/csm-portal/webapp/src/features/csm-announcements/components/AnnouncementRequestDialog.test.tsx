@@ -35,7 +35,15 @@ import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
 
 // The recipients picker searches users, which these tests do not exercise.
-vi.mock("@features/csm-approvals/components/ApprovalRecipientsField", () => ({ default: () => null }));
+vi.mock("@features/csm-approvals/components/ApprovalEmailOptions", () => ({
+  default: (props: { sendEmail: boolean; onSendEmailChange: (next: boolean) => void }) => (
+    <label>
+      <input type="checkbox" checked={props.sendEmail} onChange={(e) => props.onSendEmailChange(e.target.checked)} />
+      Email the approvers
+    </label>
+  ),
+}));
+vi.mock("@features/csm-approvals/components/ApprovalShareLink", () => ({ default: () => null }));
 const savedRecipients = vi.hoisted(() => ({ value: [] as string[] }));
 vi.mock("@features/csm-approvals/api/useSavedApprovalRecipients", () => ({
   useSavedApprovalRecipients: () => savedRecipients.value,
@@ -337,7 +345,7 @@ describe("AnnouncementRequestDialog — draft", () => {
 
     expect(handleRunDryRun).toHaveBeenCalled();
     await vi.waitFor(() => expect(recordDryRunMutateAsync).toHaveBeenCalledWith({ id: "req-1", caseId: "case-123" }));
-    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", extraRecipients: [] }));
+    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", sendEmail: true, extraRecipients: [], message: "" }));
   });
 
   it("sends the people the last request was emailed to when the requester adds no one", async () => {
@@ -374,7 +382,37 @@ describe("AnnouncementRequestDialog — draft", () => {
 
     expect(handleRunDryRun).toHaveBeenCalled();
     await vi.waitFor(() => expect(recordDryRunMutateAsync).toHaveBeenCalledWith({ id: "req-1", caseId: "case-123" }));
-    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", extraRecipients: ["saved@wso2.com"] }));
+    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", sendEmail: true, extraRecipients: ["saved@wso2.com"], message: "" }));
+  });
+
+  it("submits with no email when the requester unchecks Email the approvers", async () => {
+    mockGet({ state: "draft" });
+    const handleRunDryRun = vi.fn().mockResolvedValue({ caseId: "case-123", displayId: "WSO2-1" });
+    mockedDryRun.mockReturnValue({ runningDryRun: false, dryRunResult: null, canRunDryRun: true, handleRunDryRun });
+    mockedRecordDryRun.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRecordAnnouncementRequestDryRun>);
+    const submitMutateAsync = vi.fn().mockResolvedValue({});
+    mockedSubmit.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: submitMutateAsync,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useSubmitAnnouncementRequest>);
+
+    render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
+    const email = screen.getByLabelText("Email the approvers");
+    expect(email).toBeChecked();
+    fireEvent.click(email);
+    fireEvent.click(screen.getByRole("button", { name: /submit for approval/i }));
+    await vi.waitFor(() =>
+      expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", sendEmail: false, extraRecipients: [], message: "" }),
+    );
   });
 
   it("does not record or submit anything when the dry run itself fails", async () => {

@@ -82,6 +82,10 @@ func (s *approvalRequestService) Create(ctx context.Context, req domain.CreateAp
 	if err != nil {
 		return domain.ApprovalRequest{}, err
 	}
+	email, err := newApprovalEmail(req.SendEmail, req.NotifyEmails, req.CCEmails, req.Message)
+	if err != nil {
+		return domain.ApprovalRequest{}, err
+	}
 	entityType := strings.TrimSpace(req.EntityType)
 	if !validApprovalEntityType(entityType) {
 		return domain.ApprovalRequest{}, &apierror.ValidationError{Msg: "entityType must be banner or announcement"}
@@ -107,9 +111,11 @@ func (s *approvalRequestService) Create(ctx context.Context, req domain.CreateAp
 	if err != nil {
 		return domain.ApprovalRequest{}, err
 	}
-	row.Recipients = saveApprovalRecipients(ctx, s.repo, row, req.NotifyEmails)
-	banner, announcement := approvalPreviewForEmail(ctx, s.repo, row)
-	s.notifier.requested(ctx, row, row.Recipients, banner, announcement)
+	row = saveApprovalEmail(ctx, s.repo, row, email)
+	if email.Send {
+		banner, announcement := approvalPreviewForEmail(ctx, s.repo, row)
+		s.notifier.requested(ctx, row, approvalFirstNames(ctx, s.repo, row.Recipients), banner, announcement)
+	}
 	return row, nil
 }
 
@@ -312,34 +318,96 @@ func approvalPreviewForEmail(ctx context.Context, repo repository.ApprovalReques
 	return banner, announcement
 }
 
-// saveApprovalRecipients records who is emailed about the request (the cleaned
-// list: well-formed, once each, never the requester) and returns it. A failed
-// write only means the decision email and a later request lose the list; it
-// never fails the request or stops the notice.
-func saveApprovalRecipients(ctx context.Context, repo repository.ApprovalRequestRepository, row domain.ApprovalRequest, notifyEmails []string) []string {
-	recipients := cleanApprovalRecipients(notifyEmails, row.RequestedBy)
-	if repo == nil {
-		return recipients
-	}
-	if err := repo.SetRecipients(ctx, row.ID, recipients); err != nil {
-		slog.ErrorContext(ctx, "approval request: could not save the recipients", "approvalId", row.ID)
-	}
-	return recipients
+// approvalEmail is what the requester chose for the request email: whether to
+// send it, who gets it (the approvers To, the people they added Cc) and an
+// optional note (HTML) to the approvers.
+type approvalEmail struct {
+	Send    bool
+	To, CC  []string
+	Message string
 }
 
-func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalRequest, notifyEmails []string, banner *domain.ApprovalBannerPreview, announcement *domain.ApprovalAnnouncementPreview) {
+// newApprovalEmail reads the requester's choice; sending is the default. The
+// note is dropped when nothing is sent. It fails only on a note that is too long.
+func newApprovalEmail(send *bool, to, cc []string, message string) (approvalEmail, error) {
+	message = strings.TrimSpace(message)
+	if utf8.RuneCountInString(message) > domain.MaxApprovalMessageRunes {
+		return approvalEmail{}, &apierror.ValidationError{Msg: "message is too long"}
+	}
+	e := approvalEmail{Send: send == nil || *send, To: to, CC: cc, Message: message}
+	if !e.Send {
+		e.Message = ""
+	}
+	return e, nil
+}
+
+// cleanApprovalLists cleans the To and Cc lists together: each is well-formed,
+// once each ignoring case, never the person named in exclude; an address in To
+// is not repeated in Cc; together at most domain.MaxApprovalNotifyRecipients.
+func cleanApprovalLists(to, cc []string, exclude string) ([]string, []string) {
+	to = cleanApprovalRecipients(to, exclude)
+	inTo := make(map[string]bool, len(to))
+	for _, a := range to {
+		inTo[strings.ToLower(a)] = true
+	}
+	kept := []string{}
+	for _, a := range cleanApprovalRecipients(cc, exclude) {
+		if inTo[strings.ToLower(a)] || len(to)+len(kept) >= domain.MaxApprovalNotifyRecipients {
+			continue
+		}
+		kept = append(kept, a)
+	}
+	return to, kept
+}
+
+// saveApprovalEmail records who is emailed about the request and the note, and
+// returns the row with them set. Nothing is saved when no email is sent. A
+// failed write only means the decision email and a later request lose the
+// lists; it never fails the request or stops the notice.
+func saveApprovalEmail(ctx context.Context, repo repository.ApprovalRequestRepository, row domain.ApprovalRequest, e approvalEmail) domain.ApprovalRequest {
+	if !e.Send {
+		return row
+	}
+	row.Recipients, row.CCRecipients = cleanApprovalLists(e.To, e.CC, row.RequestedBy)
+	row.Message = e.Message
+	if repo == nil {
+		return row
+	}
+	if err := repo.SetEmailDetails(ctx, row.ID, row.Recipients, row.CCRecipients, row.Message); err != nil {
+		slog.ErrorContext(ctx, "approval request: could not save the email details", "approvalId", row.ID)
+	}
+	return row
+}
+
+// approvalFirstNames reads the approvers' first names for the greeting. A failed
+// read only leaves the greeting generic.
+func approvalFirstNames(ctx context.Context, repo repository.ApprovalRequestRepository, emails []string) map[string]string {
+	if repo == nil || len(emails) == 0 {
+		return nil
+	}
+	names, err := repo.FirstNames(ctx, emails)
+	if err != nil {
+		slog.WarnContext(ctx, "approval request: could not read the approvers' names for the email greeting", "error", err)
+		return nil
+	}
+	return names
+}
+
+// requested publishes approval.requested to the row's Recipients (To) and
+// CCRecipients (Cc), as saveApprovalEmail left them.
+func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalRequest, names map[string]string, banner *domain.ApprovalBannerPreview, announcement *domain.ApprovalAnnouncementPreview) {
 	if n == nil || n.publisher == nil {
 		return
 	}
-	recipients := cleanApprovalRecipients(notifyEmails, row.RequestedBy)
-	if len(recipients) == 0 {
+	if len(row.Recipients) == 0 && len(row.CCRecipients) == 0 {
 		slog.WarnContext(ctx, "approval request has no approver to notify", "approvalId", row.ID, "entityType", row.EntityType)
 	}
 	payload := events.ApprovalRequestedPayload{
 		ApprovalID: row.ID, EntityType: row.EntityType, EntityID: row.EntityID,
 		Title: row.Title, Summary: deref(row.Summary),
 		RequestedBy: row.RequestedBy, RequestedByName: deref(row.RequestedByName),
-		RequestedOn: row.RequestedOn.UTC().Format(time.RFC3339), Recipients: recipients,
+		RequestedOn: row.RequestedOn.UTC().Format(time.RFC3339), Recipients: row.Recipients,
+		CCRecipients: row.CCRecipients, RecipientNames: names, Message: row.Message,
 	}
 	if banner != nil {
 		payload.VisibleInCustomerPortal, payload.VisibleInCsmPortal = banner.VisibleInCustomerPortal, banner.VisibleInCsmPortal
@@ -388,8 +456,9 @@ func (n *approvalNotifier) decided(ctx context.Context, row domain.ApprovalReque
 		Decision: decision, DecidedBy: by, DecidedOn: decidedOn, Note: deref(row.DecisionNote),
 		// The requester first, then everyone the request was emailed to, so the
 		// decision reaches the same people and sits in the same thread.
-		Recipients: cleanApprovalRecipients(append([]string{row.RequestedBy}, row.Recipients...), ""),
-		CreatedBy:  strings.TrimSpace(createdBy),
+		Recipients:   cleanApprovalRecipients(append([]string{row.RequestedBy}, row.Recipients...), ""),
+		CCRecipients: row.CCRecipients,
+		CreatedBy:    strings.TrimSpace(createdBy),
 	})
 }
 

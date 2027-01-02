@@ -139,3 +139,43 @@ func TestRenderApprovalDecidedEmail_SaysReviewedByAndViewButton(t *testing.T) {
 		t.Error("the old wording is still there")
 	}
 }
+
+func TestApprovalGreeting(t *testing.T) {
+	for name, tc := range map[string]struct {
+		names []string
+		want  string
+	}{
+		"none":             {nil, "Hi,"},
+		"one":              {[]string{"Alex"}, "Hi Alex,"},
+		"several":          {[]string{"Alex", "Sam", "Kim"}, "Hi Alex/Sam/Kim,"},
+		"one unnamed":      {[]string{""}, "Hi,"},
+		"one of many gone": {[]string{"Alex", " "}, "Hi all,"},
+		"too many":         {[]string{"a", "b", "c", "d", "e", "f", "g"}, "Hi all,"},
+	} {
+		if got := approvalGreeting(tc.names); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestRenderApprovalRequestedEmail_GreetsByNameAndShowsTheSanitisedMessage(t *testing.T) {
+	out := RenderApprovalRequestedEmail(ApprovalEmailData{
+		TypeLabel: "Banner", Title: "T", Requester: "Sam", Link: "https://x.example/a",
+		GreetingNames: []string{"Alex <b>", "Kim"},
+		Message:       `<p>Please check <strong>the dates</strong>.</p><script>alert(1)</script><img src="data:image/png;base64,iVBORw0KGgo=">`,
+	})
+	for _, want := range []string{"Hi Alex &lt;b&gt;/Kim,", "Sam wrote:", "the dates"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("email does not contain %q", want)
+		}
+	}
+	for _, bad := range []string{"<script", "cid:", "data:image", "<!-- ["} {
+		if strings.Contains(out, bad) {
+			t.Errorf("email contains %q", bad)
+		}
+	}
+	plain := RenderApprovalRequestedEmail(ApprovalEmailData{TypeLabel: "Banner", Title: "T", Link: "https://x.example/a"})
+	if strings.Contains(plain, "wrote:") || !strings.Contains(plain, ">Hi,<") {
+		t.Error("an email with no message or names shows a message box or a named greeting")
+	}
+}

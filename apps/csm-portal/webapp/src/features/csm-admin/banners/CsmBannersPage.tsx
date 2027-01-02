@@ -15,7 +15,8 @@
 // under the License.
 
 import { useSavedApprovalRecipients } from "@features/csm-approvals/api/useSavedApprovalRecipients";
-import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
+import ApprovalEmailOptions from "@features/csm-approvals/components/ApprovalEmailOptions";
+import ApprovalLinkDialog from "@features/csm-approvals/components/ApprovalLinkDialog";
 import {
   Accordion,
   AccordionDetails,
@@ -407,6 +408,10 @@ export default function CsmBannersPage(): JSX.Element {
   const savedApprovalRecipients = useSavedApprovalRecipients("banner", approvalFor?.id, approvalFor !== null);
   const [editedApprovalRecipients, setApprovalRecipients] = useState<string[] | null>(null);
   const approvalRecipients = editedApprovalRecipients ?? savedApprovalRecipients;
+  // The email is on by default; with it off the requester is shown the link to share.
+  const [approvalSendEmail, setApprovalSendEmail] = useState(true);
+  const [approvalMessage, setApprovalMessage] = useState("");
+  const [linkFor, setLinkFor] = useState<string | null>(null);
   const [approvalError, setApprovalError] = useState("");
   const [approvalNotice, setApprovalNotice] = useState("");
   const banners = useMemo(() => (bannersQuery.data ?? []).map(toPageBanner), [bannersQuery.data]);
@@ -702,6 +707,8 @@ export default function CsmBannersPage(): JSX.Element {
                   onClick={() => {
                     setApprovalError("");
                     setApprovalRecipients(null);
+                    setApprovalSendEmail(true);
+                    setApprovalMessage("");
                     setApprovalFor(banner);
                   }}
                 >
@@ -735,14 +742,23 @@ export default function CsmBannersPage(): JSX.Element {
           {approvalNotice}
         </Alert>
       )}
+      <ApprovalLinkDialog open={linkFor !== null} entityType="banner" entityId={linkFor ?? ""} onClose={() => setLinkFor(null)} />
       <Dialog open={approvalFor !== null} onClose={() => setApprovalFor(null)} maxWidth="sm" fullWidth>
         <DialogTitle>Request approval</DialogTitle>
         <DialogContent>
           <Typography variant="body2" sx={{ mb: 2 }}>
-            Approvers are emailed and can approve it from the portal. The banner can be published once it is approved,
-            and needs approval again if you change it afterwards.
+            Approvers can approve it from the portal, by email or with a link you share. The banner can be published
+            once it is approved, and needs approval again if you change it afterwards.
           </Typography>
-          <ApprovalRecipientsField value={approvalRecipients} onChange={setApprovalRecipients} disabled={requestApproval.isPending} />
+          <ApprovalEmailOptions
+            sendEmail={approvalSendEmail}
+            onSendEmailChange={setApprovalSendEmail}
+            recipients={approvalRecipients}
+            onRecipientsChange={setApprovalRecipients}
+            message={approvalMessage}
+            onMessageChange={setApprovalMessage}
+            disabled={requestApproval.isPending}
+          />
           {approvalError && (
             <Alert severity="error" sx={{ mt: 2 }}>
               {approvalError}
@@ -757,12 +773,21 @@ export default function CsmBannersPage(): JSX.Element {
             onClick={() => {
               if (!approvalFor) return;
               requestApproval.mutate(
-                { bannerId: approvalFor.id, extraRecipients: approvalRecipients },
+                {
+                  bannerId: approvalFor.id,
+                  sendEmail: approvalSendEmail,
+                  extraRecipients: approvalRecipients,
+                  message: approvalMessage,
+                },
                 {
                   onSuccess: () => {
+                    const sent = approvalSendEmail;
+                    setLinkFor(sent ? null : approvalFor.id);
                     setApprovalFor(null);
-                    setApprovalRecipients([]);
-                    setApprovalNotice("Approval requested. Approvers have been notified.");
+                    setApprovalRecipients(null);
+                    setApprovalSendEmail(true);
+                    setApprovalMessage("");
+                    if (sent) setApprovalNotice("Approval requested. Approvers have been notified.");
                   },
                   onError: (err) =>
                     setApprovalError(err instanceof Error && err.message ? err.message : "Could not request approval."),

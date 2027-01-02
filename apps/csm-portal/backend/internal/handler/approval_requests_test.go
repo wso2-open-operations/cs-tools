@@ -177,6 +177,56 @@ func TestCreateApprovalRequest(t *testing.T) {
 		}
 	})
 
+	t.Run("the added people are Cc, the approvers To, and the note is forwarded", func(t *testing.T) {
+		c := &fakeApprovalClient{}
+		w := httptest.NewRecorder()
+		body := `{"entityType":"banner","entityId":"` + testApprovalID + `","extraRecipients":["Friend@wso2.com","approver@wso2.com"],"message":" <p>Look at the dates</p> "}`
+		newHandler(c).CreateApprovalRequest(w, approvalRequest(http.MethodPost, "/approval-requests", body))
+		assertStatus(t, w, http.StatusCreated)
+		var got approvalEmailFields
+		if err := json.Unmarshal(c.createBody, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.SendEmail || len(got.NotifyEmails) != 1 || got.NotifyEmails[0] != "approver@wso2.com" {
+			t.Errorf("sendEmail %v, to %v", got.SendEmail, got.NotifyEmails)
+		}
+		if len(got.CCEmails) != 1 || got.CCEmails[0] != "Friend@wso2.com" {
+			t.Errorf("cc = %v, want only the added person (not an approver)", got.CCEmails)
+		}
+		if got.Message != "<p>Look at the dates</p>" {
+			t.Errorf("message = %q", got.Message)
+		}
+	})
+
+	t.Run("with the email off nobody is named and the note is dropped", func(t *testing.T) {
+		c := &fakeApprovalClient{}
+		w := httptest.NewRecorder()
+		body := `{"entityType":"banner","entityId":"` + testApprovalID + `","sendEmail":false,"extraRecipients":["friend@wso2.com"],"message":"<p>x</p>"}`
+		newHandler(c).CreateApprovalRequest(w, approvalRequest(http.MethodPost, "/approval-requests", body))
+		assertStatus(t, w, http.StatusCreated)
+		var got approvalEmailFields
+		if err := json.Unmarshal(c.createBody, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.SendEmail || len(got.NotifyEmails) != 0 || len(got.CCEmails) != 0 || got.Message != "" {
+			t.Errorf("forwarded %+v", got)
+		}
+		if !strings.Contains(string(c.createBody), `"sendEmail":false`) {
+			t.Errorf("body = %s, want sendEmail false spelled out", c.createBody)
+		}
+	})
+
+	t.Run("a message that is too long is refused", func(t *testing.T) {
+		c := &fakeApprovalClient{}
+		w := httptest.NewRecorder()
+		body := `{"entityType":"banner","entityId":"` + testApprovalID + `","message":"` + strings.Repeat("x", maxApprovalMessageRunes+1) + `"}`
+		newHandler(c).CreateApprovalRequest(w, approvalRequest(http.MethodPost, "/approval-requests", body))
+		assertStatus(t, w, http.StatusBadRequest)
+		if c.createBody != nil {
+			t.Error("entity-service was called")
+		}
+	})
+
 	t.Run("an announcement is not created here", func(t *testing.T) {
 		c := &fakeApprovalClient{}
 		w := httptest.NewRecorder()

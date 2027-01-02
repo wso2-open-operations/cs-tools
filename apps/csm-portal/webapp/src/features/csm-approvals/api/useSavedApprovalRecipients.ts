@@ -21,12 +21,12 @@ import type { ApprovalEntityType } from "@features/csm-approvals/types/approvalR
 const NONE: string[] = [];
 
 /**
- * The people the entity's latest approval request was emailed to, for a
- * banner or announcement that is sent for approval again (its changes were
- * requested, or it was unpublished). Company addresses only, which is all the
- * "Also notify" field accepts; the approvers are looked up again by the
- * backend, so one who is no longer an approver stays on the list only here.
- * Empty while loading, on a failed read or when there was no earlier request.
+ * The people the requester added to the entity's latest approval request
+ * email (Cc), for a banner or announcement that is sent for approval again
+ * (its changes were requested, or it was unpublished). Company addresses only,
+ * which is all the "Also notify" field accepts; the approvers are looked up
+ * again by the backend. Empty while loading, on a failed read or when there
+ * was no earlier request.
  */
 export function useSavedApprovalRecipients(
   entityType: ApprovalEntityType,
@@ -34,7 +34,7 @@ export function useSavedApprovalRecipients(
   enabled: boolean,
 ): string[] {
   const query = useSearchApprovalRequests({ entityType, entityId }, 0, 1, { enabled: enabled && !!entityId });
-  const recipients = query.data?.requests[0]?.recipients;
+  const recipients = query.data?.requests[0]?.ccRecipients;
   if (!recipients?.length) return NONE;
   return recipients.filter(isCompanyEmail);
 }

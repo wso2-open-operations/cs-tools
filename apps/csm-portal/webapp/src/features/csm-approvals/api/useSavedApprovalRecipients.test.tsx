@@ -34,7 +34,7 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 function latest(recipients: string[] | undefined) {
-  return { requests: [{ id: "r1", entityType: "banner", entityId: ID, recipients }], total: 1, limit: 1, offset: 0 };
+  return { requests: [{ id: "r1", entityType: "banner", entityId: ID, ccRecipients: recipients }], total: 1, limit: 1, offset: 0 };
 }
 
 describe("useSavedApprovalRecipients", () => {

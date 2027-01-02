@@ -170,9 +170,12 @@ func (h *ApprovalRequestHandler) CreateApprovalRequest(w http.ResponseWriter, r 
 		EntityID   string `json:"entityId"`
 		Title      string `json:"title"`
 		Summary    string `json:"summary"`
-		// ExtraRecipients are people the requester also wants emailed, beyond the
-		// approvers: company addresses only.
+		// ExtraRecipients are people the requester also wants emailed (Cc), beyond
+		// the approvers (To): company addresses only. SendEmail false sends no
+		// email; Message is an optional note (HTML) to the approvers.
 		ExtraRecipients []string `json:"extraRecipients"`
+		SendEmail       *bool    `json:"sendEmail"`
+		Message         string   `json:"message"`
 	}
 	if !readStrictJSON(w, r, &req) {
 		return
@@ -180,6 +183,11 @@ func (h *ApprovalRequestHandler) CreateApprovalRequest(w http.ResponseWriter, r 
 	extra, extraErr := cleanExtraRecipients(req.ExtraRecipients)
 	if extraErr != "" {
 		writeError(w, http.StatusBadRequest, extraErr)
+		return
+	}
+	message, msgErr := cleanApprovalMessage(req.Message)
+	if msgErr != "" {
+		writeError(w, http.StatusBadRequest, msgErr)
 		return
 	}
 	if req.EntityType != approvalTypeBanner {
@@ -197,13 +205,14 @@ func (h *ApprovalRequestHandler) CreateApprovalRequest(w http.ResponseWriter, r 
 		return
 	}
 
+	email := resolveApprovalEmail(r.Context(), h.approvers, user.Email, req.SendEmail, extra, message)
 	body := mustJSON(struct {
-		EntityType   string   `json:"entityType"`
-		EntityID     string   `json:"entityId"`
-		Title        string   `json:"title,omitempty"`
-		Summary      string   `json:"summary,omitempty"`
-		NotifyEmails []string `json:"notifyEmails"`
-	}{req.EntityType, req.EntityID, req.Title, req.Summary, notifyEmailsOrEmpty(mergeRecipients(h.approvers.Resolve(r.Context(), user.Email), extra, user.Email))})
+		EntityType string `json:"entityType"`
+		EntityID   string `json:"entityId"`
+		Title      string `json:"title,omitempty"`
+		Summary    string `json:"summary,omitempty"`
+		approvalEmailFields
+	}{req.EntityType, req.EntityID, req.Title, req.Summary, email})
 
 	result, err := h.entity.CreateApprovalRequest(r.Context(), body)
 	if err != nil {
@@ -339,6 +348,43 @@ func cleanExtraRecipients(in []string) ([]string, string) {
 		}
 	}
 	return out, ""
+}
+
+// maxApprovalMessageRunes bounds the requester's note to the approvers (HTML,
+// so it is generous); entity-service enforces the same limit.
+const maxApprovalMessageRunes = 20000
+
+// cleanApprovalMessage trims the requester's note and refuses one that is too
+// long. The second value is the message to show, empty when the note is fine.
+func cleanApprovalMessage(raw string) (string, string) {
+	m := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(m) > maxApprovalMessageRunes {
+		return "", "The message is too long."
+	}
+	return m, ""
+}
+
+// approvalEmailFields are the request email's fields on the body sent to
+// entity-service: whether to send it, the approvers (To), the people the
+// requester added (Cc) and the note.
+type approvalEmailFields struct {
+	SendEmail    bool     `json:"sendEmail"`
+	NotifyEmails []string `json:"notifyEmails"`
+	CCEmails     []string `json:"ccEmails"`
+	Message      string   `json:"message,omitempty"`
+}
+
+// resolveApprovalEmail works out who the request email goes to. Sending is the
+// default. With it off nobody is looked up or named and no note is kept. With it
+// on the approvers are resolved from the identity provider (To) and the people
+// the requester added are Cc, each address once and never the requester.
+func resolveApprovalEmail(ctx context.Context, approvers *ApproverEmailResolver, requester string, send *bool, extra []string, message string) approvalEmailFields {
+	if send != nil && !*send {
+		return approvalEmailFields{SendEmail: false, NotifyEmails: []string{}, CCEmails: []string{}}
+	}
+	to := mergeRecipients(approvers.Resolve(ctx, requester), nil, requester)
+	cc := mergeRecipients(to, extra, requester)[len(to):]
+	return approvalEmailFields{SendEmail: true, NotifyEmails: notifyEmailsOrEmpty(to), CCEmails: notifyEmailsOrEmpty(cc), Message: message}
 }
 
 // mergeRecipients adds the extra recipients after the resolved approvers, each

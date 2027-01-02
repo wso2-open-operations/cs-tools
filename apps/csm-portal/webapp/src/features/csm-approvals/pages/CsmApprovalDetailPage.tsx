@@ -217,6 +217,14 @@ export default function CsmApprovalDetailPage(): JSX.Element {
             )}
             {request.cancelledOn && <Field label="Cancelled">{when(request.cancelledOn)}</Field>}
           </Box>
+          {request.message && (
+            <Field label="Message from the requester">
+              <Box
+                sx={{ "& p": { m: 0, mb: 1 }, "& p:last-child": { mb: 0 }, wordBreak: "break-word" }}
+                dangerouslySetInnerHTML={{ __html: sanitizeAnnouncementHtml(request.message) }}
+              />
+            </Field>
+          )}
           {request.decisionNote && <Field label={request.status === "approved" ? "Note" : "What needs to change"}>{request.decisionNote}</Field>}
           <Divider />
           <EntityPreview request={request} />

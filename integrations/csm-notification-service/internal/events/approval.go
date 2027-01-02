@@ -35,8 +35,15 @@ type ApprovalRequestedPayload struct {
 	RequestedBy     string `json:"requestedBy"`
 	RequestedByName string `json:"requestedByName,omitempty"`
 	RequestedOn     string `json:"requestedOn"`
-	// Recipients are the approvers to email.
-	Recipients []string `json:"recipients"`
+	// Recipients are the approvers to email (To); CCRecipients the people the
+	// requester added (Cc). RecipientNames maps a Recipients address (lower case)
+	// to that person's first name, for the greeting.
+	Recipients     []string          `json:"recipients"`
+	CCRecipients   []string          `json:"ccRecipients,omitempty"`
+	RecipientNames map[string]string `json:"recipientNames,omitempty"`
+	// Message is the requester's note to the approvers: HTML, sanitised before it
+	// is put in the email.
+	Message string `json:"message,omitempty"`
 	// SampleCaseID is, for an announcement, the dry-run case the approver can
 	// open to see how it will look.
 	SampleCaseID string `json:"sampleCaseId,omitempty"`
@@ -72,6 +79,8 @@ type ApprovalDecidedPayload struct {
 	DecidedOn     string   `json:"decidedOn"`
 	Note          string   `json:"note,omitempty"`
 	Recipients    []string `json:"recipients"`
+	// CCRecipients are copied on the decision, as they were on the request.
+	CCRecipients []string `json:"ccRecipients,omitempty"`
 	// CreatedBy is the email of whoever created the banner or wrote the
 	// announcement, who is copied on the email.
 	CreatedBy string `json:"createdBy,omitempty"`

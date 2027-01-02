@@ -61,6 +61,8 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		data.Projects = append(data.Projects, notifications.ApprovalProjectLink{Key: project.Key, URL: d.links.ProjectLink(project.ID)})
 	}
 	data.ProjectsMore = p.ProjectsMore
+	data.Message = p.Message
+	data.GreetingNames = approvalGreetingNames(p.Recipients, p.RecipientNames)
 	// An announcement links to its sample (the dry-run case); a banner to the
 	// start page of each portal it shows on, where the approver can see it.
 	// The customer portal's link is the one that shows it as a customer will
@@ -78,7 +80,7 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 	if p.VisibleInCsmPortal {
 		data.PortalLinks = append(data.PortalLinks, notifications.ApprovalPortalLink{Label: "CSM portal", URL: d.links.PortalHomeLink("csm")})
 	}
-	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
+	return d.sendApprovalEmail(ctx, "approval.requested", p.ApprovalID, p.EntityType, p.Recipients, p.CCRecipients, p.CreatedBy,
 		approvalSubject(p.EntityType, p.Title), data, notifications.RenderApprovalRequestedEmail)
 }
 
@@ -89,7 +91,7 @@ func (d *Dispatcher) handleApprovalDecided(ctx context.Context, raw json.RawMess
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode approval.decided payload: %w", err)
 	}
-	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients, p.CreatedBy,
+	return d.sendApprovalEmail(ctx, "approval.decided", p.ApprovalID, p.EntityType, p.Recipients, p.CCRecipients, p.CreatedBy,
 		approvalSubject(p.EntityType, p.Title),
 		notifications.ApprovalEmailData{
 			TypeLabel: approvalTypeLabel(p.EntityType),
@@ -116,7 +118,7 @@ const approvalSubjectPrefix = "[CSM] "
 // sendApprovalEmail is the shared send: internal recipients only, honouring
 // EMAIL_SENDING_ENABLED and EMAIL_DEBUG_MODE. Nothing but the approval id and
 // counts is logged.
-func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalID, entityType string, recipients []string, createdBy, subject string, data notifications.ApprovalEmailData, render func(notifications.ApprovalEmailData) string) error {
+func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalID, entityType string, recipients, ccRecipients []string, createdBy, subject string, data notifications.ApprovalEmailData, render func(notifications.ApprovalEmailData) string) error {
 	logAttrs := []any{"approvalId", approvalID, "entityType", entityType}
 	domains := approvalDomainSuffixes(d.acpInternalDomains)
 	to := d.internalRecipientsIn(ctx, eventType, recipients, domains, logAttrs)
@@ -124,9 +126,24 @@ func (d *Dispatcher) sendApprovalEmail(ctx context.Context, eventType, approvalI
 	// recipient. Never in debug mode, which exists so nothing reaches a real
 	// mailbox.
 	var cc []string
-	if c := strings.TrimSpace(createdBy); c != "" && !d.emailDebugMode {
-		if kept := d.internalRecipientsIn(ctx, eventType, []string{c}, domains, logAttrs); len(kept) == 1 && !containsFold(to, kept[0]) {
-			cc = kept
+	if !d.emailDebugMode {
+		// The people the requester added are Cc. With no approver to address, they
+		// become the To list instead: an email needs someone in To.
+		cc = d.internalRecipientsIn(ctx, eventType, ccRecipients, domains, logAttrs)
+		if len(to) == 0 {
+			to, cc = cc, nil
+		}
+		kept := cc[:0:0]
+		for _, c := range cc {
+			if !containsFold(to, c) {
+				kept = append(kept, c)
+			}
+		}
+		cc = kept
+		if c := strings.TrimSpace(createdBy); c != "" {
+			if kept := d.internalRecipientsIn(ctx, eventType, []string{c}, domains, logAttrs); len(kept) == 1 && !containsFold(to, kept[0]) && !containsFold(cc, kept[0]) {
+				cc = append(cc, kept[0])
+			}
 		}
 	}
 	// In debug mode an approval request nobody was resolved for still goes to
@@ -179,4 +196,15 @@ func containsFold(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// approvalGreetingNames is the first name of each approver in the To list, in
+// order. The map is keyed by lower-cased address; an approver with no name in it
+// gives "", which makes the greeting general.
+func approvalGreetingNames(recipients []string, names map[string]string) []string {
+	out := make([]string, 0, len(recipients))
+	for _, r := range recipients {
+		out = append(out, strings.TrimSpace(names[strings.ToLower(strings.TrimSpace(r))]))
+	}
+	return out
 }

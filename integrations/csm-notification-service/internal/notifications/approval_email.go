@@ -38,6 +38,11 @@ type ApprovalEmailData struct {
 	ProjectsMore int
 	// Requester is who asked, on the approvers' email.
 	Requester string
+	// GreetingNames are the first names the approval request email greets, in the
+	// order of its To list. Empty, or any name missing, gives a general greeting.
+	GreetingNames []string
+	// Message is the requester's note to the approvers: HTML, sanitised here.
+	Message string
 	// Creator is who created the banner or wrote the announcement (a name or an
 	// email), shown as a row and copied on the email. Optional.
 	Creator string
@@ -131,6 +136,8 @@ func firstNonEmpty(values ...string) string {
 func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string {
 	tmpl = applyOptionalBlock(tmpl, "INTENDED_FOR", d.IntendedFor)
 	tmpl = applyOptionalBlock(tmpl, "NOTE", d.Note)
+	message := approvalMessageHTML(d.Message)
+	tmpl = applyOptionalBlock(tmpl, "MESSAGE", message)
 	tmpl = applyOptionalBlock(tmpl, "CREATED_BY", d.Creator)
 	tmpl = applyOptionalBlock(tmpl, "AUDIENCE", d.Audience)
 	projects := approvalProjectsHTML(d.Projects, d.ProjectsMore)
@@ -141,6 +148,9 @@ func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string 
 	tmpl = applyOptionalBlock(tmpl, "PORTAL_LINKS", portalLinks)
 	return strings.NewReplacer(
 		"<!-- [INTENDED_FOR] -->", escapeHTML(d.IntendedFor),
+		"<!-- [GREETING] -->", escapeHTML(approvalGreeting(d.GreetingNames)),
+		"<!-- [MESSAGE_FROM] -->", escapeHTML(firstNonEmpty(d.Requester, "The requester")+" wrote:"),
+		"<!-- [MESSAGE] -->", message,
 		"<!-- [HEADLINE] -->", escapeHTML(w.Headline),
 		"<!-- [LEAD] -->", escapeHTML(w.Lead),
 		"<!-- [NEXT_STEPS] -->", escapeHTML(w.NextSteps),
@@ -212,5 +222,40 @@ func approvalProjectsHTML(projects []ApprovalProjectLink, more int) string {
 	if more > 0 {
 		out += " and " + strconv.Itoa(more) + " more"
 	}
+	return out
+}
+
+// maxGreetedApprovers is how many approvers an email greets by name; past it the
+// greeting is "Hi all," rather than a line of names.
+const maxGreetedApprovers = 6
+
+// approvalGreeting is "Hi <name>/<name>," for the approvers' first names, or a
+// general greeting when there are none, any is missing, or there are many.
+func approvalGreeting(names []string) string {
+	if len(names) == 0 {
+		return "Hi,"
+	}
+	if len(names) > maxGreetedApprovers {
+		return "Hi all,"
+	}
+	for _, n := range names {
+		if strings.TrimSpace(n) == "" {
+			if len(names) == 1 {
+				return "Hi,"
+			}
+			return "Hi all,"
+		}
+	}
+	return "Hi " + strings.Join(names, "/") + ","
+}
+
+// approvalMessageHTML is the requester's note made safe for the email: the
+// comment editor's allow-list, with no images (an email has no room for a note's
+// pictures), so nothing but formatted text and links gets through.
+func approvalMessageHTML(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	out, _ := sanitizeRichText(raw, &inlineImageBudget{count: maxInlineImagesPerComment})
 	return out
 }

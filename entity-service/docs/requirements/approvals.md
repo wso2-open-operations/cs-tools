@@ -63,11 +63,13 @@ same transaction, never by its author or submitter. Rejecting or cancelling it s
 announcement back to draft, so the dry run and the audience are done again. See
 [announcements](announcements.md), COL-205.
 
-**APR-107** Asking for approval shall publish `approval.requested` with the approvers to email
-(`notifyEmails`, passed by the portal backend: at most 70, the approvers first and then the people the requester adds, well-formed plain addresses, once
-each, the requester left out). That list shall be saved on the request (`recipients`) and returned with it. Approving or rejecting shall publish `approval.decided` to the
-requester and to the saved list, so the decision reaches the same people. A publish that fails, or no publisher at all, never fails the call.
-The portal starts a request for the same banner or announcement from the last saved list.
+**APR-107** Asking for approval shall publish `approval.requested` unless the requester chose not to email
+(`sendEmail` false: nothing is published or saved). The approvers are `notifyEmails` (To) and the people the requester adds are `ccEmails` (Cc), both passed by
+the portal backend: well-formed plain addresses, once each across both lists, the requester left out, at most 70 in all. The two lists and the requester's note
+(`message`, HTML, at most 20000 characters) shall be saved on the request (`recipients`, `ccRecipients`, `message`) and returned with it. The event carries each
+approver's first name for the greeting. Approving or rejecting shall publish `approval.decided` to the requester and the saved To list, copying the saved Cc list, so the
+decision reaches the same people. A publish that fails, or no publisher at all, never fails the call. The portal starts a request for the same banner or announcement
+from the last saved Cc list.
 
 **APR-108** Requests shall be listed newest first, with the filters entity type, entity,
 status and requester, in pages of 20 (at most 50). One request is read with a preview of what is

@@ -36,15 +36,22 @@ const (
 // csm-notification-service decodes it strictly: keep both copies identical.
 // RequestedOn is RFC 3339.
 type ApprovalRequestedPayload struct {
-	ApprovalID      string   `json:"approvalId"`
-	EntityType      string   `json:"entityType"`
-	EntityID        string   `json:"entityId"`
-	Title           string   `json:"title"`
-	Summary         string   `json:"summary"`
-	RequestedBy     string   `json:"requestedBy"`
-	RequestedByName string   `json:"requestedByName"`
-	RequestedOn     string   `json:"requestedOn"`
-	Recipients      []string `json:"recipients"`
+	ApprovalID      string `json:"approvalId"`
+	EntityType      string `json:"entityType"`
+	EntityID        string `json:"entityId"`
+	Title           string `json:"title"`
+	Summary         string `json:"summary"`
+	RequestedBy     string `json:"requestedBy"`
+	RequestedByName string `json:"requestedByName"`
+	RequestedOn     string `json:"requestedOn"`
+	// Recipients are the approvers (To); CCRecipients the people the requester
+	// added (Cc). RecipientNames maps a Recipients address (lower case) to that
+	// person's first name, for the greeting; an address with no name is left out.
+	Recipients     []string          `json:"recipients"`
+	CCRecipients   []string          `json:"ccRecipients"`
+	RecipientNames map[string]string `json:"recipientNames"`
+	// Message is the requester's note to the approvers: HTML, not yet sanitised.
+	Message string `json:"message"`
 	// SampleCaseID is, for an announcement, the dry-run case the approver can
 	// open to see how it will look; empty otherwise.
 	SampleCaseID string `json:"sampleCaseId"`
@@ -80,6 +87,8 @@ type ApprovalDecidedPayload struct {
 	DecidedOn     string   `json:"decidedOn"`
 	Note          string   `json:"note"`
 	Recipients    []string `json:"recipients"`
+	// CCRecipients are copied on the decision, as they were on the request.
+	CCRecipients []string `json:"ccRecipients"`
 	// CreatedBy is the email of whoever created the banner or wrote the
 	// announcement, who is copied on the email.
 	CreatedBy string `json:"createdBy"`

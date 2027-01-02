@@ -225,6 +225,48 @@ func TestDispatcher_ApprovalRequested_CopiesTheCreatorAndAcceptsCompanyDomains(t
 	})
 }
 
+func TestDispatcher_ApprovalRequested_ApproversAreToAndTheAddedPeopleAreCc(t *testing.T) {
+	record := func(to, cc, extra string) eventbus.Record {
+		return eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+			`"approvalId":"` + approvalTestID + `","entityType":"banner","entityId":"c0ffee00-0000-4000-8000-000000000001",` +
+			`"title":"Maintenance","requestedBy":"req@example.com","requestedOn":"2026-12-01T09:00:00Z",` +
+			`"recipients":` + to + `,"ccRecipients":` + cc + extra + `}}`)}
+	}
+	newD := func(email *mockEmailSender) *Dispatcher {
+		return newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+	}
+	t.Run("approvers To, added people Cc, greeted by first name, note shown", func(t *testing.T) {
+		email := &mockEmailSender{}
+		if err := newD(email).Handle(context.Background(), record(`["a1@example.com","a2@example.com"]`, `["c1@example.com","a1@example.com","out@elsewhere.org"]`,
+			`,"recipientNames":{"a1@example.com":"Alex","a2@example.com":"Sam"},"message":"<p>Mind the dates</p>","createdBy":"maker@example.com"`)); err != nil {
+			t.Fatal(err)
+		}
+		got := email.calls[0]
+		if !reflect.DeepEqual(got.to, []string{"a1@example.com", "a2@example.com"}) {
+			t.Errorf("to = %v", got.to)
+		}
+		// a1 is To already and out@ is external; the creator is copied last.
+		if !reflect.DeepEqual(got.cc, []string{"c1@example.com", "maker@example.com"}) {
+			t.Errorf("cc = %v", got.cc)
+		}
+		for _, want := range []string{"Hi Alex/Sam,", "Mind the dates"} {
+			if !strings.Contains(got.htmlBody, want) {
+				t.Errorf("body does not contain %q", want)
+			}
+		}
+	})
+	t.Run("with no approver the added people are the To list", func(t *testing.T) {
+		email := &mockEmailSender{}
+		if err := newD(email).Handle(context.Background(), record(`[]`, `["c1@example.com"]`, ``)); err != nil {
+			t.Fatal(err)
+		}
+		got := email.calls[0]
+		if !reflect.DeepEqual(got.to, []string{"c1@example.com"}) || len(got.cc) != 0 {
+			t.Errorf("to = %v, cc = %v", got.to, got.cc)
+		}
+	})
+}
+
 func TestDispatcher_ApprovalRequested_SampleFallsBackToTheCSMPortal(t *testing.T) {
 	email := &mockEmailSender{}
 	d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
