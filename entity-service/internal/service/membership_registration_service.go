@@ -19,7 +19,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -60,6 +62,8 @@ type membershipRegistrationService struct {
 	// publisher announces an accepted internal invitation (Welcome email);
 	// nil when Event Hub is not configured.
 	publisher EventPublisherService
+	// cooldown holds back memberships whose registration was rejected.
+	cooldown *registrationCooldown
 }
 
 // NewMembershipRegistrationService constructs a MembershipRegistrationService. events must be the
@@ -73,7 +77,10 @@ func NewMembershipRegistrationService(
 	steps repository.OnboardingStepRepository,
 	publisher EventPublisherService,
 ) MembershipRegistrationService {
-	return &membershipRegistrationService{repo: repo, sales: sales, events: events, steps: steps, publisher: publisher}
+	return &membershipRegistrationService{
+		repo: repo, sales: sales, events: events, steps: steps, publisher: publisher,
+		cooldown: newRegistrationCooldown(),
+	}
 }
 
 // RegisterInvitedMemberships implements MembershipRegistrationService.
@@ -106,6 +113,10 @@ func (s *membershipRegistrationService) RegisterInvitedMemberships(ctx context.C
 	if err != nil {
 		return err
 	}
+	// A membership rejected a short while ago is not sent again yet.
+	memberships = slices.DeleteFunc(slices.Clone(memberships), func(m repository.InvitedMembership) bool {
+		return s.cooldown.active(m.MembershipSfID)
+	})
 	// The fast path, and by a wide margin the common one: the portal calls
 	// this on every profile load and a user is only ever INVITED once per
 	// membership. Nothing is logged and Salesforce is never touched.
@@ -115,25 +126,38 @@ func (s *membershipRegistrationService) RegisterInvitedMemberships(ctx context.C
 
 	slog.InfoContext(ctx, "register memberships: flipping invited memberships to REGISTERED", "membershipCount", len(memberships))
 
+	// firstErr is the first failure worth retrying; a rejection is not one.
 	var firstErr error
 	failed := 0
 	for _, m := range memberships {
-		if err := s.registerMembership(ctx, m, email); err != nil {
-			failed++
-			if firstErr == nil {
-				firstErr = err
-			}
-			// Deliberately no email in this line: membership and contact ids
-			// identify the record without putting a customer's address in the
-			// logs.
-			slog.ErrorContext(ctx, "register memberships: could not register a membership",
-				"membershipSfId", m.MembershipSfID, "contactSfId", m.ContactSfID, "err", err)
+		err := s.registerMembership(ctx, m, email)
+		if err == nil {
+			continue
 		}
+		failed++
+		// Deliberately no email in these lines: membership and contact ids
+		// identify the record without putting a customer's address in the
+		// logs.
+		var rejected *salesentity.RejectedError
+		if errors.As(err, &rejected) {
+			s.cooldown.start(m.MembershipSfID)
+			slog.WarnContext(ctx, "register memberships: registration rejected, not retrying until the cooldown ends",
+				"membershipSfId", m.MembershipSfID, "contactSfId", m.ContactSfID,
+				"status", rejected.Status, "reason", rejected.Reason, "cooldown", registrationRejectionCooldown)
+			continue
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+		slog.ErrorContext(ctx, "register memberships: could not register a membership",
+			"membershipSfId", m.MembershipSfID, "contactSfId", m.ContactSfID, "err", err)
 	}
 	// A partial success is a success: the memberships that did flip are
-	// registered, and the rest are retried on the caller's next profile load,
-	// since they are still INVITED. Only a total failure is reported, with
-	// the first error so its own status mapping survives.
+	// registered, and the rest are retried on a later profile load, since
+	// they are still INVITED. Only a total failure is reported, with the
+	// first retryable error so its own status mapping survives. When every
+	// failure is a rejection there is nothing the caller can do, so none is
+	// reported.
 	if failed == len(memberships) {
 		return firstErr
 	}

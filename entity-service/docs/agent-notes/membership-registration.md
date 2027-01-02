@@ -92,6 +92,13 @@ is logged with the membership and contact ids. An error is returned only when
 survives) — a partial success is a 204, and the memberships that did not flip
 are still INVITED, so the caller's next profile load retries them.
 
+A **rejection** is the exception. A 4xx from a PATCH (other than 401, 408, 429
+and a body carrying `UNABLE_TO_LOCK_ROW`) arrives as `*salesentity.RejectedError` and never fails the request: it is
+logged with the upstream status and an allowlisted error code, the step is
+recorded FAILED, and the membership is held back for
+`registrationRejectionCooldown` (1 hour) by an in-process, size-bounded map.
+Each replica keeps its own map and a restart clears it.
+
 **PII**: no log line on this path carries the user's email address. Membership
 and contact Salesforce ids identify the record. (The `onboarding_step` row does
 store `email` — that column is part of the existing ledger and the ingest fills
@@ -104,7 +111,7 @@ refresh-once-on-401). One status mapping differs on purpose: a **404 on a
 PATCH is a `NotFoundError`**, not the `ServiceUnavailableError` the read path
 returns, because on a write against a record this service has already ingested
 a 404 means the record is genuinely gone, not "Salesforce has not committed it
-yet, retry". A 400 (Salesforce rejected the write) stays a `DownstreamError`.
+yet, retry". A 400 (Salesforce rejected the write) still maps to a `DownstreamError`.
 `service.SalesEntityMembershipWriteClient` is a separate interface from
 `SalesEntityMembershipClient` so the ingest cannot accidentally gain write
 access to Salesforce; `*salesentity.Client` satisfies both.

@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
@@ -82,6 +83,20 @@ func (s *deploymentService) UpdateDeployment(ctx context.Context, req domain.Upd
 	}, nil
 }
 
+// maxDeploymentTextLength is the size of deployment.name and
+// deployment.description, both VARCHAR(255) (migration 0018).
+const maxDeploymentTextLength = 255
+
+// validateDeploymentTextLength counts as Postgres does for VARCHAR(n): in
+// characters, not bytes, and ignoring excess trailing spaces, which Postgres
+// cuts off without an error.
+func validateDeploymentTextLength(field, value string) error {
+	if utf8.RuneCountInString(strings.TrimRight(value, " ")) > maxDeploymentTextLength {
+		return &apierror.ValidationError{Msg: fmt.Sprintf("%s must be at most %d characters", field, maxDeploymentTextLength)}
+	}
+	return nil
+}
+
 // validateCreateDeploymentRequest holds the validation rules for
 // CreateDeployment (UUID shape for projectId,
 // non-empty name and description, and known valid deployment type).
@@ -103,7 +118,10 @@ func validateCreateDeploymentRequest(req *domain.CreateDeploymentRequest) error 
 	if req.Description == "" {
 		return &apierror.ValidationError{Msg: "description is required"}
 	}
-	return nil
+	if err := validateDeploymentTextLength("name", req.Name); err != nil {
+		return err
+	}
+	return validateDeploymentTextLength("description", req.Description)
 }
 
 // validateUpdateDeploymentRequest holds the validation rules for
@@ -124,6 +142,16 @@ func validateUpdateDeploymentRequest(req domain.UpdateDeploymentRequest) error {
 	if req.Type != nil {
 		if _, ok := validDeploymentTypes[*req.Type]; !ok {
 			return &apierror.ValidationError{Msg: fmt.Sprintf("invalid type %q", *req.Type)}
+		}
+	}
+	if req.Name != nil {
+		if err := validateDeploymentTextLength("name", *req.Name); err != nil {
+			return err
+		}
+	}
+	if req.Description != nil && *req.Description != nil {
+		if err := validateDeploymentTextLength("description", **req.Description); err != nil {
+			return err
 		}
 	}
 	if req.Active != nil && *req.Active {

@@ -314,9 +314,13 @@ func (c *Client) mutate(ctx context.Context, method, path string, body any, what
 	case resp.StatusCode == http.StatusUnauthorized:
 		return errCustomerUnauthorized
 	case resp.StatusCode == http.StatusNotFound:
-		return &apierror.NotFoundError{Msg: "salesentity: " + what + " not found"}
+		return NewRejectedError(resp.StatusCode, raw, what)
 	case resp.StatusCode >= 500:
 		return &apierror.ServiceUnavailableError{Msg: fmt.Sprintf("salesentity: %s %s returned %d", method, path, resp.StatusCode)}
+	case resp.StatusCode >= 400 && !isTransientRefusal(resp.StatusCode, raw):
+		rejected := NewRejectedError(resp.StatusCode, raw, what)
+		slog.Warn("salesentity rejected the request", "method", method, "path", path, "status", resp.StatusCode, "reason", rejected.Reason)
+		return rejected
 	default:
 		slog.Warn("salesentity rejected the request", "method", method, "path", path, "status", resp.StatusCode)
 		return &apierror.DownstreamError{Msg: msgSalesforceRejected}
