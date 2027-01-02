@@ -31575,6 +31575,18 @@ components:
             deleted (customer success manager, technical owner, secondary technical owner,
             account manager, renewal account manager). Omitted otherwise. The customer
             portal shows such a user the projects of those accounts, read only.
+        ownedProjects:
+          type: object
+          description: >
+            For an INTERNAL account owner, the ids of the active projects of the accounts they own,
+            per owner role. Omitted when there are none.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+              format: uuid
+          example:
+            technicalOwner: ["5ce00000-0000-4000-8000-0000000000b2"]
         roles:
           type: array
           items:

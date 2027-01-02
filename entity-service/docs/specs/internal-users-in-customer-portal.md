@@ -24,7 +24,8 @@ project of an account they do not own. A failed read falls back to the contact p
 A write (`callerIdentityMiddleware`) drops that header and resolves the caller as a customer of their contact projects, so
 they can act on a project they are a contact of and get the customer's refusal anywhere else.
 `x-scope-to-memberships` wins when both headers arrive, so the My projects filter still narrows. `GET /users/me`
-gives `ownsAccounts`, which the backend turns into `isReadOnly: true` and `canViewAllProjects: true`.
+gives `ownsAccounts`, which the backend turns into `isReadOnly: true` and `canViewAllProjects: true`, and
+`ownedProjects` (project ids per owner role), which the backend passes on with `isReadOnly` only.
 
 ## How it works
 

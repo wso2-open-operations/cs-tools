@@ -87,9 +87,25 @@ func TestOwnedProjectIDsFollowTheAccountsTheUserOwns(t *testing.T) {
 		t.Errorf("nothing excluded: owned = %v, want both", got)
 	}
 
+	// The same projects, keyed by the column the user is named in; a second column
+	// on another account adds its own project under its own key.
+	ur := &userRepo{db: e.pool}
+	e.exec(`UPDATE account SET account_manager_id = $2 WHERE id = $1`, ownedOtherAccount, owner)
+	byRole, err := ur.OwnedProjectsByRole(ctx, owner)
+	if err != nil {
+		t.Fatalf("OwnedProjectsByRole: %v", err)
+	}
+	if !slices.Equal(byRole["technicalOwner"], both) || !slices.Equal(byRole["accountManager"], []string{ownedOtherProject}) || len(byRole) != 2 {
+		t.Errorf("OwnedProjectsByRole = %v, want technicalOwner: both projects, accountManager: the other account's", byRole)
+	}
+	e.exec(`UPDATE account SET account_manager_id = NULL WHERE id = $1`, ownedOtherAccount)
+
 	e.exec(`UPDATE account SET deleted_on = now() WHERE id = $1`, sceAccount)
 	if got := get(nil); len(got) != 0 {
 		t.Errorf("deleted account: owned = %v, want none", got)
+	}
+	if byRole, err := ur.OwnedProjectsByRole(ctx, owner); err != nil || len(byRole) != 0 {
+		t.Errorf("deleted account: OwnedProjectsByRole = %v, %v, want none", byRole, err)
 	}
 	e.exec(`UPDATE account SET deleted_on = NULL WHERE id = $1`, sceAccount)
 
