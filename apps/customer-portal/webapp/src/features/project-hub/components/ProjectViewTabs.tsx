@@ -16,6 +16,7 @@
 
 import { Tab, Tabs } from "@wso2/oxygen-ui";
 import type { JSX } from "react";
+import useGetUserDetails from "@features/settings/api/useGetUserDetails";
 import {
   setProjectsView,
   useProjectsView,
@@ -25,11 +26,15 @@ import {
 /**
  * "My projects" / "All projects" for staff. My projects are the ones they are a
  * contact of, where they act as the customer; All projects adds the rest, where
- * they keep their staff privileges. Renders nothing for anyone else.
+ * they keep their staff privileges. An account owner outside the staff groups
+ * gets "Owned projects" instead: the projects of the accounts they own, read
+ * only. Renders nothing for anyone else.
  */
 export default function ProjectViewTabs(): JSX.Element | null {
   const { view, canChoose } = useProjectsView();
+  const { data } = useGetUserDetails();
   if (!canChoose) return null;
+  const allLabel = data?.isReadOnly === true ? "Owned projects" : "All projects";
   return (
     <Tabs
       aria-label="Project view"
@@ -38,7 +43,7 @@ export default function ProjectViewTabs(): JSX.Element | null {
       value={view}
     >
       <Tab label="My projects" value="mine" />
-      <Tab label="All projects" value="all" />
+      <Tab label={allLabel} value="all" />
     </Tabs>
   );
 }

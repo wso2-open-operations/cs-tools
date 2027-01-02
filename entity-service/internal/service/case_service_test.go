@@ -504,6 +504,9 @@ func (s stubUserRepo) GetUserRoles(ctx context.Context, id string) ([]string, er
 	return nil, nil
 }
 func (s stubUserRepo) OwnsAccount(context.Context, string) (bool, error) { return false, nil }
+func (s stubUserRepo) OwnedProjectsByRole(context.Context, string) (map[string][]string, error) {
+	return nil, nil
+}
 func (s stubUserRepo) GetUserGroups(ctx context.Context, id string) ([]domain.UserGroupRef, error) {
 	if s.getUserGroups != nil {
 		return s.getUserGroups(ctx, id)

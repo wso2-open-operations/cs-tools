@@ -327,8 +327,8 @@ export function hasCustomerPermission(
 export function useCustomerPermissions() {
   const { data: userDetails, isLoading, isError } = useGetUserDetails();
   const rawRoles = userDetails?.roles;
-  // Always false for a current backend (see UserDetails.isReadOnly); it only
-  // ever narrows a write action, so an older backend's true still hides writes.
+  // True for an account owner outside the staff groups (see UserDetails.isReadOnly);
+  // it only ever narrows a write action.
   const isReadOnly = userDetails?.isReadOnly === true;
   const contactProjectIds = userDetails?.contactProjectIds;
   // The project the page is on, when the route has one. A read-only account

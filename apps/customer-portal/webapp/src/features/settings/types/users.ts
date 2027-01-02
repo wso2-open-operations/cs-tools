@@ -25,14 +25,20 @@ export type UserDetails = {
   avatar?: string | null;
   roles?: string[];
   lastPasswordUpdateTime?: string;
-  // Always false now: an internal user outside the staff groups is a customer
-  // on their contact projects. Kept so an older backend's value still parses.
+  // True for an account owner outside the staff groups: they read the projects of
+  // the accounts they own and change nothing there (their contact projects stay
+  // writable as a customer).
   isReadOnly?: boolean;
+  // Only with isReadOnly: the ids of the projects of the accounts the user owns,
+  // per owner role (customerSuccessManager, technicalOwner,
+  // secondaryTechnicalOwner, accountManager, renewalAccountManager).
+  ownedProjects?: Partial<Record<string, string[]>>;
   // Only present for an internal user: the ids of the projects they are a
   // registered contact of. On these projects they have the customer's features.
   contactProjectIds?: string[];
   // True for an internal user in the staff groups, who may switch between
-  // "My projects" and "All projects".
+  // "My projects" and "All projects", and for an account owner, who switches
+  // between "My projects" and "Owned projects".
   canViewAllProjects?: boolean;
 };
 

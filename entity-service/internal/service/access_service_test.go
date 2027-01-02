@@ -37,8 +37,11 @@ type fakeAccessRepo struct {
 	restricted []string
 	// lastExcluded records the states the last excluding read was asked for.
 	lastExcluded []string
-	owner        bool
-	ownerErr     error
+	// lastOwnedExcluded is the same for the owned projects read.
+	lastOwnedExcluded []string
+	// owned is the projects of the accounts the caller owns, ownedErr fails the read.
+	owned    []string
+	ownedErr error
 	// userLookups/projectCalls count calls, so tests can prove the internal
 	// path never touches the database at all.
 	userLookups       int
@@ -71,8 +74,12 @@ func (f *fakeAccessRepo) RegisteredProjectIDsExcluding(_ context.Context, _ stri
 	return out, nil
 }
 
-func (f *fakeAccessRepo) OwnsAccount(context.Context, string) (bool, error) {
-	return f.owner, f.ownerErr
+func (f *fakeAccessRepo) OwnedProjectIDs(_ context.Context, _ string, states []string) ([]string, error) {
+	if f.ownedErr != nil {
+		return nil, f.ownedErr
+	}
+	f.lastOwnedExcluded = states
+	return f.owned, nil
 }
 
 func idCtx(id auth.Identity) context.Context { return auth.WithIdentity(context.Background(), id) }
@@ -507,33 +514,49 @@ func TestAccessService_ResolveScope_ViewAllReadOnly(t *testing.T) {
 		}
 		return id
 	}
+	internalUser := []repository.AccessUser{userOf("INTERNAL", true)}
 	tests := []struct {
 		name         string
 		id           auth.Identity
 		users        []repository.AccessUser
-		owner        bool
-		wantAll      bool
+		owned        []string
 		wantReadOnly bool
 		wantProjects []string
 	}{
-		{"an account owner sees every project, read only", portal(nil), []repository.AccessUser{userOf("INTERNAL", true)}, true, true, true, nil},
-		{"a non-owner stays a customer on their contact projects", portal(nil), []repository.AccessUser{userOf("INTERNAL", true)}, false, false, false, []string{"p1"}},
+		{"an account owner sees the owned projects and their contact projects, read only, once each", portal(nil), internalUser, []string{"o1", "p1"}, true, []string{"o1", "p1"}},
+		{"a non-owner stays a customer on their contact projects", portal(nil), internalUser, nil, false, []string{"p1"}},
 		{"the memberships header wins, so the My projects filter still narrows an owner", portal(func(i *auth.Identity) { i.ScopeToMemberships = true }),
-			[]repository.AccessUser{userOf("INTERNAL", true)}, true, false, false, []string{"p1"}},
-		{"the header on another client is ignored", portal(func(i *auth.Identity) { i.ClientID = "csm-portal" }), nil, true, true, false, nil},
-		{"a customer is not widened", portal(nil), []repository.AccessUser{userOf("EXTERNAL", true)}, true, false, false, []string{"p1"}},
-		{"a mixed identity follows the external rule", portal(nil), []repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", true)}, true, false, false, []string{"p1"}},
+			internalUser, []string{"o1"}, false, []string{"p1"}},
+		{"a customer is not widened", portal(nil), []repository.AccessUser{userOf("EXTERNAL", true)}, []string{"o1"}, false, []string{"p1"}},
+		{"a mixed identity follows the external rule", portal(nil), []repository.AccessUser{userOf("INTERNAL", true), userOf("EXTERNAL", true)}, []string{"o1"}, false, []string{"p1"}},
 	}
 	for _, tt := range tests {
-		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}, owner: tt.owner}
+		repo := &fakeAccessRepo{users: tt.users, projects: []string{"p1"}, owned: tt.owned}
 		scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(tt.id))
 		if err != nil {
 			t.Errorf("%s: unexpected error %v", tt.name, err)
 			continue
 		}
-		if scope.Unrestricted != tt.wantAll || scope.ReadOnly != tt.wantReadOnly || !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
-			t.Errorf("%s: Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want %v %v %v", tt.name, scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs, tt.wantAll, tt.wantReadOnly, tt.wantProjects)
+		if scope.Unrestricted || scope.ReadOnly != tt.wantReadOnly || !slices.Equal(scope.ProjectIDs, tt.wantProjects) {
+			t.Errorf("%s: Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want false %v %v", tt.name, scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs, tt.wantReadOnly, tt.wantProjects)
 		}
+		if !slices.Equal(scope.ContactProjectIDs, []string{"p1"}) {
+			t.Errorf("%s: ContactProjectIDs=%v, want only the contact projects", tt.name, scope.ContactProjectIDs)
+		}
+	}
+}
+
+// TestAccessService_ResolveScope_OwnerOnOtherClient pins that the header means
+// nothing to any client but the customer portal backend.
+func TestAccessService_ResolveScope_OwnerOnOtherClient(t *testing.T) {
+	id := auth.Identity{Validated: true, ClientID: "csm-portal", UserEmail: "s@wso2.com", ViewAllReadOnly: true}
+	repo := &fakeAccessRepo{owned: []string{"o1"}}
+	scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(id))
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if !scope.Unrestricted || scope.ReadOnly {
+		t.Errorf("Unrestricted=%v ReadOnly=%v, want the csm portal's usual full access", scope.Unrestricted, scope.ReadOnly)
 	}
 }
 
@@ -541,12 +564,27 @@ func TestAccessService_ResolveScope_ViewAllReadOnly(t *testing.T) {
 // ownership read grants nothing: the caller keeps their contact projects.
 func TestAccessService_ResolveScope_OwnerLookupFailureNarrows(t *testing.T) {
 	id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ViewAllReadOnly: true}
-	repo := &fakeAccessRepo{users: []repository.AccessUser{userOf("INTERNAL", true)}, projects: []string{"p1"}, owner: true, ownerErr: errors.New("boom")}
+	repo := &fakeAccessRepo{users: []repository.AccessUser{userOf("INTERNAL", true)}, projects: []string{"p1"}, owned: []string{"o1"}, ownedErr: errors.New("boom")}
 	scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(id))
 	if err != nil {
 		t.Fatalf("unexpected error %v", err)
 	}
 	if scope.Unrestricted || scope.ReadOnly || !slices.Equal(scope.ProjectIDs, []string{"p1"}) {
 		t.Errorf("Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want contact projects only", scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs)
+	}
+}
+
+// TestAccessService_ResolveScope_OwnerSkipsExcludedProjects pins that the owned
+// projects leave out the closure states the portal asked to exclude, as the
+// contact projects do.
+func TestAccessService_ResolveScope_OwnerSkipsExcludedProjects(t *testing.T) {
+	id := auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", ViewAllReadOnly: true, ExcludeSuspendedProjects: true}
+	repo := &fakeAccessRepo{users: []repository.AccessUser{userOf("INTERNAL", true)}, owned: []string{"o1"}}
+	scope, err := NewAccessService(repo, testClientConfig).ResolveScope(idCtx(id))
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if !slices.Equal(repo.lastOwnedExcluded, []string{repository.ClosureStateSuspended}) || !slices.Equal(scope.ExcludedClosureStates, repo.lastOwnedExcluded) {
+		t.Errorf("owned read excluded %v, scope %v, want the suspended state on both", repo.lastOwnedExcluded, scope.ExcludedClosureStates)
 	}
 }

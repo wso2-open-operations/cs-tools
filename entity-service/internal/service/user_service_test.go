@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1042,5 +1043,51 @@ func TestUserService_UpdateUser_RepoError(t *testing.T) {
 	_, err := svc.UpdateUser(context.Background(), testUpdatePhoneUserID, phoneReq("+15555550123"))
 	if !errors.Is(err, boom) {
 		t.Fatalf("expected repo error, got %v", err)
+	}
+}
+
+// ownerRepo is a user who owns accounts, with the projects per owner role.
+type ownerRepo struct {
+	stubUserRepo
+	owns  bool
+	owned map[string][]string
+	err   error
+}
+
+func (r ownerRepo) OwnsAccount(context.Context, string) (bool, error) { return r.owns, nil }
+func (r ownerRepo) OwnedProjectsByRole(context.Context, string) (map[string][]string, error) {
+	return r.owned, r.err
+}
+
+// TestUserService_GetMe_OwnedProjects proves the owned projects are returned for
+// an INTERNAL account owner only, and that a failed lookup leaves them out
+// without failing the request.
+func TestUserService_GetMe_OwnedProjects(t *testing.T) {
+	owned := map[string][]string{"technicalOwner": {"p1", "p2"}, "accountManager": {"p3"}}
+	for _, tc := range []struct {
+		name     string
+		userType domain.UserType
+		repo     ownerRepo
+		want     map[string][]string
+	}{
+		{"internal owner", domain.UserTypeInternal, ownerRepo{owns: true, owned: owned}, owned},
+		{"internal, owns nothing", domain.UserTypeInternal, ownerRepo{owned: owned}, nil},
+		{"customer", domain.UserTypeCustomer, ownerRepo{owns: true, owned: owned}, nil},
+		{"lookup fails", domain.UserTypeInternal, ownerRepo{owns: true, err: errors.New("boom")}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.repo.stubUserRepo = stubUserRepo{
+				getUserByEmail: func(_ context.Context, email string) (domain.User, error) {
+					return domain.User{ID: "11111111-1111-1111-1111-111111111111", Email: email, UserType: tc.userType}, nil
+				},
+			}
+			resp, err := NewUserService(tc.repo, nil, "").GetMe(contextWithUserIDToken(fakeJWTWithEmail(t, "jane.doe@example.com")))
+			if err != nil {
+				t.Fatalf("GetMe returned error: %v", err)
+			}
+			if !reflect.DeepEqual(resp.OwnedProjects, tc.want) {
+				t.Errorf("OwnedProjects = %v, want %v", resp.OwnedProjects, tc.want)
+			}
+		})
 	}
 }

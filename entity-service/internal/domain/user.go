@@ -272,9 +272,14 @@ type GetUserMeResponse struct {
 	// OwnsAccounts is true for an INTERNAL user named in an owner column of any
 	// account (customer success manager, technical owner, secondary technical
 	// owner, account manager, renewal account manager). The customer portal
-	// shows such a user every project, read only.
-	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
-	Roles        []string `json:"roles"`
+	// shows such a user the projects of those accounts, read only.
+	OwnsAccounts bool `json:"ownsAccounts,omitempty"`
+	// OwnedProjects lists, per owner role, the active projects of the accounts an
+	// INTERNAL user owns: customerSuccessManager, technicalOwner,
+	// secondaryTechnicalOwner, accountManager, renewalAccountManager. A role the
+	// user does not hold is left out, and the field is omitted when there is none.
+	OwnedProjects map[string][]string `json:"ownedProjects,omitempty"`
+	Roles         []string            `json:"roles"`
 	// Groups is every group the caller belongs to, which is what a caller
 	// holding the team registry needs to resolve their team. Empty when the
 	// membership lookup failed — it is best-effort and never fails the

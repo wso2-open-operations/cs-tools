@@ -65,6 +65,11 @@ type UserRepository interface {
 	// OwnsAccount reports whether the user is named in any owner column of an
 	// account that is not deleted (see accountOwnerMatch).
 	OwnsAccount(ctx context.Context, userID string) (bool, error)
+	// OwnedProjectsByRole returns the active projects of the accounts userID owns,
+	// keyed by the owner column they are named in (customerSuccessManager,
+	// technicalOwner, secondaryTechnicalOwner, accountManager,
+	// renewalAccountManager); a role the user does not hold has no key.
+	OwnedProjectsByRole(ctx context.Context, userID string) (map[string][]string, error)
 	// CreateUser inserts a new "user" row (user_name = lower(email), matching
 	// the Salesforce membership ingest's own convention) and, if req.Roles is
 	// non-empty, grants each role via user_role in the same transaction.
@@ -849,6 +854,38 @@ func (r *userRepo) OwnsAccount(ctx context.Context, userID string) (bool, error)
 		return false, fmt.Errorf("query account ownership: %w", err)
 	}
 	return owns, nil
+}
+
+// OwnedProjectsByRole implements UserRepository. The project rules match
+// AccessRepository.OwnedProjectIDs (active project, account not deleted).
+func (r *userRepo) OwnedProjectsByRole(ctx context.Context, userID string) (map[string][]string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT o.role, p.id::TEXT
+		FROM account a
+		JOIN LATERAL (VALUES
+		    ('customerSuccessManager', a.customer_success_manager_id),
+		    ('technicalOwner', a.technical_owner_id),
+		    ('secondaryTechnicalOwner', a.secondary_technical_owner_id),
+		    ('accountManager', a.account_manager_id),
+		    ('renewalAccountManager', a.renewal_account_manager_id)
+		) AS o(role, user_id) ON o.user_id = $1
+		JOIN project p ON p.account_id = a.id AND p.is_active IS DISTINCT FROM FALSE
+		WHERE a.deleted_on IS NULL
+		ORDER BY 1, 2`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("query owned projects: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[string][]string{}
+	for rows.Next() {
+		var role, id string
+		if err := rows.Scan(&role, &id); err != nil {
+			return nil, fmt.Errorf("scan owned project: %w", err)
+		}
+		out[role] = append(out[role], id)
+	}
+	return out, rows.Err()
 }
 
 // GetUserGroups implements UserRepository.

@@ -30,7 +30,9 @@ import (
 type internalUserClient struct{ userType string }
 
 func (c internalUserClient) GetMe(context.Context) (entity.GetUserMeResponse, error) {
-	return entity.GetUserMeResponse{ID: "u", UserType: c.userType, Roles: []string{}}, nil
+	// Entity-service reports the owned projects for any internal owner; the
+	// portal must pass them on only for the read-only owner view.
+	return entity.GetUserMeResponse{ID: "u", UserType: c.userType, Roles: []string{}, OwnedProjects: map[string][]string{"technicalOwner": {"p-1"}}}, nil
 }
 
 func (internalUserClient) PatchMe(context.Context, entity.PatchUserMeRequest) (entity.PatchUserMeResponse, error) {
@@ -74,13 +76,22 @@ func TestGetMe_AccountOwnerIsReadOnly(t *testing.T) {
 	if owner["isReadOnly"] != true || owner["canViewAllProjects"] != true {
 		t.Errorf("owner: isReadOnly=%v canViewAllProjects=%v, want true true", owner["isReadOnly"], owner["canViewAllProjects"])
 	}
+	if got, _ := owner["ownedProjects"].(map[string]any); len(got) != 1 || got["technicalOwner"] == nil {
+		t.Errorf("owner: ownedProjects = %v, want technicalOwner's projects", owner["ownedProjects"])
+	}
 	other := read(ownerContacts{owns: false})
 	if other["isReadOnly"] != false || other["canViewAllProjects"] == true {
 		t.Errorf("non-owner: isReadOnly=%v canViewAllProjects=%v, want false and unset", other["isReadOnly"], other["canViewAllProjects"])
 	}
+	if _, has := other["ownedProjects"]; has {
+		t.Error("non-owner must not get ownedProjects")
+	}
 	staff := read(fixedContacts{})
 	if staff["isReadOnly"] != false || staff["canViewAllProjects"] != true {
 		t.Errorf("staff: isReadOnly=%v canViewAllProjects=%v, want false true", staff["isReadOnly"], staff["canViewAllProjects"])
+	}
+	if _, has := staff["ownedProjects"]; has {
+		t.Error("staff must not get ownedProjects")
 	}
 }
 

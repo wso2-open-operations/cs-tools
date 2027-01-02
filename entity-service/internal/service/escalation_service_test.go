@@ -96,6 +96,10 @@ func (f *fakeUserRepoForEscalationService) GetUserProjectAccess(context.Context,
 func (f *fakeUserRepoForEscalationService) GetUserGroups(context.Context, string) ([]domain.UserGroupRef, error) {
 	panic("fakeUserRepoForEscalationService.GetUserGroups: not expected to be called by these tests")
 }
+func (f *fakeUserRepoForEscalationService) OwnedProjectsByRole(context.Context, string) (map[string][]string, error) {
+	return nil, nil
+}
+
 func (f *fakeUserRepoForEscalationService) OwnsAccount(context.Context, string) (bool, error) {
 	panic("fakeUserRepoForEscalationService.OwnsAccount: not expected to be called by these tests")
 }

@@ -57,10 +57,10 @@ func callerIdentityMiddleware(access service.AccessService) func(http.Handler) h
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
-			// An account owner sees every project read only, but on a project
+			// An account owner sees their owned projects read only, but on a project
 			// they are a contact of they act as a customer. So a write is resolved
 			// as a customer scoped to their contact projects (writable there,
-			// refused everywhere else); only a read keeps the view-all scope.
+			// refused everywhere else); only a read keeps the owned-projects scope.
 			if id := auth.IdentityFromContext(ctx); id.ViewAllReadOnly && !isReadRequest(r) {
 				id.ViewAllReadOnly = false
 				id.ScopeToMemberships = true

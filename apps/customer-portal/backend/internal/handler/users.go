@@ -163,12 +163,13 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "could not tell whether the caller is internal non-staff", "userID", user.UserID, "err", summarizeErr(nerr))
 		}
 		resp.CanViewAllProjects = nerr == nil && !nonStaff
-		// An account owner outside the staff groups sees every project too, but
+		// An account owner outside the staff groups sees their owned projects too, but
 		// may change nothing: isReadOnly tells the webapp to hide the write UI.
 		if nerr == nil && nonStaff {
 			if owns, oerr := h.contacts.OwnsAccounts(r.Context()); oerr == nil && owns {
 				resp.CanViewAllProjects = true
 				resp.IsReadOnly = true
+				resp.OwnedProjects = result.OwnedProjects
 			}
 		}
 	}

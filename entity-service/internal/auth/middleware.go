@@ -37,8 +37,8 @@ const (
 	ScopeToMembershipsHeader = "x-scope-to-memberships"
 
 	// ViewAllReadOnlyHeader asks for an INTERNAL-only user outside the staff
-	// groups to see every project, read only, when they are an account owner
-	// (the data decides that, not the header). It never widens anything for
+	// groups to see the projects of the accounts they own, read only, when they
+	// are an account owner (the data decides that, not the header). It never widens anything for
 	// anyone else, and ScopeToMembershipsHeader wins when both are sent.
 	ViewAllReadOnlyHeader = "x-view-all-read-only"
 
