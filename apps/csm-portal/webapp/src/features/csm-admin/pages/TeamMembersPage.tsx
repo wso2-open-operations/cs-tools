@@ -121,23 +121,27 @@ function TeamMembers({ segment }: { segment: string | undefined }): JSX.Element 
     );
   }
 
+  const showCards = !!teamEntityId && (canManageChatSpace || isAdmin);
+  const showManage = isAdmin && !!id;
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
-      {teamEntityId && (canManageChatSpace || isAdmin) && (
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          {canManageChatSpace && (
-            <TeamChatSpaceCard
-              teamEntityId={teamEntityId}
-              canManage={canManageChatSpace}
-            />
+    <DirectoryMemberPage filterKey="teamIds" entityNoun="team" listPath={TEAMS_ROUTE} entityId={id}>
+      {(showCards || showManage) && (
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
+          {showCards && (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              {canManageChatSpace && (
+                <TeamChatSpaceCard
+                  teamEntityId={teamEntityId}
+                  canManage={canManageChatSpace}
+                />
+              )}
+              {isAdmin && <TeamLeadCard teamEntityId={teamEntityId} isAdmin={isAdmin} />}
+            </Box>
           )}
-          {isAdmin && <TeamLeadCard teamEntityId={teamEntityId} isAdmin={isAdmin} />}
+
+          {showManage && <TeamMembersManageCard teamKey={id} isAdmin={isAdmin} />}
         </Box>
       )}
-
-      {isAdmin && id && <TeamMembersManageCard teamKey={id} isAdmin={isAdmin} />}
-
-      <DirectoryMemberPage filterKey="teamIds" entityNoun="team" listPath={TEAMS_ROUTE} entityId={id} />
-    </Box>
+    </DirectoryMemberPage>
   );
 }
