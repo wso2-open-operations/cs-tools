@@ -114,6 +114,10 @@ func NewAnnouncementRequestRepository(db *pgxpool.Pool) AnnouncementRequestRepos
 // announcementRequestColumns is the column list shared by every query that
 // returns a full row, kept in one place so it can't drift out of sync with
 // scanAnnouncementRequest's field order.
+// PublishClaimStaleAfter is how long a publish claim is honored once taken; it
+// must outlast the longest send (the auto-publish handler timeout).
+const PublishClaimStaleAfter = 13 * time.Minute
+
 const announcementRequestColumns = `
 	id, kind, state, subject, description, announcement_type::TEXT,
 	audience_definition, resolved_project_ids, resolved_project_count,
@@ -515,7 +519,8 @@ func (r *announcementRequestRepo) ReleaseAutoPublishClaim(ctx context.Context, i
 // RevertToDraft implements AnnouncementRequestRepository. Callable from
 // pending_approval, or from approved when the content changed — the state
 // condition below prevents this racing a concurrent Approve or Publish. An
-// approved request loses its approval and schedule.
+// approved request loses its approval and schedule, and is refused (409) while
+// a send holds an active claim.
 func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, req domain.UpdateAnnouncementRequestRequest) (domain.AnnouncementRequest, error) {
 	query := `
 		UPDATE announcement_requests SET
@@ -530,7 +535,9 @@ func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, 
 			approved_by = NULL, approved_by_email = NULL, approved_on = NULL,
 			scheduled_on = NULL, publish_claimed_on = NULL,
 			updated_on = NOW()
-		WHERE id = $1 AND state IN ('pending_approval', 'approved')
+		WHERE id = $1 AND (state = 'pending_approval'
+			OR (state = 'approved' AND (publish_claimed_on IS NULL
+				OR publish_claimed_on <= NOW() - ($7 * INTERVAL '1 second'))))
 		RETURNING ` + announcementRequestColumns
 
 	audienceSet := len(req.AudienceDefinition) > 0
@@ -548,6 +555,7 @@ func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, 
 		var scanErr error
 		ar, scanErr = scanAnnouncementRequest(tx.QueryRow(ctx, query,
 			id, req.Subject, req.Description, announcementTypeEnumValuePtr(req.IsSecurityAnnouncement), audienceSet, audience,
+			PublishClaimStaleAfter.Seconds(),
 		))
 		if scanErr != nil {
 			return scanErr
@@ -556,6 +564,9 @@ func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, 
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			if current, getErr := r.Get(ctx, id); getErr == nil && current.State == domain.AnnouncementRequestStateApproved {
+				return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "this announcement is being sent right now; edit it after the send ends"}
+			}
 			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "revert to draft")
 		}
 		return domain.AnnouncementRequest{}, fmt.Errorf("revert announcement_request to draft: %w", err)

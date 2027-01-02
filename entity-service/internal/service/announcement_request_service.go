@@ -46,7 +46,7 @@ import (
 // claim (the scheduled task's process killed mid-attempt, never reaching
 // the release above) is recognized as stale close to the next tick anyway,
 // not several ticks later.
-const autoPublishClaimStaleAfter = 13 * time.Minute
+const autoPublishClaimStaleAfter = repository.PublishClaimStaleAfter
 
 // autoPublishFanOutConcurrency bounds how many projects' case creation (and,
 // for a security announcement, tag attach) AutoPublish runs at once. Mirrors

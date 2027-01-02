@@ -16,5 +16,5 @@ Migration `0337` adds `approval_request` (generic: `entity_type` text, `entity_i
 
 - A banner already published with unchanged content can be saved again (reorder) without a fresh approval; any other save as published needs the newest decided request for its content hash to be an approval (a later rejection wins).
 - Migration 0398 opens a pending request for each announcement that was already pending approval.
-- Editing an approved announcement's subject, description or security flag returns it to draft (approval and schedule cleared).
+- Editing an approved announcement's subject, description or security flag returns it to draft (approval and schedule cleared); refused with 409 while a send holds an active claim.
 - Sending is claimed first: `POST`/`DELETE /announcement-requests/{id}/publish-claim` use the same claim as auto-publish, so two senders get a 409.
