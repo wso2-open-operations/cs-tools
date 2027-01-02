@@ -340,18 +340,18 @@ func TestDispatcher_Handle_ProjectContactInvited_NewUser(t *testing.T) {
 	if len(sent.to) != 1 || sent.to[0] != "jane@acme.com" || len(sent.bcc) != 0 {
 		t.Errorf("to = %v, bcc = %v, want the invitee alone", sent.to, sent.bcc)
 	}
-	if sent.subject != "Invitation To Use WSO2 Support for Acme Cloud" {
+	if sent.subject != "Invitation To Use Choreo Labs Support for Acme Cloud" {
 		t.Errorf("subject = %q, want the invitation subject naming the project", sent.subject)
 	}
 	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@wso2.com" {
 		t.Errorf("replyTo = %v, want the configured onboarding Reply-To", sent.replyTo)
 	}
-	for _, want := range []string{"A WSO2 account has been created for you", "Jane Doe", "Acme Cloud", "ACMECLOUD", "Admin, Portal user", `href="https://support.wso2.com"`} {
+	for _, want := range []string{"A Choreo Labs account has been created for you", "Jane Doe", "Acme Cloud", "ACMECLOUD", "Admin, Portal user", `href="https://support.wso2.com"`} {
 		if !strings.Contains(sent.htmlBody, want) {
 			t.Errorf("body does not contain %q", want)
 		}
 	}
-	if strings.Contains(sent.htmlBody, "You already have a WSO2 account") {
+	if strings.Contains(sent.htmlBody, "You already have a Choreo Labs account") {
 		t.Error("body uses the existing-account wording for a just-created user")
 	}
 	assertSteps(t, steps, "IDENTITY=SUCCEEDED", "EMAIL=SUCCEEDED")
@@ -400,10 +400,10 @@ func TestDispatcher_Handle_ProjectContactInvited_ExistingUser(t *testing.T) {
 		t.Fatalf("sent %d emails, want 1", len(email.calls))
 	}
 	sent := email.calls[0]
-	if sent.subject != "Invitation To Use WSO2 Support for Acme Cloud" {
+	if sent.subject != "Invitation To Use Choreo Labs Support for Acme Cloud" {
 		t.Errorf("subject = %q, want the invitation subject", sent.subject)
 	}
-	if !strings.Contains(sent.htmlBody, "You already have a WSO2 account") || strings.Contains(sent.htmlBody, "A WSO2 account has been created for you") {
+	if !strings.Contains(sent.htmlBody, "You already have a Choreo Labs account") || strings.Contains(sent.htmlBody, "A Choreo Labs account has been created for you") {
 		t.Error("body does not use the existing-account wording")
 	}
 	assertSteps(t, steps, "IDENTITY=SUCCEEDED", "EMAIL=SUCCEEDED")
@@ -463,7 +463,7 @@ func TestDispatcher_Handle_ProjectContactInvited_EmailFailureThenRetry(t *testin
 	if len(email.calls) != 2 {
 		t.Fatalf("sent %d emails across both attempts, want 2 (one failed, one succeeded)", len(email.calls))
 	}
-	if !strings.Contains(email.calls[1].htmlBody, "A WSO2 account has been created for you") {
+	if !strings.Contains(email.calls[1].htmlBody, "A Choreo Labs account has been created for you") {
 		t.Error("retry used the existing-account wording for a user the first attempt created")
 	}
 	assertSteps(t, steps, "IDENTITY=SUCCEEDED", "EMAIL=FAILED", "EMAIL=SUCCEEDED")
@@ -526,11 +526,11 @@ func TestDispatcher_Handle_ProjectContactInvited_IdentityOffUsesNewWording(t *te
 	}
 	body := email.calls[0].htmlBody
 	if !strings.Contains(body, "Sign in with your email address") ||
-		strings.Contains(body, "A WSO2 account has been created for you") ||
-		strings.Contains(body, "You already have a WSO2 account") {
+		strings.Contains(body, "A Choreo Labs account has been created for you") ||
+		strings.Contains(body, "You already have a Choreo Labs account") {
 		t.Error("with identity disabled the email must use the neutral wording and make no claim about the account")
 	}
-	if !strings.Contains(email.calls[0].subject, "Invitation To Use WSO2 Support for") {
+	if !strings.Contains(email.calls[0].subject, "Invitation To Use Choreo Labs Support for") {
 		t.Errorf("subject = %q, want the neutral subject", email.calls[0].subject)
 	}
 	assertSteps(t, steps, "IDENTITY=SKIPPED", "EMAIL=SUCCEEDED")
@@ -750,7 +750,7 @@ func TestDispatcher_Handle_ProjectContactInvited_ResendBypassesTheLedgerGuard(t 
 
 // TestDispatcher_Handle_ProjectContactInvited_ResendUsesReminderWording:
 // by the time a resend goes out the account exists, so the unguarded logic
-// would reach for the "you already have a WSO2 account" template -- which
+// would reach for the "you already have a Choreo Labs account" template -- which
 // reads as nonsense to someone who never received the first email. A
 // resend gets the reminder instead, and neither of the other two.
 func TestDispatcher_Handle_ProjectContactInvited_ResendUsesReminderWording(t *testing.T) {
@@ -764,7 +764,7 @@ func TestDispatcher_Handle_ProjectContactInvited_ResendUsesReminderWording(t *te
 		t.Fatalf("sent %d emails, want 1", len(email.calls))
 	}
 	sent := email.calls[0]
-	if sent.subject != "Reminder: Invitation To Use WSO2 Support for Acme Cloud" {
+	if sent.subject != "Reminder: Invitation To Use Choreo Labs Support for Acme Cloud" {
 		t.Errorf("subject = %q, want the reminder wording naming the project", sent.subject)
 	}
 	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@wso2.com" {
@@ -773,7 +773,7 @@ func TestDispatcher_Handle_ProjectContactInvited_ResendUsesReminderWording(t *te
 	if !strings.Contains(sent.htmlBody, "This is a reminder of your invitation to") {
 		t.Error("body does not use the reminder wording")
 	}
-	for _, deny := range []string{"A WSO2 account has been created for you", "You already have a WSO2 account"} {
+	for _, deny := range []string{"A Choreo Labs account has been created for you", "You already have a Choreo Labs account"} {
 		if strings.Contains(sent.htmlBody, deny) {
 			t.Errorf("resend body contains %q, which belongs to another variant", deny)
 		}
@@ -939,7 +939,7 @@ func TestDispatcher_Handle_ProjectContactInvited_VersionedLedgerGuard(t *testing
 			}
 			// A re-invitation is an ordinary invitation, not a reminder:
 			// the account already exists, so the "added" wording.
-			if sent := email.calls[0]; strings.Contains(sent.subject, "Reminder") || !strings.Contains(sent.htmlBody, "You already have a WSO2 account") {
+			if sent := email.calls[0]; strings.Contains(sent.subject, "Reminder") || !strings.Contains(sent.htmlBody, "You already have a Choreo Labs account") {
 				t.Errorf("subject = %q, want the existing-account invitation wording", sent.subject)
 			}
 			assertSteps(t, steps, "IDENTITY=SUCCEEDED", "EMAIL=SUCCEEDED")
@@ -1031,7 +1031,7 @@ func TestDispatcher_Handle_ProjectContactRegistered_SendsWelcome(t *testing.T) {
 		t.Fatalf("sent %d emails, want 1", len(email.calls))
 	}
 	sent := email.calls[0]
-	if sent.subject != "Welcome to WSO2 Support for Acme Cloud" || len(sent.to) != 1 || sent.to[0] != "jane@acme.com" {
+	if sent.subject != "Welcome to Choreo Labs Support for Acme Cloud" || len(sent.to) != 1 || sent.to[0] != "jane@acme.com" {
 		t.Errorf("subject = %q, to = %v", sent.subject, sent.to)
 	}
 	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@wso2.com" {
@@ -1204,7 +1204,7 @@ func TestDispatcher_Handle_ProjectContactInvited_InternalMember(t *testing.T) {
 		t.Fatalf("emails = %d, want 1", len(email.calls))
 	}
 	sent := email.calls[0]
-	if sent.subject != "Welcome to WSO2 Support for Acme Cloud" || !strings.Contains(sent.htmlBody, "https://support.wso2.com/projects/proj%201") {
+	if sent.subject != "Welcome to Choreo Labs Support for Acme Cloud" || !strings.Contains(sent.htmlBody, "https://support.wso2.com/projects/proj%201") {
 		t.Errorf("subject %q, body lacks the project link: %q", sent.subject, sent.htmlBody)
 	}
 }

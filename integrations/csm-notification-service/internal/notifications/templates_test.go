@@ -552,8 +552,8 @@ func TestRenderProjectContactInvitedEmail_Variants(t *testing.T) {
 				d.AccountCreated = true
 				return RenderProjectContactInvitedNewEmail(d)
 			},
-			want: []string{"We're delighted to inform you that you have been given access to", "A WSO2 account has been created for you", "verification code"},
-			deny: []string{"You already have a WSO2 account", "If you are signing in for the first time"},
+			want: []string{"We're delighted to inform you that you have been given access to", "A Choreo Labs account has been created for you", "verification code"},
+			deny: []string{"You already have a Choreo Labs account", "If you are signing in for the first time"},
 		},
 		{
 			// Identity provisioning disabled: the email must not claim an
@@ -561,13 +561,13 @@ func TestRenderProjectContactInvitedEmail_Variants(t *testing.T) {
 			name:   "account state unknown",
 			render: RenderProjectContactInvitedNewEmail,
 			want:   []string{"you have been given access to", "Sign in with your email address", "If you are signing in for the first time"},
-			deny:   []string{"A WSO2 account has been created for you", "You already have a WSO2 account"},
+			deny:   []string{"A Choreo Labs account has been created for you", "You already have a Choreo Labs account"},
 		},
 		{
 			name:   "existing account",
 			render: RenderProjectContactInvitedExistingEmail,
-			want:   []string{"has been added to your WSO2 Support Portal account", "You already have a WSO2 account"},
-			deny:   []string{"A WSO2 account has been created for you", "verification code"},
+			want:   []string{"has been added to your Choreo Labs Support Portal account", "You already have a Choreo Labs account"},
+			deny:   []string{"A Choreo Labs account has been created for you", "verification code"},
 		},
 		{
 			// A resend: it must claim neither that an account was just
@@ -579,7 +579,7 @@ func TestRenderProjectContactInvitedEmail_Variants(t *testing.T) {
 				return RenderProjectContactInvitedReminderEmail(d)
 			},
 			want: []string{"This is a reminder of your invitation to", "Sign in with your email address"},
-			deny: []string{"A WSO2 account has been created for you", "You already have a WSO2 account", "Welcome"},
+			deny: []string{"A Choreo Labs account has been created for you", "You already have a Choreo Labs account", "Welcome"},
 		},
 	}
 	for _, tt := range tests {
@@ -638,7 +638,7 @@ func TestRenderProjectContactInvitedEmail_SignInButton(t *testing.T) {
 		"reminder": RenderProjectContactInvitedReminderEmail,
 	} {
 		got := render(ProjectContactInvitedEmailData{DisplayName: "jane", Email: "jane@acme.com", ProjectName: "Acme Cloud", ProjectKey: "ACMECLOUD", PortalURL: portal})
-		for _, want := range []string{`bgcolor="#FF6700"`, "background-color:#FF6700", "color:#000000", ">Sign in to Support Portal</a>", "Button not working? Use this link:", "Sign-in email", "mailto:support@wso2.com", "Cheers!<br>The WSO2 Team", "choreo-labs-logo-light-400px.png", "choreo-labs-logo-navy-400px.png"} {
+		for _, want := range []string{`bgcolor="#FF6700"`, "background-color:#FF6700", "color:#000000", ">Sign in to Support Portal</a>", "Button not working? Use this link:", "Sign-in email", "mailto:support@wso2.com", "Cheers!<br>The Choreo Labs Team", "choreo-labs-logo-light-400px.png", "choreo-labs-logo-navy-400px.png"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: rendered email does not contain %q", name, want)
 			}
@@ -664,7 +664,7 @@ func TestRenderProjectContactRegisteredEmail(t *testing.T) {
 		DisplayName: "Jane <Doe>", ProjectName: "Acme Cloud", ProjectKey: "ACMECLOUD", PortalURL: "https://support.wso2.com",
 	})
 	for _, want := range []string{
-		"Hi Jane &lt;Doe&gt;,", "Welcome to the WSO2 Customer Support Portal", "<b>Acme Cloud</b>", ">ACMECLOUD</td>", "create and manage cases",
+		"Hi Jane &lt;Doe&gt;,", "Welcome to the Choreo Labs Customer Support Portal", "<b>Acme Cloud</b>", ">ACMECLOUD</td>", "create and manage cases",
 		`href="https://www.youtube.com/watch?v=2WwZ5-qrp4Q"`, "Watch the getting-started video",
 		`href="https://support.wso2.com"`, ">Go to Support Portal</a>", `bgcolor="#FF6700"`, "color:#000000", "mailto:support@wso2.com", "Cheers!",
 	} {

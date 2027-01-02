@@ -589,7 +589,7 @@ func TestChatNotifier_QuotesTheVoiceMessage(t *testing.T) {
 
 	got := chat.posted[0].VoiceScript
 	trig := Trigger{Number: "INC0012345", Priority: "CRITICAL", Kind: TriggerNewIncident}
-	if !strings.HasPrefix(got, "WSO2 Support Alert.") {
+	if !strings.HasPrefix(got, "Choreo Labs Support Alert.") {
 		t.Errorf("voice script = %q; want it to open the way the call does", got)
 	}
 	if !strings.Contains(got, trig.instruction(false)) {

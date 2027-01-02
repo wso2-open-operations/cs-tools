@@ -69,8 +69,8 @@ func TestDispatcher_ProjectReactivated_SendsTheBackToOpenEmail(t *testing.T) {
 		reactivatedRenewalLine,
 		"ACP Test Project", "APPSUB", "Alex Owner", "2026-10-28", "2027-10-27",
 		"https://csm.example/customers/projects/" + reactivatedTestProjectID,
-		"Best Regards,<br>WSO2 Team",
-		"This automated message was sent by WSO2's support system.",
+		"Best Regards,<br>Choreo Labs Team",
+		"This automated message was sent by Choreo Labs's support system.",
 	} {
 		if !strings.Contains(got.htmlBody, want) {
 			t.Errorf("body does not contain %q", want)

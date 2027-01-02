@@ -69,7 +69,7 @@ func TestRenderCasePagingEmail(t *testing.T) {
 		"CRE Head in 10m",
 		`href="https://csm.example/cases/abc"`, ">View case</a>",
 		defaultLogoURL,
-		"WSO2 LLC. All rights reserved.",
+		"Choreo Labs LLC. All rights reserved.",
 		"</html>",
 	} {
 		if !strings.Contains(body, want) {

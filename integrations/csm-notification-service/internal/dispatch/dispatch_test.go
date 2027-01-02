@@ -3007,7 +3007,7 @@ func TestDispatcher_Handle_CaseCreated_ConcurrentBlockedEmailDoesNotDuplicateCha
 
 // TestDispatcher_Handle_SubjectLine_StandardFormat verifies every case.*
 // event type's email uses this service's one standard subject format:
-// "[WSO2 Support] (<wso2 case id>/<case number>) <title>" — a real,
+// "[Choreo Labs Support] (<wso2 case id>/<case number>) <title>" — a real,
 // explicitly-requested requirement, not a preference.
 func TestDispatcher_Handle_SubjectLine_StandardFormat(t *testing.T) {
 	tests := []struct {
@@ -3018,27 +3018,27 @@ func TestDispatcher_Handle_SubjectLine_StandardFormat(t *testing.T) {
 		{
 			name:   "case.created",
 			record: `{"type":"case.created","entityId":"CASE-1","payload":{"reporterName":"Reporter","projectName":"Proj","projectId":"PROJ-1","caseId":"CASE-1","caseNumber":"CS0001001","wso2CaseId":"WSO2-1000","caseTitle":"Something broke","caseType":"Incident","priority":"P3","createdAt":"2026-01-01","description":"desc","recipients":["test-recipient@example.com"]}}`,
-			want:   "[WSO2 Support] (WSO2-1000/CS0001001) Something broke",
+			want:   "[Choreo Labs Support] (WSO2-1000/CS0001001) Something broke",
 		},
 		{
 			name:   "case.comment_added",
 			record: `{"type":"case.comment_added","entityId":"CASE-1","payload":{"name":"Commenter","projectId":"PROJ-1","caseId":"CASE-1","caseNumber":"CS0001001","wso2CaseId":"WSO2-1000","caseTitle":"Something broke","caseComment":"fixed it","commentId":"C-1","recipients":["test-recipient@example.com"]}}`,
-			want:   "[WSO2 Support] (WSO2-1000/CS0001001) Something broke",
+			want:   "[Choreo Labs Support] (WSO2-1000/CS0001001) Something broke",
 		},
 		{
 			name:   "case.status_changed",
 			record: `{"type":"case.status_changed","entityId":"CASE-1","payload":{"projectId":"PROJ-1","caseId":"CASE-1","caseNumber":"CS0001001","wso2CaseId":"WSO2-1000","caseTitle":"Something broke","newStatus":"Open","recipients":["test-recipient@example.com"]}}`,
-			want:   "[WSO2 Support] (WSO2-1000/CS0001001) Something broke",
+			want:   "[Choreo Labs Support] (WSO2-1000/CS0001001) Something broke",
 		},
 		{
 			name:   "case.assigned",
 			record: `{"type":"case.assigned","entityId":"CASE-1","payload":{"assigneeName":"Assignee","assigneeEmail":"assignee@example.com","projectId":"PROJ-1","caseId":"CASE-1","caseNumber":"CS0001001","wso2CaseId":"WSO2-1000","caseTitle":"Something broke","recipients":["test-recipient@example.com"]}}`,
-			want:   "[WSO2 Support] (WSO2-1000/CS0001001) Something broke",
+			want:   "[Choreo Labs Support] (WSO2-1000/CS0001001) Something broke",
 		},
 		{
 			name:   "case.status_changed without wso2CaseId falls back to raw case id",
 			record: `{"type":"case.status_changed","entityId":"CASE-1","payload":{"projectId":"PROJ-1","caseId":"CASE-1","caseNumber":"CS0001001","caseTitle":"Something broke","newStatus":"Open","recipients":["test-recipient@example.com"]}}`,
-			want:   "[WSO2 Support] (CASE-1/CS0001001) Something broke",
+			want:   "[Choreo Labs Support] (CASE-1/CS0001001) Something broke",
 		},
 	}
 	for _, tt := range tests {
@@ -3065,7 +3065,7 @@ func TestDispatcher_Handle_SubjectLine_StandardFormat(t *testing.T) {
 // must see its own name in the subject, not WSO2's.
 func TestDispatcher_Handle_SubjectLine_UsesConfiguredCompanyName(t *testing.T) {
 	notifications.SetTemplateCompanyName("Acme")
-	t.Cleanup(func() { notifications.SetTemplateCompanyName("WSO2") })
+	t.Cleanup(func() { notifications.SetTemplateCompanyName("Choreo Labs") })
 
 	mock := &mockEmailSender{}
 	d := newTestDispatcher(mock, &mockGoogleChatSender{}, &mockCallSender{})
@@ -3105,7 +3105,7 @@ func TestDispatcher_Handle_CRApprovalRequested_UsesTheFlowsSubject(t *testing.T)
 		t.Fatalf("sent %d emails, want 1", len(mock.calls))
 	}
 	sent := mock.calls[0]
-	if want := "[WSO2 Support] [CR][Choreo] (CHG0031234) Request for approval - Review"; sent.subject != want {
+	if want := "[Choreo Labs Support] [CR][Choreo] (CHG0031234) Request for approval - Review"; sent.subject != want {
 		t.Errorf("subject = %q, want the flow's own %q", sent.subject, want)
 	}
 	if len(sent.to) != 1 || sent.to[0] != testRecipient {
@@ -3113,13 +3113,13 @@ func TestDispatcher_Handle_CRApprovalRequested_UsesTheFlowsSubject(t *testing.T)
 	}
 }
 
-// TestDispatcher_Handle_CRNotices_SubjectUsesConfiguredCompanyName: the flow
-// writes "[WSO2 Support]" at the start of every change request subject, so a
+// TestDispatcher_Handle_CRNotices_SubjectUsesConfiguredCompanyName: entity-service
+// writes "[WSO2 Support]" (later "[Choreo Labs Support]") at the start of every change request subject, so a
 // deployment that configures EMAIL_TEMPLATE_COMPANY_NAME must see its own name
 // there, as it does on a case email, with the rest of the subject unchanged.
 func TestDispatcher_Handle_CRNotices_SubjectUsesConfiguredCompanyName(t *testing.T) {
 	notifications.SetTemplateCompanyName("Acme")
-	t.Cleanup(func() { notifications.SetTemplateCompanyName("WSO2") })
+	t.Cleanup(func() { notifications.SetTemplateCompanyName("Choreo Labs") })
 
 	tests := []struct {
 		name   string
@@ -3153,11 +3153,12 @@ func TestDispatcher_Handle_CRNotices_SubjectUsesConfiguredCompanyName(t *testing
 // leading prefix names the company; anything else is the flow's wording.
 func TestCRSubject_LeavesASubjectWithoutTheFlowsPrefix(t *testing.T) {
 	notifications.SetTemplateCompanyName("Acme")
-	t.Cleanup(func() { notifications.SetTemplateCompanyName("WSO2") })
+	t.Cleanup(func() { notifications.SetTemplateCompanyName("Choreo Labs") })
 
 	for _, subject := range []string{
 		"[CR] (CHG0031234) Request for approval - Review",
 		"Re: [WSO2 Support] [CR] (CHG0031234) Request for approval - Review",
+		"Re: [Choreo Labs Support] [CR] (CHG0031234) Request for approval - Review",
 	} {
 		if got := crSubject(subject); got != subject {
 			t.Errorf("crSubject(%q) = %q, want it unchanged", subject, got)
@@ -3393,8 +3394,8 @@ func TestDispatcher_Handle_CRPlanDateNotice(t *testing.T) {
 func TestDispatcher_Handle_CRPlanDateNotice_WordingPerKind(t *testing.T) {
 	tests := []struct{ kind, audience, want string }{
 		{"customer_proposed", "internal", "Customer has updated the plan start date. Please review the change."},
-		{"accepted", "customer", "The proposed plan start date accepted by the WSO2 Team."},
-		{"rejected", "customer", "WSO2 Team request to change the plan start date."},
+		{"accepted", "customer", "The proposed plan start date accepted by the Choreo Labs Team."},
+		{"rejected", "customer", "Choreo Labs Team request to change the plan start date."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.kind, func(t *testing.T) {
@@ -3516,5 +3517,22 @@ func TestDispatcher_Handle_CaseCreated_NoImageLookupWhenNothingIsSent(t *testing
 	}
 	if len(res.seen) != 0 || len(mock.calls) != 0 {
 		t.Errorf("resolver called %d times, emails %d; want neither", len(res.seen), len(mock.calls))
+	}
+}
+
+// TestCRSubject_AcceptsEitherPublisherPrefix: entity-service wrote
+// "[WSO2 Support]" and now writes "[Choreo Labs Support]"; both become the
+// configured name, so the two services can be deployed in either order.
+func TestCRSubject_AcceptsEitherPublisherPrefix(t *testing.T) {
+	notifications.SetTemplateCompanyName("Acme")
+	t.Cleanup(func() { notifications.SetTemplateCompanyName("Choreo Labs") })
+
+	for _, in := range []string{
+		"[WSO2 Support] [CR] (CHG0031234) Request for approval - Review",
+		"[Choreo Labs Support] [CR] (CHG0031234) Request for approval - Review",
+	} {
+		if got, want := crSubject(in), "[Acme Support] [CR] (CHG0031234) Request for approval - Review"; got != want {
+			t.Errorf("crSubject(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
