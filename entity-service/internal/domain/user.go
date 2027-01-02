@@ -272,7 +272,7 @@ type GetUserMeResponse struct {
 	// OwnsAccounts is true for an INTERNAL user named in an owner column of any
 	// account (customer success manager, technical owner, secondary technical
 	// owner, account manager, renewal account manager). The customer portal
-	// shows such a user every project, read only.
+	// shows such a user the projects of those accounts, read only.
 	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
 	Roles        []string `json:"roles"`
 	// Groups is every group the caller belongs to, which is what a caller

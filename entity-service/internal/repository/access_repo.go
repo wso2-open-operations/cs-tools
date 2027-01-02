@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -53,11 +54,13 @@ type AccessRepository interface {
 	// whose overall closure state is one of closureStates (ClosureStateSuspended,
 	// ClosureStateRestricted).
 	RegisteredProjectIDsExcluding(ctx context.Context, email string, closureStates []string) ([]string, error)
-	// OwnsAccount reports whether an active INTERNAL user with this email is the
-	// person named in any of the account owner columns (customer success
-	// manager, technical owner, secondary technical owner, account manager,
-	// renewal account manager) of any account that is not deleted.
-	OwnsAccount(ctx context.Context, email string) (bool, error)
+	// OwnedProjectIDs returns the active projects of every account that is not
+	// deleted and names an active INTERNAL user with this email in an account
+	// owner column (customer success manager, technical owner, secondary
+	// technical owner, account manager, renewal account manager), without the
+	// projects whose overall closure state is one of closureStates (none to keep
+	// them all).
+	OwnedProjectIDs(ctx context.Context, email string, closureStates []string) ([]string, error)
 }
 
 // accountOwnerMatch is shared with the user repository's by-id form. The owner
@@ -65,22 +68,27 @@ type AccessRepository interface {
 const accountOwnerMatch = `u.id IN (a.customer_success_manager_id, a.technical_owner_id,
 	a.secondary_technical_owner_id, a.account_manager_id, a.renewal_account_manager_id)`
 
-// OwnsAccount implements AccessRepository.
-func (r *accessRepo) OwnsAccount(ctx context.Context, email string) (bool, error) {
+// OwnedProjectIDs implements AccessRepository.
+func (r *accessRepo) OwnedProjectIDs(ctx context.Context, email string, states []string) ([]string, error) {
 	if r.db == nil {
-		return false, r.errNoPool()
+		return nil, r.errNoPool()
 	}
-	var owns bool
-	err := r.db.QueryRow(ctx,
-		`SELECT EXISTS (
-		   SELECT 1 FROM "user" u
-		   JOIN account a ON `+accountOwnerMatch+`
-		   WHERE LOWER(u.email) = LOWER($1) AND u.user_type::TEXT = 'INTERNAL'
-		     AND u.is_active IS DISTINCT FROM FALSE AND a.deleted_on IS NULL)`, email).Scan(&owns)
+	query := `SELECT DISTINCT p.id::TEXT FROM "user" u
+		 JOIN account a ON ` + accountOwnerMatch + `
+		 JOIN project p ON p.account_id = a.id AND p.is_active IS DISTINCT FROM FALSE
+		 WHERE LOWER(u.email) = LOWER($1) AND u.user_type::TEXT = 'INTERNAL'
+		   AND u.is_active IS DISTINCT FROM FALSE AND a.deleted_on IS NULL`
+	args := []any{email}
+	if len(states) > 0 {
+		query += excludedClosureStatesPredicate("$2")
+		args = append(args, states)
+	}
+	rows, err := r.db.Query(ctx, query+`
+		 ORDER BY 1`, args...)
 	if err != nil {
-		return false, fmt.Errorf("access: owns account: %w", err)
+		return nil, fmt.Errorf("access: owned projects: %w", err)
 	}
-	return owns, nil
+	return scanProjectIDs(rows)
 }
 
 type accessRepo struct {
@@ -160,8 +168,12 @@ func (r *accessRepo) registeredProjectIDs(ctx context.Context, email string, sta
 	if err != nil {
 		return nil, fmt.Errorf("access: registered projects: %w", err)
 	}
-	defer rows.Close()
+	return scanProjectIDs(rows)
+}
 
+// scanProjectIDs reads a one-column result of project ids and closes it.
+func scanProjectIDs(rows pgx.Rows) ([]string, error) {
+	defer rows.Close()
 	out := []string{}
 	for rows.Next() {
 		var id string

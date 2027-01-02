@@ -31574,7 +31574,7 @@ components:
             True for an INTERNAL user named in an owner column of any account that is not
             deleted (customer success manager, technical owner, secondary technical owner,
             account manager, renewal account manager). Omitted otherwise. The customer
-            portal shows such a user every project, read only.
+            portal shows such a user the projects of those accounts, read only.
         roles:
           type: array
           items:

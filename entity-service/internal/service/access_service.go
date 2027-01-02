@@ -147,8 +147,9 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 			}
 			// Only marks where the request came from; the data scope is the user's.
 			scope.ViaCustomerPortal = true
-			if scope.Unrestricted {
-				// A staff scope covers every project, so read their contacts separately.
+			if scope.Unrestricted || scope.ReadOnly {
+				// Their scope covers projects they are not a contact of (every
+				// project, or the ones they own), so read their contacts separately.
 				ids, err := s.repo.RegisteredProjectIDs(ctx, id.UserEmail)
 				if err != nil {
 					return AccessScope{}, err
@@ -183,7 +184,7 @@ type internalView int
 const (
 	internalViewStaff         internalView = iota // every project, as staff (the default)
 	internalViewCustomer                          // contact projects only, as a customer
-	internalViewOwnerReadOnly                     // every project, read only, for an account owner (else as a customer)
+	internalViewOwnerReadOnly                     // owned projects, read only, for an account owner (else as a customer)
 )
 
 // internalViewFor picks the view for a customer portal backend request. The
@@ -265,19 +266,20 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 		// comment for why that distinction has to survive this branch.
 		return AccessScope{ProjectIDs: ids, ViewerEmail: email, HasInternalAccess: internal, ExcludedClosureStates: excluded}, nil
 	case internal && !other && view == internalViewOwnerReadOnly:
-		// Being an account owner is read from the data (the five owner columns of
-		// account), so it cannot drift from a role. An owner sees every project
-		// and may change nothing; anyone else outside the staff groups is a
-		// customer on their contact projects, exactly as without the header.
-		// A failed ownership read grants nothing: fall through to the contact
-		// projects, so an outage only narrows what the caller sees.
-		owns, oerr := s.repo.OwnsAccount(ctx, email)
-		if oerr == nil && owns {
-			return AccessScope{Unrestricted: true, ReadOnly: true, HasInternalAccess: true, AuditActor: email}, nil
-		}
+		// An account owner is read from the data (the five owner columns of
+		// account), so it cannot drift from a role. They see the projects of the
+		// accounts they own, read only, plus the projects they are a contact of.
+		// Anyone else outside the staff groups is a customer on their contact
+		// projects, exactly as without the header. A failed ownership read grants
+		// nothing: fall through to the contact projects, so an outage only narrows
+		// what the caller sees.
 		ids, err := s.registeredProjects(ctx, email, excluded)
 		if err != nil {
 			return AccessScope{}, err
+		}
+		owned, oerr := s.repo.OwnedProjectIDs(ctx, email, excluded)
+		if oerr == nil && len(owned) > 0 {
+			return AccessScope{ProjectIDs: mergeProjectIDs(owned, ids), ViewerEmail: email, HasInternalAccess: true, AuditActor: email, ReadOnly: true, ExcludedClosureStates: excluded}, nil
 		}
 		return AccessScope{ProjectIDs: ids, ViewerEmail: email, AuditActor: email, ExcludedClosureStates: excluded}, nil
 	case internal && !other && view == internalViewCustomer:
@@ -298,6 +300,19 @@ func (s *accessService) scopeForUser(ctx context.Context, email string, view int
 	default:
 		return AccessScope{}, &apierror.ForbiddenError{Msg: "no access for this user"}
 	}
+}
+
+// mergeProjectIDs is a and b without repeats, in the order first seen.
+func mergeProjectIDs(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, id := range append(append([]string{}, a...), b...) {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // registeredProjects is the caller's registered projects, without those in an
