@@ -98,3 +98,41 @@ describe("DirectoryMemberPage — Back button", () => {
     expect(screen.getByText("alpha")).toBeInTheDocument();
   });
 });
+
+// A team's own sections (chat space, lead, member management) sit between its name and its
+// members: Back first, then the name, then the sections, then "Members of this team" and the list.
+describe("DirectoryMemberPage — sections under the name", () => {
+  it("puts Back, the name, the children, then the members line and list, in that order", () => {
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/admin/teams/alpha", state: { name: "Alpha Team" } }]}>
+        <Routes>
+          <Route
+            path="/admin/teams/:id"
+            element={
+              <DirectoryMemberPage filterKey="teamIds" entityNoun="team" listPath="/admin/teams">
+                <div>team sections</div>
+              </DirectoryMemberPage>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const ordered = [
+      screen.getByRole("link", { name: "Back" }),
+      screen.getByText("Alpha Team"),
+      screen.getByText("team sections"),
+      screen.getByText("Members of this team"),
+      screen.getByText("member list"),
+    ];
+    for (let i = 0; i < ordered.length - 1; i++) {
+      expect(ordered[i].compareDocumentPosition(ordered[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it("keeps 'Members of this ...' right under the name when there are no sections", () => {
+    renderAt("/admin/teams/alpha");
+    const name = screen.getByText("alpha");
+    const line = screen.getByText("Members of this team");
+    expect(name.parentElement).toBe(line.parentElement);
+  });
+});

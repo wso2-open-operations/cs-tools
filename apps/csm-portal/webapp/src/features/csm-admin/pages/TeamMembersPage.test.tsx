@@ -40,7 +40,14 @@ vi.mock("@features/csm-admin/hooks/useTeamEntityId", () => ({
   useTeamEntityId: () => ({ teamEntityId: undefined, isLoading: false }),
 }));
 vi.mock("@features/csm-admin/api/useTeamMembers", () => ({ useGetTeamMembers: () => ({ data: undefined }) }));
-vi.mock("@features/csm-admin/components/DirectoryMemberPage", () => ({ default: () => <div>member list</div> }));
+vi.mock("@features/csm-admin/components/DirectoryMemberPage", () => ({
+  default: ({ children }: { children?: React.ReactNode }) => (
+    <div>
+      <span>member list</span>
+      {children}
+    </div>
+  ),
+}));
 vi.mock("@features/csm-admin/components/TeamMembersManageCard", () => ({
   default: (p: { teamKey: string; isAdmin: boolean }) => <div>manage {p.teamKey}</div>,
 }));

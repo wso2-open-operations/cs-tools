@@ -16,7 +16,7 @@
 
 import { Box, Button, Typography } from "@wso2/oxygen-ui";
 import { ArrowLeft } from "@wso2/oxygen-ui-icons-react";
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
 import DirectoryMembersList, {
   type DirectoryMemberFilterKey,
@@ -31,6 +31,8 @@ interface DirectoryMemberPageProps {
   listPath: string;
   /** The entity id to use instead of the route's `:id`, for a page whose URL segment is not the id itself (a team's kebab-case segment). */
   entityId?: string;
+  /** Sections shown under the entity's name and before its member list (a team's chat space, lead and member management). "Members of this ..." then moves down to the list they precede. */
+  children?: ReactNode;
 }
 
 /**
@@ -41,6 +43,9 @@ interface DirectoryMemberPageProps {
  * thin per-entity pages (`RoleMembersPage`, `GroupMembersPage`,
  * `TeamMembersPage`) so each still has its own route component to test the
  * filter key against.
+ *
+ * Back sits first, then the name, then any `children` (a team's own sections),
+ * then the member list with its "Members of this ..." line.
  *
  * Back reads `location.state.from`, falling back to `listPath` only when
  * absent (a direct/shared link, or the entity's own directory row, which
@@ -59,6 +64,7 @@ export default function DirectoryMemberPage({
   entityNoun,
   listPath,
   entityId,
+  children,
 }: DirectoryMemberPageProps): JSX.Element {
   const { id: routeId } = useParams<{ id: string }>();
   const id = entityId ?? routeId;
@@ -66,6 +72,12 @@ export default function DirectoryMemberPage({
   const state = location.state as { name?: string; from?: string } | null;
   const name = state?.name ?? id ?? "";
   const backTarget = state?.from ?? listPath;
+
+  const membersLine = (
+    <Typography variant="body2" color="text.secondary">
+      Members of this {entityNoun}
+    </Typography>
+  );
 
   if (!id) {
     return (
@@ -93,10 +105,12 @@ export default function DirectoryMemberPage({
 
       <Box>
         <Typography variant="h5">{name}</Typography>
-        <Typography variant="body2" color="text.secondary">
-          Members of this {entityNoun}
-        </Typography>
+        {!children && membersLine}
       </Box>
+
+      {children}
+
+      {children && membersLine}
 
       <DirectoryMembersList filterKey={filterKey} entityId={id} entityNoun={entityNoun} />
     </Box>
