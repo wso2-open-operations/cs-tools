@@ -3113,8 +3113,8 @@ func TestDispatcher_Handle_CRApprovalRequested_UsesTheFlowsSubject(t *testing.T)
 	}
 }
 
-// TestDispatcher_Handle_CRNotices_SubjectUsesConfiguredCompanyName: the flow
-// writes "[WSO2 Support]" at the start of every change request subject, so a
+// TestDispatcher_Handle_CRNotices_SubjectUsesConfiguredCompanyName: entity-service
+// writes "[WSO2 Support]" (later "[Choreo Labs Support]") at the start of every change request subject, so a
 // deployment that configures EMAIL_TEMPLATE_COMPANY_NAME must see its own name
 // there, as it does on a case email, with the rest of the subject unchanged.
 func TestDispatcher_Handle_CRNotices_SubjectUsesConfiguredCompanyName(t *testing.T) {
@@ -3158,6 +3158,7 @@ func TestCRSubject_LeavesASubjectWithoutTheFlowsPrefix(t *testing.T) {
 	for _, subject := range []string{
 		"[CR] (CHG0031234) Request for approval - Review",
 		"Re: [WSO2 Support] [CR] (CHG0031234) Request for approval - Review",
+		"Re: [Choreo Labs Support] [CR] (CHG0031234) Request for approval - Review",
 	} {
 		if got := crSubject(subject); got != subject {
 			t.Errorf("crSubject(%q) = %q, want it unchanged", subject, got)
@@ -3516,5 +3517,22 @@ func TestDispatcher_Handle_CaseCreated_NoImageLookupWhenNothingIsSent(t *testing
 	}
 	if len(res.seen) != 0 || len(mock.calls) != 0 {
 		t.Errorf("resolver called %d times, emails %d; want neither", len(res.seen), len(mock.calls))
+	}
+}
+
+// TestCRSubject_AcceptsEitherPublisherPrefix: entity-service wrote
+// "[WSO2 Support]" and now writes "[Choreo Labs Support]"; both become the
+// configured name, so the two services can be deployed in either order.
+func TestCRSubject_AcceptsEitherPublisherPrefix(t *testing.T) {
+	notifications.SetTemplateCompanyName("Acme")
+	t.Cleanup(func() { notifications.SetTemplateCompanyName("Choreo Labs") })
+
+	for _, in := range []string{
+		"[WSO2 Support] [CR] (CHG0031234) Request for approval - Review",
+		"[Choreo Labs Support] [CR] (CHG0031234) Request for approval - Review",
+	} {
+		if got, want := crSubject(in), "[Acme Support] [CR] (CHG0031234) Request for approval - Review"; got != want {
+			t.Errorf("crSubject(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

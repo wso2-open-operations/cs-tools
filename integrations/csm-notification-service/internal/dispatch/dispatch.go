@@ -2478,20 +2478,24 @@ func subjectLine(wso2CaseID, caseNumber, caseID, title string) string {
 	return fmt.Sprintf("[%s Support] (%s/%s) %s", notifications.CompanyName(), displayInternalRef(wso2CaseID, caseID), displayCaseRef(caseNumber, caseID), title)
 }
 
-// crFlowSubjectPrefix is the prefix csm-flow-service writes at the start of
-// every change request subject it renders.
-const crFlowSubjectPrefix = "[WSO2 Support]"
+// crFlowSubjectPrefixes are the prefixes entity-service writes at the start of
+// every change request subject it renders: "[WSO2 Support]" until it was
+// renamed, "[Choreo Labs Support]" after. Both are accepted, so this service
+// and entity-service can be deployed in either order.
+var crFlowSubjectPrefixes = []string{"[WSO2 Support]", "[Choreo Labs Support]"}
 
-// crSubject is a change request notice's subject as the flow rendered it, with
-// its crFlowSubjectPrefix naming the configured company instead, the same
-// prefix subjectLine builds for a case email. The rest of the subject is the
-// flow's own wording and is sent unchanged, as is a subject without the prefix.
+// crSubject is a change request notice's subject as entity-service rendered
+// it, with its crFlowSubjectPrefixes entry naming the configured company
+// instead, the same prefix subjectLine builds for a case email. The rest of
+// the subject is entity-service's own wording and is sent unchanged, as is a
+// subject without the prefix.
 func crSubject(subject string) string {
-	rest, ok := strings.CutPrefix(subject, crFlowSubjectPrefix)
-	if !ok {
-		return subject
+	for _, prefix := range crFlowSubjectPrefixes {
+		if rest, ok := strings.CutPrefix(subject, prefix); ok {
+			return "[" + notifications.CompanyName() + " Support]" + rest
+		}
 	}
-	return "[" + notifications.CompanyName() + " Support]" + rest
+	return subject
 }
 
 // maskPhone redacts all but the last 4 characters of an E.164 phone number
