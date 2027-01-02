@@ -382,7 +382,7 @@ export function isChangeRequestCreator(
 // ---------------------------------------------------------------------------
 
 /** What the header says while a proposed time waits for WSO2: the change is waiting for WSO2, not for the customer. */
-export const CUSTOMER_PROPOSAL_WAITING_REASON = "Waiting for WSO2 to respond to the customer's proposed time";
+export const CUSTOMER_PROPOSAL_WAITING_REASON = "Waiting for Choreo Labs to respond to the customer's proposed time";
 
 /**
  * The time stored on a change in Customer Approval that has not been answered, or `null`. Only the
@@ -483,11 +483,11 @@ export function customerProposalWording(proposer: CustomerProposalProposer | nul
  * answer, so a time no customer is recorded as having proposed is never accepted for them.
  */
 export const PROPOSER_NOT_RECORDED_ACCEPT_REASON =
-  'Nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time.';
+  'Nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time.';
 
 /** What the banner adds for a stored time nobody is recorded as having proposed: what it may be, and what is still true. */
 export const STORED_TIME_ADVICE =
-  "It may have been written by someone at WSO2, be left over from an earlier cycle, or be a customer's time that this change request was edited after (only the last edit is on record), " +
+  "It may have been written by someone at Choreo Labs, be left over from an earlier cycle, or be a customer's time that this change request was edited after (only the last edit is on record), " +
   "so there is no proposal to accept. " +
   'The customer is still being asked to approve the planned time; use "Propose a different time" to ask them to approve another time, or this one.';
 

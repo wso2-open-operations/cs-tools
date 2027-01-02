@@ -104,7 +104,7 @@ function isSafeHref(href: string | undefined): href is string {
 
 const ROLE_LABEL: Record<CsmCommentAuthorRole, string> = {
   customer: "Customer",
-  wso2_engineer: "WSO2",
+  wso2_engineer: "Choreo Labs",
   system: "System",
   chatbot: "AI Agent",
 };

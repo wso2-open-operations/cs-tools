@@ -322,7 +322,7 @@ export const ADVANCED_FILTER_FIELDS: AdvancedFilterFieldMeta[] = [
   },
   {
     field: "internalId",
-    label: "WSO2 case ID",
+    label: "Choreo Labs case ID",
     ops: [{ op: "eq", label: "is", valueKind: "text" }],
   },
   {

@@ -324,7 +324,7 @@ export default function CsmSlaEnginePage(): JSX.Element {
 
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, mb: 2, alignItems: "flex-start" }}>
           <TextField
-            label="Search (case id, number, or WSO2 case id)"
+            label="Search (case id, number, or Choreo Labs case id)"
             value={searchInput}
             onChange={handleSearchChange}
             size="small"

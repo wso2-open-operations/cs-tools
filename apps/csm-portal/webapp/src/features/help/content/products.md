@@ -1,6 +1,6 @@
 # Product catalogue
 
-The product catalogue is every WSO2 product, its versions and their support dates. It is the data
+The product catalogue is every Choreo Labs product, its versions and their support dates. It is the data
 published on the public **Support Matrix** and **Release Matrix**, so a change here reaches those
 pages as soon as it is saved. Open it from **Settings → Product catalogue**. It has two tabs: **Products** and
 **Release lines**.
@@ -30,7 +30,7 @@ publishes one version as several listings (API Manager 4.5.0 and later list the 
 Universal Gateway and Traffic Manager separately), each listing is its own row with its public
 name under the version.
 
-WSO2's cloud products (Choreo, Devant, Bijira, Asgardeo and the like) are not listed, and neither
+Choreo Labs' cloud products (Choreo, Devant, Bijira, Asgardeo and the like) are not listed, and neither
 are retired versions. Discontinued versions are listed (many are still on the Support Matrix); pick
 Discontinued in the status filter to see them. A new version can't be added to a product whose
 versions are all retired or discontinued.

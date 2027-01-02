@@ -539,7 +539,7 @@ func TestRenderProjectContactInvitedEmail_Variants(t *testing.T) {
 		ProjectName: "Acme Cloud",
 		ProjectKey:  "ACMECLOUD",
 		Roles:       []string{"Admin", "Portal user"},
-		PortalURL:   "https://support.wso2.com",
+		PortalURL:   "https://support.choreolabs.com",
 	}
 	tests := []struct {
 		name       string
@@ -588,7 +588,7 @@ func TestRenderProjectContactInvitedEmail_Variants(t *testing.T) {
 			if n := strings.Count(got, "<!DOCTYPE"); n != 1 {
 				t.Errorf("rendered %d documents, want exactly 1", n)
 			}
-			for _, want := range append(tt.want, "Jane Doe", "Acme Cloud", "ACMECLOUD", "jane@acme.com", "Admin, Portal user", `href="https://support.wso2.com"`) {
+			for _, want := range append(tt.want, "Jane Doe", "Acme Cloud", "ACMECLOUD", "jane@acme.com", "Admin, Portal user", `href="https://support.choreolabs.com"`) {
 				if !strings.Contains(got, want) {
 					t.Errorf("rendered email does not contain %q", want)
 				}
@@ -616,7 +616,7 @@ func TestRenderProjectContactInvitedEmail_OmitsRolesLineWhenEmpty(t *testing.T) 
 		"existing": RenderProjectContactInvitedExistingEmail,
 		"reminder": RenderProjectContactInvitedReminderEmail,
 	} {
-		got := render(ProjectContactInvitedEmailData{DisplayName: "jane", Email: "jane@acme.com", ProjectName: "Acme Cloud", ProjectKey: "ACMECLOUD", PortalURL: "https://support.wso2.com"})
+		got := render(ProjectContactInvitedEmailData{DisplayName: "jane", Email: "jane@acme.com", ProjectName: "Acme Cloud", ProjectKey: "ACMECLOUD", PortalURL: "https://support.choreolabs.com"})
 		if strings.Contains(got, "Your role") {
 			t.Errorf("%s: rendered a roles line for a membership with no roles", name)
 		}
@@ -638,7 +638,7 @@ func TestRenderProjectContactInvitedEmail_SignInButton(t *testing.T) {
 		"reminder": RenderProjectContactInvitedReminderEmail,
 	} {
 		got := render(ProjectContactInvitedEmailData{DisplayName: "jane", Email: "jane@acme.com", ProjectName: "Acme Cloud", ProjectKey: "ACMECLOUD", PortalURL: portal})
-		for _, want := range []string{`bgcolor="#FF6700"`, "background-color:#FF6700", "color:#000000", ">Sign in to Support Portal</a>", "Button not working? Use this link:", "Sign-in email", "mailto:support@wso2.com", "Cheers!<br>The Choreo Labs Team", "choreo-labs-logo-light-400px.png", "choreo-labs-logo-navy-400px.png"} {
+		for _, want := range []string{`bgcolor="#FF6700"`, "background-color:#FF6700", "color:#000000", ">Sign in to Support Portal</a>", "Button not working? Use this link:", "Sign-in email", "mailto:support@choreolabs.com", "Cheers!<br>The Choreo Labs Team", "choreo-labs-logo-light-400px.png", "choreo-labs-logo-navy-400px.png"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: rendered email does not contain %q", name, want)
 			}
@@ -661,12 +661,12 @@ func TestRenderProjectContactInvitedEmail_SignInButton(t *testing.T) {
 // greeting, project, video link and portal button, with no placeholder left.
 func TestRenderProjectContactRegisteredEmail(t *testing.T) {
 	got := RenderProjectContactRegisteredEmail(ProjectContactRegisteredEmailData{
-		DisplayName: "Jane <Doe>", ProjectName: "Acme Cloud", ProjectKey: "ACMECLOUD", PortalURL: "https://support.wso2.com",
+		DisplayName: "Jane <Doe>", ProjectName: "Acme Cloud", ProjectKey: "ACMECLOUD", PortalURL: "https://support.choreolabs.com",
 	})
 	for _, want := range []string{
 		"Hi Jane &lt;Doe&gt;,", "Welcome to the Choreo Labs Customer Support Portal", "<b>Acme Cloud</b>", ">ACMECLOUD</td>", "create and manage cases",
 		`href="https://www.youtube.com/watch?v=2WwZ5-qrp4Q"`, "Watch the getting-started video",
-		`href="https://support.wso2.com"`, ">Go to Support Portal</a>", `bgcolor="#FF6700"`, "color:#000000", "mailto:support@wso2.com", "Cheers!",
+		`href="https://support.choreolabs.com"`, ">Go to Support Portal</a>", `bgcolor="#FF6700"`, "color:#000000", "mailto:support@choreolabs.com", "Cheers!",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("welcome email does not contain %q", want)
@@ -985,7 +985,7 @@ func TestRenderProjectContactAddedInternalEmail(t *testing.T) {
 		"Welcome to Choreo Labs Support", "Hi Alex P,", "You can now access <b>People Ops</b> and create and manage cases.",
 		"PEOPLE-OPS", "Watch the getting-started video",
 		`href="https://portal.example.com/projects/p-1"`, ">Go to Support Portal</a>",
-		"mailto:support@wso2.com", "Cheers!<br>The Choreo Labs Team",
+		"mailto:support@choreolabs.com", "Cheers!<br>The Choreo Labs Team",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("internal-member email is missing %q", want)

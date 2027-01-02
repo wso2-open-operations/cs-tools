@@ -1287,7 +1287,7 @@ export default function CsmChangeRequestDetailPage(): JSX.Element {
               <MetaCell label="Customer updated">
                 <Typography variant="body2">{formatDateTime(cr.customerUpdatedOn)}</Typography>
               </MetaCell>
-              <MetaCell label="WSO2 answer to the customer's time">
+              <MetaCell label="Choreo Labs answer to the customer's time">
                 <Typography variant="body2">{wso2AnswerLabel(cr.confirmCustomerUpdatedDate)}</Typography>
               </MetaCell>
               <MetaCell label="Work start">

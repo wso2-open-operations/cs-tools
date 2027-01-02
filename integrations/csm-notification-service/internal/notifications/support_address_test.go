@@ -51,11 +51,11 @@ func onboardingBodies() map[string]string {
 
 func TestSupportAddress_DefaultInEveryOnboardingEmail(t *testing.T) {
 	restoreSupportAddress(t)
-	if SupportAddress() != "support@wso2.com" {
+	if SupportAddress() != "support@choreolabs.com" {
 		t.Fatalf("SupportAddress() = %q, want the default", SupportAddress())
 	}
 	for name, body := range onboardingBodies() {
-		if !strings.Contains(body, "mailto:support@wso2.com") || !strings.Contains(body, ">support@wso2.com<") {
+		if !strings.Contains(body, "mailto:support@choreolabs.com") || !strings.Contains(body, ">support@choreolabs.com<") {
 			t.Errorf("%s email does not carry the default support address as text and link", name)
 		}
 	}
@@ -73,7 +73,7 @@ func TestSetSupportAddress_RewritesTextAndLinkInEveryOnboardingEmail(t *testing.
 		if !strings.Contains(body, "mailto:help@example.com") || !strings.Contains(body, ">help@example.com<") {
 			t.Errorf("%s email does not carry the configured address as text and link", name)
 		}
-		if strings.Contains(body, "support@wso2.com") {
+		if strings.Contains(body, "support@choreolabs.com") {
 			t.Errorf("%s email still carries the default address", name)
 		}
 	}
@@ -95,7 +95,7 @@ func TestSetSupportAddress_EmptyKeepsTheDefault(t *testing.T) {
 	if err := SetSupportAddress("   "); err != nil {
 		t.Fatalf("an empty value must not be an error: %v", err)
 	}
-	if SupportAddress() != "support@wso2.com" {
+	if SupportAddress() != "support@choreolabs.com" {
 		t.Errorf("SupportAddress() = %q, want the default", SupportAddress())
 	}
 }
@@ -108,7 +108,7 @@ func TestSetSupportAddress_RefusesAnythingButOnePlainAddress(t *testing.T) {
 			if err := SetSupportAddress(bad); err == nil {
 				t.Errorf("%q was accepted", bad)
 			}
-			if SupportAddress() != "support@wso2.com" || onboardingBodies()["new"] != before {
+			if SupportAddress() != "support@choreolabs.com" || onboardingBodies()["new"] != before {
 				t.Errorf("a refused value must leave the default in place")
 			}
 		})
@@ -154,11 +154,11 @@ func TestSetSupportAddress_TheLinkIsEncodedAndTheTextIsNot(t *testing.T) {
 // A new address that contains the old one is not mangled by the replacement.
 func TestSetSupportAddress_ANewAddressContainingTheOldOneIsKeptWhole(t *testing.T) {
 	restoreSupportAddress(t)
-	if err := SetSupportAddress("x-support@wso2.com"); err != nil {
+	if err := SetSupportAddress("x-support@choreolabs.com"); err != nil {
 		t.Fatalf("SetSupportAddress: %v", err)
 	}
 	for name, body := range onboardingBodies() {
-		if !strings.Contains(body, "mailto:x-support@wso2.com") || !strings.Contains(body, ">x-support@wso2.com<") {
+		if !strings.Contains(body, "mailto:x-support@choreolabs.com") || !strings.Contains(body, ">x-support@choreolabs.com<") {
 			t.Errorf("%s email: the address was mangled", name)
 		}
 		if strings.Contains(body, "x-x-support") {

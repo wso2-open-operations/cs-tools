@@ -68,7 +68,7 @@ declare global {
       CSM_PORTAL_APP_NAME?: string;
       /**
        * Optional. Company named in the sidebar footer's copyright line.
-       * Defaults to "WSO2 LLC" when unset — see `appearanceConfig.ts`'s
+       * Defaults to "Choreo Labs" when unset — see `appearanceConfig.ts`'s
        * `companyName`.
        */
       CSM_PORTAL_COMPANY_NAME?: string;

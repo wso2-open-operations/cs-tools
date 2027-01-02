@@ -126,7 +126,7 @@ type ExactMatchKind =
 
 const EXACT_MATCH_LABELS: Record<Exclude<ExactMatchKind, null>, string> = {
   caseNumber: "case number",
-  caseInternalId: "WSO2 case id",
+  caseInternalId: "Choreo Labs case id",
   incidentNumber: "incident number",
   problemNumber: "problem number",
   changeRequestNumber: "change request number",

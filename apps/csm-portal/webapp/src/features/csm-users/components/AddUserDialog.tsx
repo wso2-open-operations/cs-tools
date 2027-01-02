@@ -56,7 +56,7 @@ export interface AddUserDialogProps {
  * offers one real, selectable choice until that's lifted.
  */
 const USER_TYPE_OPTIONS = [
-  { value: "internal", label: "Internal (WSO2 staff)", role: "internal", disabled: false },
+  { value: "internal", label: "Internal (Choreo Labs staff)", role: "internal", disabled: false },
   {
     value: "external",
     label: "External (customer/partner) — currently unavailable",

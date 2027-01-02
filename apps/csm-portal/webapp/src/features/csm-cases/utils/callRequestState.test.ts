@@ -102,12 +102,12 @@ describe("resolveCallRequestStateKey", () => {
 
 describe("callRequestStateLabel / callRequestStateColor", () => {
   it("names the party the call is actually waiting on, not a conflicting source label", () => {
-    expect(callRequestStateLabel({ id: 1, label: "Pending on WSO2" })).toBe("Pending on customer");
+    expect(callRequestStateLabel({ id: 1, label: "Pending on Choreo Labs" })).toBe("Pending on customer");
     expect(callRequestStateLabel({ id: "pending_on_customer", label: "Pending" })).toBe(
       "Pending on customer",
     );
-    expect(callRequestStateLabel({ id: 2, label: "Pending on customer" })).toBe("Pending on WSO2");
-    expect(callRequestStateLabel({ id: "pending_on_wso2" })).toBe("Pending on WSO2");
+    expect(callRequestStateLabel({ id: 2, label: "Pending on customer" })).toBe("Pending on Choreo Labs");
+    expect(callRequestStateLabel({ id: "pending_on_wso2" })).toBe("Pending on Choreo Labs");
   });
 
   it("uses our wording for a known id even when the source also sent a label", () => {

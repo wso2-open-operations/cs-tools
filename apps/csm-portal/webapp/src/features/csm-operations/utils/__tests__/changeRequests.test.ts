@@ -1564,7 +1564,7 @@ describe("a time the customer proposed (the previous system's customer_updated_o
 
     it("says what it does not know, without guessing who or why, and never offers a way to accept it", () => {
       expect(PROPOSER_NOT_RECORDED_ACCEPT_REASON).toMatch(/^Nobody is recorded as having proposed this time/);
-      expect(PROPOSER_NOT_RECORDED_ACCEPT_REASON).toMatch(/written by someone at WSO2 or left over from an earlier cycle/);
+      expect(PROPOSER_NOT_RECORDED_ACCEPT_REASON).toMatch(/written by someone at Choreo Labs or left over from an earlier cycle/);
       expect(PROPOSER_NOT_RECORDED_ACCEPT_REASON).toMatch(/so it cannot be accepted/);
       expect(PROPOSER_NOT_RECORDED_ACCEPT_REASON).toMatch(/Propose a different time/);
       expect(STORED_TIME_ADVICE).toMatch(/no proposal to accept/);
@@ -1621,7 +1621,7 @@ describe("a time the customer proposed (the previous system's customer_updated_o
 
     it("is held back, before anything else, when nobody is recorded as having proposed the time: no staff action stands in for the customer's answer", () => {
       // The backend's own words when it sends them (with canAccept false), else the page's own, in the same words.
-      const said = 'nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time';
+      const said = 'nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time';
       expect(acceptProposedTimeBlockedReason(PLANNED, { ...PROPOSAL, canAccept: false, acceptBlockedReason: said }, now)).toBe(`${said.charAt(0).toUpperCase()}${said.slice(1)}.`);
       expect(acceptProposedTimeBlockedReason(PLANNED, PROPOSAL, now)).toBe(PROPOSER_NOT_RECORDED_ACCEPT_REASON);
       expect(acceptProposedTimeBlockedReason(PLANNED, { ...PROPOSAL, proposerRecorded: false, proposedByName: "Mia Member" }, now)).toBe(PROPOSER_NOT_RECORDED_ACCEPT_REASON);
@@ -1671,7 +1671,7 @@ describe("a time the customer proposed (the previous system's customer_updated_o
     const NOT_RECORDED = { ...PROPOSAL, proposerRecorded: false };
 
     it("reads that the change is waiting for WSO2, not for the customer, at Customer Approval only", () => {
-      expect(CUSTOMER_PROPOSAL_WAITING_REASON).toBe("Waiting for WSO2 to respond to the customer's proposed time");
+      expect(CUSTOMER_PROPOSAL_WAITING_REASON).toBe("Waiting for Choreo Labs to respond to the customer's proposed time");
       expect(changeRequestBlockingReason([], "customer_approval", RECORDED)).toBe(CUSTOMER_PROPOSAL_WAITING_REASON);
       expect(changeRequestBlockingReason([], "customer_approval", null)).toBe("Awaiting Customer Approval");
       expect(changeRequestBlockingReason([], "customer_approval")).toBe("Awaiting Customer Approval");

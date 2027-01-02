@@ -74,7 +74,7 @@ The **Watch list** section sits below the description. As soon as a project is s
 pre-filled with that project's registered contacts (invited or deactivated contacts, and contacts
 who are only security contacts, are left out). Remove anyone with the **x** next to their name, and
 use **Add a watcher** to add another of the project's contacts or an internal user. Nobody outside
-the project's contacts and WSO2 staff is offered. You are not added automatically, so add yourself
+the project's contacts and Choreo Labs staff is offered. You are not added automatically, so add yourself
 if you want case updates. Changing the project resets the list to the new project's contacts.
 Leave the list empty to create the case with no watchers. If a watcher is rejected, the case is not
 created and the error banner appears; review the list and retry. The Create case button waits
@@ -110,7 +110,7 @@ Two banners can also appear just below that header, and they stay on screen for 
 the condition holds (they can't be dismissed). A **Managed Cloud** banner shows when the
 case's project is a Managed Cloud project: it reminds you not to ask the customer for logs,
 configuration files, deployment artefacts or other deployment-related information, to check
-with the WSO2 MS team instead, and not to move the case to Awaiting info while you wait on
+with the Choreo Labs MS team instead, and not to move the case to Awaiting info while you wait on
 them. A **Customer onboarding in progress** banner shows when the project's onboarding is in
 progress: it asks you to confirm you have the account context, to check first with the
 onboarding owner (or "Unassigned" if none is set) and, if they aren't available, to review
@@ -144,7 +144,7 @@ A call can be created, scheduled or rescheduled only while the case is Work in p
 Awaiting info, Waiting on WSO2, Solution proposed or Reopened. What you can do with a call
 depends on its state:
 
-- **Pending on WSO2**: **schedule** it (pick a preferred time or enter another, set the duration
+- **Pending on Choreo Labs**: **schedule** it (pick a preferred time or enter another, set the duration
   and optionally an assignee) or **reject** it, with an optional reason.
 - **Pending on customer**: you can only **cancel** it.
 - **Scheduled**: **reschedule** it, mark it completed, or cancel it. Cancelling needs a reason.
@@ -183,7 +183,7 @@ regardless of who's assigned to it, disabled only once the case is closed.
 The comment composer at the bottom of the timeline sends either a public reply visible to the
 customer, or an **internal note**:
 
-- Toggle **Internal note** (the lock icon) to write a note only WSO2 engineers can see. The
+- Toggle **Internal note** (the lock icon) to write a note only Choreo Labs engineers can see. The
   composer's background tints and gets a left accent bar while this is on, and existing
   internal notes are shown the same way in the timeline with an "Internal note" chip, so
   customer-visible and internal content are never visually ambiguous.
@@ -196,7 +196,7 @@ customer, or an **internal note**:
 - Attach files from the editor's toolbar before sending; drag-and-drop onto the composer works
   too.
 
-Comments in the timeline are color/role-tagged (Customer, WSO2, System, AI Agent) so you can
+Comments in the timeline are color/role-tagged (Customer, Choreo Labs, System, AI Agent) so you can
 scan who said what at a glance, and each has a permalink (click the timestamp) for referencing
 a specific comment.
 

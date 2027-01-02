@@ -18,7 +18,7 @@ Type to search across:
 - Portal pages themselves (both top-level sections and second-level tabs,
   such as jumping straight to the Incidents tab instead of just Operations)
 
-If what you type matches a known number pattern (a case number, a WSO2 case
+If what you type matches a known number pattern (a case number, a Choreo Labs case
 id, an incident/problem/change-request number, or a conversation number),
 quick nav shows only that exact match with a banner confirming what it
 matched on. Use the "Search in subject and description too" button in that

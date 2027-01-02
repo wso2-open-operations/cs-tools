@@ -245,22 +245,22 @@ export class ChangeRequestDetailPage {
   /**
    * Header note while a proposed time waits for WSO2's answer: the change is waiting for WSO2, so the "Awaiting ..."
    * note of `blockingReason()` is not shown. The note exists only when a customer is recorded as the proposer
-   * ("Waiting for WSO2 to respond to the customer's proposed time"); a stored time nobody is recorded as having proposed
+   * ("Waiting for Choreo Labs to respond to the customer's proposed time"); a stored time nobody is recorded as having proposed
    * leaves the header at "Awaiting Customer Approval", since there is no proposal to respond to. This locator matches
    * the one wording there is, and `neutralProposalWaitingReason()` the wording that must never appear.
    */
   proposalWaitingReason(): Locator {
-    return this.page.getByText(/^Waiting for WSO2 to respond to the (customer's )?proposed time$/);
+    return this.page.getByText(/^Waiting for Choreo Labs to respond to the (customer's )?proposed time$/);
   }
 
   /** The header note when the proposer is recorded. */
   customerProposalWaitingReason(): Locator {
-    return this.page.getByText(/^Waiting for WSO2 to respond to the customer's proposed time$/);
+    return this.page.getByText(/^Waiting for Choreo Labs to respond to the customer's proposed time$/);
   }
 
-  /** The header note that no page says any more: "Waiting for WSO2 to respond to the proposed time" (nobody proposed it). */
+  /** The header note that no page says any more: "Waiting for Choreo Labs to respond to the proposed time" (nobody proposed it). */
   neutralProposalWaitingReason(): Locator {
-    return this.page.getByText(/^Waiting for WSO2 to respond to the proposed time$/);
+    return this.page.getByText(/^Waiting for Choreo Labs to respond to the proposed time$/);
   }
 
   /**

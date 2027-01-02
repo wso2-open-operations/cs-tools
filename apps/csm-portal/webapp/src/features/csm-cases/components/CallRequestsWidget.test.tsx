@@ -84,7 +84,7 @@ describe("CallRequestsWidget: Mark as completed", () => {
 
   it("shows an empty meeting-link placeholder on a scheduled call", () => {
     hooks.requests = [
-      call("a", 2, "Pending on WSO2"),
+      call("a", 2, "Pending on Choreo Labs"),
       call("b", 3, "Scheduled"),
     ];
     renderWidget();
@@ -93,7 +93,7 @@ describe("CallRequestsWidget: Mark as completed", () => {
 
   it("is offered on scheduled and notes-pending calls only", () => {
     hooks.requests = [
-      call("a", 2, "Pending on WSO2"),
+      call("a", 2, "Pending on Choreo Labs"),
       call("b", 3, "Scheduled"),
       call("c", 7, "Notes Pending"),
       call("d", 6, "Canceled"),

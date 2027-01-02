@@ -826,7 +826,7 @@ export function CreateGithubIssueDialog({
                 This raises a real issue in{" "}
                 {selectedRepoOption
                   ? `${selectedRepoOption.owner}/${selectedRepoOption.repo} (${selectedRepoOption.displayLabel})`
-                  : "a WSO2 product repository, routed automatically by the case's product"}
+                  : "a Choreo Labs product repository, routed automatically by the case's product"}
                 . Make sure no sensitive information is included.
               </Typography>
               {/* Errors surface here too, not just on the form step behind

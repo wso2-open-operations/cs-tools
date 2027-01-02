@@ -90,7 +90,7 @@ function stateTitle(from: string | null, to: string): string {
   const before = sideOfState(from);
   const after = sideOfState(to);
   if (before !== after && after === "customer") return "Waiting on customer";
-  if (before !== after && after === "wso2" && before === "customer") return "Back with WSO2";
+  if (before !== after && after === "wso2" && before === "customer") return "Back with Choreo Labs";
   return "State changed";
 }
 

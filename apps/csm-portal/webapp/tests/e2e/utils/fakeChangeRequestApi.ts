@@ -476,7 +476,7 @@ export const acceptNotInCustomerApproval = (state: string): string =>
 export const NO_PROPOSAL_WAITING = "no new time proposed by the customer is waiting for a response on this change request";
 /** An Accept (and the reason the read model gives with canAccept false) for a stored time nobody is recorded as having proposed. */
 export const ACCEPT_PROPOSER_NOT_RECORDED =
-  'nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time';
+  'nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time';
 /** A staff {state: "authorize"} with no window while the stored time is one nobody is recorded as having proposed: nothing to decline. */
 export const NO_RECORDED_PROPOSAL_TO_DECLINE =
   "no customer is recorded as having proposed the time stored on this change request, so there is no proposal to decline: send the new planned window to re-schedule it";

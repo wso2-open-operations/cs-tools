@@ -19,10 +19,10 @@ import type { CallRequestStateKey, CaseSeverity } from "@src/types";
 /** Human-readable label for each call request state key. */
 export const CALL_REQUEST_STATE_LABEL: Record<CallRequestStateKey, string> = {
   pending_on_customer: "Pending on customer",
-  pending_on_wso2: "Pending on WSO2",
+  pending_on_wso2: "Pending on Choreo Labs",
   scheduled: "Scheduled",
   customer_rejected: "Rejected by customer",
-  wso2_rejected: "Rejected by WSO2",
+  wso2_rejected: "Rejected by Choreo Labs",
   canceled: "Canceled",
   notes_pending: "Notes pending",
   concluded: "Concluded",

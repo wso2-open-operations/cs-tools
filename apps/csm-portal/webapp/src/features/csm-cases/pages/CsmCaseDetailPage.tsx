@@ -2788,9 +2788,9 @@ export default function CsmCaseDetailPage(): JSX.Element {
         !isServiceRequest &&
         caseProject?.subscriptionType === "managed_cloud_subscription" && (
         <Alert severity="warning" role="status" data-testid="case-managed-cloud-banner">
-          <AlertTitle>This is a WSO2 Managed Cloud deployment</AlertTitle>
+          <AlertTitle>This is a Choreo Labs Managed Cloud deployment</AlertTitle>
           Do not ask the customer for logs, configuration files, deployment artefacts or
-          other deployment-related information. Check with the WSO2 MS team instead. Do not
+          other deployment-related information. Check with the Choreo Labs MS team instead. Do not
           move the case to Awaiting info when you request these from the MS team.
         </Alert>
       )}
@@ -3157,7 +3157,7 @@ export default function CsmCaseDetailPage(): JSX.Element {
                   {c.caseNumber ?? "—"}
                 </Typography>
               </MetaCell>
-              <MetaCell label="WSO2 case ID">
+              <MetaCell label="Choreo Labs case ID">
                 <Typography variant="body2" sx={{ fontFamily: "monospace" }}>
                   {c.wso2CaseId ?? "—"}
                 </Typography>

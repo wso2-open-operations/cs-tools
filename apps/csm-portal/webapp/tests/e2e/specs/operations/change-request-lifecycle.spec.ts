@@ -3199,7 +3199,7 @@ test.describe("change request approval flow — a customer's proposed time (mock
     expect(JSON.stringify(api.stages())).toBe(stagesBefore); // no stage, no approver row touched
     expect(api.proposal()).toEqual({ customerUpdatedOn: PROPOSED_START, confirmation: null });
     // The header waits for WSO2, not for the customer.
-    await expect(detail.proposalWaitingReason()).toHaveText("Waiting for WSO2 to respond to the customer's proposed time");
+    await expect(detail.proposalWaitingReason()).toHaveText("Waiting for Choreo Labs to respond to the customer's proposed time");
     await expect(detail.customerProposalWaitingReason()).toBeVisible();
     await expect(detail.neutralProposalWaitingReason()).toHaveCount(0);
     await expect(detail.customerProposalBanner()).toBeVisible(); // the proposer is on record, so the banner says the customer proposed it
@@ -3266,7 +3266,7 @@ test.describe("change request approval flow — a customer's proposed time (mock
     await expectNoBypass(detail);
     // SRE details show WSO2's answer.
     await detail.page.getByRole("tab", { name: "Plan" }).click();
-    await expect(detail.overviewCell("WSO2 answer to the customer's time")).toContainText("Agree");
+    await expect(detail.overviewCell("Choreo Labs answer to the customer's time")).toContainText("Agree");
   });
 
   test("COUNTER: a different time asks the customer again (no CAB), answers the proposal Disagree and the banner is gone; the loop repeats with the customer's next proposal", async ({ page }) => {

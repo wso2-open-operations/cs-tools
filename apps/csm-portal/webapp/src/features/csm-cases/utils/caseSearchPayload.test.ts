@@ -237,7 +237,7 @@ describe("buildCaseSearchFilters — new advanced-filter fields", () => {
   });
 });
 
-// A typed case number / WSO2 case id must go through as an exact-match field
+// A typed case number / Choreo Labs case id must go through as an exact-match field
 // filter, not the free-text `searchQuery` scan. `searchQuery` is a CONTAINS/OR
 // scan that also covers the description upstream, so an exact case number
 // matched other cases merely *mentioning* it -- searching one case number
@@ -252,7 +252,7 @@ describe("buildCaseSearchFilters — exact case-number / WSO2-id search", () => 
     ]);
   });
 
-  it("routes a WSO2 case id to an exact `internalId` filter, not searchQuery", () => {
+  it("routes a Choreo Labs case id to an exact `internalId` filter, not searchQuery", () => {
     const result = buildCaseSearchFilters(
       DEFAULT_CASES_FILTERS,
       "AXACOLPATRIASUB-484",

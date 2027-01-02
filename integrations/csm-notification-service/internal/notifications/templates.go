@@ -195,7 +195,7 @@ func onboardingTemplates() []*string {
 
 // defaultSupportAddress is the support email address baked into the onboarding
 // emails' "contact us" line, and the Reply-To those emails default to.
-const defaultSupportAddress = "support@wso2.com"
+const defaultSupportAddress = "support@choreolabs.com"
 
 // supportAddress is the address the onboarding emails currently carry as text;
 // supportMailto is the same address as it sits in their mailto: link (see
