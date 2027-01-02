@@ -4041,8 +4041,11 @@ paths:
         - name: limit
           in: query
           required: false
+          description: "Page size. A value from 51 to 100 is lowered to 50, and a value above 100 is refused. The response reports the limit used."
           schema:
             type: integer
+            minimum: 1
+            maximum: 100
             default: 20
         - name: offset
           in: query
@@ -4205,8 +4208,11 @@ paths:
             format: uuid
         - name: limit
           in: query
+          description: "Page size. A value from 51 to 100 is lowered to 50, and a value above 100 is refused. The response reports the limit used."
           schema:
             type: integer
+            minimum: 1
+            maximum: 100
         - name: offset
           in: query
           schema:
@@ -7282,26 +7288,27 @@ components:
           $ref: '#/components/schemas/IdLabelRef'
 
     CaseUpdateRequest:
-      description: >
-        Exactly one of stateKey, watchList, or addWatchers/removeWatchers is
-        required. stateKey carries ServiceNow's numeric choice-list id (see
-        case_enum_mapping.go), not entity-service's own string enum.
+      description: "Exactly one of stateKey, watchList, or addWatchers/removeWatchers is required. stateKey carries the numeric choice-list id, not the string enum. A watch list change can name at most 200 emails: watchList, or addWatchers and removeWatchers combined."
       type: object
       properties:
         stateKey:
           type: integer
         watchList:
           type: array
+          maxItems: 200
+          description: "Emails that replace the watch list. At most 200."
           items:
             type: string
         addWatchers:
           type: array
-          description: Emails to add to the watch list, applied against the stored list.
+          maxItems: 200
+          description: "Emails to add to the watch list, applied against the stored list. At most 200 together with removeWatchers."
           items:
             type: string
         removeWatchers:
           type: array
-          description: Emails to remove from the watch list, applied against the stored list.
+          maxItems: 200
+          description: "Emails to remove from the watch list, applied against the stored list. At most 200 together with addWatchers."
           items:
             type: string
 

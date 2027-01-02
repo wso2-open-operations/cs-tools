@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,6 +93,34 @@ func NewCaseHandlerWithAgent(entity entityCaseClient, agent agentNotifier) *Case
 	return &CaseHandler{entity: entity, agent: agent}
 }
 
+// userSearchBatchSize is the most emails, and the largest page, that
+// entity-service accepts in one user search.
+const userSearchBatchSize = 50
+
+const (
+	// maxWatcherChange is the most emails one case update may carry: watchList,
+	// or addWatchers and removeWatchers together.
+	maxWatcherChange = 200
+	// watchListResolveTimeout bounds all the user searches of one case update.
+	watchListResolveTimeout = 20 * time.Second
+)
+
+// uniqueEmails drops repeats that differ only in letter case, keeping the first
+// spelling of each in order. It is for the resolved list only: the lookup needs
+// every spelling, because entity-service matches emails exactly.
+func uniqueEmails(emails []string) []string {
+	seen := make(map[string]struct{}, len(emails))
+	unique := make([]string, 0, len(emails))
+	for _, email := range emails {
+		key := strings.ToLower(email)
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			unique = append(unique, email)
+		}
+	}
+	return unique
+}
+
 // resolveWatchListUserIDs translates a caller-supplied watch list — email
 // addresses, picked from the project-contact onboarding service (a Salesforce-backed
 // identity space, not entity-service's own) — into entity-service's own "user"
@@ -108,33 +137,53 @@ func NewCaseHandlerWithAgent(entity entityCaseClient, agent agentNotifier) *Case
 // indistinguishable from "nobody matched" — so that case returns an error
 // instead of a possibly-empty result, and the caller must stop the write
 // rather than silently proceeding as if no watchers had been requested.
-func (h *CaseHandler) resolveWatchListUserIDs(ctx context.Context, emails []string) ([]string, error) {
+//
+// One email can belong to more than one user, and entity-service returns the
+// newest first. allMatches returns every one of them, which a removal needs:
+// the watcher on the case may be any of those accounts, and removing a user who
+// is not watching does nothing. Otherwise only the newest is returned.
+func (h *CaseHandler) resolveWatchListUserIDs(ctx context.Context, emails []string, allMatches bool) ([]string, error) {
 	if len(emails) == 0 {
 		return nil, nil
 	}
 
-	resp, err := h.entity.SearchUsers(ctx, entity.SearchUsersRequest{
-		Pagination: entity.Pagination{Limit: len(emails), Offset: 0},
-		Filters:    entity.SearchUsersFilters{Emails: emails},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("resolve watch-list emails: %w", err)
+	// Only identical spellings are dropped here. One email can belong to more
+	// than one user, so a batch can match more rows than one page holds.
+	lookup := slices.Compact(slices.Sorted(slices.Values(emails)))
+	byEmail := make(map[string][]string, len(lookup))
+	for batch := range slices.Chunk(lookup, userSearchBatchSize) {
+		for offset := 0; ; {
+			resp, err := h.entity.SearchUsers(ctx, entity.SearchUsersRequest{
+				Pagination: entity.Pagination{Limit: userSearchBatchSize, Offset: offset},
+				Filters:    entity.SearchUsersFilters{Emails: batch},
+			})
+			if err != nil {
+				return nil, fmt.Errorf("resolve watch-list emails: %w", err)
+			}
+			for _, u := range resp.Users {
+				key := strings.ToLower(u.Email)
+				byEmail[key] = append(byEmail[key], u.ID)
+			}
+			if !resp.HasMore || len(resp.Users) == 0 {
+				break
+			}
+			offset += len(resp.Users)
+		}
 	}
-
-	byEmail := make(map[string]string, len(resp.Users))
-	for _, u := range resp.Users {
-		byEmail[strings.ToLower(u.Email)] = u.ID
-	}
+	emails = uniqueEmails(emails)
 
 	ids := make([]string, 0, len(emails))
 	unresolved := 0
 	for _, email := range emails {
-		id, ok := byEmail[strings.ToLower(email)]
+		matches, ok := byEmail[strings.ToLower(email)]
 		if !ok {
 			unresolved++
 			continue
 		}
-		ids = append(ids, id)
+		if !allMatches {
+			matches = matches[:1]
+		}
+		ids = append(ids, matches...)
 	}
 	if unresolved > 0 {
 		// Never log the email itself here -- it's PII (CWE-532); a count is
@@ -194,7 +243,7 @@ func (h *CaseHandler) SearchCaseAttachments(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	limit, offset, ok := parseLimitOffset(w, r)
+	limit, offset, ok := parseAttachmentPage(w, r)
 	if !ok {
 		return
 	}
@@ -418,6 +467,11 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(req.WatchList)+len(req.AddWatchers)+len(req.RemoveWatchers) > maxWatcherChange {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("A watch list change cannot name more than %d users.", maxWatcherChange))
+		return
+	}
+
 	entityReq := dto.BuildEntityUpdateCaseRequest(id, req)
 
 	// No state-transition legality check here on purpose: entity-service is
@@ -430,12 +484,15 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 	// enforcement landed, rather than kept as a second, potentially
 	// drifting copy of the same rule.
 
+	resolveCtx, cancelResolve := context.WithTimeout(r.Context(), watchListResolveTimeout)
+	defer cancelResolve()
+
 	// req.WatchList carries project-contact emails, not entity-service user
 	// ids — resolve before forwarding (see resolveWatchListUserIDs). Only
 	// meaningful when WatchList is actually the field being set (StateKey is
 	// the other, mutually exclusive branch validated above).
 	if len(req.WatchList) > 0 {
-		resolvedIDs, err := h.resolveWatchListUserIDs(r.Context(), req.WatchList)
+		resolvedIDs, err := h.resolveWatchListUserIDs(resolveCtx, req.WatchList, false)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "resolving watch-list emails failed", "userID", user.UserID, "caseID", id, "err", summarizeErr(err))
 			mapUpstreamError(w, err, "Failed to resolve watch list.")
@@ -461,13 +518,13 @@ func (h *CaseHandler) PatchCase(w http.ResponseWriter, r *http.Request) {
 	// it is dropped like an unresolved add; the request is refused only when
 	// nothing at all is left to apply.
 	if hasWatchDelta {
-		addIDs, err := h.resolveWatchListUserIDs(r.Context(), req.AddWatchers)
+		addIDs, err := h.resolveWatchListUserIDs(resolveCtx, req.AddWatchers, false)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "resolving watcher emails failed", "userID", user.UserID, "caseID", id, "err", summarizeErr(err))
 			mapUpstreamError(w, err, "Failed to resolve watch list.")
 			return
 		}
-		removeIDs, err := h.resolveWatchListUserIDs(r.Context(), req.RemoveWatchers)
+		removeIDs, err := h.resolveWatchListUserIDs(resolveCtx, req.RemoveWatchers, true)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "resolving watcher emails failed", "userID", user.UserID, "caseID", id, "err", summarizeErr(err))
 			mapUpstreamError(w, err, "Failed to resolve watch list.")

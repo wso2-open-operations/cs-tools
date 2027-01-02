@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Avatar,
   Box,
@@ -262,6 +263,7 @@ export function TaskDetailDialog({
                       autoFocus
                       disabled={updateTask.isPending}
                       slotProps={{
+                        htmlInput: { maxLength: SEARCH_QUERY_MAX_LENGTH },
                         input: {
                           startAdornment: (
                             <InputAdornment position="start">

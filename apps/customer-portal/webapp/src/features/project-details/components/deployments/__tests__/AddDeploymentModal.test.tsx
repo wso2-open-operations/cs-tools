@@ -244,4 +244,15 @@ describe("AddDeploymentModal", () => {
       }),
     );
   });
+
+  it("limits the name and description to 255 characters", () => {
+    render(<AddDeploymentModal {...defaultModalProps} />);
+
+    for (const label of [/Deployment Name/i, /^Description/i]) {
+      expect(screen.getByRole("textbox", { name: label })).toHaveAttribute(
+        "maxlength",
+        "255",
+      );
+    }
+  });
 });

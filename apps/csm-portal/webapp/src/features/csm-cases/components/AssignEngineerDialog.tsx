@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Avatar,
   Box,
@@ -180,6 +181,7 @@ export default function AssignEngineerDialog({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Search engineers by name or email…"
+            inputProps={{ maxLength: SEARCH_QUERY_MAX_LENGTH }}
             size="small"
             fullWidth
             autoFocus

@@ -272,7 +272,7 @@ func (h *DeploymentHandler) SearchDeploymentAttachments(w http.ResponseWriter, r
 		return
 	}
 
-	limit, offset, ok := parseLimitOffset(w, r)
+	limit, offset, ok := parseAttachmentPage(w, r)
 	if !ok {
 		return
 	}

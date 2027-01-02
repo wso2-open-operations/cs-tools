@@ -645,18 +645,24 @@ func (h *AIChatHandler) GetConversationSummary(w http.ResponseWriter, r *http.Re
 // truncation.
 const maxConversationMessagesLimit = dto.MaxEntityCommentSearchLimit
 
-// defaultMaxListLimit is the page-size ceiling of parseLimitOffset for the
-// endpoints that have no tighter upstream cap.
-const defaultMaxListLimit = 100
+// maxListRequestLimit is the largest limit parseAttachmentPage accepts.
+const maxListRequestLimit = 100
 
-// parseLimitOffset parses the limit/offset query parameters, defaulting to
-// 20/0, with a limit ceiling of defaultMaxListLimit. Writes a 400 response and
-// returns ok=false on an invalid value.
-func parseLimitOffset(w http.ResponseWriter, r *http.Request) (limit, offset int, ok bool) {
-	return parseLimitOffsetMax(w, r, defaultMaxListLimit)
+// maxAttachmentPageSize is the largest attachment page entity-service serves.
+const maxAttachmentPageSize = 50
+
+// parseAttachmentPage parses the limit/offset query parameters of an attachment
+// list, defaulting to 20/0. A limit above maxListRequestLimit is a 400. A limit
+// above maxAttachmentPageSize is lowered to it: the response reports the limit
+// used and the total, so a caller pages for the rest.
+func parseAttachmentPage(w http.ResponseWriter, r *http.Request) (limit, offset int, ok bool) {
+	limit, offset, ok = parseLimitOffsetMax(w, r, maxListRequestLimit)
+	return min(limit, maxAttachmentPageSize), offset, ok
 }
 
-// parseLimitOffsetMax is parseLimitOffset with an explicit limit ceiling.
+// parseLimitOffsetMax parses the limit/offset query parameters, defaulting to
+// 20/0. Writes a 400 response and returns ok=false on an invalid value or a
+// limit above maxLimit.
 func parseLimitOffsetMax(w http.ResponseWriter, r *http.Request, maxLimit int) (limit, offset int, ok bool) {
 	limit, offset = 20, 0
 	if raw := r.URL.Query().Get("limit"); raw != "" {

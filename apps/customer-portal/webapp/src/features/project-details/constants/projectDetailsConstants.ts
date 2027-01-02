@@ -209,3 +209,6 @@ export const UPDATE_HISTORY_INITIAL_FORM_DATA: UpdateHistoryFormData = {
   date: "",
   details: "",
 };
+
+/** Longest deployment name or description, in characters, that can be saved. */
+export const DEPLOYMENT_TEXT_MAX_LENGTH = 255;

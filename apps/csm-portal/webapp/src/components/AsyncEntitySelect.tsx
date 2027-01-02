@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import { Autocomplete, Box, TextField, Typography } from "@wso2/oxygen-ui";
 import { useMemo, useState, type JSX, type ReactNode } from "react";
 import { useDebouncedValue } from "@hooks/useDebouncedValue";
@@ -247,6 +248,7 @@ export default function AsyncEntitySelect<T>({
       renderInput={(params) => (
         <TextField
           {...params}
+          inputProps={{ ...params.inputProps, maxLength: SEARCH_QUERY_MAX_LENGTH }}
           label={label}
           slotProps={shrinkLabel ? { inputLabel: { ...params.InputLabelProps, shrink: true } } : undefined}
           required={required}

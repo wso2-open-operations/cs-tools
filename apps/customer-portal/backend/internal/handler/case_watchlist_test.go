@@ -18,10 +18,17 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/apierror"
 
 	"github.com/wso2-open-operations/cs-tools/apps/customer-portal/backend/internal/entity"
 )
@@ -35,6 +42,9 @@ type fakeWatchListEntityClient struct {
 	usersByEmail   map[string]string
 	searchUsersErr error
 	searchCalls    int
+	searched       []string
+	secondUser     map[string]string
+	deadlines      []time.Time
 
 	gotCreateCaseReq entity.CreateCaseRequest
 	gotUpdateCaseReq entity.UpdateCaseRequest
@@ -42,16 +52,29 @@ type fakeWatchListEntityClient struct {
 
 func (f *fakeWatchListEntityClient) SearchUsers(ctx context.Context, req entity.SearchUsersRequest) (entity.SearchUsersResponse, error) {
 	f.searchCalls++
+	f.searched = append(f.searched, req.Filters.Emails...)
+	deadline, _ := ctx.Deadline()
+	f.deadlines = append(f.deadlines, deadline)
 	if f.searchUsersErr != nil {
 		return entity.SearchUsersResponse{}, f.searchUsersErr
+	}
+	// The limits entity-service enforces on a user search.
+	if len(req.Filters.Emails) > 50 || req.Pagination.Limit > 50 {
+		return entity.SearchUsersResponse{}, &apierror.Error{StatusCode: http.StatusBadRequest, Body: "limit cannot exceed 50"}
 	}
 	var users []entity.UserSummary
 	for _, email := range req.Filters.Emails {
 		if id, ok := f.usersByEmail[email]; ok {
 			users = append(users, entity.UserSummary{ID: id, Email: email})
 		}
+		if id, ok := f.secondUser[email]; ok {
+			users = append(users, entity.UserSummary{ID: id, Email: email})
+		}
 	}
-	return entity.SearchUsersResponse{Users: users}, nil
+	// One page of the matching rows, as entity-service returns them.
+	start := min(req.Pagination.Offset, len(users))
+	end := min(start+req.Pagination.Limit, len(users))
+	return entity.SearchUsersResponse{Users: users[start:end], HasMore: end < len(users)}, nil
 }
 
 func (f *fakeWatchListEntityClient) GetProject(ctx context.Context, id string) (entity.ProjectDetailsView, error) {
@@ -79,7 +102,7 @@ func TestResolveWatchListUserIDs_ResolvesKnownEmailsAndDropsUnknown(t *testing.T
 
 	got, err := h.resolveWatchListUserIDs(context.Background(), []string{
 		"alice@example.com", "unknown@example.com", "bob@example.com",
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("resolveWatchListUserIDs() error = %v, want nil", err)
 	}
@@ -101,7 +124,7 @@ func TestResolveWatchListUserIDs_EmptyInputSkipsUpstreamCall(t *testing.T) {
 	}
 	h := NewCaseHandler(fake)
 
-	got, err := h.resolveWatchListUserIDs(context.Background(), nil)
+	got, err := h.resolveWatchListUserIDs(context.Background(), nil, false)
 	if err != nil {
 		t.Fatalf("resolveWatchListUserIDs(nil) error = %v, want nil", err)
 	}
@@ -121,7 +144,7 @@ func TestResolveWatchListUserIDs_UpstreamErrorIsPropagated(t *testing.T) {
 	fake := &fakeWatchListEntityClient{searchUsersErr: errors.New("boom")}
 	h := NewCaseHandler(fake)
 
-	got, err := h.resolveWatchListUserIDs(context.Background(), []string{"alice@example.com"})
+	got, err := h.resolveWatchListUserIDs(context.Background(), []string{"alice@example.com"}, false)
 	if err == nil {
 		t.Fatal("resolveWatchListUserIDs() error = nil, want a propagated error")
 	}
@@ -304,6 +327,160 @@ func TestPatchCase_WatchDelta_Refusals(t *testing.T) {
 			}
 			if fake.gotUpdateCaseReq.ID != "" {
 				t.Fatalf("entity UpdateCase must not be called, got %+v", fake.gotUpdateCaseReq)
+			}
+		})
+	}
+}
+
+func TestResolveWatchListUserIDs_BatchesLongLists(t *testing.T) {
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{}}
+	emails := make([]string, 0, 120)
+	for i := range 120 {
+		email := fmt.Sprintf("watcher%d@example.com", i)
+		emails = append(emails, email)
+		fake.usersByEmail[email] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i)
+	}
+
+	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(), emails, false)
+	if err != nil {
+		t.Fatalf("resolveWatchListUserIDs() error = %v, want nil", err)
+	}
+	if fake.searchCalls != 3 {
+		t.Errorf("search calls = %d, want 3", fake.searchCalls)
+	}
+	if len(got) != len(emails) {
+		t.Fatalf("resolved %d watchers, want %d", len(got), len(emails))
+	}
+	for i, id := range got {
+		if want := fake.usersByEmail[emails[i]]; id != want {
+			t.Fatalf("id[%d] = %q, want %q", i, id, want)
+		}
+	}
+}
+
+func patchWatchers(t *testing.T, fake *fakeWatchListEntityClient, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	payload, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("PATCH /cases/{id}", NewCaseHandler(fake).PatchCase)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, authedRequest(http.MethodPatch, "/cases/"+testCaseID, string(payload)))
+	return rec
+}
+
+func watcherEmails(prefix string, n int) []string {
+	emails := make([]string, n)
+	for i := range emails {
+		emails[i] = fmt.Sprintf("%s%d@example.com", prefix, i)
+	}
+	return emails
+}
+
+func TestPatchCase_WatcherChangeOverLimitRefusedBeforeAnyLookup(t *testing.T) {
+	for name, body := range map[string]map[string]any{
+		"watchList":       {"watchList": watcherEmails("a", 201)},
+		"add plus remove": {"addWatchers": watcherEmails("a", 101), "removeWatchers": watcherEmails("r", 100)},
+	} {
+		fake := &fakeWatchListEntityClient{}
+		rec := patchWatchers(t, fake, body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "more than 200") {
+			t.Errorf("%s: got %d %s, want the 400 limit refusal", name, rec.Code, rec.Body.String())
+		}
+		if fake.searchCalls != 0 {
+			t.Errorf("%s: %d upstream searches, want none", name, fake.searchCalls)
+		}
+	}
+
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"a0@example.com": "11111111-1111-1111-1111-111111111111"}}
+	if rec := patchWatchers(t, fake, map[string]any{"watchList": watcherEmails("a", 200)}); rec.Code != http.StatusOK {
+		t.Errorf("200 watchers: got %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+// entity-service matches emails exactly, so only the stored spelling finds the
+// user, wherever it comes in the request.
+func TestResolveWatchListUserIDs_CaseVariantsAllLookedUp(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"Alice@Example.com": id}}
+	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(),
+		[]string{"alice@example.com", "Alice@Example.com", "alice@example.com"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != id {
+		t.Fatalf("resolved %v, want the one user", got)
+	}
+	if len(fake.searched) != 2 {
+		t.Errorf("searched %v, want each spelling once", fake.searched)
+	}
+}
+
+func TestResolveWatchListUserIDs_SharedEmailDoesNotCrowdOutOthers(t *testing.T) {
+	emails := watcherEmails("w", 50)
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{}}
+	for i, email := range emails {
+		fake.usersByEmail[email] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i)
+	}
+	// A second user on the first address makes 51 rows for 50 emails.
+	fake.secondUser = map[string]string{emails[0]: "99999999-9999-9999-9999-999999999999"}
+
+	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(), emails, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(emails) {
+		t.Fatalf("resolved %d watchers, want %d", len(got), len(emails))
+	}
+}
+
+func TestPatchCase_WatcherLookupsShareOneDeadline(t *testing.T) {
+	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"a0@example.com": "11111111-1111-1111-1111-111111111111"}}
+	rec := patchWatchers(t, fake, map[string]any{"addWatchers": watcherEmails("a", 60), "removeWatchers": watcherEmails("r", 60)})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+	if len(fake.deadlines) != 4 {
+		t.Fatalf("searches = %d, want 4", len(fake.deadlines))
+	}
+	for _, d := range fake.deadlines {
+		if d.IsZero() || !d.Equal(fake.deadlines[0]) {
+			t.Fatalf("lookups do not share one deadline: %v", fake.deadlines)
+		}
+	}
+}
+
+// Two users can share an email. entity-service returns the newest first: an add
+// or a replace takes that one, and a removal names them all, since either may be
+// the one watching.
+func TestPatchCase_SharedEmail_ForwardedIDs(t *testing.T) {
+	const (
+		email = "jane.doe@example.com"
+		newer = "00000000-0000-0000-0000-000000000002"
+		older = "00000000-0000-0000-0000-000000000001"
+	)
+	for name, tc := range map[string]struct {
+		field string
+		want  []string
+		got   func(entity.UpdateCaseRequest) []string
+	}{
+		"add":       {"addWatchers", []string{newer}, func(r entity.UpdateCaseRequest) []string { return r.AddWatchers }},
+		"remove":    {"removeWatchers", []string{newer, older}, func(r entity.UpdateCaseRequest) []string { return r.RemoveWatchers }},
+		"watchList": {"watchList", []string{newer}, func(r entity.UpdateCaseRequest) []string { return r.WatchList }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeWatchListEntityClient{
+				usersByEmail: map[string]string{email: newer},
+				secondUser:   map[string]string{email: older},
+			}
+			rec := patchWatchers(t, fake, map[string]any{tc.field: []string{email}})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("got %d %s, want 200", rec.Code, rec.Body.String())
+			}
+			if got := tc.got(fake.gotUpdateCaseReq); !slices.Equal(got, tc.want) {
+				t.Fatalf("%s = %v, want %v", tc.field, got, tc.want)
 			}
 		})
 	}

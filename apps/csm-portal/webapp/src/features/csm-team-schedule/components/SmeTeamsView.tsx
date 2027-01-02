@@ -16,6 +16,7 @@
  * under the License.
  */
 
+import { SEARCH_QUERY_MAX_LENGTH } from "@utils/searchQuery";
 import {
   Fragment,
   useEffect,
@@ -532,6 +533,7 @@ function PersonSearch({
         id={id}
         type="search"
         placeholder="Search by name or email"
+        maxLength={SEARCH_QUERY_MAX_LENGTH}
         value={query}
         disabled={disabled}
         onChange={(e) => setQuery(e.target.value)}
