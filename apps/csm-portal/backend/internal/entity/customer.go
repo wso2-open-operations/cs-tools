@@ -1012,6 +1012,9 @@ func (c *CustomerEntityClient) GetProductWorkItemGitHubAsset(ctx context.Context
 	if cid := correlationIDFromContext(ctx); cid != "" {
 		req.Header.Set("X-CSM-Correlation-ID", cid)
 	}
+	if ua := userAgentFromContext(ctx); ua != "" {
+		req.Header.Set(userAgentHeader, ua)
+	}
 
 	resp, err := c.streamHTTP.Do(req)
 	if err != nil {

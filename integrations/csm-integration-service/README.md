@@ -100,14 +100,16 @@ it.
 ### Request pipeline
 
 `cmd/server/main.go` wires a `net/http` `ServeMux` (Go 1.22+ method-and-wildcard
-patterns) behind three middlewares, outermost first:
+patterns) behind four middlewares, outermost first:
 
 1. `SecurityHeaders` sets `X-Content-Type-Options`, `Content-Security-Policy`,
    `Strict-Transport-Security`, `X-Frame-Options` and `Referrer-Policy` on every response.
 2. `CorrelationID` reads `X-CSM-Correlation-ID` (or generates a UUID v4), normalises it to
    carry exactly one `cis-` prefix, echoes it in the response, adds it to every log
    record, and forwards it on every outgoing entity-service request.
-3. `Logger` writes one structured access-log line per request (method, path, status,
+3. `UserAgent` sanitizes the `User-Agent` (printable ASCII, at most 256 characters), adds it
+   to every log record as `userAgent` and forwards it to entity-service as `X-CSM-User-Agent`.
+4. `Logger` writes one structured access-log line per request (method, path, status,
    elapsed).
 
 Handlers cap request bodies at 1 MiB (413 beyond that), require valid JSON (400
@@ -144,7 +146,7 @@ csm-integration-service/
 │   ├── entity/
 │   │   ├── client.go           # OAuth2 client-credentials HTTP client for the entity service
 │   │   └── entity.go           # One method per upstream operation
-│   ├── middleware/             # correlation.go, logger.go, security_headers.go,
+│   ├── middleware/             # correlation.go, useragent.go, logger.go, security_headers.go,
 │   │                           #   deadline.go (CSM Product API request budget)
 │   ├── handler/                # One file per resource (accounts, projects, cases, incidents,
 │   │                           #   it_services, alert_incident_mappings, opportunities, outages,

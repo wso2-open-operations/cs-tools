@@ -155,8 +155,11 @@ id, and answered as a generic server error, so one bad request cannot stop the s
 reply had already started, no second error body is written.
 
 **PLT-045** The access log shall record, for each request: method, path (with line breaks
-removed), correlation id, caller id, status and time taken. It shall not record query strings,
-request bodies or tokens.
+removed), correlation id, caller id, status, time taken and the caller's User-Agent (the end
+user's browser when a portal forwards it). It shall not record query strings, request bodies or
+tokens. The User-Agent is text the caller chose, so it shall be reduced to printable ASCII,
+cut at 256 characters and written inside quotes, so it can never start a second log line or
+pose as another field. The crash log of PLT-044 carries it the same way.
 
 ## 6. Responses and errors
 

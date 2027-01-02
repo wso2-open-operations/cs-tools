@@ -96,6 +96,12 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] A shape check does not borrow another route's pattern for a value with a wider source: `rotaTeamKeyRe` refused
       ABT team keys with spaces (0152 derives `team.key` from the lower-cased name), which entity-service accepts.
 
+## Logging
+
+- [ ] A request header (or any other value a caller chose) written to a log goes through a sanitizer first and is
+      quoted by the log call: the `User-Agent` is reduced to printable ASCII and capped (`SanitizeUserAgent`), so a CR/LF
+      or ANSI escape cannot forge a line and `status=200`-style text cannot pose as a field.
+
 ## Config / vocabulary
 
 - [ ] `CSM_TEAM_REGISTRY` / `CSM_USER_ROLES` stay flat single-line strings — no nested-collection

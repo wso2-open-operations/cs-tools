@@ -66,6 +66,14 @@ func callerIdentityMiddleware(access service.AccessService) func(http.Handler) h
 				id.ScopeToMemberships = true
 				ctx = auth.WithIdentity(ctx, id)
 			}
+			// A restricted project can be read but not changed: on a write, a request
+			// that already leaves suspended projects out leaves restricted ones out too.
+			// Anything that is not a plain read is a write, so a new write route is
+			// covered by default.
+			if id := auth.IdentityFromContext(ctx); id.ExcludeSuspendedProjects && !isReadRequest(r) {
+				id.ExcludeRestrictedProjects = true
+				ctx = auth.WithIdentity(ctx, id)
+			}
 			if scope, err := access.ResolveScope(ctx); err == nil {
 				if scope.ReadOnly && !isReadRequest(r) {
 					apierror.WriteJSON(w, http.StatusForbidden, "this view is read only")

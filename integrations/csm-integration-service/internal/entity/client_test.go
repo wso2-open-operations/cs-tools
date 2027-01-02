@@ -241,3 +241,59 @@ func TestProductDashboardForwardsRawQuery(t *testing.T) {
 		}
 	}
 }
+
+// TestDoForwardsUserAgent verifies the caller's sanitized User-Agent reaches
+// entity-service as X-CSM-User-Agent.
+func TestDoForwardsUserAgent(t *testing.T) {
+	const wantUA = "alert-ingestion/1.4"
+	var gotUA string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("X-CSM-User-Agent")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+
+	tokenSrv := tokenServer(t)
+	client := NewClient(Config{
+		BaseURL:      upstream.URL,
+		TokenURL:     tokenSrv.URL,
+		ClientID:     "test-client",
+		ClientSecret: "test-secret",
+	})
+
+	ctx := WithUserAgent(context.Background(), wantUA)
+	if _, err := client.SearchAccounts(ctx, []byte(`{}`)); err != nil {
+		t.Fatalf("SearchAccounts() error = %v, want nil", err)
+	}
+	if gotUA != wantUA {
+		t.Errorf("X-CSM-User-Agent = %q, want %q", gotUA, wantUA)
+	}
+}
+
+// TestDoWithoutUserAgentOmitsHeader verifies no header is sent when the context
+// carries no User-Agent, rather than an empty value.
+func TestDoWithoutUserAgentOmitsHeader(t *testing.T) {
+	var sawHeader bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, sawHeader = r.Header["X-Csm-User-Agent"]
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+
+	tokenSrv := tokenServer(t)
+	client := NewClient(Config{
+		BaseURL:      upstream.URL,
+		TokenURL:     tokenSrv.URL,
+		ClientID:     "test-client",
+		ClientSecret: "test-secret",
+	})
+
+	if _, err := client.SearchAccounts(context.Background(), []byte(`{}`)); err != nil {
+		t.Fatalf("SearchAccounts() error = %v, want nil", err)
+	}
+	if sawHeader {
+		t.Error("X-CSM-User-Agent header sent with no User-Agent in context, want omitted")
+	}
+}

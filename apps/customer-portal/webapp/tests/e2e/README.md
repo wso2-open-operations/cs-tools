@@ -88,7 +88,7 @@ against the **local compose stack** instead (`docker-compose up -d`; customer we
 `http://localhost:3000`, customer backend `:8090`, mock OIDC provider `http://localhost:9100`),
 sign in as one of the customers the local seed registers on its projects
 (`scripts/csm-compose/seed-entity-service.sql`; "Local seed personas" in
-`entity-service/CLAUDE.md`):
+`entity-service/docs/agent-notes/change-requests-approval-flow.md`):
 
 | Persona (`E2E_LOCAL_PERSONA`) | Email | Registered contact of |
 |---|---|---|

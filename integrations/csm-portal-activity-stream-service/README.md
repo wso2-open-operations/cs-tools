@@ -28,7 +28,8 @@ event backbone), see the
                                                          │
  browser (fetch-based EventSource) ◀── SSE ── StreamCaseActivities ◀─┘
           │  x-jwt-assertion (+ x-user-id-token)
-          └─ gateway ──▶ this service ──GET /cases/{id}──▶ entity service (read-access check)
+          └─ gateway ──▶ this service ──GET /cases/{id}──▶ entity service (read-access check,
+                                                                          skipped for a configured read role)
 ```
 
 The service is split from the portal backend for two reasons: the REST listener's write
@@ -43,7 +44,7 @@ backend.
 | Inbound | Browser, via the API gateway | `GET /cases/{id}/activities/stream` on the stream port (default 9092). Needs a valid `x-jwt-assertion` header. |
 | Inbound | Health probe | `GET /health` on the stream port (default 9092), JSON `{"status":"ok"}`, no auth. |
 | Inbound | Event Hub | Case events from the `case-events` topic (Kafka protocol over TLS with SASL/PLAIN). |
-| Outbound | Entity service | `GET /cases/{id}` with the caller's identity token, once per new stream, to confirm the caller may read the case. OAuth2 client credentials for the service itself. |
+| Outbound | Entity service | `GET /cases/{id}` with the caller's identity token, once per new stream, to confirm the caller may read the case (skipped for a caller holding a `CASE_STREAM_READ_ROLES` role). OAuth2 client credentials for the service itself. |
 
 The service stores nothing. State is the in-memory subscriber map.
 
@@ -57,8 +58,13 @@ The service stores nothing. State is the in-memory subscriber map.
   omitted if the event had none). It never contains comment text, field values, names or
   emails. A `: ping` comment is sent every 15 s to keep proxies from closing idle
   connections. Clients are expected to refetch the case on `case_updated`.
-- **Authorization**: the caller must hold a valid token and must be able to read the
-  specific case. The service calls the entity service's get-case operation (forwarding
+- **Authorization**: the caller must hold a valid token and must either be able to read the
+  specific case or hold a configured role. A caller whose `x-jwt-assertion` token carries, in
+  its `roles` claim (a string or an array), a role listed in `CASE_STREAM_READ_ROLES` may
+  subscribe to any case's stream (this grants no access to case details):
+  the service subscribes them without calling the entity service. Matching is exact and
+  case-sensitive; `groups` and the `x-user-id-token` header are not consulted. For every
+  other caller, and always when the variable is unset, the service calls the entity service's get-case operation (forwarding
   `x-user-id-token`, falling back to the `x-jwt-assertion` value) before registering the
   subscription, so an unauthorized caller learns nothing about the case.
 - **Authentication**: `middleware.Auth` validates `x-jwt-assertion` on every request
@@ -201,6 +207,7 @@ Placeholders below are examples, not real values.
 | `AUTH_ISSUER` | Yes | none | Expected `iss` claim. | `https://idp.example.com/oauth2/token` |
 | `AUTH_AUDIENCE` | Yes | none | Comma-separated accepted `aud` values; the token needs at least one. | `<audience-a>,<audience-b>` |
 | `AUTH_TOKEN_VALIDATOR_ENABLED` | No | enabled | Only the exact string `false` disables signature, issuer, expiry and audience checks (decode only). Local development only. | `false` |
+| `CASE_STREAM_READ_ROLES` | No | none (every stream is checked with the entity service) | Comma-separated role names, matched against the validated token's `roles` claim, that may open the stream of any case. Relies on signature validation being enabled. | `example-case-reader` |
 | `EVENT_HUB_BROKER` | No (feature gate) | unset | Kafka-compatible bootstrap address. Unset means no consumer; the SSE routes answer 503 (`/health` still works). | `<namespace>.servicebus.windows.net:9093` |
 | `EVENT_HUB_CONNECTION_STRING` | Yes, once `EVENT_HUB_BROKER` is set | none | Namespace-level shared-access connection string, used as the SASL/PLAIN password. Secret. | `<connection-string>` |
 | `EVENT_HUB_TOPIC` | Yes, once `EVENT_HUB_BROKER` is set | none | Topic carrying case events. | `case-events` |

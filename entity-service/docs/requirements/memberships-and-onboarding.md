@@ -84,7 +84,7 @@ the request.
 ones are still invited and are retried at the next profile load. Only when every
 membership fails is an error returned, with the first failure's own status.
 
-**USR-208** This feature is off unless explicitly enabled. When off, or when Salesforce or
+**USR-208** This feature is on unless explicitly turned off. When off, or when Salesforce or
 the membership ingest is not configured, the route does not exist (it answers "not
 found") and nothing can write to Salesforce through it.
 

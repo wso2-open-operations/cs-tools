@@ -44,7 +44,8 @@ paths:
         cannot read (or that do not exist for them) are silently dropped from
         the subscription and never produce events. If none of the ids is
         readable the upstream 403/404 is returned; any other upstream failure
-        fails the whole request. Returns 503 when Event Hub isn't configured on
+        fails the whole request. A caller whose token carries a role configured
+        as a case reader is subscribed to every id without this check. Returns 503 when Event Hub isn't configured on
         the service.
       operationId: getCasesActivitiesStream
       parameters:
@@ -105,7 +106,10 @@ paths:
         `{caseId, type, timestamp}` — never comment text, field values, names
         or emails) whenever the case gets a new comment or its status,
         assignee, severity or acknowledgement changes; a
-        comment-only `: ping` heartbeat every 15s otherwise. Returns 503
+        comment-only `: ping` heartbeat every 15s otherwise. The caller must either
+        hold a role that is configured to open any case stream (which grants no
+        access to case details) or pass the upstream read check.
+        Returns 503
         when Event Hub isn't configured on the service, since there would
         be nothing to broadcast.
       operationId: getCasesIdActivitiesStream

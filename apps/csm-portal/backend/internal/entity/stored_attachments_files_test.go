@@ -168,3 +168,16 @@ func TestStoredAttachmentLimits_RequestsThePathAndReturnsRawJSON(t *testing.T) {
 		t.Errorf("out = %s, err = %v, request = %s %s", out, err, method, path)
 	}
 }
+
+// The streaming calls build their own requests, so they must forward the
+// caller's User-Agent as every other entity-service call does.
+func TestFileRequest_ForwardsUserAgent(t *testing.T) {
+	c := NewCustomerEntityClient(CustomerEntityConfig{BaseURL: "http://entity.invalid", TokenURL: "http://entity.invalid/token", ClientID: "c", ClientSecret: "s"})
+	req, err := c.fileRequest(WithUserAgent(context.Background(), "browser/1.0"), http.MethodGet, "/attachments/download/a/content", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := req.Header.Get(userAgentHeader); got != "browser/1.0" {
+		t.Errorf("%s = %q", userAgentHeader, got)
+	}
+}

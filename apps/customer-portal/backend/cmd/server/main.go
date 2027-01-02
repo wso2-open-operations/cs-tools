@@ -200,9 +200,8 @@ func main() {
 	// listener, so the JWKS is fetched and refreshed once per process.
 	tokenValidator := middleware.NewTokenValidator(authCfg)
 
-	// CSM_MIGRATION_* flags belong to the ServiceNow-to-CSM cutover: opt-in,
-	// off unless the value is exactly "true", and off means the portal
-	// behaves exactly as it does today.
+	// CSM_MIGRATION_* flags are cutover switches: on unless the value is
+	// "false". Off means the pre-cutover behaviour.
 	csmMigrationFirstAccess := !strings.EqualFold(strings.TrimSpace(os.Getenv("CSM_MIGRATION_FIRST_ACCESS_ENABLED")), "false")
 	if csmMigrationFirstAccess {
 		slog.Info("CSM_MIGRATION_FIRST_ACCESS_ENABLED=true; an invited user's first profile load will complete their onboarding")
@@ -219,12 +218,17 @@ func main() {
 	}
 
 	userHandler := handler.NewUserHandler(entityClient, scimClient, csmMigrationFirstAccess)
+	// Built before the handlers that need it: the staff checker they take is this
+	// resolver (staff are exempt from the restricted-project refusal).
+	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
+		WithInternalWriteGroups(internalWriteGroups).
+		WithProjectSearcher(entityClient)
 	projectHandler := handler.NewProjectHandler(entityClient)
 	projectStatsHandler := handler.NewProjectStatsHandler(entityClient)
 	// With the agent attached: a case raised from a Novera chat is reported
 	// back to it, so its effectiveness reporting can see escalations it did
 	// not drive itself.
-	caseHandler := handler.NewCaseHandlerWithAgent(entityClient, aiChatAgentWsClient)
+	caseHandler := handler.NewCaseHandlerWithAgent(entityClient, aiChatAgentWsClient).WithStaffChecker(roleResolver)
 	deploymentHandler := handler.NewDeploymentHandler(entityClient)
 	deployedProductHandler := handler.NewDeployedProductHandler(entityClient)
 	productHandler := handler.NewProductHandler(entityClient)
@@ -235,21 +239,27 @@ func main() {
 	catalogHandler := handler.NewCatalogHandler(entityClient)
 	timeCardHandler := handler.NewTimeCardHandler(entityClient)
 	aiChatHandler := handler.NewAIChatHandler(aiChatAgentClient, entityClient)
-	webSocketHandler := handler.NewWebSocketHandler(aiChatAgentWsClient, entityClient, tokenValidator, nil)
+	webSocketHandler := handler.NewWebSocketHandler(aiChatAgentWsClient, entityClient, tokenValidator, nil).WithStaffChecker(roleResolver)
 	productConsumptionHandler := handler.NewProductConsumptionHandler(productConsumptionClient, entityClient).WithUsageImportMode(usageImportMode)
 	globalHandler := handler.NewGlobalHandler(entityClient)
 	pendingVerificationHandler := handler.NewPendingVerificationHandler(entityClient)
 	instanceHandler := handler.NewInstanceHandler(entityClient)
-	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole)
+	registryHandler := handler.NewRegistryHandler(entityClient, registryClient, adminRole).WithStaffChecker(roleResolver)
 	contactHandler := handler.NewContactHandler(entityClient, userManagementClient, entityClient, csmMigrationPortalContacts).WithIdentityLookup(scimClient)
-	roleResolver := middleware.NewCachedRoleResolver(entityClient, 5*time.Minute).
-		WithInternalWriteGroups(internalWriteGroups).
-		WithProjectSearcher(entityClient)
 	userHandler.WithContactProjects(roleResolver)
 	storedAttachmentHandler := handler.NewStoredAttachmentHandler(entityClient,
 		func(w http.ResponseWriter, r *http.Request, m middleware.Module, a middleware.Action) bool {
 			return middleware.CheckPermission(w, r, roleResolver, m, a)
 		})
+
+	// Routes with no project in them (product updates, security vulnerabilities) are
+	// closed to a caller who is a contact of a suspended project; see
+	// middleware.SuspendedMemberGuard. Every project-scoped route is closed by
+	// entity-service instead (middleware.AllowSuspendedProjects lists the few
+	// reads that stay open so the suspended-project page can render).
+	suspendedIndex := middleware.NewSuspendedProjectIndex(entityClient)
+	suspendedMembers := middleware.NewSuspendedMemberGuard(suspendedIndex, roleResolver)
+	suspendedStatus := middleware.NewSuspendedStatusGuard(suspendedIndex, entityClient, roleResolver)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -257,14 +267,14 @@ func main() {
 	})
 	mux.HandleFunc("GET /banners", handler.NewBannerHandler(entityClient).ListBanners)
 
-	mux.HandleFunc("GET /users/me", userHandler.GetMe)
+	mux.Handle("GET /users/me", middleware.AllowSuspendedProjects(http.HandlerFunc(userHandler.GetMe)))
 	mux.HandleFunc("PATCH /users/me", userHandler.PatchMe)
 
-	mux.HandleFunc("POST /projects/search", projectHandler.SearchProjects)
-	mux.HandleFunc("GET /projects/{id}", projectHandler.GetProject)
+	mux.Handle("POST /projects/search", middleware.AllowSuspendedProjects(http.HandlerFunc(projectHandler.SearchProjects)))
+	mux.Handle("GET /projects/{id}", middleware.AllowSuspendedProjects(http.HandlerFunc(projectHandler.GetProject)))
 	mux.Handle("PATCH /projects/{id}", middleware.RequirePermissionOrDefer(roleResolver, middleware.ModuleProjects, middleware.ActionUpdate)(http.HandlerFunc(projectHandler.PatchProject)))
-	mux.HandleFunc("GET /projects/{id}/filters", projectStatsHandler.GetProjectFilters)
-	mux.HandleFunc("GET /projects/{id}/features", projectStatsHandler.GetProjectFeatures)
+	mux.Handle("GET /projects/{id}/filters", middleware.AllowSuspendedProjects(http.HandlerFunc(projectStatsHandler.GetProjectFilters)))
+	mux.Handle("GET /projects/{id}/features", middleware.AllowSuspendedProjects(http.HandlerFunc(projectStatsHandler.GetProjectFeatures)))
 	mux.HandleFunc("GET /projects/{id}/stats", projectStatsHandler.GetProjectDashboardStats)
 	mux.HandleFunc("GET /projects/{id}/stats/cases", projectStatsHandler.GetProjectCaseStats)
 	mux.HandleFunc("GET /projects/{id}/stats/conversations", projectStatsHandler.GetProjectConversationStats)
@@ -358,9 +368,9 @@ func main() {
 	// to every user. Restored to the pre-RBAC registration. Who should hold
 	// Security Admin is a product decision; until it has one, there is no
 	// persona to gate on.
-	mux.HandleFunc("POST /products/vulnerabilities/search", productVulnerabilityHandler.SearchProductVulnerabilities)
-	mux.HandleFunc("GET /products/vulnerabilities/{id}", productVulnerabilityHandler.GetProductVulnerability)
-	mux.HandleFunc("GET /products/vulnerabilities/meta", globalHandler.GetVulnerabilityMeta)
+	mux.Handle("POST /products/vulnerabilities/search", suspendedMembers.Block(http.HandlerFunc(productVulnerabilityHandler.SearchProductVulnerabilities)))
+	mux.Handle("GET /products/vulnerabilities/{id}", suspendedMembers.Block(http.HandlerFunc(productVulnerabilityHandler.GetProductVulnerability)))
+	mux.Handle("GET /products/vulnerabilities/meta", suspendedMembers.Block(http.HandlerFunc(globalHandler.GetVulnerabilityMeta)))
 
 	mux.HandleFunc("GET /metadata", globalHandler.GetMetadata)
 	mux.HandleFunc("POST /search", globalHandler.GlobalSearch)
@@ -381,8 +391,8 @@ func main() {
 	// mix the AI agent with entity-service's conversation/comment routes.
 	// See handler.AIChatHandler and handler.WebSocketHandler's doc comments
 	// for the comment createdBy override gap this works around.
-	mux.HandleFunc("POST /cases/classify", aiChatHandler.ClassifyCase)
-	mux.HandleFunc("POST /conversations/recommendations/search", aiChatHandler.SearchRecommendations)
+	mux.Handle("POST /cases/classify", suspendedMembers.Block(http.HandlerFunc(aiChatHandler.ClassifyCase)))
+	mux.Handle("POST /conversations/recommendations/search", suspendedMembers.Block(http.HandlerFunc(aiChatHandler.SearchRecommendations)))
 	mux.HandleFunc("POST /projects/{id}/conversations/search", aiChatHandler.SearchConversations)
 	mux.HandleFunc("POST /projects/{id}/conversations", aiChatHandler.CreateConversation)
 	mux.HandleFunc("GET /conversations/{id}", aiChatHandler.GetConversation)
@@ -394,10 +404,10 @@ func main() {
 	// The product-consumption service is a separate service (not
 	// entity-service) — see internal/productconsumption's package doc comment.
 	mux.HandleFunc("POST /projects/{projectId}/deployments/{deploymentId}/license", productConsumptionHandler.GetDeploymentLicense)
-	mux.HandleFunc("POST /deployment-usages", productConsumptionHandler.ImportDeploymentUsage)
+	mux.Handle("POST /deployment-usages", suspendedMembers.Block(http.HandlerFunc(productConsumptionHandler.ImportDeploymentUsage)))
 
-	mux.HandleFunc("GET /updates/product-update-levels", updatesHandler.GetProductUpdateLevels)
-	mux.HandleFunc("POST /updates/levels/search", updatesHandler.SearchUpdatesBetweenUpdateLevels)
+	mux.Handle("GET /updates/product-update-levels", suspendedMembers.Block(http.HandlerFunc(updatesHandler.GetProductUpdateLevels)))
+	mux.Handle("POST /updates/levels/search", suspendedMembers.Block(http.HandlerFunc(updatesHandler.SearchUpdatesBetweenUpdateLevels)))
 
 	addr := ":" + mustPort("PORT", "8080")
 
@@ -415,9 +425,11 @@ func main() {
 		Handler: middleware.CORS(nil)(
 			middleware.SecurityHeaders(
 				middleware.CorrelationID(
-					middleware.AuthWithValidator(tokenValidator)(
-						middleware.ScopeInternalNonStaff(roleResolver)(
-							middleware.Logger(middleware.NormalizeSysIDs(mux)),
+					middleware.UserAgent(
+						middleware.AuthWithValidator(tokenValidator)(
+							middleware.ScopeInternalNonStaff(roleResolver)(
+								middleware.Logger(middleware.NormalizeSysIDs(suspendedStatus.Wrap(mux))),
+							),
 						),
 					),
 				),
@@ -475,7 +487,9 @@ func main() {
 	wsSrv := &http.Server{
 		Handler: middleware.SecurityHeaders(
 			middleware.CorrelationID(
-				middleware.Logger(middleware.NormalizeSysIDs(wsMux)),
+				middleware.UserAgent(
+					middleware.Logger(middleware.NormalizeSysIDs(wsMux)),
+				),
 			),
 		),
 		// ReadHeaderTimeout bounds the handshake itself. Read/Write/Idle

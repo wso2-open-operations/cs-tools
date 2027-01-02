@@ -30,12 +30,20 @@ import (
 type fakeAccessRepo struct {
 	users    []repository.AccessUser
 	projects []string
-	owner    bool
-	ownerErr error
+	// suspended and restricted are the ids in projects whose closure state is
+	// SUSPENDED or RESTRICTED; RegisteredProjectIDsExcluding leaves out the ones
+	// whose state it is asked to.
+	suspended  []string
+	restricted []string
+	// lastExcluded records the states the last excluding read was asked for.
+	lastExcluded []string
+	owner        bool
+	ownerErr     error
 	// userLookups/projectCalls count calls, so tests can prove the internal
 	// path never touches the database at all.
-	userLookups  int
-	projectCalls int
+	userLookups       int
+	projectCalls      int
+	notSuspendedCalls int
 }
 
 func (f *fakeAccessRepo) UsersByEmail(context.Context, string) ([]repository.AccessUser, error) {
@@ -45,6 +53,22 @@ func (f *fakeAccessRepo) UsersByEmail(context.Context, string) ([]repository.Acc
 func (f *fakeAccessRepo) RegisteredProjectIDs(context.Context, string) ([]string, error) {
 	f.projectCalls++
 	return f.projects, nil
+}
+
+func (f *fakeAccessRepo) RegisteredProjectIDsExcluding(_ context.Context, _ string, states []string) ([]string, error) {
+	f.notSuspendedCalls++
+	f.lastExcluded = states
+	out := []string{}
+	for _, id := range f.projects {
+		if slices.Contains(f.suspended, id) && slices.Contains(states, repository.ClosureStateSuspended) {
+			continue
+		}
+		if slices.Contains(f.restricted, id) && slices.Contains(states, repository.ClosureStateRestricted) {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 func (f *fakeAccessRepo) OwnsAccount(context.Context, string) (bool, error) {

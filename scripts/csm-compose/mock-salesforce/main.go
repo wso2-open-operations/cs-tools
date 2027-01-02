@@ -36,6 +36,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
@@ -232,7 +233,7 @@ func (s *store) query(w http.ResponseWriter, r *http.Request) {
 	if rows == nil {
 		rows = []record{}
 	}
-	log.Printf("QUERY %s WHERE %s -> %d", object, where, len(rows))
+	slog.Info("QUERY", "object", object, "where", where, "rows", len(rows))
 	writeJSON(w, http.StatusOK, record{"totalSize": len(rows), "done": true, "records": rows})
 }
 
@@ -268,7 +269,7 @@ func (s *store) create(w http.ResponseWriter, r *http.Request) {
 		s.objects[object] = map[string]record{}
 	}
 	s.objects[object][id] = rec
-	log.Printf("CREATE %s %s %v", object, id, fields)
+	slog.Info("CREATE", "object", object, "id", id, "fields", fields)
 	writeJSON(w, http.StatusCreated, record{"id": id, "success": true, "errors": []string{}})
 }
 
@@ -290,7 +291,7 @@ func (s *store) update(w http.ResponseWriter, r *http.Request) {
 		rec[k] = v
 	}
 	rec["LastModifiedDate"] = now()
-	log.Printf("UPDATE %s %s %v", object, id, fields)
+	slog.Info("UPDATE", "object", object, "id", id, "fields", fields)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -314,7 +315,7 @@ func main() {
 			return
 		}
 		s.down.Store(body.Down)
-		log.Printf("outage set to %v", body.Down)
+		slog.Info("outage set", "down", body.Down)
 		writeJSON(w, http.StatusOK, record{"down": body.Down})
 	})
 	mux.HandleFunc("GET /__mock/state", func(w http.ResponseWriter, _ *http.Request) {
@@ -332,12 +333,17 @@ func main() {
 
 	gate := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/services/") && s.down.Load() {
-			log.Printf("OUTAGE %s %s -> 503", r.Method, r.URL.Path)
+			slog.Info("OUTAGE", "method", r.Method, "path", r.URL.Path, "status", http.StatusServiceUnavailable)
 			writeJSON(w, http.StatusServiceUnavailable, []record{{"message": "simulated Salesforce outage", "errorCode": "SERVER_UNAVAILABLE"}})
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
-	log.Printf("fake Salesforce listening on :%s (domainList=%s)", port, s.domainList)
-	log.Fatal(http.ListenAndServe(":"+port, gate))
+	slog.Info("fake Salesforce listening", "port", port, "domainList", s.domainList)
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           gate,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
 }

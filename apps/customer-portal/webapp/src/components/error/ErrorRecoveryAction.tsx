@@ -32,7 +32,8 @@ import { setLastSelectedProject } from "@features/settings/utils/settingsStorage
  * - Otherwise, exactly one project: "Go to <project name>".
  * - Otherwise: "Go to your projects" (project hub).
  *
- * Renders nothing while the project list is loading or unavailable to the
+ * Renders nothing on the dashboard of the user's only project, since every
+ * destination would lead back to it. Also renders nothing while the project list is loading or unavailable to the
  * caller (e.g. not signed in), so the button never flashes a wrong target.
  * Navigation only: access is still decided by the backend.
  *
@@ -66,6 +67,9 @@ export default function ErrorRecoveryAction(): JSX.Element | null {
       };
     }
     if (totalRecords === 1 && projects.length === 1) {
+      // The failing page is that project's dashboard, and the hub would
+      // redirect straight back to it.
+      if (accessibleProject && pathname === dashboardPath) return null;
       return {
         label: `Go to ${projects[0].name}`,
         path: `/projects/${projects[0].id}/dashboard`,
@@ -75,7 +79,7 @@ export default function ErrorRecoveryAction(): JSX.Element | null {
     return { label: "Go to your projects", path: "/", projectId: undefined };
   }, [projectId, projects, totalRecords, pathname]);
 
-  if (isLoading || (!isFetched && !isError)) {
+  if (!target || isLoading || (!isFetched && !isError)) {
     return null;
   }
 
@@ -86,7 +90,11 @@ export default function ErrorRecoveryAction(): JSX.Element | null {
         if (target.projectId) {
           setLastSelectedProject({ id: target.projectId });
         }
-        navigate(target.path);
+        // fromHeader stops AuthGuard sending "/" back to a remembered project.
+        navigate(
+          target.path,
+          target.projectId ? undefined : { state: { fromHeader: true } },
+        );
       }}
     >
       {target.label}

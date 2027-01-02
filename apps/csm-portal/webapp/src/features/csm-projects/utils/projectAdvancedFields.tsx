@@ -14,8 +14,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { Box } from "@wso2/oxygen-ui";
 import MultiSelectField from "@components/MultiSelectField";
 import AsyncAssignedUserIdMultiSelect from "@features/csm-cases/components/AsyncAssignedUserIdMultiSelect";
+import { BUILDER_VALUE_CONTROL_HEIGHT } from "@features/csm-projects/components/ProjectFilterMultiSelect";
 import ProjectRegionMultiSelect from "@features/csm-projects/components/ProjectRegionMultiSelect";
 import {
   dateAdvancedField,
@@ -23,7 +25,6 @@ import {
   type OperationsAdvancedField,
 } from "@features/csm-operations/utils/operationsAdvancedFields";
 import {
-  PROJECT_CLOSURE_STATES,
   PROJECT_DATE_FILTER_KEYS,
   PROJECT_DATE_FILTER_LABELS,
   type ProjectFilters,
@@ -41,23 +42,14 @@ export const ONBOARDING_STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "OnHold", label: "On Hold" },
 ];
 
-const CLOSURE_STATE_OPTIONS = PROJECT_CLOSURE_STATES.map((s) => ({ value: s, label: s }));
-
-/** The Advanced builder's fields: project state, onboarding status,
- *  onboarding owner, account region, and one on-or-after / on-or-before row
- *  pair per date column. Each reads and writes
- *  the same state the URL and the request use. Dates may be in the future (a
- *  planned go-live), so none is capped at today. */
+/** The Advanced builder's fields: onboarding status, onboarding owner,
+ *  account region, and one on-or-after / on-or-before row pair per date column.
+ *  Each reads and writes the same state the URL and the request use. Dates may
+ *  be in the future (a planned go-live), so none is capped at today. Product,
+ *  version, deployment type and project state are not here: they are always
+ *  visible ({@link ProjectDefaultFilters}). */
 export function projectAdvancedFields(): OperationsAdvancedField<ProjectFilters>[] {
   return [
-    multiAdvancedField<ProjectFilters>({
-      key: "closureStates",
-      label: "Project state",
-      prop: "closureStates",
-      render: ({ id, values, onChange }) => (
-        <MultiSelectField id={id} label="Value(s)" values={values} options={CLOSURE_STATE_OPTIONS} onChange={onChange} />
-      ),
-    }),
     multiAdvancedField<ProjectFilters>({
       key: "onboardingStatus",
       label: "Onboarding status",
@@ -71,7 +63,11 @@ export function projectAdvancedFields(): OperationsAdvancedField<ProjectFilters>
       label: "Onboarding owner",
       prop: "onboardingOwnerIds",
       render: ({ id, values, onChange }) => (
-        <AsyncAssignedUserIdMultiSelect id={id} values={values} onChange={onChange} />
+        // The shared picker is 3px shorter than its row-mates here (see
+        // BUILDER_VALUE_CONTROL_HEIGHT), so it is lifted in this panel only.
+        <Box sx={{ "& .MuiAutocomplete-inputRoot": { minHeight: BUILDER_VALUE_CONTROL_HEIGHT } }}>
+          <AsyncAssignedUserIdMultiSelect id={id} values={values} onChange={onChange} />
+        </Box>
       ),
     }),
     multiAdvancedField<ProjectFilters>({

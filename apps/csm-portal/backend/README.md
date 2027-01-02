@@ -140,7 +140,9 @@ The handler chain is assembled in `cmd/server/main.go`, outermost first:
 2. **CORS** answers preflights and sets `Access-Control-Allow-Origin` only for origins listed in
    `CORS_ALLOWED_ORIGINS`. It runs before Auth because a preflight carries no token.
 3. **CorrelationID** reads `X-CSM-Correlation-ID` or generates one, echoes it on the response, adds
-   it to every log line, and stores it for forwarding to upstreams.
+   it to every log line, and stores it for forwarding to upstreams. **UserAgent** then sanitizes the
+   `User-Agent` (printable ASCII, at most 256 characters), adds it to every log line as `userAgent`
+   and forwards it to entity-service as `X-CSM-User-Agent`.
 4. **Auth** validates the `x-jwt-assertion` token (signature through the JWKS endpoint, issuer,
    expiry, audience), requires `email` and `userid` claims, and puts a `UserInfo` (email, user id,
    names, roles) in the context. `GET /health` and `GET /health/dependencies` skip it. It also
@@ -550,12 +552,7 @@ Notes:
 
 | Variable | Default | Description |
 |---|---|---|
-| `CSM_MIGRATION_ONBOARDING_STATUS_ENABLED` | **on** | Registers `GET /projects/{id}/onboarding-steps` (per-contact onboarding status). Unlike the other flags, anything except `false` (case-insensitive, trimmed) leaves it **on**, including unset; set `false` to disable, in which case the path 404s. See the note below |
-
-> The inline comments in `cmd/server/main.go` and `.env.example` describe
-> `CSM_MIGRATION_ONBOARDING_STATUS_ENABLED` as "off unless exactly `true`", but the implementation
-> (`onboardingStatusEnabled`) and its unit test make it on unless `false`. This README documents the
-> implemented behavior.
+| `CSM_MIGRATION_ONBOARDING_STATUS_ENABLED` | **on** | Registers `GET /projects/{id}/onboarding-steps` (per-contact onboarding status). Anything except `false` (case-insensitive, trimmed) leaves it **on**, including unset; set `false` to disable, in which case the path 404s. |
 
 ### Directory vocabularies
 

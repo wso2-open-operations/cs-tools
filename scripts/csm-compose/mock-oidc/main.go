@@ -41,6 +41,7 @@ import (
 	"html"
 	"log"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -51,14 +52,21 @@ import (
 
 const kid = "mock-oidc-1"
 
-// allowedLogoutRedirectOrigins are the local dev webapp origins this mock
-// provider is meant to serve (see docker-compose.yml: the csm-portal webapp
-// on 3001, the customer-portal webapp on 3000). handleLogout only follows a
-// post_logout_redirect_uri that matches one of these, so the endpoint can't
-// be used to redirect a browser to an arbitrary external site.
-var allowedLogoutRedirectOrigins = map[string]bool{
-	"http://localhost:3000": true,
-	"http://localhost:3001": true,
+// parseLocalRedirect parses a redirect target and accepts it only when it is an
+// http URL on this machine. The webapps this mock provider serves run on
+// localhost, on ports that vary between local stacks, so the port is not
+// checked. Anything else is refused, so the endpoints can't be used to send a
+// browser to an external site.
+func parseLocalRedirect(raw string) (*url.URL, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" {
+		return nil, false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return u, true
+	}
+	return nil, false
 }
 
 type server struct {
@@ -107,7 +115,12 @@ func main() {
 	})
 
 	slog.Info("mock-oidc: listening", "port", port, "issuer", issuer)
-	log.Fatal(http.ListenAndServe(":"+port, logRequests(corsMiddleware(mux))))
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           logRequests(corsMiddleware(mux)),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
 }
 
 func logRequests(next http.Handler) http.Handler {
@@ -174,7 +187,7 @@ func (s *server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleJWKS(w http.ResponseWriter, r *http.Request) {
 	n := base64.RawURLEncoding.EncodeToString(s.key.PublicKey.N.Bytes())
-	e := base64.RawURLEncoding.EncodeToString(big3(s.key.PublicKey.E))
+	e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(s.key.PublicKey.E)).Bytes())
 	writeJSON(w, map[string]any{
 		"keys": []map[string]any{
 			{
@@ -187,17 +200,6 @@ func (s *server) handleJWKS(w http.ResponseWriter, r *http.Request) {
 			},
 		},
 	})
-}
-
-// big3 encodes a small int (the RSA public exponent, typically 65537) as the
-// minimal big-endian byte string a JWK "e" member expects.
-func big3(v int) []byte {
-	buf := []byte{byte(v >> 16), byte(v >> 8), byte(v)}
-	i := 0
-	for i < len(buf)-1 && buf[i] == 0 {
-		i++
-	}
-	return buf[i:]
 }
 
 // handleAuthorizeForm renders a trivial local-dev login form: any typed
@@ -237,6 +239,11 @@ func (s *server) handleAuthorizeSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
+	u, ok := parseLocalRedirect(r.FormValue("redirect_uri"))
+	if !ok {
+		http.Error(w, "bad redirect_uri", http.StatusBadRequest)
+		return
+	}
 	email := r.FormValue("email")
 	groups := splitCSV(r.FormValue("groups"))
 	code := randomToken()
@@ -258,19 +265,13 @@ func (s *server) handleAuthorizeSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	redirect := r.FormValue("redirect_uri")
-	u, err := url.Parse(redirect)
-	if err != nil {
-		http.Error(w, "bad redirect_uri", http.StatusBadRequest)
-		return
-	}
 	q := u.Query()
 	q.Set("code", code)
 	if st := r.FormValue("state"); st != "" {
 		q.Set("state", st)
 	}
 	u.RawQuery = q.Encode()
-	http.Redirect(w, r, u.String(), http.StatusFound)
+	http.Redirect(w, r, u.String(), http.StatusFound) // #nosec G710 -- parseLocalRedirect accepts localhost targets only
 }
 
 func splitCSV(s string) []string {
@@ -380,12 +381,12 @@ func (s *server) handleUserinfo(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if redirect := r.URL.Query().Get("post_logout_redirect_uri"); redirect != "" {
-		u, err := url.Parse(redirect)
-		if err != nil || !allowedLogoutRedirectOrigins[u.Scheme+"://"+u.Host] {
+		u, ok := parseLocalRedirect(redirect)
+		if !ok {
 			http.Error(w, "bad post_logout_redirect_uri", http.StatusBadRequest)
 			return
 		}
-		http.Redirect(w, r, redirect, http.StatusFound)
+		http.Redirect(w, r, u.String(), http.StatusFound) // #nosec G710 -- parseLocalRedirect accepts localhost targets only
 		return
 	}
 	w.WriteHeader(http.StatusOK)

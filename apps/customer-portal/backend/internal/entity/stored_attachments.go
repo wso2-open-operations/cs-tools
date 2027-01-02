@@ -80,6 +80,14 @@ func (c *Client) fileRequest(ctx context.Context, method, path string, body io.R
 	if id := correlationIDFromContext(ctx); id != "" {
 		req.Header.Set("X-CSM-Correlation-ID", id)
 	}
+	if ua := userAgentFromContext(ctx); ua != "" {
+		req.Header.Set(userAgentHeader, ua)
+	}
+	// As do() sends it: without it a suspended project's files could still be
+	// read or uploaded through these streaming calls.
+	if !suspendedProjectsVisibleFromContext(ctx) {
+		req.Header.Set(excludeSuspendedProjectsHeader, "true")
+	}
 	return req, nil
 }
 

@@ -82,8 +82,8 @@ func newCorrelationID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// ctxHandler wraps a slog.Handler to automatically inject the correlation ID
-// and authenticated user ID from the request context into every log record
+// ctxHandler wraps a slog.Handler to automatically inject the correlation ID,
+// the sanitized User-Agent and authenticated user ID from the request context into every log record
 // produced via *Context methods.
 type ctxHandler struct {
 	inner slog.Handler
@@ -96,6 +96,9 @@ func (h ctxHandler) Enabled(ctx context.Context, level slog.Level) bool {
 func (h ctxHandler) Handle(ctx context.Context, r slog.Record) error {
 	if id := CorrelationIDFromContext(ctx); id != "" {
 		r.AddAttrs(slog.String("correlationID", id))
+	}
+	if ua := UserAgentFromContext(ctx); ua != "" {
+		r.AddAttrs(slog.String("userAgent", ua))
 	}
 	if user := UserInfoFromContext(ctx); user != nil {
 		r.AddAttrs(slog.String("userID", user.UserID))
@@ -112,8 +115,8 @@ func (h ctxHandler) WithGroup(name string) slog.Handler {
 }
 
 // ConfigureLogger sets up the default slog logger with a handler that
-// automatically adds the correlation ID from the request context to every log
-// record. It writes directly to os.Stderr to avoid a deadlock: slog.SetDefault
+// automatically adds the correlation ID and User-Agent from the request context
+// to every log record. It writes directly to os.Stderr to avoid a deadlock: slog.SetDefault
 // also redirects log.std's output through the new handler, and if the inner
 // handler were the old defaultHandler (which itself writes to log.std) a cycle
 // would form. Call once at startup before any log statements.

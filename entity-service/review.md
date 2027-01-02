@@ -15,6 +15,8 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] No secret, token, webhook URL, or `.env`/`Config.toml` staged in the diff.
 - [ ] No PII (customer/user email, name, phone) in a log line — IDs and sanitized summaries only.
 - [ ] A warning raised from a SQL trigger or function names SQLSTATE, never `SQLERRM`: some errors quote the value that was refused, and the server log has more readers than the table it guards (found reviewing the fail-open audit trigger).
+- [ ] A new place that builds a customer's project list (a scope, an RLS setting, a membership query) honours `SearchScope.ExcludedClosureStates` (`excludedClosureStatesPredicate`): a list that ignores it lets the customer portal read a suspended project's rows.
+- [ ] A request header (or any other value a caller chose) written to a log goes through a sanitizer first and is printed with `%q`: the `User-Agent` is reduced to printable ASCII and capped (`SanitizeUserAgent`), so a CR/LF or ANSI escape cannot forge a log line and `status=200`-style text cannot pose as a field.
 - [ ] An approval rule (a second person, only the owner may cancel) is checked in the service on the row as it is under its lock, never only by hiding a button, and an approval re-checks what it applies: the target may have changed since the request (found building the audit change requests).
 - [ ] No raw upstream error body / driver error (`pgErr.Detail`, a raw `err.Error()`) echoed to a
       caller — it can leak schema internals or an upstream's internal message.

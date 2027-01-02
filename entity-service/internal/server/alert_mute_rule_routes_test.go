@@ -17,7 +17,6 @@
 package server
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -29,10 +28,7 @@ import (
 // reach any of them. Row-level security (migration 100028) is the second layer;
 // TestAlertMuteRuleIntegration_SearchStatesAndQuery pins that policy.
 func TestAlertMuteRuleRoutesAreInternalOnly(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatalf("read routes.go: %v", err)
-	}
+	src := routeSources(t)
 	re := regexp.MustCompile(`HandleFunc\("([A-Z]+ /alert-mute-rules[^"]*)",\s*([^\n]+)`)
 	matches := re.FindAllStringSubmatch(string(src), -1)
 	if len(matches) < 8 {

@@ -205,7 +205,7 @@ rewritten, so renaming a team in ServiceNow does not move its rota history.
 
 ### Prerequisites
 
-- **PostgreSQL 12 or later** (the schema uses a generated column).
+- **PostgreSQL 18 or later** (the service's migrations use `uuidv7()`).
 - **`btree_gist` available.** 0153 runs `CREATE EXTENSION IF NOT EXISTS btree_gist`.
   It ships with Postgres, but a managed server may need it allow-listed first
   (Azure Database for PostgreSQL: add it to the `azure.extensions` server

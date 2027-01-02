@@ -37,8 +37,9 @@ import (
 // (deprecated, kept while clients move over). Both forms run the same service
 // code.
 //
-// Registered only when CSM_MIGRATION_PORTAL_WRITES_ENABLED is exactly "true"
-// (see routes.go); with the flag off these paths do not exist at all.
+// Registered unless CSM_MIGRATION_PORTAL_WRITES_ENABLED is "false", and only with
+// the SALES_ENTITY_* settings (see routes.go); otherwise these paths do not
+// exist at all.
 type ProjectMembershipHandler struct {
 	svc service.ProjectMembershipWriteService
 }

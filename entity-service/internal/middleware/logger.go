@@ -57,7 +57,11 @@ func (rw *responseWriter) Unwrap() http.ResponseWriter {
 var sanitizePath = strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace
 
 // Logger is an HTTP middleware that logs each request's method, path, caller
-// id, response status code, and elapsed time.
+// id, response status code, elapsed time and User-Agent.
+//
+// The User-Agent comes from the UserAgent middleware, already sanitized, and is
+// printed last and quoted (%q): the value is caller-chosen text, and quoting
+// keeps "status=200"-style text inside it from reading as a field of this line.
 //
 // callerId is the same Asgardeo user UUID csm-portal-backend/customer-portal
 // backend-v2 already log for the request that reached them, when auth.
@@ -79,7 +83,7 @@ func Logger(next http.Handler) http.Handler {
 		rw := &responseWriter{ResponseWriter: w, status: http.StatusOK}
 		ctx, holder := auth.WithIdentityHolder(r.Context())
 		next.ServeHTTP(rw, r.WithContext(ctx))
-		log.Printf("%s %s correlationID=%s callerId=%s status=%d elapsed=%s", r.Method, sanitizePath(RedactPath(r.Method, r.URL.Path)), CorrelationIDFromContext(r.Context()), callerID(holder), rw.status, time.Since(start)) // #nosec G706 -- path sanitized above
+		log.Printf("%s %s correlationID=%s callerId=%s status=%d elapsed=%s userAgent=%q", r.Method, sanitizePath(RedactPath(r.Method, r.URL.Path)), CorrelationIDFromContext(r.Context()), callerID(holder), rw.status, time.Since(start), logUserAgent(r.Context())) // #nosec G706 -- path sanitized above, User-Agent sanitized and quoted
 	})
 }
 

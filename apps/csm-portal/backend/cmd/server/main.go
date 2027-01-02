@@ -1300,8 +1300,10 @@ func main() {
 		Handler: middleware.SecurityHeaders(
 			middleware.CORS(splitComma(os.Getenv("CORS_ALLOWED_ORIGINS")))(
 				middleware.CorrelationID(
-					authMiddleware(
-						middleware.Logger(mux),
+					middleware.UserAgent(
+						authMiddleware(
+							middleware.Logger(mux),
+						),
 					),
 				),
 			),
@@ -1649,17 +1651,9 @@ const onboardingStatusFlag = "CSM_MIGRATION_ONBOARDING_STATUS_ENABLED"
 // loadOnboardingStatusEnabled resolves the customer-onboarding status feature
 // flag:
 //
-//	CSM_MIGRATION_ONBOARDING_STATUS_ENABLED  Exactly "true" (after trimming
-//	                                         whitespace) turns the feature on.
-//	                                         Off by default — unset, empty, or
-//	                                         any other value (including "1",
-//	                                         "TRUE", "yes") keeps it dark and
-//	                                         changes nothing else in this
-//	                                         backend. Deliberately stricter
-//	                                         than strconv.ParseBool: every
-//	                                         CSM_MIGRATION_* flag is a
-//	                                         cutover switch that must not
-//	                                         flip on by accident.
+//	CSM_MIGRATION_ONBOARDING_STATUS_ENABLED  On unless the value is "false"
+//	                                         (trimmed, any case). Unset or empty
+//	                                         leaves it on.
 func loadOnboardingStatusEnabled() bool {
 	enabled := onboardingStatusEnabled(os.Getenv(onboardingStatusFlag))
 	if enabled {
