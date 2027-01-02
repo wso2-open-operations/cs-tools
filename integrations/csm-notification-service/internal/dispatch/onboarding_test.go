@@ -190,8 +190,8 @@ func newOnboardingDispatcher(identity *mockIdentityProvisioner, email *mockEmail
 		Steps:           steps,
 		IdentityEnabled: identityEnabled,
 		EmailEnabled:    emailEnabled,
-		PortalURL:       "https://support.wso2.com",
-		ReplyTo:         []string{"support@wso2.com"},
+		PortalURL:       "https://support.choreolabs.com",
+		ReplyTo:         []string{"support@choreolabs.com"},
 	})
 }
 
@@ -343,10 +343,10 @@ func TestDispatcher_Handle_ProjectContactInvited_NewUser(t *testing.T) {
 	if sent.subject != "Invitation To Use Choreo Labs Support for Acme Cloud" {
 		t.Errorf("subject = %q, want the invitation subject naming the project", sent.subject)
 	}
-	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@wso2.com" {
+	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@choreolabs.com" {
 		t.Errorf("replyTo = %v, want the configured onboarding Reply-To", sent.replyTo)
 	}
-	for _, want := range []string{"A Choreo Labs account has been created for you", "Jane Doe", "Acme Cloud", "ACMECLOUD", "Admin, Portal user", `href="https://support.wso2.com"`} {
+	for _, want := range []string{"A Choreo Labs account has been created for you", "Jane Doe", "Acme Cloud", "ACMECLOUD", "Admin, Portal user", `href="https://support.choreolabs.com"`} {
 		if !strings.Contains(sent.htmlBody, want) {
 			t.Errorf("body does not contain %q", want)
 		}
@@ -598,7 +598,7 @@ func TestDispatcher_Handle_ProjectContactInvited_NamelessInviteeUsesEmailLocalPa
 func TestDispatcher_Handle_ProjectContactInvited_Killswitch(t *testing.T) {
 	identity, email, steps := &mockIdentityProvisioner{}, &mockEmailSender{}, &mockStepRecorder{}
 	d := NewDispatcher(&mockEmailSender{}, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, false, false, nil, true, "", nil).
-		WithOnboarding(OnboardingConfig{Identity: identity, Email: email, Steps: steps, IdentityEnabled: true, EmailEnabled: true, PortalURL: "https://support.wso2.com"})
+		WithOnboarding(OnboardingConfig{Identity: identity, Email: email, Steps: steps, IdentityEnabled: true, EmailEnabled: true, PortalURL: "https://support.choreolabs.com"})
 
 	if err := d.Handle(context.Background(), invitedRecord(false)); err != nil {
 		t.Fatalf("Handle() error = %v", err)
@@ -614,7 +614,7 @@ func TestDispatcher_Handle_ProjectContactInvited_Killswitch(t *testing.T) {
 func TestDispatcher_Handle_ProjectContactInvited_DebugModeRedirects(t *testing.T) {
 	email, steps := &mockEmailSender{}, &mockStepRecorder{}
 	d := NewDispatcher(&mockEmailSender{}, &mockGoogleChatSender{}, &mockCallSender{}, &mockLinkResolver{}, true, true, []string{"debug@wso2.com"}, true, "", nil).
-		WithOnboarding(OnboardingConfig{Identity: &mockIdentityProvisioner{}, Email: email, Steps: steps, IdentityEnabled: true, EmailEnabled: true, PortalURL: "https://support.wso2.com"})
+		WithOnboarding(OnboardingConfig{Identity: &mockIdentityProvisioner{}, Email: email, Steps: steps, IdentityEnabled: true, EmailEnabled: true, PortalURL: "https://support.choreolabs.com"})
 
 	if err := d.Handle(context.Background(), invitedRecord(false)); err != nil {
 		t.Fatalf("Handle() error = %v", err)
@@ -767,7 +767,7 @@ func TestDispatcher_Handle_ProjectContactInvited_ResendUsesReminderWording(t *te
 	if sent.subject != "Reminder: Invitation To Use Choreo Labs Support for Acme Cloud" {
 		t.Errorf("subject = %q, want the reminder wording naming the project", sent.subject)
 	}
-	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@wso2.com" {
+	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@choreolabs.com" {
 		t.Errorf("replyTo = %v, want the configured onboarding Reply-To", sent.replyTo)
 	}
 	if !strings.Contains(sent.htmlBody, "This is a reminder of your invitation to") {
@@ -816,7 +816,7 @@ func TestDispatcher_Handle_ProjectContactInvited_NoLedgerConfiguredDoesNotSend(t
 			Email:           email,
 			IdentityEnabled: true,
 			EmailEnabled:    true,
-			PortalURL:       "https://support.wso2.com",
+			PortalURL:       "https://support.choreolabs.com",
 		})
 
 	err := d.Handle(context.Background(), invitedRecord(false))
@@ -843,7 +843,7 @@ func TestDispatcher_Handle_ProjectContactInvited_ResendNeedsNoLedger(t *testing.
 			Email:           email,
 			IdentityEnabled: true,
 			EmailEnabled:    true,
-			PortalURL:       "https://support.wso2.com",
+			PortalURL:       "https://support.choreolabs.com",
 		})
 
 	if err := d.Handle(context.Background(), resentInvitedRecord()); err != nil {
@@ -1034,10 +1034,10 @@ func TestDispatcher_Handle_ProjectContactRegistered_SendsWelcome(t *testing.T) {
 	if sent.subject != "Welcome to Choreo Labs Support for Acme Cloud" || len(sent.to) != 1 || sent.to[0] != "jane@acme.com" {
 		t.Errorf("subject = %q, to = %v", sent.subject, sent.to)
 	}
-	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@wso2.com" {
+	if len(sent.replyTo) != 1 || sent.replyTo[0] != "support@choreolabs.com" {
 		t.Errorf("replyTo = %v, want the onboarding Reply-To", sent.replyTo)
 	}
-	for _, want := range []string{"Hi Jane Doe,", "Acme Cloud", "Go to Support Portal", `href="https://support.wso2.com"`} {
+	for _, want := range []string{"Hi Jane Doe,", "Acme Cloud", "Go to Support Portal", `href="https://support.choreolabs.com"`} {
 		if !strings.Contains(sent.htmlBody, want) {
 			t.Errorf("body does not contain %q", want)
 		}
@@ -1151,7 +1151,7 @@ func TestDispatcher_Handle_ProjectContactRegistered_Failures(t *testing.T) {
 func TestDispatcher_ReplyToOnlyOnOnboardingEmails(t *testing.T) {
 	email := &mockEmailSender{}
 	d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).
-		WithOnboarding(OnboardingConfig{Email: email, Steps: &mockStepRecorder{}, EmailEnabled: true, ReplyTo: []string{"support@wso2.com"}})
+		WithOnboarding(OnboardingConfig{Email: email, Steps: &mockStepRecorder{}, EmailEnabled: true, ReplyTo: []string{"support@choreolabs.com"}})
 
 	record := eventbus.Record{Value: []byte(`{"type":"case.comment_added","entityId":"CASE-1","payload":{"name":"Commenter","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"Something broke","caseComment":"fixed it","commentId":"C-1","recipients":["test-recipient@example.com"]}}`)}
 	if err := d.Handle(context.Background(), record); err != nil {
@@ -1204,7 +1204,7 @@ func TestDispatcher_Handle_ProjectContactInvited_InternalMember(t *testing.T) {
 		t.Fatalf("emails = %d, want 1", len(email.calls))
 	}
 	sent := email.calls[0]
-	if sent.subject != "Welcome to Choreo Labs Support for Acme Cloud" || !strings.Contains(sent.htmlBody, "https://support.wso2.com/projects/proj%201") {
+	if sent.subject != "Welcome to Choreo Labs Support for Acme Cloud" || !strings.Contains(sent.htmlBody, "https://support.choreolabs.com/projects/proj%201") {
 		t.Errorf("subject %q, body lacks the project link: %q", sent.subject, sent.htmlBody)
 	}
 }

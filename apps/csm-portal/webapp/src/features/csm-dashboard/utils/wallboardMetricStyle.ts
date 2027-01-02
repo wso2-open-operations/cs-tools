@@ -249,6 +249,7 @@ export const CRE_PRIMARY_ORDER = ["Open", "In-Progress", "SLA Violations", "Esca
  * sorting happens — matching it here, not the pre-alias name, is what
  * this list needs. */
 export const CRE_SECONDARY_ORDER = [
+  "At Choreo Labs Incidents",
   "At WSO2 Incidents",
   "Waiting on WSO2",
   "30+ Days Cases",
@@ -340,6 +341,8 @@ export const SRE_SUBROW_ORDER: Record<SreSubsection, readonly string[]> = {
  * fallback here.
  */
 const DISPLAY_NAME_ALIASES: Record<string, string> = {
+  // Relabelled on screen only: a stored widget title may carry either name.
+  "At WSO2 Incidents": "At Choreo Labs Incidents",
   "SRE - Open Incident": "Open",
   "SRE - In-Progress Incidents": "In-Progress",
   "SRE - SLA Violations": "SLA Violations",

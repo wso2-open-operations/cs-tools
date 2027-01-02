@@ -317,7 +317,7 @@ describe("QuickNav", () => {
     await openAndType("SOMEID-4");
 
     expect(
-      await screen.findByText(/Showing an exact match for WSO2 case id/),
+      await screen.findByText(/Showing an exact match for Choreo Labs case id/),
     ).toBeInTheDocument();
   });
 

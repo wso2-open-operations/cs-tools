@@ -181,7 +181,7 @@ describe("ChangeRequestRescheduleDialog", () => {
       renderDialog({ proposal: PROPOSAL });
       expect(screen.getByRole("heading", { name: "Propose a different time" })).toBeInTheDocument();
       expect(screen.getByText(/The customer proposed Mar 8, 2030, 9:00 AM to Mar 8, 2030, 11:00 AM\./)).toBeInTheDocument();
-      expect(screen.getByText(/Set the time WSO2 proposes instead and the customer is asked to approve it\./)).toBeInTheDocument();
+      expect(screen.getByText(/Set the time Choreo Labs proposes instead and the customer is asked to approve it\./)).toBeInTheDocument();
       expect(screen.getByText(/Keep the current time to decline the proposal\. No CAB approval is needed\./)).toBeInTheDocument();
       // Nothing of the plain Re-schedule hint, and nothing of the old CAB loop.
       expect(screen.queryByText(/change the planned start or end to re-schedule/i)).not.toBeInTheDocument();
@@ -244,7 +244,7 @@ describe("ChangeRequestRescheduleDialog", () => {
           expect(screen.getByRole("heading", { name: "Propose a different time" })).toBeInTheDocument();
           expect(screen.getByText(STORED)).toBeInTheDocument();
           expect(screen.getByText(/There is no proposal to decline\./)).toBeInTheDocument();
-          expect(screen.getByText(/Set the time WSO2 proposes and the customer is asked to approve it\. No CAB approval is needed\./)).toBeInTheDocument();
+          expect(screen.getByText(/Set the time Choreo Labs proposes and the customer is asked to approve it\. No CAB approval is needed\./)).toBeInTheDocument();
           expect(screen.queryByText(/The customer proposed|Keep the current time|decline the proposal/)).not.toBeInTheDocument();
         }
       });

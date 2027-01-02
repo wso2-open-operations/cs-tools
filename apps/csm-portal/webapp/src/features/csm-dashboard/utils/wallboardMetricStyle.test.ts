@@ -98,6 +98,15 @@ describe("sreSubsectionFor", () => {
 });
 
 describe("resolveDisplayNameAlias", () => {
+  it("shows either stored name of the incidents tile as 'At Choreo Labs Incidents', ranked first", () => {
+    for (const stored of ["At WSO2 Incidents", "At Choreo Labs Incidents"]) {
+      const shown = resolveDisplayNameAlias(stored);
+      expect(shown).toBe("At Choreo Labs Incidents");
+      const sorted = sortByFixedOrder([{ displayName: "Migration" }, { displayName: shown }], CRE_SECONDARY_ORDER);
+      expect(sorted[0].displayName).toBe("At Choreo Labs Incidents");
+    }
+  });
+
   it("relabels every known-mismatched live widget name to the original's exact label", () => {
     expect(resolveDisplayNameAlias("SRE - Open Incident")).toBe("Open");
     expect(resolveDisplayNameAlias("SRE - In-Progress Incidents")).toBe("In-Progress");

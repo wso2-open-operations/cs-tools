@@ -71,7 +71,7 @@ export function appName(): string {
 }
 
 /** Company named in the sidebar footer's copyright line when unconfigured. */
-export const DEFAULT_COMPANY_NAME = "WSO2 LLC";
+export const DEFAULT_COMPANY_NAME = "Choreo Labs LLC";
 
 /**
  * Company named in the sidebar footer's copyright line, from

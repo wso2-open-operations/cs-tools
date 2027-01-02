@@ -1659,7 +1659,7 @@ function lcCustomerProposal(): BeChangeRequestDetail["customerProposal"] {
 
 /** The backend's refusal of an Accept of a stored time nobody is recorded as having proposed (and the `acceptBlockedReason` it sends with `canAccept: false`). */
 const LC_PROPOSER_NOT_RECORDED =
-  'nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time';
+  'nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time';
 
 /** True for the stages the backend provisions for the customer group. */
 function lcIsCustomerStage(name: string): boolean {
@@ -3087,9 +3087,9 @@ describe("CsmChangeRequestDetailPage — lifecycle: Re-schedule", () => {
     const CUSTOMER_TITLE = "The customer proposed a new time";
     const NEUTRAL_TITLE = "A time is stored on this change request";
     const EITHER_TITLE = new RegExp(`^(${CUSTOMER_TITLE}|${NEUTRAL_TITLE})$`);
-    const CUSTOMER_REASON = "Waiting for WSO2 to respond to the customer's proposed time";
+    const CUSTOMER_REASON = "Waiting for Choreo Labs to respond to the customer's proposed time";
     // The header never says WSO2 is waiting to respond to a time nobody is recorded as having proposed: the customer is still being asked.
-    const NEUTRAL_REASON = "Waiting for WSO2 to respond to the proposed time";
+    const NEUTRAL_REASON = "Waiting for Choreo Labs to respond to the proposed time";
     const banner = (): HTMLElement => screen.getByRole("region", { name: EITHER_TITLE });
     const queryBanner = (): HTMLElement | null => screen.queryByRole("region", { name: EITHER_TITLE });
     const accept = (): HTMLElement => within(banner()).getByRole("button", { name: "Accept proposed time" });
@@ -3692,13 +3692,13 @@ describe("CsmChangeRequestDetailPage — lifecycle: Re-schedule", () => {
       fireEvent.click(screen.getByRole("tab", { name: /^plan$/i }));
       const cell = (label: string): HTMLElement => screen.getByText(label).parentElement!;
       expect(cell("Customer updated")).toHaveTextContent("Mar 8, 2030, 9:00 AM");
-      expect(cell("WSO2 answer to the customer's time")).toHaveTextContent("—");
+      expect(cell("Choreo Labs answer to the customer's time")).toHaveTextContent("—");
       lc.confirmation = "disagree";
       lcPublish();
-      expect(cell("WSO2 answer to the customer's time")).toHaveTextContent("Disagree");
+      expect(cell("Choreo Labs answer to the customer's time")).toHaveTextContent("Disagree");
       lc.confirmation = "agree";
       lcPublish();
-      expect(cell("WSO2 answer to the customer's time")).toHaveTextContent("Agree");
+      expect(cell("Choreo Labs answer to the customer's time")).toHaveTextContent("Agree");
       view.unmount();
     });
   });

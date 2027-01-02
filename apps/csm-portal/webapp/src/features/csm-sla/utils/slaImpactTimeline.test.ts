@@ -75,7 +75,7 @@ describe("buildSlaImpactTimeline", () => {
       actor: "Jane Doe",
       changes: [{ label: "State", from: "Work in progress", to: "Awaiting info" }],
     });
-    expect(events[1]).toMatchObject({ title: "Back with WSO2", side: "wso2", previousSide: "customer" });
+    expect(events[1]).toMatchObject({ title: "Back with Choreo Labs", side: "wso2", previousSide: "customer" });
   });
 
   it("calls a same-side move a plain state change and skips a no-op", () => {

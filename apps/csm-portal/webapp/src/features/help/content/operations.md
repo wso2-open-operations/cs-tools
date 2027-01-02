@@ -135,7 +135,7 @@ The detail page shows:
     details** card shows further fields the backing system tracks:
     priority, requested by, change request type, likelihood, whether the
     Implementation Plan is visible to customers, when the customer last
-    proposed a time and WSO2's answer to it, work start/end, a git reference (if any), and any labels. Most
+    proposed a time and Choreo Labs' answer to it, work start/end, a git reference (if any), and any labels. Most
     of these are read-only with no edit control anywhere yet — they're shown
     for context. "Implementation Plan visible to customers" is the exception:
     it's editable from Create/Edit (see below).
@@ -199,7 +199,7 @@ From the detail page a CS engineer can:
   window stays what you planned until you answer, so the page shows a banner
   under the stepper ("The customer proposed a new time") with the planned window
   beside the proposed one, who proposed it and when, and the header reads
-  "Waiting for WSO2 to respond to the customer's proposed time". You answer it
+  "Waiting for Choreo Labs to respond to the customer's proposed time". You answer it
   in one of two ways, Agree and Disagree:
   - **Accept proposed time** (after a confirmation) applies the proposal to the
     planned window and moves the change straight to **Scheduled**. No CAB
@@ -218,11 +218,11 @@ From the detail page a CS engineer can:
     optional reason you type is recorded as an internal note once the change has
     been updated, so a refused attempt leaves no note behind.
 
-  A date a WSO2 user wrote in the previous system, or one left over from an
+  A date a Choreo Labs user wrote in the previous system, or one left over from an
   earlier round, looks like a proposal too. The only thing on record about who
   proposed a time is who last changed the change request, and only when that is
   one of the project's registered contacts: so a customer's genuine proposal
-  also reads "nobody is recorded" once anyone at WSO2 has edited the change
+  also reads "nobody is recorded" once anyone at Choreo Labs has edited the change
   request since (an unrelated edit too, such as a plan or the assigned
   engineer). When nobody is recorded as having proposed the stored time, it is
   not a proposal and nothing waits for your answer: the banner reads "A time is stored on this change request" ("A time is

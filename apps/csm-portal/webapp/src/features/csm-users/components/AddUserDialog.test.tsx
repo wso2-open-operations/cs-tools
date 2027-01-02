@@ -54,7 +54,7 @@ describe("AddUserDialog", () => {
 
   it("defaults User type to Internal", () => {
     renderDialog();
-    expect(screen.getByLabelText(/user type/i)).toHaveTextContent("Internal (WSO2 staff)");
+    expect(screen.getByLabelText(/user type/i)).toHaveTextContent("Internal (Choreo Labs staff)");
   });
 
   it("disables submit until a valid email is entered", () => {

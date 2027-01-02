@@ -158,7 +158,7 @@ describe("ChangeRequestProposedTimeBanner", () => {
       proposerRecorded: false,
       canAccept: false,
       acceptBlockedReason:
-        'nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time',
+        'nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time',
     };
 
     it("says a time is stored and nobody is recorded as having proposed it, with no claim that anything waits for an answer", () => {
@@ -193,7 +193,7 @@ describe("ChangeRequestProposedTimeBanner", () => {
       expect(acceptButton()).toBeDisabled();
       expect(
         screen.getByLabelText(
-          'Accept proposed time: Nobody is recorded as having proposed this time (it may have been written by someone at WSO2 or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time.',
+          'Accept proposed time: Nobody is recorded as having proposed this time (it may have been written by someone at Choreo Labs or left over from an earlier cycle), so it cannot be accepted: use "Propose a different time" to ask the customer to approve a time.',
         ),
       ).toBeInTheDocument();
     });

@@ -118,7 +118,7 @@ export function generateCaseReportPdf(
     { label: "Assignee", value: caseDetail.assignee || "Unassigned" },
     { label: "Assignment group", value: caseDetail.assignmentGroup || "—" },
   ];
-  if (caseDetail.wso2CaseId) rows.push({ label: "WSO2 case Id", value: caseDetail.wso2CaseId });
+  if (caseDetail.wso2CaseId) rows.push({ label: "Choreo Labs case Id", value: caseDetail.wso2CaseId });
   if (caseDetail.createdBy) rows.push({ label: "Created by", value: caseDetail.createdBy });
   rows.push({ label: "Created", value: formatDateTime(caseDetail.createdAt) });
   rows.push({ label: "Last updated", value: formatDateTime(caseDetail.updatedAt) });

@@ -661,7 +661,7 @@ export default function CsmUpdatesPage(): JSX.Element {
       <Box>
         <Typography variant="h5">Updates</Typography>
         <Typography variant="body2" color="text.secondary">
-          Check release notes between two update levels of a WSO2 product version.
+          Check release notes between two update levels of a Choreo Labs product version.
         </Typography>
       </Box>
 

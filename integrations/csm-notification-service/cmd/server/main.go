@@ -1600,7 +1600,7 @@ func loadOnboardingConfig(steps *entity.CustomerEntityClient, emailClient *notif
 	// cache) and only overrides the sender when ONBOARD_EMAIL_FROM is set.
 	emailFrom := strings.TrimSpace(os.Getenv("ONBOARD_EMAIL_FROM"))
 
-	portalURL := strings.TrimRight(envOrDefault("ONBOARD_PORTAL_URL", "https://support.wso2.com"), "/")
+	portalURL := strings.TrimRight(envOrDefault("ONBOARD_PORTAL_URL", "https://support.choreolabs.com"), "/")
 
 	if identityEnabled || emailEnabled {
 		slog.Info("customer onboarding steps enabled for project_contact.invited", "identity", identityEnabled, "email", emailEnabled, "portalUrl", portalURL)

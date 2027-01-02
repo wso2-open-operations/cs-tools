@@ -126,7 +126,7 @@ describe("useQuickCaseSearch", () => {
     ]);
   });
 
-  it("routes a WSO2 case id to an exact-match internalId filter, not searchQuery", async () => {
+  it("routes a Choreo Labs case id to an exact-match internalId filter, not searchQuery", async () => {
     const { result } = renderHook(() => useQuickCaseSearch("SOMEID-4"), {
       wrapper,
     });
@@ -207,7 +207,7 @@ describe("useQuickCaseSearch", () => {
       expect(classifyQuickCaseQuery("CS0441174")).toBe("number");
     });
 
-    it("classifies a WSO2 case id", () => {
+    it("classifies a Choreo Labs case id", () => {
       expect(classifyQuickCaseQuery("SOMEID-4")).toBe("internalId");
       expect(classifyQuickCaseQuery("ABC-123")).toBe("internalId");
       expect(classifyQuickCaseQuery("wso2-1")).toBe("internalId");
@@ -218,7 +218,7 @@ describe("useQuickCaseSearch", () => {
       // Wrong digit count for a case number.
       expect(classifyQuickCaseQuery("CS044117")).toBe("text");
       expect(classifyQuickCaseQuery("CS04411745")).toBe("text");
-      // Too many digits after the hyphen for a WSO2 case id.
+      // Too many digits after the hyphen for a Choreo Labs case id.
       expect(classifyQuickCaseQuery("SOMEID-12345")).toBe("text");
       // No digits after the hyphen at all.
       expect(classifyQuickCaseQuery("SOMEID-")).toBe("text");

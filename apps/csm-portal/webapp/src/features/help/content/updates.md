@@ -1,6 +1,6 @@
 # Updates
 
-The Updates section looks up WSO2 product update level release notes, the same
+The Updates section looks up Choreo Labs product update level release notes, the same
 information published for WUM/update levels, so you can check what changed
 between two update levels of a product version without leaving the portal.
 

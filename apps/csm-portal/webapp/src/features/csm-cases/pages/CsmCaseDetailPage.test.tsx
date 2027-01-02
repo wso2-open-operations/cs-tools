@@ -1458,7 +1458,7 @@ describe("CsmCaseDetailPage — auto-closure hold chip", () => {
 });
 
 describe("CsmCaseDetailPage — managed cloud and onboarding banners", () => {
-  const MANAGED_TITLE = "This is a WSO2 Managed Cloud deployment";
+  const MANAGED_TITLE = "This is a Choreo Labs Managed Cloud deployment";
   const ONBOARDING_TITLE = "Customer onboarding in progress";
 
   function mockProject(data: Record<string, unknown> | undefined): void {
@@ -1476,7 +1476,7 @@ describe("CsmCaseDetailPage — managed cloud and onboarding banners", () => {
 
     expect(screen.getByText(MANAGED_TITLE)).toBeInTheDocument();
     expect(
-      screen.getByText(/Check with the WSO2 MS team instead/),
+      screen.getByText(/Check with the Choreo Labs MS team instead/),
     ).toBeInTheDocument();
     expect(screen.getByText(/Do not move the case to Awaiting info/)).toBeInTheDocument();
     expect(screen.queryByText(ONBOARDING_TITLE)).not.toBeInTheDocument();

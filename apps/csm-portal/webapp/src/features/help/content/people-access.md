@@ -16,7 +16,7 @@ id, which is usually instant but occasionally lags a beat behind the rest of the
 
 The profile page itself shows:
 
-- **Header**: name, email, and whether the account is Internal (WSO2 staff) or Customer,
+- **Header**: name, email, and whether the account is Internal (Choreo Labs staff) or Customer,
   plus a headline status chip. A locked-out account shows **Locked out** here instead of
   **Active**/**Inactive**: locked-out takes priority in the headline because the account is
   unusable either way, but both attributes are always shown separately below.

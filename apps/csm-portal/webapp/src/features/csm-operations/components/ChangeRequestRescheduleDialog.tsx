@@ -196,13 +196,13 @@ export default function ChangeRequestRescheduleDialog({
           {counter && proposal ? (
             <Typography variant="body2" color="text.secondary">
               {`${wording.counterLead(formatCrWindow(proposal.startOn, proposed?.endMs ?? null))} ` +
-                "Set the time WSO2 proposes instead and the customer is asked to approve it. " +
+                "Set the time Choreo Labs proposes instead and the customer is asked to approve it. " +
                 "Keep the current time to decline the proposal. No CAB approval is needed."}
             </Typography>
           ) : storedTime && proposal ? (
             <Typography variant="body2" color="text.secondary">
               {`${wording.counterLead(formatCrWindow(proposal.startOn, proposed?.endMs ?? null))} ` +
-                "Set the time WSO2 proposes and the customer is asked to approve it. No CAB approval is needed."}
+                "Set the time Choreo Labs proposes and the customer is asked to approve it. No CAB approval is needed."}
             </Typography>
           ) : (
             <Typography variant="body2" color="text.secondary">
