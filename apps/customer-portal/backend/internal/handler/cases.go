@@ -62,6 +62,9 @@ type agentNotifier interface {
 
 type CaseHandler struct {
 	entity entityCaseClient
+	// staff exempts WSO2 staff from the restricted-project refusal, as entity-service
+	// leaves them unrestricted. nil treats every caller as a customer.
+	staff middleware.StaffChecker
 	// agent is nil when the AI chat agent is not configured, and on every
 	// handler built by NewCaseHandler. Every call site must check it.
 	agent agentNotifier
@@ -73,6 +76,12 @@ type CaseHandler struct {
 // from a conversation; use NewCaseHandlerWithAgent for that. Kept as-is so the
 // two dozen tests that construct a handler do not all have to pass a notifier
 // they do not exercise.
+// WithStaffChecker returns h with the staff exemption set.
+func (h *CaseHandler) WithStaffChecker(c middleware.StaffChecker) *CaseHandler {
+	h.staff = c
+	return h
+}
+
 func NewCaseHandler(entity entityCaseClient) *CaseHandler {
 	return &CaseHandler{entity: entity}
 }
@@ -255,7 +264,9 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	project, err := h.entity.GetProject(r.Context(), req.ProjectID)
+	// Asked with suspended projects visible: every other call leaves them out, so
+	// this is the one place that can answer "suspended" instead of "not found".
+	project, err := h.entity.GetProject(entity.WithSuspendedProjectsVisible(r.Context()), req.ProjectID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetProject failed during CreateCase", "userID", user.UserID, "projectID", req.ProjectID, "err", summarizeErr(err))
 		mapUpstreamError(w, err, "Failed to retrieve project details.")
@@ -263,8 +274,14 @@ func (h *CaseHandler) CreateCase(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isProjectSuspended(project) {
-		slog.WarnContext(r.Context(), "attempted to create case for suspended project", "userID", user.UserID, "projectID", req.ProjectID)
+		slog.WarnContext(r.Context(), "request blocked: project is suspended", "userID", user.UserID, "projectID", req.ProjectID, "method", r.Method, "path", r.URL.Path)
 		writeError(w, http.StatusForbidden, "Cannot create cases for a suspended project.")
+		return
+	}
+	// A restricted project can be read but not changed, and a new case is a change.
+	if isProjectRestricted(project) && !middleware.CallerIsStaff(r.Context(), h.staff) {
+		slog.WarnContext(r.Context(), "request blocked: project is restricted", "userID", user.UserID, "projectID", req.ProjectID, "method", r.Method, "path", r.URL.Path)
+		writeError(w, http.StatusForbidden, "Cannot create cases for a restricted project.")
 		return
 	}
 
@@ -704,8 +721,16 @@ func (h *CaseHandler) SearchCaseEscalations(w http.ResponseWriter, r *http.Reque
 // A passed end date deliberately does not count. Contract expiry used to be
 // treated as suspension here, which refused case creation the moment a contract
 // lapsed; per customer request an expired project keeps working and only an
-// explicit suspended closure state restricts it.
+// explicit suspended (or restricted, see isProjectRestricted) closure state
+// restricts it.
 func isProjectSuspended(project entity.ProjectDetailsView) bool {
 	return project.ClosureState != nil &&
 		strings.EqualFold(strings.TrimSpace(*project.ClosureState), "suspended")
+}
+
+// isProjectRestricted reports whether the project is in the Restricted closure
+// state: it can be read, but nothing in it may be changed.
+func isProjectRestricted(project entity.ProjectDetailsView) bool {
+	return project.ClosureState != nil &&
+		strings.EqualFold(strings.TrimSpace(*project.ClosureState), "restricted")
 }

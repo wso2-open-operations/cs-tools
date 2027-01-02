@@ -349,7 +349,12 @@ export default function CsmAccountDetailPage(): JSX.Element {
   // the hardcoded accounts list, so Back returns to that page instead of
   // skipping past it — same convention as CsmCaseDetailPage's own back path.
   const fromListState = location.state as { from?: string } | undefined;
-  const resolvedBackPath = fromListState?.from ?? "/customers/accounts";
+  // Without that, a page opened from inside the app (a project, an allocation, a
+  // dashboard list, ...) goes back one step in history; only a page opened
+  // directly (a pasted link, a reload) has nothing behind it, so it falls back to
+  // the accounts list.
+  const cameFromApp = location.key !== "default";
+  const resolvedBackPath: string | number = fromListState?.from ?? (cameFromApp ? -1 : "/customers/accounts");
   const { data, isLoading, isError } = useGetAccount(id);
   const patchAccountTeams = usePatchAccountTeams(id);
   // Its own instance, so a failed switch is never shown as a teams-dialog error and

@@ -144,8 +144,10 @@ func processProject(ctx context.Context, reader entityReader, updater projectUpd
 
 	invoiceCascade, invoiceRenewed, invoiceErr := buildInvoiceCascade(ctx, reader, updater, ntf, proj, now)
 	if invoiceErr != nil {
-		slog.ErrorContext(ctx, "invoice cascade evaluation failed; still running the subscription cascade",
-			"projectID", proj.ID, "err", invoiceErr)
+		if !isTrial(ctx) {
+			slog.ErrorContext(ctx, "invoice cascade evaluation failed; still running the subscription cascade",
+				"projectID", proj.ID, "err", invoiceErr)
+		}
 	} else if invoiceCascade != nil {
 		cascades = append(cascades, *invoiceCascade)
 	}

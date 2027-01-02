@@ -57,7 +57,7 @@ func Recovery(next http.Handler) http.Handler {
 		rw := &recoveryWriter{ResponseWriter: w}
 		defer func() {
 			if rec := recover(); rec != nil {
-				log.Printf("panic recovered correlationID=%s value=%s (type: %T)", CorrelationIDFromContext(r.Context()), sanitizePath(fmt.Sprintf("%v", rec)), rec) // #nosec G706 -- panic value sanitized
+				log.Printf("panic recovered correlationID=%s userAgent=%q value=%s (type: %T)", CorrelationIDFromContext(r.Context()), logUserAgent(r.Context()), sanitizePath(fmt.Sprintf("%v", rec)), rec) // #nosec G706 -- panic value sanitized, User-Agent sanitized and quoted
 				if !rw.headerWritten {
 					rw.ResponseWriter.Header().Set("Content-Type", "application/json")
 					rw.ResponseWriter.WriteHeader(http.StatusInternalServerError)

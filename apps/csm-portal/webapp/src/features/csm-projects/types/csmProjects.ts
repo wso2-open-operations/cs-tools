@@ -215,6 +215,15 @@ export interface SearchProjectsRequest {
   excludeClosureStates?: string[];
   /** Account regions to keep (exact, case-insensitive). Postgres data sources only. */
   regions?: string[];
+  /** Projects with an active deployment running one of these products. Together
+   *  with `productVersionIds` and `deploymentTypes` it holds for the SAME
+   *  deployment. Postgres data sources only. */
+  productIds?: string[];
+  /** Projects with an active deployment running one of these product versions. */
+  productVersionIds?: string[];
+  /** Projects with an active deployment of one of these types (`primary_production`,
+   *  `staging`, `qa`, `stress`, `uat`, `development`). */
+  deploymentTypes?: string[];
   /** Onboarding owners' platform user ids to keep. Postgres data sources only. */
   onboardingOwnerIds?: string[];
   /** Onboarding owners' emails to keep (case-insensitive); only arrives from a

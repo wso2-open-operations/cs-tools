@@ -160,8 +160,12 @@ export default function MultiSelectField<T extends string>({
               checked={values.includes(option.value)}
               sx={{ mr: 1, p: 0.25, mt: "1px" }}
             />
+            {/* The theme gives ListItemText no top margin, so a first line would sit
+                above the checkbox's centre (measured 4px in Chrome): the padding
+                lines it up while the checkbox stays pinned to the first line. */}
             <ListItemText
               primary={option.label}
+              sx={{ m: 0, pt: "4px" }}
               slotProps={{
                 primary: { style: { fontSize: 13, whiteSpace: "normal", wordBreak: "break-word" } },
               }}

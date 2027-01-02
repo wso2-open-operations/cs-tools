@@ -80,7 +80,7 @@ func run() error {
 	defer prod.Close()
 
 	// The only HTTP surface is /health, Choreo's liveness probe.
-	ln, err := net.Listen("tcp", ":"+cfg.Port)
+	ln, err := net.Listen("tcp", ":"+cfg.Port) // #nosec G102 -- the platform's probe reaches the container from outside, so /health must listen on all interfaces
 	if err != nil {
 		return err
 	}

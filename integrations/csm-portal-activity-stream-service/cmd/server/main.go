@@ -105,7 +105,10 @@ func main() {
 	}
 
 	// SSE handler — depends on entity client + optional hub.
-	streamHandler := handler.NewStreamHandler(customerEntityClient, activityHub)
+	// CASE_STREAM_READ_ROLES lists the token role names that may read any
+	// case; unset means every subscription is checked with the entity service.
+	streamHandler := handler.NewStreamHandler(customerEntityClient, activityHub).
+		WithReadRoles(splitComma(os.Getenv("CASE_STREAM_READ_ROLES")))
 
 	authCfg := middleware.Config{
 		JWKSEndpoint:          mustEnv("AUTH_JWKS_ENDPOINT"),

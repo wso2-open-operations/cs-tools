@@ -14,6 +14,7 @@ failure class turns up during review that isn't on this list, add it here in the
 
 - [ ] No secret, token, or service URL with embedded credentials staged in the diff.
 - [ ] No PII in a log line — IDs and sanitized summaries only.
+- [ ] A request header (or any other value a caller chose) written to a log goes through a sanitizer first and is quoted by the log call: the `User-Agent` is reduced to printable ASCII and capped (`SanitizeUserAgent`), so a CR/LF or ANSI escape cannot forge a line and `status=200`-style text cannot pose as a field.
 - [ ] No raw upstream error body echoed to the caller — use the fixed `ErrMsg*` constants or a
       short fallback message, never pass through an entity-service error's full text.
 - [ ] New behavior has a test exercising it (follow `accounts_test.go`/`projects_test.go`'s shape:

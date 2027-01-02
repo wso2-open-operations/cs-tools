@@ -915,3 +915,191 @@ func TestHandleWebSocket_DoesNotReactivateANonOpenConversation(t *testing.T) {
 		})
 	}
 }
+
+// A suspended project is refused before the upgrade, with its own 403.
+func TestHandleWebSocket_SuspendedProjectIsRefusedAtConnect(t *testing.T) {
+	const projectID = "11111111-1111-1111-1111-111111111111"
+	suspended := "Suspended"
+	v := &stubValidator{accept: "good-token"}
+	e := &stubEntity{project: entity.ProjectDetailsView{ID: projectID}}
+	e.project.ClosureState = &suspended
+	h := NewWebSocketHandler(&stubStreamer{}, e, v, nil)
+
+	r := httptest.NewRequest(http.MethodGet, "/ws?sessionId="+projectID, nil)
+	r.Header.Set("Sec-WebSocket-Protocol", "cs-customer-portal, good-token")
+	w := httptest.NewRecorder()
+	h.HandleWebSocket(w, r)
+
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "suspended") {
+		t.Fatalf("status = %d body = %s; want 403 and the suspended message", w.Code, w.Body.String())
+	}
+}
+
+// The connection check runs once, but a project can be suspended while a socket
+// is open. The next message must be refused before the AI agent is called.
+func TestHandleWebSocket_ASuspensionDuringTheSessionStopsTheNextTurn(t *testing.T) {
+	const projectID = "11111111-1111-1111-1111-111111111111"
+	const createdConvID = "33333333-3333-3333-3333-333333333333"
+
+	v := &stubValidator{accept: "good-token"}
+	e := &stubEntity{
+		project:             entity.ProjectDetailsView{ID: projectID, Account: entity.ProjectAccountRef{ID: "acc-1"}},
+		createdConversation: entity.CreateConversationResponse{Conversation: entity.CreatedConversation{ID: createdConvID}},
+	}
+	ai := &stubStreamer{}
+	h := NewWebSocketHandler(ai, e, v, nil)
+	s := httptest.NewServer(http.HandlerFunc(h.HandleWebSocket))
+	defer s.Close()
+
+	dialer := websocket.Dialer{Subprotocols: []string{"cs-customer-portal", "good-token"}}
+	conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(s.URL, "http")+"/ws?sessionId="+projectID, nil)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	defer func() { _ = conn.Close() }()
+
+	read := func() wsEvent {
+		t.Helper()
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read failed: %v", err)
+		}
+		var evt wsEvent
+		if err := json.Unmarshal(data, &evt); err != nil {
+			t.Fatalf("unmarshal failed: %v", err)
+		}
+		return evt
+	}
+	send := func(msg map[string]any) {
+		t.Helper()
+		b, _ := json.Marshal(msg)
+		if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+			t.Fatalf("write failed: %v", err)
+		}
+	}
+
+	// Turn 1, project open: it reaches the AI agent.
+	send(map[string]any{"type": "user_message", "conversationId": "", "message": "first"})
+	if evt := read(); evt.Type != "conversation_created" {
+		t.Fatalf("first event = %q, want conversation_created", evt.Type)
+	}
+	if evt := read(); evt.Type != "final" {
+		t.Fatalf("second event = %q, want final", evt.Type)
+	}
+	if ai.getCalls() != 1 {
+		t.Fatalf("StreamChat calls = %d, want 1", ai.getCalls())
+	}
+
+	// The project is suspended while the socket stays open.
+	suspended := "Suspended"
+	e.mu.Lock()
+	e.project.ClosureState = &suspended
+	e.mu.Unlock()
+
+	// Turn 2 and a side-channel message are both refused, and nothing reaches the agent.
+	send(map[string]any{"type": "user_message", "conversationId": createdConvID, "message": "second"})
+	if evt := read(); evt.Type != "error" || !strings.Contains(evt.Message, "suspended") {
+		t.Fatalf("event = %+v, want an error saying the project is suspended", evt)
+	}
+	send(map[string]any{"type": msgTypeFeedback, "conversationId": createdConvID})
+	if evt := read(); evt.Type != "error" || !strings.Contains(evt.Message, "suspended") {
+		t.Fatalf("side-channel event = %+v, want the same refusal", evt)
+	}
+	if ai.getCalls() != 1 || ai.getSideCalls() != 0 {
+		t.Fatalf("StreamChat calls = %d side-channel calls = %d; the agent must not be reached after the suspension", ai.getCalls(), ai.getSideCalls())
+	}
+}
+
+// A lookup that fails on an open socket refuses the message rather than letting it through.
+func TestHandleWebSocket_AFailedProjectCheckRefusesTheTurn(t *testing.T) {
+	const projectID = "11111111-1111-1111-1111-111111111111"
+	v := &stubValidator{accept: "good-token"}
+	e := &stubEntity{project: entity.ProjectDetailsView{ID: projectID}}
+	ai := &stubStreamer{}
+	h := NewWebSocketHandler(ai, e, v, nil)
+	s := httptest.NewServer(http.HandlerFunc(h.HandleWebSocket))
+	defer s.Close()
+
+	dialer := websocket.Dialer{Subprotocols: []string{"cs-customer-portal", "good-token"}}
+	conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(s.URL, "http")+"/ws?sessionId="+projectID, nil)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	defer func() { _ = conn.Close() }()
+
+	e.mu.Lock()
+	e.err = apierror.NewUpstreamError(http.StatusBadGateway, nil)
+	e.mu.Unlock()
+
+	b, _ := json.Marshal(map[string]any{"type": "user_message", "conversationId": "", "message": "hi"})
+	if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	_, data, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read failed: %v", err)
+	}
+	var evt wsEvent
+	_ = json.Unmarshal(data, &evt)
+	if evt.Type != "error" || ai.getCalls() != 0 {
+		t.Fatalf("event = %+v, StreamChat calls = %d; want an error and no agent call", evt, ai.getCalls())
+	}
+}
+
+// A chat turn writes, and a restricted project can be read but not changed, so a
+// turn on a restricted project is refused before the AI agent is called; a ping
+// still works. A restricted project can still be connected to.
+func TestHandleWebSocket_ARestrictedProjectRefusesTurns(t *testing.T) {
+	const projectID = "11111111-1111-1111-1111-111111111111"
+	restricted := "Restricted"
+	v := &stubValidator{accept: "good-token"}
+	e := &stubEntity{project: entity.ProjectDetailsView{ID: projectID, Account: entity.ProjectAccountRef{ID: "acc-1"}}}
+	e.project.ClosureState = &restricted
+	ai := &stubStreamer{}
+	h := NewWebSocketHandler(ai, e, v, nil)
+	s := httptest.NewServer(http.HandlerFunc(h.HandleWebSocket))
+	defer s.Close()
+
+	dialer := websocket.Dialer{Subprotocols: []string{"cs-customer-portal", "good-token"}}
+	conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(s.URL, "http")+"/ws?sessionId="+projectID, nil)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	defer func() { _ = conn.Close() }()
+
+	read := func() wsEvent {
+		t.Helper()
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read failed: %v", err)
+		}
+		var evt wsEvent
+		_ = json.Unmarshal(data, &evt)
+		return evt
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, []byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	if evt := read(); evt.Type != "pong" {
+		t.Fatalf("ping answered with %+v, want pong", evt)
+	}
+	b, _ := json.Marshal(map[string]any{"type": "user_message", "conversationId": "", "message": "hi"})
+	if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+		t.Fatal(err)
+	}
+	if evt := read(); evt.Type != "error" || !strings.Contains(evt.Message, "restricted") {
+		t.Fatalf("event = %+v, want an error saying the project is restricted", evt)
+	}
+	if ai.getCalls() != 0 {
+		t.Fatalf("StreamChat calls = %d; the agent must not be reached for a restricted project", ai.getCalls())
+	}
+}

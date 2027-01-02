@@ -80,7 +80,8 @@ state to clean up first; a fresh run always overwrites the file.
 
 The Change Request lifecycle spec (`specs/operations/change-request-lifecycle.spec.ts`)
 signs in as the seed's *internal* personas (`scripts/csm-compose/seed-entity-service.sql`; the
-table is under "Local seed personas" in `entity-service/CLAUDE.md`), one captured
+table is under "Local seed personas" in
+`entity-service/docs/agent-notes/change-requests-approval-flow.md`), one captured
 session per role. Mint both against the running local stack (webapp on
 `http://localhost:3001`, mock-oidc, entity-service + BFF up and seeded) from
 `apps/csm-portal/webapp`:

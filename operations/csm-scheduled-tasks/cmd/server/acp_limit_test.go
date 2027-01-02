@@ -284,3 +284,46 @@ func TestACPSalesEntityReadsSetting(t *testing.T) {
 		})
 	}
 }
+
+func TestACPBulkReadsSetting(t *testing.T) {
+	const noEffect = "ACP_BULK_READS is on but has no effect"
+	for _, tc := range []struct {
+		bulk, reads       string
+		want, wantWarning bool
+		wantErr           bool
+	}{
+		{bulk: "", reads: "off"},
+		{bulk: "off", reads: "off"},
+		{bulk: "  ", reads: "off"},
+		{bulk: "on", reads: "off", want: true},
+		{bulk: " ON ", reads: "off", want: true},
+		{bulk: "on", reads: "", wantWarning: true},
+		{bulk: "on", reads: "on", wantWarning: true},
+		{bulk: "off", reads: "on"},
+		{bulk: "true", reads: "off", wantErr: true},
+		{bulk: "1", reads: "on", wantErr: true},
+	} {
+		t.Run(tc.bulk+"/"+tc.reads, func(t *testing.T) {
+			cfg, warnings, err := acpConfig(acpSettings{DryRun: true, AlertsEnabled: true, SalesEntityReads: tc.reads, BulkReads: strings.TrimSpace(tc.bulk)})
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "ACP_BULK_READS") {
+					t.Fatalf("err = %v, want one naming ACP_BULK_READS", err)
+				}
+				return
+			}
+			if err != nil || cfg.BulkReads != tc.want {
+				t.Fatalf("bulk=%v err=%v, want %v", cfg.BulkReads, err, tc.want)
+			}
+			if warned := strings.Contains(strings.Join(warnings, "\n"), noEffect); warned != tc.wantWarning {
+				t.Errorf("warnings = %q, want the no-effect one: %v", warnings, tc.wantWarning)
+			}
+		})
+	}
+}
+
+func TestACPBulkReadsFromEnvironment(t *testing.T) {
+	t.Setenv("ACP_BULK_READS", " on ")
+	if got := readACPSettings(true, "", nil).BulkReads; got != "on" {
+		t.Errorf("BulkReads = %q", got)
+	}
+}

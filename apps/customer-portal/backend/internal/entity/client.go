@@ -54,6 +54,13 @@ type ctxKey string
 
 const userIDTokenKey ctxKey = "x-user-id-token"        // #nosec G101 -- context map key, not a credential
 const correlationIDKey ctxKey = "x-csm-correlation-id" // #nosec G101 -- context map key, not a credential
+
+// userAgentHeader carries the end user's sanitized User-Agent to entity-service.
+const userAgentHeader = "X-CSM-User-Agent"
+
+// userAgentKey keys the end user's sanitized User-Agent in a context. It is
+// forwarded to entity-service as X-CSM-User-Agent, never to another service.
+const userAgentKey ctxKey = "x-csm-user-agent"
 const scopeToMembershipsKey ctxKey = "x-scope-to-memberships"
 const viewAllReadOnlyKey ctxKey = "x-view-all-read-only"
 
@@ -77,6 +84,30 @@ func WithoutViewAllReadOnly(ctx context.Context) context.Context {
 
 func viewAllReadOnlyFromContext(ctx context.Context) bool {
 	v, _ := ctx.Value(viewAllReadOnlyKey).(bool)
+	return v
+}
+
+// excludeSuspendedProjectsHeader asks entity-service to leave the projects in the
+// SUSPENDED closure state out of the caller's scope, so a suspended project's
+// cases, deployments, conversations and every other row behind that scope can be
+// neither read nor changed. Every request carries it unless its context was
+// marked with WithSuspendedProjectsVisible. entity-service honours it only from
+// this backend's own client id and it can only narrow.
+const excludeSuspendedProjectsHeader = "x-exclude-suspended-projects"
+
+const suspendedProjectsVisibleKey ctxKey = "suspended-projects-visible"
+
+// WithSuspendedProjectsVisible returns a copy of ctx whose entity-service
+// requests do not ask for suspended projects to be left out. It is for the few
+// reads that must still see a suspended project, to tell the person it is
+// suspended: the project itself, its filters and features, the project list and
+// the profile. Everything else keeps the default.
+func WithSuspendedProjectsVisible(ctx context.Context) context.Context {
+	return context.WithValue(ctx, suspendedProjectsVisibleKey, true)
+}
+
+func suspendedProjectsVisibleFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(suspendedProjectsVisibleKey).(bool)
 	return v
 }
 
@@ -122,6 +153,19 @@ func WithCorrelationID(ctx context.Context, id string) context.Context {
 
 func correlationIDFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(correlationIDKey).(string)
+	return v
+}
+
+// WithUserAgent returns a copy of ctx carrying the end user's sanitized
+// User-Agent to be forwarded as X-CSM-User-Agent on every outgoing
+// entity-service request. This backend's own requests carry a Go HTTP client
+// User-Agent, so without it entity-service could not tell what the user used.
+func WithUserAgent(ctx context.Context, ua string) context.Context {
+	return context.WithValue(ctx, userAgentKey, ua)
+}
+
+func userAgentFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(userAgentKey).(string)
 	return v
 }
 
@@ -221,11 +265,17 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	if id := correlationIDFromContext(ctx); id != "" {
 		req.Header.Set("X-CSM-Correlation-ID", id)
 	}
+	if ua := userAgentFromContext(ctx); ua != "" {
+		req.Header.Set(userAgentHeader, ua)
+	}
 	if scopeToMembershipsFromContext(ctx) {
 		req.Header.Set(scopeToMembershipsHeader, "true")
 	}
 	if viewAllReadOnlyFromContext(ctx) {
 		req.Header.Set(viewAllReadOnlyHeader, "true")
+	}
+	if !suspendedProjectsVisibleFromContext(ctx) {
+		req.Header.Set(excludeSuspendedProjectsHeader, "true")
 	}
 
 	resp, err := c.http.Do(req)

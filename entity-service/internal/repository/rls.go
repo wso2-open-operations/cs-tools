@@ -35,13 +35,37 @@ import (
 // A membership counts only when it names the caller (linkedMemberUserExists):
 // its address matches AND its account_contact is linked to an active user with
 // that same address.
-var setViewerProjectIDsSQL = `SELECT set_config('app.viewer_project_ids', COALESCE((
+var setViewerProjectIDsSQL = viewerProjectIDsSQL("")
+
+// Overall closure states (project.wso2_closure_state) a caller's scope can leave out.
+const (
+	ClosureStateSuspended  = "SUSPENDED"
+	ClosureStateRestricted = "RESTRICTED"
+)
+
+// excludedClosureStatesPredicate is the one predicate that says a project is out
+// of a customer's reach because of its closure state; $N is a text[] of states. A
+// project with no state is never excluded.
+func excludedClosureStatesPredicate(param string) string {
+	return ` AND (p.wso2_closure_state IS NULL OR p.wso2_closure_state::TEXT <> ALL(` + param + `::text[]))`
+}
+
+// setViewerProjectIDsExcludingSQL is setViewerProjectIDsSQL for a request whose
+// scope leaves some closure states out (SearchScope.ExcludedClosureStates): the
+// same membership rule plus the project's overall closure state not being in $2,
+// so row level security hides those projects' rows exactly as the project list in
+// the scope does.
+var setViewerProjectIDsExcludingSQL = viewerProjectIDsSQL(excludedClosureStatesPredicate("$2"))
+
+func viewerProjectIDsSQL(extra string) string {
+	return `SELECT set_config('app.viewer_project_ids', COALESCE((
 	SELECT array_agg(pc.project_id)::text FROM project_contact pc
 	JOIN project p ON p.id = pc.project_id AND p.is_active IS DISTINCT FROM FALSE
 	LEFT JOIN account a ON a.id = p.account_id
 	WHERE LOWER(pc.email) = LOWER(NULLIF($1, '')) AND pc.state = 'REGISTERED' AND a.deleted_on IS NULL
-	  AND ` + linkedMemberUserExists(`NULLIF($1, '')`) + `
+	  AND ` + linkedMemberUserExists(`NULLIF($1, '')`) + extra + `
 ), '{}'), true)`
+}
 
 // viewerProjectIDsStatement returns the statement that sets
 // app.viewer_project_ids for scope. Shared by setCallerIdentity and
@@ -61,6 +85,8 @@ func viewerProjectIDsStatement(scope SearchScope) (string, []any) {
 		// the policies say, with no extra round trip and no policy to maintain.
 		return "SELECT set_config('app.viewer_project_ids', $1, true), set_config('transaction_read_only', 'on', true)",
 			[]any{"{" + strings.Join(scope.ProjectIDs, ",") + "}"}
+	case len(scope.ExcludedClosureStates) > 0:
+		return setViewerProjectIDsExcludingSQL, []any{scope.ViewerEmail, scope.ExcludedClosureStates}
 	default:
 		return setViewerProjectIDsSQL, []any{scope.ViewerEmail}
 	}

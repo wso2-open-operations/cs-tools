@@ -51,8 +51,17 @@ func userIDTokenFromContext(ctx context.Context) string {
 	return v
 }
 
+// The entity service reads the correlation ID from X-CSM-Correlation-ID. The
+// "cp-" prefix marks it as coming from the customer portal, matching the
+// customer portal backend.
+const (
+	entityCorrelationIDHeader = "X-CSM-Correlation-ID"
+	correlationIDPrefix       = "cp-"
+)
+
 // WithCorrelationID returns a copy of ctx carrying the correlation ID to be
-// forwarded as X-Customer-Portal-Correlation-ID on every outgoing entity request.
+// forwarded as X-CSM-Correlation-ID, with a "cp-" prefix, on every outgoing
+// entity request.
 func WithCorrelationID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, correlationIDKey, id)
 }
@@ -121,7 +130,10 @@ func (c *CustomerEntityClient) do(ctx context.Context, method, path string, body
 		req.Header.Set("x-user-id-token", token)
 	}
 	if id := correlationIDFromContext(ctx); id != "" {
-		req.Header.Set("X-Customer-Portal-Correlation-ID", id)
+		if !strings.HasPrefix(id, correlationIDPrefix) {
+			id = correlationIDPrefix + id
+		}
+		req.Header.Set(entityCorrelationIDHeader, id)
 	}
 
 	resp, err := c.http.Do(req)

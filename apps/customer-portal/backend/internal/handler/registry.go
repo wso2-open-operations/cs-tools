@@ -59,6 +59,15 @@ type RegistryHandler struct {
 	entity    entityUserProjectClient
 	registry  registryClient
 	adminRole string
+	// staff exempts WSO2 staff from the restricted-project refusal, as entity-service
+	// leaves them unrestricted. nil treats every caller as a customer.
+	staff middleware.StaffChecker
+}
+
+// WithStaffChecker returns h with the staff exemption set.
+func (h *RegistryHandler) WithStaffChecker(c middleware.StaffChecker) *RegistryHandler {
+	h.staff = c
+	return h
 }
 
 // NewRegistryHandler creates a RegistryHandler. adminRole is the role string
@@ -311,6 +320,16 @@ func (h *RegistryHandler) authorizeTokenAction(w http.ResponseWriter, r *http.Re
 			return false
 		}
 		mapUpstreamError(w, err, "Failed to "+failureNoun+" token")
+		return false
+	}
+
+	// A token is changed through the registry service, which entity-service's
+	// restricted-write filter does not cover, and the token's project is only known
+	// here, so a restricted project is refused in this handler (staff are exempt).
+	// The project was just read, so the state is live.
+	if isProjectRestricted(project) && !middleware.CallerIsStaff(r.Context(), h.staff) {
+		slog.WarnContext(r.Context(), "request blocked: project is restricted", "userID", user.UserID, "projectID", info.SnProjectID, "method", r.Method, "path", r.URL.Path)
+		writeError(w, http.StatusForbidden, "This project is restricted.")
 		return false
 	}
 

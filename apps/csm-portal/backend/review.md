@@ -84,6 +84,12 @@ failure class turns up during review that isn't on this list, add it here in the
       service — not just a hand-written fake — before trusting that it actually narrows results.
       A fake proves the Go code calls the client correctly; it never proves the filter works.
 
+## Logging
+
+- [ ] A request header (or any other value a caller chose) written to a log goes through a sanitizer first and is
+      quoted by the log call: the `User-Agent` is reduced to printable ASCII and capped (`SanitizeUserAgent`), so a CR/LF
+      or ANSI escape cannot forge a line and `status=200`-style text cannot pose as a field.
+
 ## Config / vocabulary
 
 - [ ] `CSM_TEAM_REGISTRY` / `CSM_USER_ROLES` stay flat single-line strings — no nested-collection

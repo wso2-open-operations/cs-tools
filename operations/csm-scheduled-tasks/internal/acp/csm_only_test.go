@@ -98,6 +98,11 @@ func (f *fakeEmail) SendEmail(_ context.Context, to, _ []string, _, _ string) er
 // csmEntityService is an entity-service holding one Customer project past its
 // end date, and the PATCHes it received.
 func csmEntityService(t *testing.T, customer bool) (*entity.Client, *[]string) {
+	return csmEntityServiceWith(t, customer, nil)
+}
+
+// csmEntityServiceWith also answers the bulk read, with bulk, when not nil.
+func csmEntityServiceWith(t *testing.T, customer bool, bulk http.HandlerFunc) (*entity.Client, *[]string) {
 	t.Helper()
 	var mu sync.Mutex
 	var patches []string
@@ -115,6 +120,8 @@ func csmEntityService(t *testing.T, customer bool) (*entity.Client, *[]string) {
 		switch {
 		case r.URL.Path == "/token":
 			_, _ = w.Write([]byte(`{"access_token":"t","token_type":"bearer","expires_in":3600}`))
+		case bulk != nil && r.Method == http.MethodPost && r.URL.Path == "/acp/projects/search":
+			bulk(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/projects/search":
 			_, _ = w.Write([]byte(`{"projects":[` + project + `],"total":1,"hasMore":false}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/p1":

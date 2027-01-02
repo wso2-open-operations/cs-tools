@@ -56,6 +56,8 @@ type acpSettings struct {
 	Repair, RepairMaxEvents string
 	// SalesEntityReads is ACP_SALES_ENTITY_READS as set.
 	SalesEntityReads string
+	// BulkReads is ACP_BULK_READS as set.
+	BulkReads string
 
 	AlertsEnabled    bool
 	EmailBaseURL     string
@@ -87,6 +89,7 @@ func readACPSettings(alertsEnabled bool, emailBaseURL string, debug []string) ac
 		Repair:                      strings.TrimSpace(os.Getenv("ACP_REPAIR")),
 		RepairMaxEvents:             strings.TrimSpace(os.Getenv("ACP_REPAIR_MAX_EVENTS")),
 		SalesEntityReads:            strings.TrimSpace(os.Getenv("ACP_SALES_ENTITY_READS")),
+		BulkReads:                   strings.TrimSpace(os.Getenv("ACP_BULK_READS")),
 		AlertsEnabled:               alertsEnabled,
 		EmailBaseURL:                emailBaseURL,
 		EmailFromAddress:            strings.TrimSpace(os.Getenv("EMAIL_FROM_ADDRESS")),
@@ -125,6 +128,9 @@ func readACPSettings(alertsEnabled bool, emailBaseURL string, debug []string) ac
 // ACP_SCREENING (on or off, default on) and ACP_SCREENING_FULL_SWEEP_WEEKDAY
 // (Mon to Sun, default Monday) configure hybrid evaluation; anything else is
 // refused.
+//
+// ACP_BULK_READS (on or off, default off) lists the open projects in bulk; it
+// takes effect only with ACP_SALES_ENTITY_READS=off.
 //
 // ACP_DAILY_LIMIT caps the projects one run acts on (acp.Config.DailyLimit); a
 // malformed or negative value is refused.
@@ -175,9 +181,17 @@ func acpConfig(s acpSettings) (acp.Config, []string, error) {
 		return acp.Config{}, nil, err
 	}
 	cfg.NoSalesEntityReads = !reads
+	bulk, err := parseACPBulkReads(s.BulkReads)
+	if err != nil {
+		return acp.Config{}, nil, err
+	}
+	cfg.BulkReads = bulk && cfg.NoSalesEntityReads
 	var warnings []string
 	if cfg.NoSalesEntityReads {
 		warnings = append(warnings, "ACP_SALES_ENTITY_READS is off: acp_closure makes no sales-entity-service read and decides only from CSM's copy, with no live confirmation; screening, the weekly full sweep and the repair of CSM's copy are disabled by this mode")
+	}
+	if bulk && !cfg.NoSalesEntityReads {
+		warnings = append(warnings, "ACP_BULK_READS is on but has no effect without ACP_SALES_ENTITY_READS=off")
 	}
 	if cfg.Screening && !cfg.NoSalesEntityReads && !s.Tryout &&
 		(cfg.FullSweepWeekday == time.Saturday || cfg.FullSweepWeekday == time.Sunday) {
@@ -295,6 +309,15 @@ func parseACPOnOff(name, v string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("%s=%q must be on or off", name, v)
+}
+
+// parseACPBulkReads reads ACP_BULK_READS: "on", or "off" (the default, also
+// when unset or empty), any case; anything else is refused.
+func parseACPBulkReads(v string) (bool, error) {
+	if v == "" {
+		return false, nil
+	}
+	return parseACPOnOff("ACP_BULK_READS", v)
 }
 
 // defaultACPRepairMaxEvents bounds the repair events of one run.

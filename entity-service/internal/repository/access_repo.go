@@ -49,6 +49,10 @@ type AccessRepository interface {
 	// contact of. INVITED/RE-INVITED (not yet accepted) and DEACTIVATED
 	// contacts are deliberately excluded: they do not grant access.
 	RegisteredProjectIDs(ctx context.Context, email string) ([]string, error)
+	// RegisteredProjectIDsExcluding is RegisteredProjectIDs without the projects
+	// whose overall closure state is one of closureStates (ClosureStateSuspended,
+	// ClosureStateRestricted).
+	RegisteredProjectIDsExcluding(ctx context.Context, email string, closureStates []string) ([]string, error)
 	// OwnsAccount reports whether an active INTERNAL user with this email is the
 	// person named in any of the account owner columns (customer success
 	// manager, technical owner, secondary technical owner, account manager,
@@ -127,16 +131,32 @@ func (r *accessRepo) UsersByEmail(ctx context.Context, email string) ([]AccessUs
 
 // RegisteredProjectIDs implements AccessRepository.
 func (r *accessRepo) RegisteredProjectIDs(ctx context.Context, email string) ([]string, error) {
+	return r.registeredProjectIDs(ctx, email, nil)
+}
+
+// RegisteredProjectIDsExcluding implements AccessRepository.
+func (r *accessRepo) RegisteredProjectIDsExcluding(ctx context.Context, email string, closureStates []string) ([]string, error) {
+	return r.registeredProjectIDs(ctx, email, closureStates)
+}
+
+// registeredProjectIDs is the one query behind both. With states it adds the
+// closure-state exclusion as a bound parameter, never as text.
+func (r *accessRepo) registeredProjectIDs(ctx context.Context, email string, states []string) ([]string, error) {
 	if r.db == nil {
 		return nil, r.errNoPool()
 	}
-	rows, err := r.db.Query(ctx,
-		`SELECT DISTINCT pc.project_id::TEXT FROM project_contact pc
+	query := `SELECT DISTINCT pc.project_id::TEXT FROM project_contact pc
 		 JOIN project p ON p.id = pc.project_id AND p.is_active IS DISTINCT FROM FALSE
 		 LEFT JOIN account a ON a.id = p.account_id
 		 WHERE LOWER(pc.email) = LOWER($1) AND pc.state::TEXT = $2 AND a.deleted_on IS NULL
-		   AND `+linkedMemberUserExists("$1")+`
-		 ORDER BY 1`, email, registeredContactState)
+		   AND ` + linkedMemberUserExists("$1")
+	args := []any{email, registeredContactState}
+	if len(states) > 0 {
+		query += excludedClosureStatesPredicate("$3")
+		args = append(args, states)
+	}
+	rows, err := r.db.Query(ctx, query+`
+		 ORDER BY 1`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("access: registered projects: %w", err)
 	}
