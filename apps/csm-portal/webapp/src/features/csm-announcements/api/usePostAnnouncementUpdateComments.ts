@@ -40,6 +40,12 @@ export interface UsePostAnnouncementUpdateCommentsResult {
    * fine here. */
   handlePost: (caseIds: string[], contentHtml: string, authorName: string) => Promise<boolean>;
   /**
+   * Posts a follow-up as a comment on the announcement's dry-run sample case (in
+   * the test project), so an approver can open it and see how it will look.
+   * Best effort: the approval does not depend on it, so a failure is swallowed.
+   */
+  postSample: (caseId: string, contentHtml: string, authorName: string) => Promise<void>;
+  /**
    * Clears succeededCaseIds/failedCaseIds/done. The caller (see
    * AnnouncementRequestDialog) must call this before starting a genuinely
    * *new* update — this hook instance is reused for the dialog's whole
@@ -108,5 +114,13 @@ export function usePostAnnouncementUpdateComments(): UsePostAnnouncementUpdateCo
     setDone(false);
   };
 
-  return { posting, progress, succeededCaseIds, failedCaseIds, done, handlePost, reset };
+  const postSample = async (caseId: string, contentHtml: string, authorName: string): Promise<void> => {
+    try {
+      await postComment.mutateAsync({ caseId, bodyHtml: contentHtml, authorName, asSystem: true });
+    } catch {
+      // The approver still has the text on the approvals page.
+    }
+  };
+
+  return { posting, progress, succeededCaseIds, failedCaseIds, done, handlePost, postSample, reset };
 }

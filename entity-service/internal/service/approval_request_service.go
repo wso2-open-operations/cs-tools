@@ -417,12 +417,10 @@ func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalReq
 		payload.CreatedBy = banner.CreatedBy
 	}
 	if announcement != nil {
-		// A follow-up's email is about the text to post, not the announcement's
-		// sample case.
-		if row.EntityType == domain.ApprovalEntityAnnouncement {
-			payload.SampleCaseID = announcement.DryRunCaseID
-			payload.SampleProjectID = announcement.DryRunProjectID
-		}
+		// For a follow-up this is the announcement's sample case, where the
+		// webapp also posts the follow-up so the approver can see it.
+		payload.SampleCaseID = announcement.DryRunCaseID
+		payload.SampleProjectID = announcement.DryRunProjectID
 		payload.Audience = announcement.Audience
 		for _, p := range announcement.Projects {
 			payload.Projects = append(payload.Projects, events.ApprovalProject{ID: p.ID, Key: p.Key})

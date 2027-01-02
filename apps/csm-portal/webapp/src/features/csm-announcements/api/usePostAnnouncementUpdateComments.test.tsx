@@ -51,6 +51,23 @@ describe("usePostAnnouncementUpdateComments", () => {
     expect(result.current.done).toBe(true);
   });
 
+  it("posts a sample comment to one case, and swallows a failure", async () => {
+    postMock.mockResolvedValueOnce({ id: "comment-1", createdOn: "2026-07-01T00:00:00Z", createdBy: "x" });
+    const { result } = renderHook(() => usePostAnnouncementUpdateComments(), { wrapper });
+    await act(async () => {
+      await result.current.postSample("sample-case", "<p>update</p>", "Jane");
+    });
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(postMock.mock.calls[0][0]).toContain("sample-case");
+
+    postMock.mockRejectedValueOnce(new Error("boom"));
+    await act(async () => {
+      await result.current.postSample("sample-case", "<p>update</p>", "Jane");
+    });
+    // Not counted as a post to the announcement's cases.
+    expect(result.current.succeededCaseIds).toEqual([]);
+  });
+
   it("retrying only resends to cases that failed, not ones that already succeeded", async () => {
     postMock.mockImplementation((url: string) =>
       url.includes("case-2")

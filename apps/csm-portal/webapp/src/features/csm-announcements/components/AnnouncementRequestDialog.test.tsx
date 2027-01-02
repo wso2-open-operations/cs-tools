@@ -253,6 +253,7 @@ beforeEach(() => {
     failedCaseIds: [],
     done: false,
     handlePost: vi.fn(),
+    postSample: vi.fn(),
     reset: vi.fn(),
   });
 });
@@ -1072,6 +1073,7 @@ describe("AnnouncementRequestDialog — published", () => {
   it("writing a follow-up sends it for approval; nothing is posted to the cases yet", async () => {
     mockGet({
       state: "published",
+      dryRunCaseId: "dry-run-case",
       resolvedProjectIds: ["p-1", "p-2"],
       resolvedProjectCount: 2,
       publishedBy: "jane@example.com",
@@ -1087,6 +1089,7 @@ describe("AnnouncementRequestDialog — published", () => {
       error: null,
     } as unknown as ReturnType<typeof useCreateAnnouncementRequestUpdate>);
     const handlePost = vi.fn().mockResolvedValue(true);
+    const postSample = vi.fn().mockResolvedValue(undefined);
     mockedPostUpdateComments.mockReturnValue({
       posting: false,
       progress: null,
@@ -1094,6 +1097,7 @@ describe("AnnouncementRequestDialog — published", () => {
       failedCaseIds: [],
       done: false,
       handlePost,
+      postSample,
       reset: vi.fn(),
     });
 
@@ -1110,6 +1114,8 @@ describe("AnnouncementRequestDialog — published", () => {
       payload: { content: "A correction." },
     });
     expect(handlePost).not.toHaveBeenCalled();
+    // The sample case in the test project gets it, so the approver can preview it.
+    expect(postSample).toHaveBeenCalledWith("dry-run-case", "A correction.", "jane@example.com");
   });
 
   it("posts an approved follow-up under the claim, then records it as posted", async () => {
@@ -1149,6 +1155,7 @@ describe("AnnouncementRequestDialog — published", () => {
       failedCaseIds: [],
       done: false,
       handlePost,
+      postSample: vi.fn(),
       reset: vi.fn(),
     });
 

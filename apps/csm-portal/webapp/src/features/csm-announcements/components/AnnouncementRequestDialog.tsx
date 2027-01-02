@@ -329,6 +329,10 @@ export default function AnnouncementRequestDialog({
           ...approvalEmailBody({ sendEmail: updateSendEmail, extraRecipients: updateRecipients, message: updateMessage }),
         },
       });
+      // The sample case is in the test project, so this never reaches a customer.
+      if (request.dryRunCaseId) {
+        await postUpdateComments.postSample(request.dryRunCaseId, updateContent, request.createdBy);
+      }
       if (!updateSendEmail) setLinkForUpdate(created.id);
       setUpdateContent("");
       setUpdateSendEmail(true);
