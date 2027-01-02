@@ -243,6 +243,8 @@ the minutes logged on them, per `groupBy`: `state`, `user`, `project`, `day` or 
 `timeCardWhereClause` and `timeCardFromJoins`, and sums `timeCardMinutesExpr` (shared with
 `project_stats_repo.go`), so the aggregate can never count a different set of cards from
 the search, or a different total from the search's `totalTime`; keep it that way.
+The search itself counts and picks its page's ids with `timeCardMatchFrom`, which leaves
+out the joins that only add display columns; a new join that can drop a card belongs in both.
 
 - **Response:** the shared `AggregateResponse`, plus `groups[].totalMinutes`,
   `othersMinutes` and `totalMinutes`. Those three are pointers with `omitempty`, set only

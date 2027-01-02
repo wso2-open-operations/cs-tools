@@ -153,6 +153,49 @@ const timeCardFromJoins = `
 	LEFT JOIN project p ON p.id = tc.customer_project_id
 	JOIN work_item wi ON wi.id = tc.case_id`
 
+// timeCardMatchFrom is the FROM clause that decides which time cards a search
+// matches, without the display joins of timeCardFromJoins. work_item stays: its
+// row-level security can hide a work item whose time cards are visible on their
+// own (an internal item seen through the customer portal), and timeCardFromJoins
+// drops those cards. "user" goes: time_card.user_id is NOT NULL with a foreign
+// key and "user" has no row-level security, so that join never drops a card.
+const timeCardMatchFrom = `
+	FROM time_card tc
+	JOIN work_item wi ON wi.id = tc.case_id`
+
+// timeCardSearchQueries renders SearchTimeCards' count and page queries for a
+// WHERE clause from timeCardWhereClause that binds argCount arguments; the page
+// query binds the limit and the offset after them.
+//
+// The page's ids are picked before anything is joined for display. The planner
+// can underestimate how many cards a date range matches by orders of magnitude,
+// and then joins the wide work_item, "user" and project rows one card at a time
+// for every match, only to sort and keep one page of them. MATERIALIZED keeps
+// the CTE a fence: it runs once, on its own, whatever its estimate, and only the
+// page's rows reach the display joins. tc.id makes the order total, so ordering
+// again outside gives the same page in the same order.
+func timeCardSearchQueries(where string, argCount int, sortBy domain.TimeCardSort) (countQuery, pageQuery string) {
+	sortCol := "tc.updated_on"
+	if sortBy.Field == domain.TimeCardSortFieldWorkDate {
+		sortCol = "tc.work_date"
+	}
+	sortDir := "DESC"
+	if sortBy.Order == domain.TimeCardSortOrderAsc {
+		sortDir = "ASC"
+	}
+	orderBy := fmt.Sprintf("ORDER BY %s %s, tc.id", sortCol, sortDir)
+
+	countQuery = "SELECT COUNT(*) " + timeCardMatchFrom + " " + where
+	pageQuery = fmt.Sprintf(`WITH page AS MATERIALIZED (
+		SELECT tc.id %s %s
+		%s LIMIT $%d OFFSET $%d
+	)
+	SELECT %s %s
+	JOIN page ON page.id = tc.id
+	%s`, timeCardMatchFrom, where, orderBy, argCount+1, argCount+2, timeCardSelectColumns, timeCardFromJoins, orderBy)
+	return countQuery, pageQuery
+}
+
 func scanTimeCardView(row interface{ Scan(...any) error }) (domain.TimeCardView, error) {
 	var (
 		v                                                      domain.TimeCardView
@@ -366,18 +409,7 @@ func timeCardWhereClause(f *domain.SearchTimeCardsFilters) (string, []any) {
 func (r *timeCardRepo) SearchTimeCards(ctx context.Context, req domain.SearchTimeCardsRequest, _ string) ([]domain.TimeCardView, int, error) {
 	where, args := timeCardWhereClause(req.Filters)
 
-	sortCol := "tc.updated_on"
-	if req.SortBy.Field == domain.TimeCardSortFieldWorkDate {
-		sortCol = "tc.work_date"
-	}
-	sortDir := "DESC"
-	if req.SortBy.Order == domain.TimeCardSortOrderAsc {
-		sortDir = "ASC"
-	}
-
-	countQuery := "SELECT COUNT(*) " + timeCardFromJoins + " " + where
-	dataQuery := fmt.Sprintf("SELECT %s %s %s ORDER BY %s %s, tc.id LIMIT $%d OFFSET $%d",
-		timeCardSelectColumns, timeCardFromJoins, where, sortCol, sortDir, len(args)+1, len(args)+2)
+	countQuery, dataQuery := timeCardSearchQueries(where, len(args), req.SortBy)
 	dataArgs := append(append([]any{}, args...), req.Pagination.Limit, req.Pagination.Offset)
 
 	var total int

@@ -87,10 +87,17 @@ func escalationEnumLabels(ids []string) ([]string, error) {
 // caseSearchJoins admits has to be joined to all five extension tables
 // before it can even be evaluated. Every dashboard widget's case search is,
 // in practice, exactly a {field:"type"} filter alongside a {field:"state"}
-// one -- so looking the matching ids up directly in just the type(s) actually requested lets the planner use
-// that type's own existing state index (e.g. idx_case_state) and skip the
-// other four extension-table joins entirely for the common case, instead of
-// joining everything and filtering after.
+// one -- so looking the matching ids up once, in just the type(s) actually
+// requested, skips the other four extension-table joins entirely for the
+// common case, instead of joining everything and filtering after.
+//
+// The gain is that single pass over one table, not a state index. These tables
+// are under row-level security and enum equality is not leakproof, so for the
+// service's own role the state condition runs as a filter after the policy and
+// idx_case_state can never serve it as an index condition. The pass is cheap
+// only for an internal caller, whose policy is decided once. For a scoped caller
+// the policy probes work_item for every row of the table: see
+// caseLikeStatePredicate, which does not use the lookup for them.
 //
 // Known, accepted divergence from the COALESCE it replaces: a work_item row
 // whose own `type` column disagrees with which extension table actually
@@ -113,15 +120,15 @@ func escalationEnumLabels(ids []string) ([]string, error) {
 // every case search query from here on.
 //
 // The four enum-typed branches compare the state column itself, not
-// state::TEXT: casting the column hides it from its index (idx_case_state),
-// so `state::TEXT = ANY(...)` was a sequential scan of "case" (measured on
-// production-size data: 10.5 ms seq scan against 1.6 ms index-only scan).
-// The bound list stays text[] and is turned into the table's own enum by
+// state::TEXT, which saves a cast per row. It lets a role that bypasses
+// row-level security use the state index too, but not the service's own role
+// (see above), so a plan captured as a superuser does not show what the service
+// gets. The bound list stays text[] and is turned into the table's own enum by
 // keeping only the labels that enum has (caseLikeEnumStateList), so a label
 // the enum does not know matches nothing, as the text comparison did, rather
 // than failing the whole query the way a direct ::case_state_enum[] cast
 // would. Announcement keeps the text comparison: its CLOSE->CLOSED
-// normalization needs it, and it has no state index to lose.
+// normalization needs it.
 var caseLikeStateLookupTables = map[string]string{
 	"case":                     `SELECT id FROM "case" WHERE state = ANY(` + caseLikeEnumStateList("case_state_enum") + `)`,
 	"engagement":               `SELECT id FROM engagement WHERE state = ANY(` + caseLikeEnumStateList("engagement_state_enum") + `)`,
@@ -211,17 +218,86 @@ func caseLikeStateLookupClause(types []string, placeholder string, negate bool) 
 	return fmt.Sprintf("wi.id = ANY(ARRAY(%s))", union)
 }
 
+// caseLikeStateJoinedColumns is the state caseLikeStateLookupTables reads for
+// each type, taken from the alias caseSearchJoins gives that type's table.
+var caseLikeStateJoinedColumns = map[string]string{
+	"case":                     `c.state::TEXT`,
+	"engagement":               `eng.state::TEXT`,
+	"service_request":          `sr.state::TEXT`,
+	"security_report_analysis": `sra.state::TEXT`,
+	"announcement":             `CASE WHEN ann.state::TEXT = 'CLOSE' THEN 'CLOSED' ELSE ann.state::TEXT END`,
+}
+
+// caseLikeStateJoinedClause selects the same rows as caseLikeStateLookupClause,
+// by reading the state of the extension rows already joined to wi. The caller's
+// query must carry caseSearchJoins.
+//
+// Each join is on the shared primary key, so "the id is in this table's matching
+// ids" and "the joined row's state matches" are one condition, and a row the
+// policy hides is absent from both. It checks the tables of the requested types,
+// as the lookup does, and not only the table wi.type names (caseLikeOwnStateColumn):
+// the two differ for an item whose extension row belongs to another type.
+//
+// product_discussion has no extension row in caseSearchJoins, so it keeps its
+// id lookup here too.
+//
+// COALESCE(..., FALSE) gives an item with no state the lookup's answer, no match,
+// which the negated form then keeps. It also stops the planner from turning the
+// LEFT JOIN into an inner join it could start from, which would read the whole
+// extension table through its policy again.
+func caseLikeStateJoinedClause(types []string, placeholder string, negate bool) string {
+	scope := types
+	if len(scope) == 0 {
+		scope = caseLikeStateLookupAllTypes
+	}
+	matches := make([]string, 0, len(scope))
+	for _, t := range scope {
+		if col, ok := caseLikeStateJoinedColumns[t]; ok {
+			matches = append(matches, fmt.Sprintf("COALESCE(%s = ANY(%s), FALSE)", col, placeholder))
+		} else if _, ok := caseLikeStateLookupTables[t]; ok {
+			matches = append(matches, caseLikeStateLookupClause([]string{t}, placeholder, false))
+		}
+	}
+	if len(matches) == 0 {
+		if negate {
+			return "TRUE"
+		}
+		return "FALSE"
+	}
+	clause := "(" + strings.Join(matches, " OR ") + ")"
+	if negate {
+		return "NOT " + clause
+	}
+	return clause
+}
+
+// caseLikeStatePredicate picks the cheaper of two equivalent state filters.
+// An internal caller reads every row of an extension table for the price of a
+// scan, so one id lookup wins. A scoped caller pays a work_item probe per row
+// for the policy, while viewerProjectHint has already narrowed wi to their own
+// projects, so reading the state of just those rows wins.
+//
+// Anything not explicitly Unrestricted counts as scoped, as in
+// announcementLeakGuardFor.
+func caseLikeStatePredicate(scope SearchScope, types []string, placeholder string, negate bool) string {
+	if scope.Unrestricted {
+		return caseLikeStateLookupClause(types, placeholder, negate)
+	}
+	return caseLikeStateJoinedClause(types, placeholder, negate)
+}
+
 // caseFieldPredicates returns the SQL conditions (no leading AND) and bound
 // arguments for f, numbering placeholders from argIdx, and the next free index.
+// scope only chooses how the state filter is written (caseLikeStatePredicate).
 //
-// Column notes: state is matched on caseLikeStateColumn (it exists on all five
-// case-like extension tables); severity (and, for an internal caller, a service request's), issue type,
+// Column notes: state is matched per extension table (all five case-like ones
+// have it); severity (and, for an internal caller, a service request's), issue type,
 // work state and escalation level live on "case" (migration 0023) and engagement type only on
 // engagement, so those narrow the result to those rows. escalationLevel matches
 // "case".current_escalation_level, the value the case detail shows. Labels are
 // UPPER_SNAKE_CASE in the enums and lowercase in the domain, hence ToUpper;
 // severity is the exception (S0..S4, see caseSeverityToEnum).
-func caseFieldPredicates(f caseFieldSet, argIdx int) ([]string, []any, int, error) {
+func caseFieldPredicates(f caseFieldSet, scope SearchScope, argIdx int) ([]string, []any, int, error) {
 	var preds []string
 	var args []any
 	add := func(clause string, val any) {
@@ -255,10 +331,10 @@ func caseFieldPredicates(f caseFieldSet, argIdx int) ([]string, []any, int, erro
 		add("wi.deployment_id = ANY($%d::uuid[])", f.DeploymentIDs)
 	}
 	if len(f.States) > 0 {
-		// See caseLikeStateLookupClause's own doc comment for why this is a
-		// targeted id lookup rather than caseLikeStateColumn's COALESCE.
+		// See caseLikeStatePredicate for why this is not caseLikeStateColumn's
+		// COALESCE.
 		placeholder := fmt.Sprintf("$%d::text[]", argIdx)
-		preds = append(preds, caseLikeStateLookupClause(f.Types, placeholder, false))
+		preds = append(preds, caseLikeStatePredicate(scope, f.Types, placeholder, false))
 		args = append(args, upper(len(f.States), func(i int) string { return string(f.States[i]) }))
 		argIdx++
 	}

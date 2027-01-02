@@ -280,7 +280,13 @@ func (r *userRepo) SearchUsers(ctx context.Context, req domain.SearchUsersReques
 	}
 
 	if len(req.Filters.Emails) > 0 {
-		where += fmt.Sprintf(" AND u.email = ANY($%d::text[])", argIdx)
+		// The match is exact. The lower() condition is implied by it and is there
+		// only because idx_user_email_lower (migration 0192) is the index on email.
+		// Callers size their page by the number of addresses, so matching whatever
+		// the case could return users they did not ask for. Postgres lower-cases
+		// both sides, so the two can never disagree on a letter.
+		where += fmt.Sprintf(" AND lower(u.email) = ANY(ARRAY(SELECT lower(e) FROM unnest($%d::text[]) e))"+
+			" AND u.email = ANY($%d::text[])", argIdx, argIdx)
 		filterArgs = append(filterArgs, req.Filters.Emails)
 		argIdx++
 	}

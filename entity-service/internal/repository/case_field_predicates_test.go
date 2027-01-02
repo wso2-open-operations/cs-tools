@@ -46,7 +46,7 @@ func TestCaseFieldPredicates(t *testing.T) {
 		EscalationLevels: []string{"3", "4"},
 		States:           []domain.CaseState{"open"},
 		DefaultTypes:     true,
-	}, 5)
+	}, SearchScope{Unrestricted: true}, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +64,13 @@ func TestCaseFieldPredicates(t *testing.T) {
 	}
 
 	// An anyOf branch with no types adds no type constraint of its own.
-	branch, _, _, _ := caseFieldPredicates(caseFieldSet{Severities: []domain.CaseSeverity{domain.CaseSeverityHigh}}, 1)
+	branch, _, _, _ := caseFieldPredicates(caseFieldSet{Severities: []domain.CaseSeverity{domain.CaseSeverityHigh}}, SearchScope{Unrestricted: true}, 1)
 	if len(branch) != 1 || strings.Contains(branch[0], "wi.type") {
 		t.Errorf("branch preds = %v, want only the severity predicate", branch)
 	}
 
 	// Nothing set: no predicates, index untouched.
-	none, noArgs, idx, _ := caseFieldPredicates(caseFieldSet{}, 3)
+	none, noArgs, idx, _ := caseFieldPredicates(caseFieldSet{}, SearchScope{Unrestricted: true}, 3)
 	if len(none) != 0 || len(noArgs) != 0 || idx != 3 {
 		t.Errorf("empty set produced %v %v %d", none, noArgs, idx)
 	}
@@ -79,7 +79,7 @@ func TestCaseFieldPredicates(t *testing.T) {
 	// ProjectIDs' own wi.project_id one -- a real, reported bug had this
 	// field accepted by the parser but silently dropped here, so an
 	// accountId+in filter matched every case regardless of account.
-	accountPreds, accountArgs, _, err := caseFieldPredicates(caseFieldSet{AccountIDs: []string{"acc-1"}}, 1)
+	accountPreds, accountArgs, _, err := caseFieldPredicates(caseFieldSet{AccountIDs: []string{"acc-1"}}, SearchScope{Unrestricted: true}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestCaseFieldPredicates(t *testing.T) {
 	}
 
 	// An invalid escalation id is rejected before it can reach SQL.
-	if _, _, _, err := caseFieldPredicates(caseFieldSet{EscalationLevels: []string{"9"}}, 1); err == nil {
+	if _, _, _, err := caseFieldPredicates(caseFieldSet{EscalationLevels: []string{"9"}}, SearchScope{Unrestricted: true}, 1); err == nil {
 		t.Error("escalation level 9 must be rejected")
 	}
 }
@@ -164,7 +164,7 @@ func TestCaseLikeStateLookupClause(t *testing.T) {
 
 func TestCaseFieldPredicates_SalesRegions(t *testing.T) {
 	// One text[] arg, lower-cased, matched against the already-joined account.
-	preds, args, next, err := caseFieldPredicates(caseFieldSet{SalesRegions: []string{"EMEA", "Apac"}}, 4)
+	preds, args, next, err := caseFieldPredicates(caseFieldSet{SalesRegions: []string{"EMEA", "Apac"}}, SearchScope{Unrestricted: true}, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,16 +180,110 @@ func TestCaseFieldPredicates_SalesRegions(t *testing.T) {
 	}
 
 	// Unset: no predicate, so absent behaves exactly as before.
-	none, noArgs, idx, _ := caseFieldPredicates(caseFieldSet{}, 2)
+	none, noArgs, idx, _ := caseFieldPredicates(caseFieldSet{}, SearchScope{Unrestricted: true}, 2)
 	if len(none) != 0 || len(noArgs) != 0 || idx != 2 {
 		t.Errorf("empty set produced %v %v %d", none, noArgs, idx)
 	}
 
 	// The anyOf branch builder carries the field across.
 	f := caseFieldSetFromGroup(domain.CaseFilterGroup{SalesRegions: []string{"EMEA"}})
-	branch, _, _, _ := caseFieldPredicates(f, 1)
+	branch, _, _, _ := caseFieldPredicates(f, SearchScope{Unrestricted: true}, 1)
 	if len(branch) != 1 || !strings.Contains(branch[0], "a.sales_region") {
 		t.Errorf("branch preds = %v, want the sales region predicate", branch)
+	}
+}
+
+// TestCaseLikeStateJoinedClause pins the scoped caller's form of the state
+// filter: the state of the rows caseSearchJoins already joined, for the same
+// types the lookup form covers and with the same answer for a row with no state.
+func TestCaseLikeStateJoinedClause(t *testing.T) {
+	got := caseLikeStateJoinedClause([]string{"case"}, "$3::text[]", false)
+	if want := `(COALESCE(c.state::TEXT = ANY($3::text[]), FALSE))`; got != want {
+		t.Errorf("one type = %s, want %s", got, want)
+	}
+	got = caseLikeStateJoinedClause([]string{"case", "engagement"}, "$1::text[]", true)
+	if want := `NOT (COALESCE(c.state::TEXT = ANY($1::text[]), FALSE) OR COALESCE(eng.state::TEXT = ANY($1::text[]), FALSE))`; got != want {
+		t.Errorf("two types negated = %s, want %s", got, want)
+	}
+	got = caseLikeStateJoinedClause([]string{"announcement"}, "$1::text[]", false)
+	if want := `(COALESCE(CASE WHEN ann.state::TEXT = 'CLOSE' THEN 'CLOSED' ELSE ann.state::TEXT END = ANY($1::text[]), FALSE))`; got != want {
+		t.Errorf("announcement = %s, want %s", got, want)
+	}
+
+	// No types means all five, and both forms must cover the same ones: each
+	// alias read has to be one caseSearchJoins provides.
+	got = caseLikeStateJoinedClause(nil, "$1::text[]", false)
+	for _, typ := range caseLikeStateLookupAllTypes {
+		col, ok := caseLikeStateJoinedColumns[typ]
+		if !ok || !strings.Contains(got, col) {
+			t.Errorf("type %q is not covered: %s", typ, got)
+		}
+	}
+	// A type the lookup knows but no join provides keeps its lookup, in both forms.
+	for typ := range caseLikeStateLookupTables {
+		if _, ok := caseLikeStateJoinedColumns[typ]; ok {
+			continue
+		}
+		lookup := caseLikeStateLookupClause([]string{typ}, "$1::text[]", false)
+		if got, want := caseLikeStateJoinedClause([]string{typ}, "$1::text[]", false), "("+lookup+")"; got != want {
+			t.Errorf("%s (in) = %s, want %s", typ, got, want)
+		}
+		if got, want := caseLikeStateJoinedClause([]string{typ}, "$1::text[]", true), "NOT ("+lookup+")"; got != want {
+			t.Errorf("%s (not in) = %s, want %s", typ, got, want)
+		}
+	}
+	for _, join := range []string{`"case" c ON`, "engagement eng ON", "service_request sr ON", "security_report_analysis sra ON", "announcement ann ON"} {
+		if !strings.Contains(caseSearchJoins, join) {
+			t.Errorf("caseSearchJoins lacks %q", join)
+		}
+	}
+
+	if got := caseLikeStateJoinedClause([]string{"incident"}, "$1::text[]", false); got != "FALSE" {
+		t.Errorf("non-case-like type (in) = %q, want FALSE", got)
+	}
+	if got := caseLikeStateJoinedClause([]string{"incident"}, "$1::text[]", true); got != "TRUE" {
+		t.Errorf("non-case-like type (not in) = %q, want TRUE", got)
+	}
+}
+
+// TestBuildCaseSearchWhereStateFilterByScope: every state filter of one search
+// (in, notIn, and inside an anyOf branch) takes the form its caller needs.
+func TestBuildCaseSearchWhereStateFilterByScope(t *testing.T) {
+	req := domain.SearchCasesRequest{Parsed: domain.ParsedCaseFilters{
+		Types:         []string{"case"},
+		States:        []domain.CaseState{"open"},
+		ExcludeStates: []domain.CaseState{"closed"},
+		OrGroups:      []domain.CaseFilterGroup{{Types: []string{"engagement"}, States: []domain.CaseState{"open"}}},
+	}}
+	lookups := []string{"wi.id = ANY(ARRAY(SELECT id FROM \"case\"", "NOT EXISTS (SELECT 1 FROM (SELECT id FROM \"case\"", "wi.id = ANY(ARRAY(SELECT id FROM engagement"}
+	joined := []string{"AND (COALESCE(c.state::TEXT = ANY(", "AND NOT (COALESCE(c.state::TEXT = ANY(", "AND (COALESCE(eng.state::TEXT = ANY("}
+
+	for _, tc := range []struct {
+		name         string
+		scope        SearchScope
+		want, absent []string
+	}{
+		{"internal", SearchScope{Unrestricted: true}, lookups, joined},
+		{"external", SearchScope{ViewerEmail: "jane.doe@example.com"}, joined, lookups},
+		{"zero scope counts as scoped", SearchScope{}, joined, lookups},
+	} {
+		where, args, next, err := buildCaseSearchWhere(req, tc.scope)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(args) != 5 || next != 6 {
+			t.Errorf("%s: %d args, next %d, want 5 and 6", tc.name, len(args), next)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(where, w) {
+				t.Errorf("%s: missing %q in %s", tc.name, w, where)
+			}
+		}
+		for _, a := range tc.absent {
+			if strings.Contains(where, a) {
+				t.Errorf("%s: unexpected %q in %s", tc.name, a, where)
+			}
+		}
 	}
 }
 
@@ -238,7 +332,7 @@ func TestCaseLikeStateLookupUsesTheColumnNotACast(t *testing.T) {
 // severity, in which case it matches the case-or-service-request column.
 func TestCaseFieldPredicates_SeverityColumn(t *testing.T) {
 	set := caseFieldSet{Severities: []domain.CaseSeverity{domain.CaseSeverityHigh}}
-	external, _, _, _ := caseFieldPredicates(set, 1)
+	external, _, _, _ := caseFieldPredicates(set, SearchScope{}, 1)
 	if len(external) != 1 || !strings.HasPrefix(external[0], "c.severity = ANY(") || strings.Contains(external[0], "sr.") {
 		t.Errorf("default column predicate = %v, want c.severity only", external)
 	}
@@ -252,7 +346,7 @@ func TestCaseFieldPredicates_SeverityColumn(t *testing.T) {
 	} {
 		scope, wantInternal := tc.scope, tc.wantInternal
 		set.SeverityColumn = severityColumnFor(scope)
-		got, _, _, _ := caseFieldPredicates(set, 1)
+		got, _, _, _ := caseFieldPredicates(set, scope, 1)
 		has := strings.Contains(got[0], "sr.severity")
 		if has != wantInternal {
 			t.Errorf("scope %+v: predicate %q includes sr.severity = %v, want %v", scope, got[0], has, wantInternal)

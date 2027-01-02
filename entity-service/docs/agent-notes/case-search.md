@@ -228,14 +228,27 @@ UNION ALL ...))` lookup (an anti-join, `NOT EXISTS (SELECT 1 FROM (<the same
 UNION ALL>) excluded WHERE excluded.id = wi.id)`, for `notIn`), scoped to exactly
 the type(s) the request's own `type` filter already named -- every dashboard
 widget's case search is, in practice, a `{type}` filter alongside a `{state}`
-filter, so this lets the planner use that type's own existing state index
-(e.g. `idx_case_state`) and skip the other four extension-table joins
-entirely, instead of joining everything and filtering after. Falls back to
+filter, so this reads just that type's table once and skips the other four
+extension-table joins entirely, instead of joining everything and filtering
+after. Falls back to
 checking every case-like type (same coverage as the `COALESCE` it replaces)
 whenever the request names no type of its own -- the `DefaultTypes` case, and
 any `anyOf` branch that doesn't narrow `type` itself. The `SELECT` list's own
 display column still reads `caseLikeStateColumn` as before; only the
 `WHERE`-clause matching changed.
+
+**Only an internal caller gets the lookup; a scoped one filters on the joined
+rows.** `caseLikeStatePredicate` picks the form from `SearchScope.Unrestricted`,
+for `in`, `notIn` and the `anyOf` branches. The lookup reads a whole extension
+table through its row-level security policy. For an internal caller the policy is
+decided once; for a customer it probes `work_item` for every row of the table,
+whatever their own projects hold. `viewerProjectHint` has already narrowed `wi` to
+those projects, so `caseLikeStateJoinedClause` reads the state of the extension
+rows `caseSearchJoins` joined for them. The two forms select the same rows,
+including an item with no state (`notIn` keeps it) and an item whose extension row
+belongs to another type (it checks the requested types' tables, as the lookup
+does, not `caseLikeOwnStateColumn`). Every query that uses `buildCaseSearchWhere`
+must therefore carry `caseSearchJoins`, counts included.
 
 **Wrapped in `ARRAY(...)` rather than used as a bare `wi.id [NOT ]IN (...)`
 subquery.** Confirmed against real production-volume data that the `ARRAY`
@@ -260,9 +273,11 @@ anti-join is an exact negation of `= ANY` here, with no three-valued-logic
 subtlety to account for.
 
 **Each enum-typed branch compares the state column, not `state::TEXT`.**
-Casting the column hides it from its index (`idx_case_state`), so
-`state::TEXT = ANY($n::text[])` was a sequential scan of `"case"` on every
-state-filtered search. The bound list stays `text[]` and is turned into the
+That saves a cast per row. It does not get the service an index condition on
+`idx_case_state`: `"case"` is under row-level security and enum equality is not
+leakproof, so for the service's role the state is checked after the policy. Only a
+role that bypasses row-level security (a superuser running `EXPLAIN`) gets that
+plan, which is what the index-only figures below show. The bound list stays `text[]` and is turned into the
 table's own enum by keeping only the labels that enum has
 (`caseLikeEnumStateList`: `ARRAY(SELECT s FROM unnest(enum_range(NULL::case_state_enum))
 s WHERE s::TEXT = ANY($n))`), so a label the enum does not know matches nothing,
