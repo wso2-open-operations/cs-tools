@@ -338,7 +338,7 @@ export function usePublishAnnouncementRequest(
 
     const allProjectIds = current.resolvedProjectIds ?? [];
     if (allProjectIds.length === 0) {
-      showError("This current has no resolved audience to publish to.");
+      showError("This request has no resolved audience to publish to.");
       return;
     }
     const pendingProjectIds = allProjectIds.filter((id) => !ledger.succeeded.includes(id));
@@ -387,15 +387,15 @@ export function usePublishAnnouncementRequest(
     // below, since a retry here is exactly for the case where the fan-out
     // fully succeeded last time but *that* call failed. Returning early
     // instead (as this used to) left that state permanently stuck: nothing
-    // was ever outstanding to retry, yet the current was never marked
+    // was ever outstanding to retry, yet the request was never marked
     // published either.
     // Case ids for THIS call's /publish body: whatever succeeded in earlier
-    // attempts (the closure's own ledger.caseIds, read once at call
-    // start same as ledger.succeeded above) plus whatever the fan-out
+    // attempts (the ledger read after the claim, taken once at the
+    // start of this call, like ledger.succeeded above) plus whatever the fan-out
     // below adds — never read back from state after setting it, since
     // React state updates aren't visible synchronously within this same
     // function body.
-    const caseIdsForPublish: Record<string, string> = { ...caseIdByProjectId };
+    const caseIdsForPublish: Record<string, string> = { ...ledger.caseIds };
 
     if (pendingProjectIds.length > 0) {
       setProgress({ completed: 0, total: pendingProjectIds.length });
@@ -500,7 +500,7 @@ export function usePublishAnnouncementRequest(
       // own bookkeeping row failed to flip, so this must not imply the send
       // itself needs retrying (it would duplicate every case).
       showError(
-        "Every project received the announcement, but marking the current published failed. Try again — it won't resend the cases.",
+        "Every project received the announcement, but marking the request published failed. Try again — it won't resend the cases.",
       );
     } finally {
       setPublishing(false);

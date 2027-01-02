@@ -170,6 +170,9 @@ describe("usePublishAnnouncementRequest — publish claim", () => {
 
     expect(postCaseMutateAsyncMock).toHaveBeenCalledTimes(1);
     expect(postCaseMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p-2" }));
+    // The published list keeps the case the other session created.
+    const publishCall = postMock.mock.calls.find((c) => String(c[0]).endsWith("/publish"));
+    expect([...publishCall![1].caseIds].sort()).toEqual(["case-1", "case-2"]);
   });
 
   it("sends the text of the request the claim returns", async () => {
