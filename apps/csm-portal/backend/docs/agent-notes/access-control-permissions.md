@@ -67,7 +67,7 @@ narrower role for the same people.
   value is in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` (comma-separated `subscriptionType`
   values -- entity-service's `IncidentProjectRef.SubscriptionType`, itself derived from
   `project_type.name`; see that repo's own `CLAUDE.md` for the mapping -- loaded by
-  `loadProductTeamRestrictedProjectTypes` in `main.go`, same shape/no-committed-default posture as
+  `loadProductTeamRestrictedProjectTypes` in `config_loaders.go`, same shape/no-committed-default posture as
   `CSM_ANNOUNCEMENT_EXCLUDED_PROJECT_KEYS`). A `cs_engineer`/`admin` caller (`hasFullWrite`) is never
   restricted, whatever this list contains. Unset/empty means nobody is restricted — the opt-in
   default, not a lockout. **The real-world value this is configured with today is
@@ -109,7 +109,7 @@ two different mechanisms, because the feature isn't backed by its own exclusive 
 
 - **`/products/vulnerabilities/search` and `/products/vulnerabilities/{id}`** are genuinely
   Security-Center-exclusive, so they're gated the ordinary way: `route(..., handler.PermViewSecurityCenter, ...)`
-  in `cmd/server/main.go`. `PermViewSecurityCenter` is held by `cs_engineer`/`admin`/`comment_updater`/
+  in `cmd/server/routes_products.go`. `PermViewSecurityCenter` is held by `cs_engineer`/`admin`/`comment_updater`/
   `security_team` only — `viewer` does not hold it, and reading these two routes is unaffected by the
   API-only change below.
 - **`POST /cases/search`** is the shared, generic case-search endpoint every case-type tab uses

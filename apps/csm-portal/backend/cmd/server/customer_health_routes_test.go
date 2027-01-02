@@ -17,7 +17,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -30,7 +29,7 @@ import (
 // dashboard (the handler tests would still pass), and the new permission put on
 // some other viewer route would widen it past the Viewer audience.
 func TestCustomerHealthRoutePermissions(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := readRouteSources()
 	if err != nil {
 		t.Fatal(err)
 	}

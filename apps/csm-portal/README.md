@@ -318,7 +318,7 @@ service, with only the component you are editing running on the host).
 
 | Component | Command (from the component directory) | Details |
 |---|---|---|
-| CSM backend | `cp .env.example .env`, fill it in, then `go run ./cmd/server/main.go` (listens on `:8080`) | [`backend/README.md`](./backend/README.md) |
+| CSM backend | `cp .env.example .env`, fill it in, then `go run ./cmd/server` (listens on `:8080`) | [`backend/README.md`](./backend/README.md) |
 | CSM webapp | `pnpm install`, `cp public/config.js.example public/config.js`, edit it, then `pnpm run dev` (serves on `:3001`) | [`webapp/README.md`](./webapp/README.md) |
 | CSM webapp, fully local | `pnpm run dev:local`: the Vite dev server acts as the gateway, pointing at a mock identity provider on `:9100` and a backend on `:8080` | [`webapp/README.md`](./webapp/README.md#local-full-stack-mode-sandboxed-dev) |
 | entity-service | `cp .env.example .env`, fill in the database settings, then `go run cmd/api/main.go` (listens on `:8080`, health on `:8081`) | [`entity-service/README.md`](../../entity-service/README.md) |
