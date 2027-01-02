@@ -108,6 +108,10 @@ type SearchScope struct {
 	// reads that show a project is suspended), plus RESTRICTED on a write. Row level
 	// security must then leave them out too: see viewerProjectIDsStatement.
 	ExcludedClosureStates []string
+	// HideSecurityCases leaves the cases whose issue type is security or
+	// compliance out of everything the caller reads or changes (migration
+	// 100039). Set for a CSM portal user without a role allowed to see them.
+	HideSecurityCases bool
 }
 
 // scopePredicate is the single place the "row belongs to one of the caller's

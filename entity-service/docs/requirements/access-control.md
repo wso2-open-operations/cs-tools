@@ -202,6 +202,15 @@ error. A new route that forgets to carry an identity therefore fails closed.
 **USR-153** The user table, roles, teams and team membership are **not** protected this
 way (see 10.2).
 
+**USR-154** A CSM portal user who holds none of the roles allowed to see security and
+compliance cases (CS engineer, admin, CS lead, security team) shall not see a case whose
+issue type is security or compliance: not in a list, not by its id, and not its comments,
+attachments, activity or other records. The CSM portal backend asks for this on every call
+it makes for such a user; no other caller is affected. The exception is an account owner: a user
+named as customer success manager, technical owner, secondary technical owner, account manager or
+renewal account manager on the case's account (an active internal user, matched by email) still sees
+that account's security and compliance cases.
+
 ## 9. Where each "admin only" decision is made
 
 An "admin" feature is gated in one of three ways. They are different on purpose; this

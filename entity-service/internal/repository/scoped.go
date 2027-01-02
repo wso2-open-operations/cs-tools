@@ -100,6 +100,8 @@ func WithSystemIdentity(ctx context.Context) context.Context {
 	// Escalating must not erase who is acting: the audit log names that person.
 	if previous, ok := CallerIdentityFromContext(ctx); ok {
 		scope.AuditActor = previous.auditActor()
+		// Escalating must not widen what a restricted caller can see.
+		scope.HideSecurityCases = previous.HideSecurityCases
 	}
 	return WithCallerIdentity(ctx, scope)
 }
@@ -208,7 +210,7 @@ func queueIdentity(batch *pgx.Batch, scope SearchScope) {
 	// app.is_internal_staff rides in the same statement (no extra round trip):
 	// see isInternalStaffArg. So does app.via_customer_portal, which hides
 	// internal work items from the customer portal (migration 100032).
-	batch.Queue("SELECT set_config('app.is_internal', $1, true), set_config('app.is_internal_staff', $2, true), set_config('app.via_customer_portal', $3, true)", isInternal, isInternalStaffArg(scope), strconv.FormatBool(scope.ViaCustomerPortal))
+	batch.Queue("SELECT set_config('app.is_internal', $1, true), set_config('app.is_internal_staff', $2, true), set_config('app.via_customer_portal', $3, true), set_config('app.hide_security_cases', $4, true)", isInternal, isInternalStaffArg(scope), strconv.FormatBool(scope.ViaCustomerPortal), strconv.FormatBool(scope.HideSecurityCases))
 	// app.audit_actor rides in the same statement (no extra round trip): see
 	// SearchScope.AuditActor.
 	batch.Queue("SELECT set_config('app.viewer_email', $1, true), set_config('app.audit_actor', $2, true)", viewerEmail, scope.auditActor())
