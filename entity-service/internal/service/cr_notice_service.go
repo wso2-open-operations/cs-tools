@@ -95,7 +95,7 @@ var crApprovalStates = map[string]struct {
 	// group is the WSO2 approval group whose members are notified. Empty for
 	// a customer-audience branch.
 	group string
-	// suffix completes "[WSO2 Support] [CR]...(<number>) <suffix>".
+	// suffix completes "[Choreo Labs Support] [CR]...(<number>) <suffix>".
 	suffix string
 }{
 	"ASSESS":            {events.CRAudienceInternal, "Devops Approval", "Request for Approval - Implementation"},
@@ -396,21 +396,21 @@ func crSnapshotString(snap map[string]any, key string) string {
 // original's verbatim: the internal subflow interpolated the owning team, the
 // customer one did not.
 //
-//	internal: [WSO2 Support] [CR][Choreo] (CHG0031234) Request for approval - Review
-//	customer: [WSO2 Support] [CR] (CHG0031234) Request for approval - Customer Review
+//	internal: [Choreo Labs Support] [CR][Choreo] (CHG0031234) Request for approval - Review
+//	customer: [Choreo Labs Support] [CR] (CHG0031234) Request for approval - Customer Review
 func crSubject(number, suffix, team string) string {
 	teamPart := ""
 	if team != "" {
 		teamPart = "[" + team + "]"
 	}
-	return fmt.Sprintf("[WSO2 Support] [CR]%s (%s) %s", teamPart, number, suffix)
+	return fmt.Sprintf("[Choreo Labs Support] [CR]%s (%s) %s", teamPart, number, suffix)
 }
 
-// crPlanDateSubject renders "[WSO2 Support] [CR] (<number>) <suffix>". The
+// crPlanDateSubject renders "[Choreo Labs Support] [CR] (<number>) <suffix>". The
 // plan-date notices never carry the owning team, unlike the internal approval
 // ones -- not an oversight, it is what the originals do.
 func crPlanDateSubject(number, suffix string) string {
-	return fmt.Sprintf("[WSO2 Support] [CR] (%s) %s", number, suffix)
+	return fmt.Sprintf("[Choreo Labs Support] [CR] (%s) %s", number, suffix)
 }
 
 // crTeamFromGitReference derives the owning team the internal subflow put in

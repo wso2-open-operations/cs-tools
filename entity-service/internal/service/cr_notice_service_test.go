@@ -100,11 +100,11 @@ func TestApprovalNotice_StateTable(t *testing.T) {
 		group    string
 		subject  string
 	}{
-		{"ASSESS", events.CRAudienceInternal, "Devops Approval", "[WSO2 Support] [CR][MS] (CHG0031234) Request for Approval - Implementation"},
-		{"AUTHORIZE", events.CRAudienceInternal, "CAB Approval", "[WSO2 Support] [CR][MS] (CHG0031234) Request for CAB approval - Authorize"},
-		{"REVIEW", events.CRAudienceInternal, "Devops Review", "[WSO2 Support] [CR][MS] (CHG0031234) Request for approval - Review"},
-		{"CUSTOMER_APPROVAL", events.CRAudienceCustomer, "", "[WSO2 Support] [CR] (CHG0031234) Request for Approval - Implementation"},
-		{"CUSTOMER_REVIEW", events.CRAudienceCustomer, "", "[WSO2 Support] [CR] (CHG0031234) Request for approval - Customer Review"},
+		{"ASSESS", events.CRAudienceInternal, "Devops Approval", "[Choreo Labs Support] [CR][MS] (CHG0031234) Request for Approval - Implementation"},
+		{"AUTHORIZE", events.CRAudienceInternal, "CAB Approval", "[Choreo Labs Support] [CR][MS] (CHG0031234) Request for CAB approval - Authorize"},
+		{"REVIEW", events.CRAudienceInternal, "Devops Review", "[Choreo Labs Support] [CR][MS] (CHG0031234) Request for approval - Review"},
+		{"CUSTOMER_APPROVAL", events.CRAudienceCustomer, "", "[Choreo Labs Support] [CR] (CHG0031234) Request for Approval - Implementation"},
+		{"CUSTOMER_REVIEW", events.CRAudienceCustomer, "", "[Choreo Labs Support] [CR] (CHG0031234) Request for approval - Customer Review"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.state, func(t *testing.T) {
@@ -295,7 +295,7 @@ func TestPlanDate_ADeclineSendsTheSameNoticeAsADifferentTime(t *testing.T) {
 	if got.Kind != events.CRPlanDateRejected || got.Audience != events.CRAudienceCustomer {
 		t.Errorf("kind / audience = %q / %q, want the customers' Disagree notice (%q)", got.Kind, got.Audience, events.CRPlanDateRejected)
 	}
-	if got.Subject != "[WSO2 Support] [CR] (CHG0031234) Reject the proposed plan start date" {
+	if got.Subject != "[Choreo Labs Support] [CR] (CHG0031234) Reject the proposed plan start date" {
 		t.Errorf("subject = %q", got.Subject)
 	}
 	// No time of the conversation is in what is sent, whatever the row change said.
@@ -346,7 +346,7 @@ func TestPlanDate_CustomerProposedNotifiesInternalGroup(t *testing.T) {
 	if got.Kind != events.CRPlanDateCustomerProposed {
 		t.Errorf("kind = %q, want %q", got.Kind, events.CRPlanDateCustomerProposed)
 	}
-	if got.Subject != "[WSO2 Support] [CR] (CHG0031234) Customer has updated the plan start date" {
+	if got.Subject != "[Choreo Labs Support] [CR] (CHG0031234) Customer has updated the plan start date" {
 		t.Errorf("subject = %q", got.Subject)
 	}
 }
