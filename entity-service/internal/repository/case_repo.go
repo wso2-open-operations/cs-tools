@@ -3115,7 +3115,7 @@ func buildCaseSearchWhere(req domain.SearchCasesRequest, scope SearchScope) (str
 		IssueTypes: req.Parsed.IssueTypes, EngagementTypes: req.Parsed.EngagementTypes, WorkStates: req.Parsed.WorkStates,
 		EscalationLevels: req.Parsed.EscalationLevels, Tags: req.Parsed.Tags, ExcludeTags: req.Parsed.ExcludeTags,
 		DefaultTypes: true,
-	}, argIdx)
+	}, scope, argIdx)
 	if err != nil {
 		return "", nil, argIdx, err
 	}
@@ -3221,15 +3221,15 @@ func buildCaseSearchWhere(req domain.SearchCasesRequest, scope SearchScope) (str
 		argIdx++
 	}
 	// state notIn: a row with no state satisfies it (the inverse of state in).
-	// See caseLikeStateLookupClause's own doc comment for why this is a
-	// targeted id lookup rather than caseLikeStateColumn's COALESCE.
+	// See caseLikeStatePredicate for why this is not caseLikeStateColumn's
+	// COALESCE.
 	if len(req.Parsed.ExcludeStates) > 0 {
 		states := make([]string, len(req.Parsed.ExcludeStates))
 		for i, st := range req.Parsed.ExcludeStates {
 			states[i] = strings.ToUpper(string(st))
 		}
 		placeholder := fmt.Sprintf("$%d::text[]", argIdx)
-		where += " AND " + caseLikeStateLookupClause(req.Parsed.Types, placeholder, true)
+		where += " AND " + caseLikeStatePredicate(scope, req.Parsed.Types, placeholder, true)
 		filterArgs = append(filterArgs, states)
 		argIdx++
 	}
@@ -3428,7 +3428,7 @@ func buildCaseSearchWhere(req domain.SearchCasesRequest, scope SearchScope) (str
 	if len(req.Parsed.OrGroups) > 0 {
 		branches := make([]string, 0, len(req.Parsed.OrGroups))
 		for _, g := range req.Parsed.OrGroups {
-			preds, branchArgs, next, err := caseFieldPredicates(caseFieldSetFromGroup(g), argIdx)
+			preds, branchArgs, next, err := caseFieldPredicates(caseFieldSetFromGroup(g), scope, argIdx)
 			if err != nil {
 				return "", nil, argIdx, err
 			}
