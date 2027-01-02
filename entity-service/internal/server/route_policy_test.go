@@ -31,7 +31,7 @@ import (
 
 // maxUnclassifiedRoutes is the ceiling on PolicyUnclassified entries. It is
 // the count at the time the registry was added and may only be lowered.
-const maxUnclassifiedRoutes = 99
+const maxUnclassifiedRoutes = 71
 
 // guardPolicies maps each router-level authorization guard to the one policy
 // a route wrapped in it must declare.

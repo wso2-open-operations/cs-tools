@@ -449,7 +449,7 @@ does not read.
 | `AUTH_ADMIN_ROLES` | No | none | Comma-separated token roles that make a caller a portal admin for the team-schedule admin actions and case-alert settings. Use the same value as the CSM portal backend. Unset means nobody is an admin. | `<admin-role>` |
 | `M2M_CLIENT_IDS` | No | none | Comma-separated client ids of machine-to-machine callers granted unrestricted access to every project and case. | `<service-client-id-1>,<service-client-id-2>` |
 | `CSM_PORTAL_BACKEND_CLIENT_ID` | No | none | Client id of the internal portal backend. Unrestricted only when the forwarded user's email is in `CSM_PORTAL_USER_DOMAIN`; otherwise refused (403). Set together with `CSM_PORTAL_USER_DOMAIN`. Must differ from `CUSTOMER_PORTAL_BACKEND_CLIENT_ID`. | `<portal-backend-client-id>` |
-| `CSM_PORTAL_USER_DOMAIN` | No | none | Email domain for internal users (a leading `@` is stripped). Set together with `CSM_PORTAL_BACKEND_CLIENT_ID`. | `example.com` |
+| `CSM_PORTAL_USER_DOMAIN` | No | none | Email domain for internal users (a leading `@` is stripped). Set together with `CSM_PORTAL_BACKEND_CLIENT_ID`. Without the pair, a user record is not created at first sign-in: add internal users beforehand. | `example.com` |
 | `CUSTOMER_PORTAL_BACKEND_CLIENT_ID` | No | none | Client id of the customer portal backend. Always resolved from the forwarded user token and never trusted unconditionally. Do not also list it in `M2M_CLIENT_IDS`. | `<customer-portal-client-id>` |
 | `CS_ENGINEER_ROLE` | No | none | Role name marking a comment author as a support engineer, used to complete the response SLA. Unset skips that check. | `<engineer-role>` |
 

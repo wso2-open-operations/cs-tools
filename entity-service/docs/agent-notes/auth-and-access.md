@@ -121,7 +121,9 @@ not one shared allow-list -- see `AccessClientConfig`'s own doc comment:
   `CSM_PORTAL_USER_DOMAIN`, singular): `apps/csm-portal/backend`'s client id,
   unrestricted only with a matching-domain forwarded user email -- see the
   decision table above. Must be set together or not at all
-  (`config.Validate`).
+  (`config.Validate`). Without the pair a staff caller resolves from their own
+  `user` row, so first-login provisioning (`POST /users` for a caller with no
+  row) is refused and internal users must be added beforehand.
 - **`CustomerPortalBackendClientID`** (`CUSTOMER_PORTAL_BACKEND_CLIENT_ID`,
   singular): `apps/customer-portal/backend`'s client id, checked FIRST and
   always resolved from the forwarded user token -- this is the structural fix

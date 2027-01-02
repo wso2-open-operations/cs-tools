@@ -24,6 +24,7 @@ import (
 // and dashboards, membership registration, and the team and group routes.
 func registerUserRoutes(mux *http.ServeMux, d routeDeps) {
 	var (
+		accessSvc                       = d.accessSvc
 		userHandler                     = d.userHandler
 		savedFilterViewHandler          = d.savedFilterViewHandler
 		customDashboardHandler          = d.customDashboardHandler
@@ -79,12 +80,15 @@ func registerUserRoutes(mux *http.ServeMux, d routeDeps) {
 		mux.HandleFunc("POST /users/me/memberships/register", membershipRegistrationHandler.RegisterInvitedMemberships)
 	}
 
-	mux.HandleFunc("GET /users/{id}", userHandler.GetUser)
+	// The by-id reads and create belong to the internal portal backend.
+	// POST /users/search is shared with the customer portal backend, which
+	// resolves watch-list emails with it.
+	mux.HandleFunc("GET /users/{id}", internalOnly(accessSvc, userHandler.GetUser))
 	mux.HandleFunc("GET /users/me", userHandler.GetMe)
 	mux.HandleFunc("PATCH /users/me", userHandler.PatchMe)
 	mux.HandleFunc("POST /users/search", userHandler.SearchUsers)
-	mux.HandleFunc("POST /users/by-ids", userHandler.GetUsersByIDs)
-	mux.HandleFunc("POST /users", userHandler.CreateUser)
+	mux.HandleFunc("POST /users/by-ids", internalOnly(accessSvc, userHandler.GetUsersByIDs))
+	mux.HandleFunc("POST /users", internalOnly(accessSvc, userHandler.CreateUser))
 	mux.HandleFunc("PATCH /users/{id}", userHandler.UpdateUser)
 	if teamHandler != nil {
 		mux.HandleFunc("GET /teams/{id}/members", teamHandler.GetTeamMembers)

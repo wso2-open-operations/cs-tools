@@ -114,8 +114,8 @@ var routePoliciesProjects = routePolicyTable{
 	"PATCH /teams/{id}":                                         {Policy: PolicyServiceChecked, Note: "RequireInternalCaller in teamService.UpdateTeam"},
 	"POST /teams/{id}/lead":                                     {Policy: PolicyServiceChecked, Note: "RequireInternalCaller in teamService.AssignTeamLead"},
 	"GET /teams/{id}/members":                                   {Policy: PolicyUnclassified},
-	"POST /users":                                               {Policy: PolicyUnclassified},
-	"POST /users/by-ids":                                        {Policy: PolicyUnclassified},
+	"POST /users":                                               {Policy: PolicyInternal},
+	"POST /users/by-ids":                                        {Policy: PolicyInternal},
 	"GET /users/me":                                             {Policy: PolicyUnclassified},
 	"PATCH /users/me":                                           {Policy: PolicyUnclassified},
 	"GET /users/me/dashboards":                                  {Policy: PolicyServiceChecked, Note: "customDashboardService.currentUserID resolves the calling user from the user token; the repository call is keyed by that user id"},
@@ -140,6 +140,6 @@ var routePoliciesProjects = routePolicyTable{
 	"POST /users/me/shared-dashboards/link":                     {Policy: PolicyServiceChecked, Note: "dashboardCallerID in customDashboardLinkService.OpenLink: resolves the calling user from the user token; the repository call is keyed by that user id"},
 	"GET /users/me/shared-dashboards/{id}":                      {Policy: PolicyServiceChecked, Note: "dashboardCallerID in customDashboardShareService.GetSharedWithMe: resolves the calling user from the user token; the repository call is keyed by that user id"},
 	"POST /users/search":                                        {Policy: PolicyUnclassified},
-	"GET /users/{id}":                                           {Policy: PolicyUnclassified},
+	"GET /users/{id}":                                           {Policy: PolicyInternal},
 	"PATCH /users/{id}":                                         {Policy: PolicyUnclassified},
 }
