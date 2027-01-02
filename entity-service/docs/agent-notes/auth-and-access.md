@@ -164,7 +164,9 @@ migration `100039` reads it: `work_item.is_security_compliance` (kept true to `c
 `case.issue_type` are hidden by RESTRICTIVE policies, and so is every table that hangs off a work item (`comment`, `work_item_activity`, `case_attachment`,
 `work_item_watcher`, ...), because their permissive policies let an internal session through without looking at `work_item`. A new table that holds a work
 item id and has row level security must be added to the list in that migration. `WithSystemIdentity` keeps the flag, so escalating inside a request does not
-widen it. The backend decides who may see these cases (`PermViewSecurityComplianceCases`), so the roles are not configured here. A hidden caller cannot make a case
+widen it. The backend decides who may see these cases (`PermViewSecurityComplianceCases`), so the roles are not configured here. An account owner is let through for their own accounts' cases:
+`viewer_owns_project` (same migration) matches `app.viewer_email` to the five owner columns of the project's account (active INTERNAL user, account not deleted, project active), and both
+hiding policies call it. A hidden caller who is not the owner cannot make a case
 security or compliance (the trigger's update is refused). Tables without row level security (`sla`, `work_item_feedback`, ...) are not covered; they are reached through the case.
 
 ### Row level security and code without a request

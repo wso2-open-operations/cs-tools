@@ -15,13 +15,18 @@
 -- under the License.
 
 -- Hides the cases whose issue type is security or compliance from a CSM portal
--- user who may not see them.
+-- user who may not see them, unless they own the case's account.
 --
 -- The CSM portal backend sends x-hide-security-cases for such a user, and the
 -- service turns it into app.hide_security_cases (SearchScope.HideSecurityCases).
 -- Only that session setting hides anything: every other caller, the customer
 -- portal, the jobs and the ServiceNow sync included, never sets it and sees what
 -- it saw before.
+--
+-- A hidden user who is named in an owner column of the case's account (customer
+-- success manager, technical owner, secondary technical owner, account manager,
+-- renewal account manager; an active INTERNAL user matched by email) still sees
+-- that account's security and compliance cases (viewer_owns_project below).
 --
 -- 1. work_item.is_security_compliance copies "case".issue_type = SECURITY_OR_COMPLIANCE
 --    onto the work item, so work_item's policy needs no lookup into "case" (which
@@ -32,7 +37,8 @@
 --    backfill below covers the existing rows.
 --
 -- 2. work_item_security_compliance_hidden and case_security_compliance_hidden are
---    RESTRICTIVE: ANDed with the permissive policies, for every command.
+--    RESTRICTIVE: ANDed with the permissive policies, for every command. Each lets
+--    the row through for an owner of its project.
 --
 -- 3. The tables that hang off a work item get a restrictive policy of their own
 --    (the list in the DO block below). Their permissive policies let an internal
@@ -47,9 +53,9 @@
 -- security or compliance case: one from the backfill, and one beside the create
 -- or issue type change that the trigger follows.
 --
--- A hidden caller cannot create a security or compliance case, or change a case's
--- issue type to it: the trigger's update is refused by the policy. Such a caller
--- holds no write role in the CSM portal anyway.
+-- A hidden caller who does not own the project cannot create a security or
+-- compliance case, or change a case's issue type to it: the trigger's update is
+-- refused by the policy.
 --
 -- Safe to re-run.
 BEGIN;
@@ -96,6 +102,27 @@ WHERE c.id = wi.id
 
 SELECT set_config('app.is_internal', '', false);
 
+-- True when the session's viewer (app.viewer_email) is an account owner of the
+-- project. Read through the session's own row-level security, which an internal
+-- CSM portal session passes on these tables.
+CREATE OR REPLACE FUNCTION viewer_owns_project(p_project_id UUID)
+RETURNS BOOLEAN AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM project p
+        JOIN account a ON a.id = p.account_id
+        JOIN "user" u ON u.id IN (a.customer_success_manager_id, a.technical_owner_id,
+                                  a.secondary_technical_owner_id, a.account_manager_id,
+                                  a.renewal_account_manager_id)
+        WHERE p.id = p_project_id
+          AND p.is_active IS DISTINCT FROM FALSE
+          AND a.deleted_on IS NULL
+          AND u.user_type::TEXT = 'INTERNAL'
+          AND u.is_active IS DISTINCT FROM FALSE
+          AND LOWER(u.email) = LOWER(NULLIF(current_setting('app.viewer_email', true), ''))
+    );
+$$ LANGUAGE sql STABLE;
+
 DROP POLICY IF EXISTS work_item_security_compliance_hidden ON work_item;
 CREATE POLICY work_item_security_compliance_hidden ON work_item
   AS RESTRICTIVE
@@ -103,10 +130,12 @@ CREATE POLICY work_item_security_compliance_hidden ON work_item
   USING (
     is_security_compliance IS NOT TRUE
     OR (SELECT COALESCE(current_setting('app.hide_security_cases', true), '') <> 'true')
+    OR viewer_owns_project(project_id)
   )
   WITH CHECK (
     is_security_compliance IS NOT TRUE
     OR (SELECT COALESCE(current_setting('app.hide_security_cases', true), '') <> 'true')
+    OR viewer_owns_project(project_id)
   );
 
 DROP POLICY IF EXISTS case_security_compliance_hidden ON "case";
@@ -116,10 +145,12 @@ CREATE POLICY case_security_compliance_hidden ON "case"
   USING (
     issue_type IS DISTINCT FROM 'SECURITY_OR_COMPLIANCE'
     OR (SELECT COALESCE(current_setting('app.hide_security_cases', true), '') <> 'true')
+    OR viewer_owns_project((SELECT wi.project_id FROM work_item wi WHERE wi.id = "case".id))
   )
   WITH CHECK (
     issue_type IS DISTINCT FROM 'SECURITY_OR_COMPLIANCE'
     OR (SELECT COALESCE(current_setting('app.hide_security_cases', true), '') <> 'true')
+    OR viewer_owns_project((SELECT wi.project_id FROM work_item wi WHERE wi.id = "case".id))
   );
 
 -- Tables that hold a work item id and already have row-level security:

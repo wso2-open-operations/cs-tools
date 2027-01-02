@@ -206,7 +206,10 @@ way (see 10.2).
 compliance cases (CS engineer, admin, CS lead, security team) shall not see a case whose
 issue type is security or compliance: not in a list, not by its id, and not its comments,
 attachments, activity or other records. The CSM portal backend asks for this on every call
-it makes for such a user; no other caller is affected.
+it makes for such a user; no other caller is affected. The exception is an account owner: a user
+named as customer success manager, technical owner, secondary technical owner, account manager or
+renewal account manager on the case's account (an active internal user, matched by email) still sees
+that account's security and compliance cases.
 
 ## 9. Where each "admin only" decision is made
 

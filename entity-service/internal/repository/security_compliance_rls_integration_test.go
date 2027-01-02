@@ -78,6 +78,8 @@ func seedSecurityCaseFixture(t *testing.T) (*repository.Scoped, repository.CaseR
 		{`INSERT INTO deployment (id, created_on, updated_on, created_by, updated_by, number, name, is_active, project_id) VALUES ($1, $2, $2, 't', 't', 'SCR-DEP', 'SCR prod', true, $3)`, []any{scrDeployment, now, scrProjectID}},
 		{`INSERT INTO deployed_product (id, created_on, updated_on, created_by, updated_by, number, deployment_id) VALUES ($1, $2, $2, 't', 't', 'SCR-DP', $3)`, []any{scrDeployed, now, scrDeployment}},
 		{`INSERT INTO "user" (id, created_on, updated_on, user_name, email, user_type) VALUES ($1, $2, $2, 'scr', 'scr@test.local', 'INTERNAL')`, []any{scrUserID, now}},
+		// The insert derives user_type from the email; pin it, as the owner rule needs INTERNAL.
+		{`UPDATE "user" SET user_type = 'INTERNAL'::user_type_enum WHERE id = $1`, []any{scrUserID}},
 	} {
 		if _, err := scoped.Exec(sys, s.sql, s.args...); err != nil {
 			t.Fatalf("seed (%.60s): %v", s.sql, err)
@@ -194,6 +196,55 @@ func TestSecurityComplianceCasesAreHiddenWhenAsked(t *testing.T) {
 	t.Run("escalating to the system identity does not widen a hidden caller", func(t *testing.T) {
 		if n := count(repository.WithSystemIdentity(hidden), `SELECT COUNT(*) FROM "case" WHERE id = $1`, sec.ID); n != 0 {
 			t.Errorf("security case visible after escalation = %d, want 0", n)
+		}
+	})
+
+	t.Run("an owner of the account still sees its security case", func(t *testing.T) {
+		visible := func(ctx context.Context) int {
+			return count(ctx, `SELECT COUNT(*) FROM "case" WHERE id = $1`, sec.ID) +
+				count(ctx, `SELECT COUNT(*) FROM work_item WHERE id = $1`, sec.ID) +
+				count(ctx, `SELECT COUNT(*) FROM comment WHERE work_item_id = $1`, sec.ID)
+		}
+		other := repository.WithCallerIdentity(context.Background(), repository.SearchScope{Unrestricted: true, ViewerEmail: "someone.else@test.local", HasInternalAccess: true, HideSecurityCases: true})
+		for _, col := range []string{"customer_success_manager_id", "technical_owner_id", "secondary_technical_owner_id", "account_manager_id", "renewal_account_manager_id"} {
+			if _, err := scoped.Exec(sys, `UPDATE account SET `+col+` = $1 WHERE id = $2`, scrUserID, scrAccountID); err != nil {
+				t.Fatalf("make the user the %s: %v", col, err)
+			}
+			if n := visible(hidden); n != 3 {
+				t.Errorf("%s: case, work item and comment visible to the owner = %d, want 3", col, n)
+			}
+			if n := visible(other); n != 0 {
+				t.Errorf("%s: rows visible to someone who is not the owner = %d, want 0", col, n)
+			}
+			if _, err := scoped.Exec(sys, `UPDATE account SET `+col+` = NULL WHERE id = $1`, scrAccountID); err != nil {
+				t.Fatalf("clear %s: %v", col, err)
+			}
+		}
+		if n := visible(hidden); n != 0 {
+			t.Errorf("visible once they own nothing = %d, want 0", n)
+		}
+
+		// An owner who is deactivated, or whose account is deleted, is not one.
+		if _, err := scoped.Exec(sys, `UPDATE account SET technical_owner_id = $1 WHERE id = $2`, scrUserID, scrAccountID); err != nil {
+			t.Fatalf("make the user the technical owner: %v", err)
+		}
+		if _, err := scoped.Exec(sys, `UPDATE "user" SET is_active = FALSE WHERE id = $1`, scrUserID); err != nil {
+			t.Fatalf("deactivate: %v", err)
+		}
+		if n := visible(hidden); n != 0 {
+			t.Errorf("visible to a deactivated owner = %d, want 0", n)
+		}
+		if _, err := scoped.Exec(sys, `UPDATE "user" SET is_active = TRUE WHERE id = $1`, scrUserID); err != nil {
+			t.Fatalf("reactivate: %v", err)
+		}
+		if _, err := scoped.Exec(sys, `UPDATE account SET deleted_on = now() WHERE id = $1`, scrAccountID); err != nil {
+			t.Fatalf("delete account: %v", err)
+		}
+		if n := visible(hidden); n != 0 {
+			t.Errorf("visible on a deleted account = %d, want 0", n)
+		}
+		if _, err := scoped.Exec(sys, `UPDATE account SET deleted_on = NULL, technical_owner_id = NULL WHERE id = $1`, scrAccountID); err != nil {
+			t.Fatalf("restore: %v", err)
 		}
 	})
 

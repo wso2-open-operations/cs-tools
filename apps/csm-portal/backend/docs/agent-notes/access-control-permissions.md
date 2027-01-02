@@ -124,6 +124,8 @@ not in a list, not by id, and not its comments, attachments or activity. This is
   `PermViewSecurityComplianceCases` it marks the request context (`entity.WithHideSecurityComplianceCases`), so no route has to remember it.
 - The entity client (`callerHeaders`, a `RoundTripper` on all three of its HTTP clients) turns that mark into `x-hide-security-cases: true` on every request it
   sends, whichever method built it. entity-service then leaves those cases out (`entity-service` migration `100039`); see its `auth-and-access.md`.
+- An account owner (customer success manager, technical owner, secondary technical owner, account manager or renewal account manager of the case's account, matched by
+  email in entity-service) still sees that account's security and compliance cases without holding the roles; the backend does nothing for it.
 - The permission grants no read access by itself: `cs_lead` alone still holds no `PermView`. An unset role list means nobody holds that role, so with no
   `AUTH_..._ROLES` configured for any of the four, every caller is hidden from these cases.
 - PLG has its own entity client and reads no cases, so it does not send the header. A new client that reads cases must send it the same way.
