@@ -224,7 +224,7 @@ func TestVoiceSpeech_InstructionMatchesTrigger(t *testing.T) {
 	if msg := spokenText(elevated.VoiceSpeech()); !strings.Contains(msg, "public comment") {
 		t.Errorf("elevation message must instruct a public comment:\n%s", msg)
 	}
-	for _, want := range []string{"WSO2 Support Alert.", "Automation Test Account", "AUTOMATIONTESTSUB-1299"} {
+	for _, want := range []string{"Choreo Labs Support Alert.", "Automation Test Account", "AUTOMATIONTESTSUB-1299"} {
 		if !strings.Contains(newIncident, want) {
 			t.Errorf("voice message missing %q", want)
 		}
@@ -235,7 +235,7 @@ func TestVoiceSpeech_InstructionMatchesTrigger(t *testing.T) {
 // open with the configured company's name, never a hardcoded "WSO2".
 func TestVoiceMessage_OpensWithTheConfiguredCompanyName(t *testing.T) {
 	notifications.SetTemplateCompanyName("Acme")
-	t.Cleanup(func() { notifications.SetTemplateCompanyName("WSO2") })
+	t.Cleanup(func() { notifications.SetTemplateCompanyName("Choreo Labs") })
 
 	trigger := testTrigger("P1", ShiftLK)
 	for name, msg := range map[string]string{
@@ -453,7 +453,7 @@ func TestVoiceMessagePlain_CarriesEveryFieldAndNoMarkup(t *testing.T) {
 	trig := testTrigger("P1", ShiftLKMorning)
 	msg := trig.VoiceMessagePlain()
 
-	for _, want := range []string{"WSO2 Support Alert", "New Case", "P1", "Automation Test Account", "Americas CS Team - Integraion", "Work In Progress"} {
+	for _, want := range []string{"Choreo Labs Support Alert", "New Case", "P1", "Automation Test Account", "Americas CS Team - Integraion", "Work In Progress"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("plain message is missing %q\n  got: %s", want, msg)
 		}

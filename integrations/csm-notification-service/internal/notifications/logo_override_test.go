@@ -111,7 +111,7 @@ func TestSetTemplateCompanyName_ReplacesEveryBakedPhrase(t *testing.T) {
 		t.Errorf("CompanyName() = %q, want %q", CompanyName(), "Acme")
 	}
 	if !strings.Contains(caseCreatedTemplate, "This message was sent by Acme's support system.") ||
-		strings.Contains(caseCreatedTemplate, "WSO2's support system") {
+		strings.Contains(caseCreatedTemplate, "Choreo Labs's support system") {
 		t.Errorf("footer disclaimer not replaced in caseCreatedTemplate")
 	}
 	if !strings.Contains(projectReactivatedTemplate, "This automated message was sent by Acme's support system.") {
@@ -189,8 +189,8 @@ func TestRenderCRPlanDateNoticeEmail_ClosingLineUsesConfiguredCompanyName(t *tes
 		if !strings.Contains(body, want) {
 			t.Errorf("%s: body does not carry %q", kind, want)
 		}
-		if strings.Contains(body, "WSO2 Team") || strings.Contains(body, crPlanDateCompanySlot) {
-			t.Errorf("%s: body still names WSO2 or shows the unfilled company slot", kind)
+		if strings.Contains(body, "Choreo Labs Team") || strings.Contains(body, crPlanDateCompanySlot) {
+			t.Errorf("%s: body still names the default company or shows the unfilled company slot", kind)
 		}
 	}
 }

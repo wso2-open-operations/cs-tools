@@ -202,7 +202,7 @@ func TestWire_PlainDocumentOnTheWire(t *testing.T) {
 	twiml := reqs[0].Get("Twiml")
 	for _, want := range []string{
 		`<Say voice="Polly.Aditi" language="en-IN">`,
-		"WSO2 Support Alert.",
+		"Choreo Labs Support Alert.",
 		"Priority, CRITICAL.",
 		"I N C 0 0 1 2 3 4 5", // the reference, spelled for the listener
 		"Update the ticket status to Work In Progress",
@@ -234,7 +234,7 @@ func TestWire_SSMLDocumentOnTheWire(t *testing.T) {
 		`<break time="500ms">`,
 		`<prosody rate="90%">INC0012345</prosody>`,
 		`<emphasis level="moderate">`,
-		"<s>WSO2 Support Alert.</s>",
+		"<s>Choreo Labs Support Alert.</s>",
 	} {
 		if !strings.Contains(twiml, want) {
 			t.Errorf("the SSML Twilio received is missing %s:\n%s", want, twiml)

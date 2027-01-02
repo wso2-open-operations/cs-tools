@@ -223,7 +223,7 @@ func SetSupportAddress(addr string) error {
 }
 
 // defaultCompanyName is the name baked into every template by default.
-const defaultCompanyName = "WSO2"
+const defaultCompanyName = "Choreo Labs"
 
 // companyName is the name every Render* subject/body currently carries,
 // read by CompanyName (e.g. for the dispatch package's email subjects).
