@@ -16,6 +16,7 @@
 
 
 import type { CommentAttachmentDraft } from "@features/csm-cases/components/CsmCaseCommentInput";
+import { isFetchNetworkError } from "@utils/fetchNetworkError";
 
 /**
  * Thrown when the comment and the attachments, which are separate requests, did
@@ -42,6 +43,23 @@ function isCancelled(error: unknown): boolean {
 
 function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+/**
+ * Shown when the comment never reached the server. The browser's own text
+ * ("Failed to fetch") says nothing about why or what to do. In production the
+ * usual cause is the API gateway's firewall blocking text that looks like an
+ * attack, e.g. a quoted Log4Shell string (wso2-enterprise/digiops-cs#3793).
+ */
+export const COMMENT_NOT_DELIVERED_MESSAGE =
+  "The comment was not posted: it did not reach the server. Either the connection dropped, or a security " +
+  "filter blocked it because some of its text looks like an attack (for example a quoted exploit string such " +
+  "as ${jndi:...}, or script or SQL code). It is still in the editor. Check your connection, or describe such " +
+  "text instead of quoting it, then press Send to try again.";
+
+function commentNotPostedMessage(error: unknown): string {
+  if (isFetchNetworkError(error)) return COMMENT_NOT_DELIVERED_MESSAGE;
+  return `The comment was not posted (${messageOf(error, "Failed to post comment.")}). It is still in the editor; press Send to try again.`;
 }
 
 /**
@@ -73,7 +91,7 @@ export async function sendCommentWithAttachments(args: {
           args.onCommentSettled?.();
           return undefined;
         },
-        (error: unknown) => messageOf(error, "Failed to post comment."),
+        (error: unknown) => commentNotPostedMessage(error),
       )
     : Promise.resolve(args.onCommentSettled?.()).then(() => undefined);
   const uploadJob = (async () => {
@@ -100,9 +118,7 @@ export async function sendCommentWithAttachments(args: {
 
   const problems: string[] = [];
   if (commentError) {
-    problems.push(
-      `The comment was not posted (${commentError}). It is still in the editor; press Send to try again.`,
-    );
+    problems.push(commentError);
   }
   if (failures.length > 0) {
     problems.push(
