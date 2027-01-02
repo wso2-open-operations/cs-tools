@@ -294,6 +294,13 @@ two. Entity-service itself never merges the states.
   `req.State` was set (`State`/`Severity`/`WorkState`/`WatchList`/`AssigneeEmail`/`ParentID`/
   `Acknowledge` are mutually exclusive per request, so one call is never both a status change and
   something else). `Recipients`/`ProjectID` come from a `GetCaseByID` call.
+- **`case.status_changed` carries `ClosedByName`** when the new state is Closed: the person's
+  name, or `"System"` when the auto-closure workflow or another system process closed it
+  (`systemActorDisplayName`), and absent when the closer is not known or has no name on record, so
+  the email then names nobody. `ClosedByIsSupport` is true when that person is a known user who is not
+  a contact of the case's project (`CaseRepository.IsProjectContact`), so the email adds the support
+  label after the name; it is false for a customer closing their own case and for "System". Nobody is named when the row, read under its lock, was already Closed (a concurrent request closed it first): `UpdateCase` keeps the previous state the repository returns, which the state-only, state-with-severity and state-with-`workState=ongoing` paths all report. Deploy
+  csm-notification-service first: it decodes this strictly.
 - **`caseService.UpdateCase`** also publishes `case.assigned` (`publishCaseAssigned`) only when
   `req.AssigneeEmail` was set. `AssigneeEmail` is `*req.AssigneeEmail` verbatim and `AssigneeName`
   is the resolved display name, falling back to the email. A pre-update `GetCaseByID` no-op guard

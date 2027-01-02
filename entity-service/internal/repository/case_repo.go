@@ -558,6 +558,13 @@ type CaseRepository interface {
 	// deeper, already-surfaced problem, not something to fail subscription
 	// over).
 	AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID string) error
+	// IsProjectContact reports whether a user with this email is a REGISTERED,
+	// INVITED or RE-INVITED contact of projectID: the same rule fetchCaseWatchers
+	// uses to mark a watcher as a project contact, so "customer" means the same thing
+	// here. It matches every user row with that email (ignoring case), because
+	// emails are not unique across user rows and picking one of them could miss the
+	// one that is the project's contact.
+	IsProjectContact(ctx context.Context, projectID, email string) (bool, error)
 	// AddCaseWatcherByEmailIfAbsent is AddCaseWatcherIfAbsent for a caller
 	// that doesn't already have the watcher's resolved platform id -- only
 	// an identity string of unverified shape, matched as EITHER a user id
@@ -2485,8 +2492,8 @@ func (r *caseRepo) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest,
 		// here would only ever surface later as a failed mirror write. Checked in
 		// a transaction serialized per assignee.
 		if req.WorkState != nil && workState == "ONGOING" {
-			c, prevSev, err := r.updateCaseEnforcingOneOngoing(ctx, req, workItemType, state, severity, workState, resolutionCode, cause, actorID)
-			return c, prevSev, nil, err
+			c, prevSev, prevState, err := r.updateCaseEnforcingOneOngoing(ctx, req, workItemType, state, severity, workState, resolutionCode, cause, actorID)
+			return c, prevSev, prevState, err
 		}
 
 		// req.Severity == nil: severity can't change, so there's nothing to
@@ -2509,9 +2516,23 @@ func (r *caseRepo) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest,
 		// see this method's own interface doc comment for why that matters.
 		var c domain.Case
 		var previousSeverityRaw *string
+		var previousState *domain.CaseState
 		err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 			if err := tx.QueryRow(ctx, `SELECT severity::TEXT FROM "case" WHERE id = $1 FOR UPDATE`, req.ID).Scan(&previousSeverityRaw); err != nil {
 				return err
+			}
+			// A request that sets a state as well as a severity reports the state the
+			// row had under this same lock, as the state-only branch above does, so a
+			// caller can tell a concurrent request already made the change.
+			if req.State != nil {
+				var rawState *string
+				if err := tx.QueryRow(ctx, `SELECT state::TEXT FROM "case" WHERE id = $1`, req.ID).Scan(&rawState); err != nil {
+					return err
+				}
+				if rawState != nil {
+					st := domain.CaseState(strings.ToLower(*rawState))
+					previousState = &st
+				}
 			}
 			var txErr error
 			c, txErr = scanUpdatedCaseWithResolvedOn(tx.QueryRow(ctx, updateCaseQuery, req.ID, state, severity, workState, resolutionCode, cause, req.CloseNotes, actorID, req.ReopenReason))
@@ -2546,7 +2567,7 @@ func (r *caseRepo) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest,
 			s := caseSeverityFromEnum[*previousSeverityRaw]
 			previousSeverity = &s
 		}
-		return c, previousSeverity, nil, nil
+		return c, previousSeverity, previousState, nil
 
 	default:
 		query, args, label, ok := caseLikeExtensionUpdate(workItemType, req, state, workState, resolutionCode, cause, actorID)
@@ -2556,8 +2577,8 @@ func (r *caseRepo) UpdateCase(ctx context.Context, req domain.UpdateCaseRequest,
 		// Same one-Ongoing-per-engineer rule as "case": ServiceNow keeps the
 		// work state of every case-like type in one field on one table.
 		if req.WorkState != nil && workState == "ONGOING" {
-			c, prevSev, err := r.updateCaseEnforcingOneOngoing(ctx, req, workItemType, state, severity, workState, resolutionCode, cause, actorID)
-			return c, prevSev, nil, err
+			c, prevSev, prevState, err := r.updateCaseEnforcingOneOngoing(ctx, req, workItemType, state, severity, workState, resolutionCode, cause, actorID)
+			return c, prevSev, prevState, err
 		}
 		c, prevState, err := r.updateLockingPreviousState(ctx, req, func(q rowQuerier) (domain.Case, error) {
 			return scanUpdatedCaseWithResolvedOn(q.QueryRow(ctx, query, args...))
@@ -3985,6 +4006,24 @@ func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID st
 	return nil
 }
 
+// IsProjectContact implements CaseRepository.
+func (r *caseRepo) IsProjectContact(ctx context.Context, projectID, email string) (bool, error) {
+	var isContact bool
+	err := r.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM project_contact pc
+			JOIN account_contact ac ON ac.id = pc.account_contact_id
+			JOIN "user" u ON u.id = ac.user_id
+			WHERE LOWER(u.email) = LOWER($2)
+			  AND pc.project_id = $1
+			  AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)
+		)`, projectID, email).Scan(&isContact)
+	if err != nil {
+		return false, fmt.Errorf("is project contact: %w", err)
+	}
+	return isContact, nil
+}
+
 // AddCaseWatcherByEmailIfAbsent implements CaseRepository.
 func (r *caseRepo) AddCaseWatcherByEmailIfAbsent(ctx context.Context, caseID, identity string) error {
 	// Same ON CONFLICT DO NOTHING shape as AddCaseWatcherIfAbsent, with the
@@ -5067,13 +5106,13 @@ func (r *caseRepo) SearchCaseActivities(ctx context.Context, req domain.SearchCa
 // work item of any of those types, then runs the type's normal update in the
 // same transaction. An unassigned work item has no engineer to conflict with
 // and proceeds.
-func (r *caseRepo) updateCaseEnforcingOneOngoing(ctx context.Context, req domain.UpdateCaseRequest, workItemType, state, severity, workState, resolutionCode, cause string, actorID *string) (domain.Case, *domain.CaseSeverity, error) {
+func (r *caseRepo) updateCaseEnforcingOneOngoing(ctx context.Context, req domain.UpdateCaseRequest, workItemType, state, severity, workState, resolutionCode, cause string, actorID *string) (domain.Case, *domain.CaseSeverity, *domain.CaseState, error) {
 	query, args, label := updateCaseQuery, []any{req.ID, state, severity, workState, resolutionCode, cause, req.CloseNotes, actorID, req.ReopenReason}, "case"
 	if workItemType != "CASE" {
 		var ok bool
 		query, args, label, ok = caseLikeExtensionUpdate(workItemType, req, state, workState, resolutionCode, cause, actorID)
 		if !ok {
-			return domain.Case{}, nil, &apierror.ValidationError{Msg: fmt.Sprintf("unsupported work item type: %s", workItemType)}
+			return domain.Case{}, nil, nil, &apierror.ValidationError{Msg: fmt.Sprintf("unsupported work item type: %s", workItemType)}
 		}
 	}
 
@@ -5081,6 +5120,7 @@ func (r *caseRepo) updateCaseEnforcingOneOngoing(ctx context.Context, req domain
 	// and rolls back on any error, exactly the lifecycle the hand-written
 	// Begin/Commit it replaces had.
 	var c domain.Case
+	var previousState *domain.CaseState
 	err := r.db.InTx(ctx, func(tx pgx.Tx) error {
 		var assignee *string
 		err := tx.QueryRow(ctx, `SELECT assigned_to_id::TEXT FROM work_item WHERE id = $1 AND type = ANY(`+workStateWorkItemTypes+`)`, req.ID).Scan(&assignee)
@@ -5115,6 +5155,27 @@ func (r *caseRepo) updateCaseEnforcingOneOngoing(ctx context.Context, req domain
 			}
 		}
 
+		// A request that sets a state as well as the work state reports the state the row
+		// had under its lock, as updateLockingPreviousState does. The row lock is taken
+		// here, after the assignee lock above, so the lock order is the one this method
+		// already had (the UPDATE below takes the same row lock).
+		if req.State != nil {
+			var raw *string
+			if err := tx.QueryRow(ctx, `
+				SELECT `+caseLikeStateColumn+`
+				FROM work_item wi
+				LEFT JOIN "case" c ON c.id = wi.id
+				`+caseLikeJoins+`
+				WHERE wi.id = $1
+				FOR NO KEY UPDATE OF wi`, req.ID).Scan(&raw); err != nil {
+				return fmt.Errorf("update case: read state: %w", err)
+			}
+			if raw != nil {
+				st := domain.CaseState(strings.ToLower(*raw))
+				previousState = &st
+			}
+		}
+
 		var scanErr error
 		c, scanErr = scanUpdatedCaseWithResolvedOn(tx.QueryRow(ctx, query, args...))
 		if scanErr != nil {
@@ -5123,9 +5184,9 @@ func (r *caseRepo) updateCaseEnforcingOneOngoing(ctx context.Context, req domain
 		return nil
 	})
 	if err != nil {
-		return domain.Case{}, nil, err
+		return domain.Case{}, nil, nil, err
 	}
-	return c, c.Severity, nil
+	return c, c.Severity, previousState, nil
 }
 
 // caseAggregateColumns maps an aggregate/group-by field to the SQL expression

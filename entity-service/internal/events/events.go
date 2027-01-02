@@ -236,6 +236,14 @@ type CommentAddedPayload struct {
 	// at all, which csm-notification-service's own slaEngine needs to tell
 	// apart from a real negative.
 	IsSupportEngineerResponse bool `json:"isSupportEngineerResponse"`
+	// AuthorIsProjectContact is whether the comment's author is a registered
+	// (or invited) contact of the case's project: true means a customer, false a
+	// member of the support team (or any other user who is not a contact). A
+	// pointer, left out when it cannot be decided (the author's email does not
+	// resolve to a user, the case has no project, or the lookup fails), so
+	// "unknown" stays distinct from a confirmed false; csm-notification-service
+	// then falls back to IsSupportEngineerResponse.
+	AuthorIsProjectContact *bool `json:"authorIsProjectContact,omitempty"`
 	// CaseType/EngagementType let csm-notification-service route a
 	// frustration-detection Chat alert to the Migration audience instead of
 	// the usual team/Incident Monitor routing, when the comment landed on a
@@ -284,6 +292,16 @@ type StatusChangedPayload struct {
 	CustomerRecipients []string `json:"customerRecipients"`
 	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
 	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
+	// ClosedByName is who closed the case, set only when NewStatus is Closed: the
+	// person's name, or "System" when the auto-closure workflow (or another system
+	// process) closed it. Left out when the closer is not known, so the email then
+	// says nothing about who closed it.
+	ClosedByName string `json:"closedByName,omitempty"`
+	// ClosedByIsSupport is true when the person named in ClosedByName is a member of
+	// the support team, that is a known user who is not a contact of the case's
+	// project: the email then follows the name with the support label. False for a
+	// customer who closed their own case, for "System" and when nobody is named.
+	ClosedByIsSupport bool `json:"closedByIsSupport,omitempty"`
 }
 
 // CaseAssignedPayload is the Payload shape for TypeCaseAssigned — mirrors

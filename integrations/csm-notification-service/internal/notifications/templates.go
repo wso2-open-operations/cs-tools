@@ -129,6 +129,45 @@ func logoTemplates() []*string {
 	}
 }
 
+// engineerAccent is the blue of the emails' links (the "Add Comment" link), used to
+// mark a comment a CS engineer wrote: the label after the name and the stripe on the
+// comment's box.
+const engineerAccent = "rgb(71,96,146)"
+
+// engineerLabel follows a CS engineer's name in a comment email's headline.
+const engineerLabel = "Choreo Labs Support"
+
+// engineerStripe is the left edge of an engineer's comment box. It is a plain CSS
+// border, so it needs no image and shows in every mail client and colour mode.
+const engineerStripe = "border-left:4px solid " + engineerAccent + "; "
+
+// nameHTML is a person's name as it goes into an email: HTML-escaped, and for a
+// CS engineer followed by "(Choreo Labs Support)" in the accent colour, so a reader
+// can tell an engineer's comment from a customer's (as the large support desks do,
+// with a label for the sender, not an icon: an SVG cannot go in an email and a PNG is
+// not recoloured by a client's dark mode).
+func nameHTML(name string, engineer bool) string {
+	out := escapeHTML(name)
+	if !engineer || name == "" {
+		return out
+	}
+	return out + engineerLabelHTML()
+}
+
+// engineerLabelHTML is " (Choreo Labs Support)" in the accent colour: what follows a
+// support team member's name wherever an email shows one.
+func engineerLabelHTML() string {
+	return ` <span style="color:` + engineerAccent + `; font-weight:600;">(` + engineerLabel + `)</span>`
+}
+
+// labelIf is the support label when isSupport is true, and nothing otherwise.
+func labelIf(isSupport bool) string {
+	if isSupport {
+		return engineerLabelHTML()
+	}
+	return ""
+}
+
 // SetLogoURLs replaces the logo every email carries: logo for the emails with
 // a light header (the default above), logoLight for the dark header band of
 // the onboarding emails. An empty value keeps the default. It rewrites the
@@ -1241,7 +1280,14 @@ func boolFlag(keep bool) string {
 // own EMAIL_DEBUG_MODE handling); empty omits the row entirely rather than
 // rendering it blank, so a real (non-debug) send never shows it.
 func RenderCommentAddedEmail(name, caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor string) (string, []InlineImage) {
-	return renderCommentAddedEmail(false, name, caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor)
+	return renderCommentAddedEmail(false, false, name, caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor)
+}
+
+// RenderEngineerCommentAddedEmail is RenderCommentAddedEmail for a comment
+// written by a CS engineer: "(Choreo Labs Support)" follows the name in the headline and
+// the comment's box has a coloured left edge. Everything else is identical.
+func RenderEngineerCommentAddedEmail(name, caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor string) (string, []InlineImage) {
+	return renderCommentAddedEmail(false, true, name, caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor)
 }
 
 // RenderAnnouncementCommentAddedEmail is RenderCommentAddedEmail for a comment
@@ -1249,17 +1295,27 @@ func RenderCommentAddedEmail(name, caseNumber, caseTitle, caseComment, commentLi
 // announcement <number>"), since an announcement's author is not shown to the
 // project contacts it is sent to. Everything else is identical.
 func RenderAnnouncementCommentAddedEmail(caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor string) (string, []InlineImage) {
-	return renderCommentAddedEmail(true, "", caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor)
+	return renderCommentAddedEmail(true, false, "", caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor)
 }
 
-func renderCommentAddedEmail(announcement bool, name, caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor string) (string, []InlineImage) {
+// stripeFor is the left-edge style of the comment box: the accent stripe for an
+// engineer's comment, nothing for anyone else's.
+func stripeFor(engineer bool) string {
+	if engineer {
+		return engineerStripe
+	}
+	return ""
+}
+
+func renderCommentAddedEmail(announcement, engineer bool, name, caseNumber, caseTitle, caseComment, commentLink, caseLink, intendedFor string) (string, []InlineImage) {
 	tmpl := applyOptionalBlock(commentAddedTemplate, "INTENDED_FOR", intendedFor)
 	tmpl = applyOptionalBlock(tmpl, "NAMED_HEADLINE", boolFlag(!announcement))
 	tmpl = applyOptionalBlock(tmpl, "ANNOUNCEMENT_HEADLINE", boolFlag(announcement))
 	comment, images := sanitizeRichText(caseComment, &inlineImageBudget{})
 	replacer := strings.NewReplacer(
 		"<!-- [INTENDED_FOR] -->", escapeHTML(intendedFor),
-		"<!-- [NAME] -->", escapeHTML(name),
+		"<!-- [NAME] -->", nameHTML(name, engineer),
+		"<!-- [ENGINEER_STRIPE] -->", stripeFor(engineer),
 		"<!-- [CASE_NUMBER] -->", escapeHTML(caseNumber),
 		"<!-- [CASE_TITLE] -->", escapeHTML(caseTitle),
 		"<!-- [CASE_COMMENT] -->", comment,
@@ -1299,10 +1355,14 @@ func RenderInternalNoteEmail(name, caseNumber, caseTitle, caseComment, commentLi
 // line and the "View Case" link; commentLink is the "Add Comment"
 // call-to-action target. caseNumber — see RenderCommentAddedEmail's own doc
 // comment.
-func RenderStatusChangedEmail(caseNumber, newStatus, caseLink, commentLink, intendedFor string) string {
+func RenderStatusChangedEmail(caseNumber, newStatus, closedBy string, closedBySupport bool, caseLink, commentLink, intendedFor string) string {
 	tmpl := applyOptionalBlock(statusChangedTemplate, "INTENDED_FOR", intendedFor)
+	closedBy = strings.TrimSpace(closedBy)
+	tmpl = applyOptionalBlock(tmpl, "CLOSED_BY", closedBy)
 	replacer := strings.NewReplacer(
 		"<!-- [INTENDED_FOR] -->", escapeHTML(intendedFor),
+		"<!-- [CLOSED_BY] -->", escapeHTML(closedBy),
+		"<!-- [CLOSED_BY_LABEL] -->", labelIf(closedBySupport),
 		"<!-- [CASE_NUMBER] -->", escapeHTML(caseNumber),
 		"<!-- [NEW_STATUS] -->", escapeHTML(newStatus),
 		"<!-- [CASE_LINK] -->", escapeHTML(caseLink),
@@ -1335,15 +1395,23 @@ func RenderSeverityChangedEmail(caseNumber, oldSeverity, newSeverity, caseLink, 
 	return replacer.Replace(tmpl)
 }
 
-// RenderCaseAssignedEmail fills in the "case assigned" HTML email template.
-// assigneeEmail is rendered both as a mailto: link and as plain text.
+// RenderCaseAssignedEmail fills in the "case assigned" HTML email template. It shows
+// the assignee's name followed by "(Choreo Labs Support)" (an assignee is always a
+// support team member), never their email address; a name that is blank or is itself an
+// email address (entity-service falls back to the email when a person has no name on
+// record) reads "A support engineer", with no label.
 // caseNumber — see RenderCommentAddedEmail's own doc comment.
-func RenderCaseAssignedEmail(assigneeName, assigneeEmail, caseNumber, caseLink, commentLink, intendedFor string) string {
+func RenderCaseAssignedEmail(assigneeName, caseNumber, caseLink, commentLink, intendedFor string) string {
+	assigneeName = strings.TrimSpace(assigneeName)
+	label := true
+	if assigneeName == "" || strings.Contains(assigneeName, "@") {
+		assigneeName, label = "A support engineer", false
+	}
 	tmpl := applyOptionalBlock(caseAssignedTemplate, "INTENDED_FOR", intendedFor)
 	replacer := strings.NewReplacer(
 		"<!-- [INTENDED_FOR] -->", escapeHTML(intendedFor),
 		"<!-- [ASSIGNEE_NAME] -->", escapeHTML(assigneeName),
-		"<!-- [ASSIGNEE_EMAIL] -->", escapeHTML(assigneeEmail),
+		"<!-- [ASSIGNEE_LABEL] -->", labelIf(label),
 		"<!-- [CASE_NUMBER] -->", escapeHTML(caseNumber),
 		"<!-- [CASE_LINK] -->", escapeHTML(caseLink),
 		"<!-- [COMMENT_LINK] -->", escapeHTML(commentLink),
