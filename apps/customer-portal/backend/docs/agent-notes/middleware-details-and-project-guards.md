@@ -94,7 +94,8 @@ are a registered contact of, from a member-scoped `POST /projects/search` (not c
 and the field left empty). It is always present for an internal user, as `[]` when they have none (`*[]string`, because `omitempty` drops an empty slice), and never sent to a customer, so the webapp can tell the two apart. The webapps give them the customer's features on those projects only.
 `isReadOnly` is true only for an **account owner** outside the staff groups: an internal user named in any of the
 five owner columns of `account` (customer success manager, technical owner, secondary technical owner, account manager,
-renewal account manager), which entity-service reports as `ownsAccounts` on `GET /users/me` (cached with the roles).
+renewal account manager), which entity-service reports as `ownsAccounts` on `GET /users/me` (cached with the roles). Our `GET /users/me` also returns
+`ownedProjects` (project ids per owner role, straight from entity-service's response) for that user and nobody else.
 `ScopeInternalNonStaff` then sends `x-view-all-read-only: true` instead of `x-scope-to-memberships`, and entity-service
 (which re-checks ownership in the data) gives them the projects of the accounts they own, plus their contact projects, for reads (never another account's project); a write is resolved as a customer of their contact projects (allowed there, refused
 elsewhere), except the registry and product-consumption writes below, which are refused for them everywhere; their own `PATCH /users/me` still works (the backend drops the header for it). The

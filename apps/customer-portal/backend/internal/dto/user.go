@@ -40,6 +40,11 @@ type UserMeResponse struct {
 	// they own and may change nothing there. It is false for everyone else, including a user outside the staff
 	// groups who owns no account, who is a customer on their contact projects.
 	IsReadOnly bool `json:"isReadOnly"`
+	// OwnedProjects is set only with IsReadOnly: the ids of the projects of the
+	// accounts the user owns, per owner role (customerSuccessManager,
+	// technicalOwner, secondaryTechnicalOwner, accountManager,
+	// renewalAccountManager). A role the user does not hold is left out.
+	OwnedProjects map[string][]string `json:"ownedProjects,omitempty"`
 	// ContactProjectIDs is set only for an internal user and lists the projects
 	// they are a registered contact of. The webapp treats the user as a customer
 	// on these projects.

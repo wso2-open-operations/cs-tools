@@ -169,6 +169,7 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 			if owns, oerr := h.contacts.OwnsAccounts(r.Context()); oerr == nil && owns {
 				resp.CanViewAllProjects = true
 				resp.IsReadOnly = true
+				resp.OwnedProjects = result.OwnedProjects
 			}
 		}
 	}

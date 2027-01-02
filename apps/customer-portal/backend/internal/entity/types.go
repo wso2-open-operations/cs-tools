@@ -59,8 +59,12 @@ type GetUserMeResponse struct {
 	UserType string `json:"userType,omitempty"`
 	// OwnsAccounts is true for an internal user named in an owner column of an
 	// account: the portal shows them the projects of those accounts, read only.
-	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
-	Roles        []string `json:"roles"`
+	OwnsAccounts bool `json:"ownsAccounts,omitempty"`
+	// OwnedProjects is the ids of the active projects of those accounts, per
+	// owner role (customerSuccessManager, technicalOwner, secondaryTechnicalOwner,
+	// accountManager, renewalAccountManager).
+	OwnedProjects map[string][]string `json:"ownedProjects,omitempty"`
+	Roles         []string            `json:"roles"`
 }
 
 // SearchUsersFilters mirrors entity-service's own filter struct field-for-field,

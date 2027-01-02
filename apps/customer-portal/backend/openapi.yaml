@@ -7230,6 +7230,17 @@ components:
             secondary technical owner, account manager or renewal account manager
             of any account). They see the projects of those accounts and may change
             nothing there; the webapp hides its write actions. False for everyone else.
+        ownedProjects:
+          type: object
+          description: >-
+            Present only with isReadOnly: the ids of the projects of the accounts
+            the user owns, per owner role. A role the user does not hold is left out.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          example:
+            technicalOwner: ["5ce00000-0000-4000-8000-0000000000b2"]
         contactProjectIds:
           type: array
           items:
@@ -7241,9 +7252,10 @@ components:
         canViewAllProjects:
           type: boolean
           description: >-
-            True for an internal user in the staff groups, and for an account
-            owner outside them (read only, see isReadOnly), who can see every
-            project and so may switch between My projects and All projects.
+            True for an internal user in the staff groups, who can see every
+            project, and for an account owner outside them (read only, see
+            isReadOnly), who can see the projects of the accounts they own. Either
+            may switch between My projects and All projects (Owned projects for an owner).
 
     UserUpdateRequest:
       type: object
