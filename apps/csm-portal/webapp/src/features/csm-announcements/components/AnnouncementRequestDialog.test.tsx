@@ -49,6 +49,7 @@ const updatePostMock = vi.hoisted(() => ({
   claim: vi.fn(),
   release: vi.fn(),
   markPosted: vi.fn(),
+  recordDelivery: vi.fn(),
 }));
 vi.mock("@features/csm-announcements/api/useAnnouncementUpdatePost", () => ({
   useAnnouncementUpdatePost: () => updatePostMock,
@@ -1140,7 +1141,7 @@ describe("AnnouncementRequestDialog — published", () => {
     const order: string[] = [];
     updatePostMock.claim.mockImplementation(async () => {
       order.push("claim");
-      return { id: "u-1", content: "Approved text.", state: "approved" };
+      return { id: "u-1", content: "Approved text.", state: "approved", postedCaseIds: ["case-1"] };
     });
     updatePostMock.release.mockImplementation(async () => void order.push("release"));
     updatePostMock.markPosted.mockImplementation(async () => void order.push("posted"));
@@ -1175,7 +1176,11 @@ describe("AnnouncementRequestDialog — published", () => {
     });
 
     // The text posted is the one the claim returned, not what the dialog loaded.
-    expect(handlePost).toHaveBeenCalledWith(["case-1", "case-2"], "Approved text.", "jane@example.com");
+    // Cases the server already records for this follow-up are skipped.
+    expect(handlePost).toHaveBeenCalledWith(["case-1", "case-2"], "Approved text.", "jane@example.com", {
+      alreadyPosted: ["case-1"],
+      onPosted: expect.any(Function),
+    });
     expect(order).toEqual(["claim", "comments", "posted", "release"]);
   });
 

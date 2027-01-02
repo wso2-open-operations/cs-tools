@@ -157,6 +157,8 @@ export interface AnnouncementRequestUpdate {
   /** Its newest approval request. */
   approvalId?: string | null;
   postedOn?: string | null;
+  /** The cases the comment has already been posted to. */
+  postedCaseIds?: string[];
 }
 
 export interface CreateAnnouncementRequestUpdatePayload {

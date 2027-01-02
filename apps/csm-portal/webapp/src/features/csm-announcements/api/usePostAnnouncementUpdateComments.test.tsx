@@ -68,29 +68,58 @@ describe("usePostAnnouncementUpdateComments", () => {
     expect(result.current.succeededCaseIds).toEqual([]);
   });
 
-  it("retrying only resends to cases that failed, not ones that already succeeded", async () => {
+  it("skips the cases the server already has, and reports each comment as it goes out", async () => {
     postMock.mockImplementation((url: string) =>
       url.includes("case-2")
         ? Promise.reject(new Error("boom"))
         : Promise.resolve({ id: "comment-1", createdOn: "2026-07-01T00:00:00Z", createdBy: "x" }),
     );
+    const onPosted = vi.fn().mockResolvedValue(undefined);
 
     const { result } = renderHook(() => usePostAnnouncementUpdateComments(), { wrapper });
     await act(async () => {
-      await result.current.handlePost(["case-1", "case-2"], "<p>update</p>", "Jane");
+      await result.current.handlePost(["case-1", "case-2"], "<p>update</p>", "Jane", { onPosted });
     });
     expect(result.current.failedCaseIds).toEqual(["case-2"]);
     expect(result.current.done).toBe(false);
+    // Only the case that got the comment is recorded.
+    expect(onPosted.mock.calls).toEqual([["case-1"]]);
+
+    // The retry is given the server's record, as the dialog gets it from the claim.
     postMock.mockReset();
     postMock.mockResolvedValue({ id: "comment-2", createdOn: "2026-07-01T00:00:00Z", createdBy: "x" });
-
     await act(async () => {
-      await result.current.handlePost(["case-1", "case-2"], "<p>update</p>", "Jane");
+      await result.current.handlePost(["case-1", "case-2"], "<p>update</p>", "Jane", { alreadyPosted: ["case-1"] });
     });
 
     expect(postMock).toHaveBeenCalledTimes(1);
-    expect(result.current.succeededCaseIds.sort()).toEqual(["case-1", "case-2"]);
+    expect(postMock.mock.calls[0][0]).toContain("case-2");
     expect(result.current.done).toBe(true);
+  });
+
+  it("a record that fails does not fail the comment", async () => {
+    postMock.mockResolvedValue({ id: "comment-1", createdOn: "2026-07-01T00:00:00Z", createdBy: "x" });
+    const { result } = renderHook(() => usePostAnnouncementUpdateComments(), { wrapper });
+    let all = false;
+    await act(async () => {
+      all = await result.current.handlePost(["case-1"], "<p>update</p>", "Jane", { onPosted: () => Promise.reject(new Error("no")) });
+    });
+    expect(all).toBe(true);
+    expect(result.current.failedCaseIds).toEqual([]);
+  });
+
+  // The hook once kept the first follow-up's progress and, because reset() only
+  // takes effect on the next render, a second follow-up posted straight after
+  // saw every case as done, sent nothing, and was still marked posted.
+  it("a second follow-up posted right after the first is sent to every case", async () => {
+    postMock.mockResolvedValue({ id: "comment-1", createdOn: "2026-07-01T00:00:00Z", createdBy: "x" });
+    const { result } = renderHook(() => usePostAnnouncementUpdateComments(), { wrapper });
+    await act(async () => {
+      await result.current.handlePost(["case-1", "case-2"], "<p>first</p>", "Jane");
+      result.current.reset();
+      await result.current.handlePost(["case-1", "case-2"], "<p>second</p>", "Jane");
+    });
+    expect(postMock).toHaveBeenCalledTimes(4);
   });
 
   // Regression test for a real bug CodeRabbit caught on review: this hook's

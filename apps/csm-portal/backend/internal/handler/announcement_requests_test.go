@@ -154,6 +154,11 @@ func (m *mockEntityAnnouncementRequestClient) ReleaseAnnouncementRequestUpdatePo
 	return body, nil
 }
 
+func (m *mockEntityAnnouncementRequestClient) RecordAnnouncementRequestUpdateDeliveries(_ context.Context, _, _ string, body []byte) ([]byte, error) {
+	m.gotUpdateActionBody = body
+	return body, nil
+}
+
 func (m *mockEntityAnnouncementRequestClient) MarkAnnouncementRequestUpdatePosted(_ context.Context, _, _ string, body []byte) ([]byte, error) {
 	m.gotUpdateActionBody = body
 	return body, nil
@@ -671,6 +676,29 @@ func TestAnnouncementRequestUpdatePostActions_ForceActorID(t *testing.T) {
 	bad.SetPathValue("updateId", "not-a-uuid")
 	w := httptest.NewRecorder()
 	h.ClaimAnnouncementRequestUpdatePost(w, bad)
+	assertStatus(t, w, http.StatusBadRequest)
+}
+
+func TestRecordAnnouncementRequestUpdateDeliveries_ForcesActorID(t *testing.T) {
+	const updateID = "22222222-2222-4222-8222-222222222222"
+	client := &mockEntityAnnouncementRequestClient{}
+	h := NewAnnouncementRequestHandler(client, nil)
+	r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"caseIds":["c-1"],"actorId":"someone-else"}`)))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	r.SetPathValue("updateId", updateID)
+	w := httptest.NewRecorder()
+	h.RecordAnnouncementRequestUpdateDeliveries(w, r)
+	assertStatus(t, w, http.StatusOK)
+	got := string(client.gotUpdateActionBody)
+	if !strings.Contains(got, testUser.UserID) || strings.Contains(got, "someone-else") || !strings.Contains(got, `"c-1"`) {
+		t.Fatalf("forwarded body = %s", got)
+	}
+
+	empty := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"caseIds":[]}`)))
+	empty.SetPathValue("id", testAnnouncementRequestID)
+	empty.SetPathValue("updateId", updateID)
+	w = httptest.NewRecorder()
+	h.RecordAnnouncementRequestUpdateDeliveries(w, empty)
 	assertStatus(t, w, http.StatusBadRequest)
 }
 

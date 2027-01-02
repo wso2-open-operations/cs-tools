@@ -311,11 +311,8 @@ export default function AnnouncementRequestDialog({
   const [updateRecipients, setUpdateRecipients] = useState<string[]>([]);
   const [updateMessage, setUpdateMessage] = useState("");
   const [linkForUpdate, setLinkForUpdate] = useState<string | null>(null);
-  // The approved follow-up the confirmation dialog is about, and the one whose
-  // comments this dialog is currently posting (or retrying after a partial
-  // failure: the per-case tracking in postUpdateComments is kept for it).
+  // The approved follow-up the confirmation dialog is about.
   const [confirmPost, setConfirmPost] = useState<AnnouncementRequestUpdate | null>(null);
-  const [postingUpdateId, setPostingUpdateId] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState("");
 
   const handleSendUpdateForApproval = async (): Promise<void> => {
@@ -363,19 +360,20 @@ export default function AnnouncementRequestDialog({
       return;
     }
     try {
-      // A different follow-up than the last one this dialog posted starts its
-      // per-case tracking afresh; a retry of the same one resumes it.
-      if (postingUpdateId !== claimed.id) {
-        postUpdateComments.reset();
-        setPostingUpdateId(claimed.id);
-      }
-      const allPosted = await postUpdateComments.handlePost(request.publishedCaseIds ?? [], claimed.content, request.createdBy);
+      // Only display state is cleared; what to skip comes from the server's
+      // record for this follow-up (claimed.postedCaseIds), so a second
+      // follow-up never inherits the first one's progress and a retry after a
+      // partial failure, here or from another session, sends no duplicate.
+      postUpdateComments.reset();
+      const allPosted = await postUpdateComments.handlePost(request.publishedCaseIds ?? [], claimed.content, request.createdBy, {
+        alreadyPosted: claimed.postedCaseIds ?? [],
+        onPosted: (caseId) => updatePost.recordDelivery(request.id, claimed.id, caseId),
+      });
       if (allPosted) {
         try {
           await updatePost.markPosted(request.id, claimed.id);
-          setPostingUpdateId(null);
         } catch {
-          setUpdateError("Every case got the follow-up, but recording that failed. Try posting again; it won't resend.");
+          setUpdateError("Every case got the follow-up, but recording that failed. Post it again; no case gets it twice.");
         }
       }
     } finally {
@@ -1181,7 +1179,7 @@ export default function AnnouncementRequestDialog({
                               disabled={postUpdateComments.posting}
                               onClick={() => setConfirmPost(u)}
                             >
-                              {postUpdateComments.posting && postingUpdateId === u.id ? "Posting…" : "Post to cases"}
+                              {postUpdateComments.posting ? "Posting…" : "Post to cases"}
                             </Button>
                           )}
                         </Box>

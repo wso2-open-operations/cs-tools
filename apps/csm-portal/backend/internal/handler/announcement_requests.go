@@ -46,6 +46,7 @@ type entityAnnouncementRequestClient interface {
 	ClaimAnnouncementRequestUpdatePost(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
 	ReleaseAnnouncementRequestUpdatePost(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
 	MarkAnnouncementRequestUpdatePosted(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
+	RecordAnnouncementRequestUpdateDeliveries(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
 	ClaimAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error)
 	ReleaseAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error)
 	CreateAnnouncementRequestUpdate(ctx context.Context, id string, body []byte) ([]byte, error)
@@ -480,6 +481,49 @@ func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestUpdatePost(w http.R
 // DELETE /announcement-requests/{id}/updates/{updateId}/post-claim.
 func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
 	h.updateAction(w, r, "release", h.entity.ReleaseAnnouncementRequestUpdatePost, "Failed to release the follow-up's post claim.")
+}
+
+// RecordAnnouncementRequestUpdateDeliveries handles
+// POST /announcement-requests/{id}/updates/{updateId}/deliveries: the cases an
+// approved follow-up was just posted to, recorded as each comment goes out so a
+// later poster skips them. actorId is the authenticated caller.
+func (h *AnnouncementRequestHandler) RecordAnnouncementRequestUpdateDeliveries(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id, updateID := r.PathValue("id"), r.PathValue("updateId")
+	if !uuidRe.MatchString(id) || !uuidRe.MatchString(updateID) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	body, ok := readJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		CaseIDs []string `json:"caseIds"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || len(req.CaseIDs) == 0 {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	upstreamBody, err := json.Marshal(struct {
+		ActorID string   `json:"actorId"`
+		CaseIDs []string `json:"caseIds"`
+	}{ActorID: user.UserID, CaseIDs: req.CaseIDs})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return
+	}
+	result, err := h.entity.RecordAnnouncementRequestUpdateDeliveries(r.Context(), id, updateID, upstreamBody)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity RecordAnnouncementRequestUpdateDeliveries failed", "userID", user.UserID, "id", id, "updateId", updateID, "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to record where the follow-up was posted.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // MarkAnnouncementRequestUpdatePosted handles

@@ -299,6 +299,21 @@ func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestUpdatePost(w http
 	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
 }
 
+// RecordAnnouncementRequestUpdateDeliveries handles
+// POST /announcement-requests/{id}/updates/{updateId}/deliveries.
+func (h *AnnouncementRequestHandler) RecordAnnouncementRequestUpdateDeliveries(w http.ResponseWriter, r *http.Request) {
+	var req domain.RecordAnnouncementUpdateDeliveriesRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.RecordUpdateDeliveries(r.Context(), r.PathValue("id"), r.PathValue("updateId"), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
+}
+
 // MarkAnnouncementRequestUpdatePosted handles
 // POST /announcement-requests/{id}/updates/{updateId}/posted.
 func (h *AnnouncementRequestHandler) MarkAnnouncementRequestUpdatePosted(w http.ResponseWriter, r *http.Request) {

@@ -62,6 +62,7 @@ func registerAnnouncementRoutes(mux *http.ServeMux, d routeDeps) {
 		mux.HandleFunc("POST /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.CreateAnnouncementRequestUpdate))
 		mux.HandleFunc("POST /announcement-requests/{id}/updates/{updateId}/post-claim", internalOnly(accessSvc, announcementRequestHandler.ClaimAnnouncementRequestUpdatePost))
 		mux.HandleFunc("DELETE /announcement-requests/{id}/updates/{updateId}/post-claim", internalOnly(accessSvc, announcementRequestHandler.ReleaseAnnouncementRequestUpdatePost))
+		mux.HandleFunc("POST /announcement-requests/{id}/updates/{updateId}/deliveries", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestUpdateDeliveries))
 		mux.HandleFunc("POST /announcement-requests/{id}/updates/{updateId}/posted", internalOnly(accessSvc, announcementRequestHandler.MarkAnnouncementRequestUpdatePosted))
 		mux.HandleFunc("GET /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestUpdates))
 		mux.HandleFunc("POST /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestDeliveries))

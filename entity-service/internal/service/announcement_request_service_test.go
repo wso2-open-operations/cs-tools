@@ -70,6 +70,8 @@ type fakeAnnouncementRequestRepo struct {
 
 	gotCreateUpdateReqID          string
 	updateErr                     error
+	updateResult                  domain.AnnouncementRequestUpdate
+	updateRecorded                []string
 	updateClaimed                 string
 	updateReleased                string
 	updatePosted                  string
@@ -190,7 +192,15 @@ func (f *fakeAnnouncementRequestRepo) ReleaseAutoPublishClaim(_ context.Context,
 }
 
 func (f *fakeAnnouncementRequestRepo) GetUpdate(_ context.Context, _, updateID string) (domain.AnnouncementRequestUpdate, error) {
+	if f.updateResult.ID != "" {
+		return f.updateResult, f.updateErr
+	}
 	return domain.AnnouncementRequestUpdate{ID: updateID, State: domain.AnnouncementUpdateApproved}, f.updateErr
+}
+
+func (f *fakeAnnouncementRequestRepo) RecordUpdateDeliveries(_ context.Context, _, updateID string, caseIDs []string) (domain.AnnouncementRequestUpdate, error) {
+	f.updateRecorded = caseIDs
+	return domain.AnnouncementRequestUpdate{ID: updateID, State: domain.AnnouncementUpdateApproved, PostedCaseIDs: caseIDs}, f.updateErr
 }
 
 func (f *fakeAnnouncementRequestRepo) ClaimUpdatePost(_ context.Context, _, updateID string, _ time.Duration) (domain.AnnouncementRequestUpdate, error) {
@@ -1097,6 +1107,33 @@ func TestAnnouncementRequestService_UpdatePostClaim(t *testing.T) {
 		}
 		if got, err := s.MarkUpdatePosted(context.Background(), "req-1", "u-1", "user-3"); err != nil || got.State != domain.AnnouncementUpdatePosted {
 			t.Fatalf("posted: err=%v got=%+v", err, got)
+		}
+	})
+	t.Run("marking posted is refused while a case has no delivery recorded", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{
+			getResult:    domain.AnnouncementRequest{State: domain.AnnouncementRequestStatePublished, PublishedCaseIDs: []string{"c-1", "c-2"}},
+			updateResult: domain.AnnouncementRequestUpdate{ID: "u-1", State: domain.AnnouncementUpdateApproved, PostedCaseIDs: []string{"c-1"}},
+		}
+		var ce *apierror.ConflictError
+		if _, err := svc(repo).MarkUpdatePosted(context.Background(), "req-1", "u-1", "user-3"); !errors.As(err, &ce) {
+			t.Fatalf("expected a conflict, got %v", err)
+		}
+		if repo.updatePosted != "" {
+			t.Fatal("must not mark posted while a case is missing")
+		}
+		repo.updateResult.PostedCaseIDs = []string{"c-1", "c-2"}
+		if _, err := svc(repo).MarkUpdatePosted(context.Background(), "req-1", "u-1", "user-3"); err != nil || repo.updatePosted != "u-1" {
+			t.Fatalf("all recorded: err=%v posted=%q", err, repo.updatePosted)
+		}
+	})
+	t.Run("recording deliveries needs an actor and case ids", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{}
+		var ve *apierror.ValidationError
+		if _, err := svc(repo).RecordUpdateDeliveries(context.Background(), "req-1", "u-1", domain.RecordAnnouncementUpdateDeliveriesRequest{ActorID: "a"}); !errors.As(err, &ve) {
+			t.Fatalf("empty caseIds: %v", err)
+		}
+		if _, err := svc(repo).RecordUpdateDeliveries(context.Background(), "req-1", "u-1", domain.RecordAnnouncementUpdateDeliveriesRequest{ActorID: "a", CaseIDs: []string{"c-1"}}); err != nil || len(repo.updateRecorded) != 1 {
+			t.Fatalf("record: err=%v recorded=%v", err, repo.updateRecorded)
 		}
 	})
 	t.Run("each needs an actor", func(t *testing.T) {

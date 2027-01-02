@@ -2567,9 +2567,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /announcement-requests/{id}/updates/{updateId}/deliveries:
+    post:
+      summary: "Record cases an approved follow-up was just posted to, so a later poster skips them. Posted is refused until every case of the announcement is recorded."
+      operationId: recordAnnouncementRequestUpdateDeliveries
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordAnnouncementUpdateDeliveriesRequest'
+      responses:
+        "200":
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: Bad request (e.g. missing actorId or empty caseIds).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Request or follow-up not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The follow-up is not approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /announcement-requests/{id}/updates/{updateId}/posted:
     post:
-      summary: "Record that an approved follow-up was posted to every case. 409 unless it is approved."
+      summary: "Record that an approved follow-up was posted to every case. 409 unless it is approved and every case of the announcement has a delivery recorded."
       operationId: markAnnouncementRequestUpdatePosted
       parameters:
         - name: id
@@ -44559,6 +44607,24 @@ components:
           type: string
           format: date-time
           nullable: true
+        postedCaseIds:
+          type: array
+          items:
+            type: string
+          description: "The cases the comment has already been posted to."
+
+    RecordAnnouncementUpdateDeliveriesRequest:
+      type: object
+      required: [actorId, caseIds]
+      additionalProperties: false
+      properties:
+        actorId:
+          type: string
+        caseIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
 
     SearchAnnouncementRequestUpdatesResponse:
       type: object

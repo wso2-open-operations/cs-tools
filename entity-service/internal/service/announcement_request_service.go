@@ -776,11 +776,50 @@ func (s *announcementRequestService) ReleaseUpdatePostClaim(ctx context.Context,
 	return s.repo.GetUpdate(ctx, id, updateID)
 }
 
+// RecordUpdateDeliveries implements AnnouncementRequestService.
+func (s *announcementRequestService) RecordUpdateDeliveries(ctx context.Context, id, updateID string, req domain.RecordAnnouncementUpdateDeliveriesRequest) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(req.ActorID) == "" {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	if len(req.CaseIDs) == 0 {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "caseIds must not be empty"}
+	}
+	for _, c := range req.CaseIDs {
+		if strings.TrimSpace(c) == "" || len(c) > 100 {
+			return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "caseIds must be non-empty and at most 100 characters each"}
+		}
+	}
+	return s.repo.RecordUpdateDeliveries(ctx, id, updateID, req.CaseIDs)
+}
+
 // MarkUpdatePosted implements AnnouncementRequestService: records that the
-// browser's fan-out put the approved follow-up on the cases.
+// browser's fan-out put the approved follow-up on the cases. It is refused
+// (409) while any case the announcement created has no delivery recorded, so a
+// follow-up is never marked posted without having been sent.
 func (s *announcementRequestService) MarkUpdatePosted(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error) {
 	if strings.TrimSpace(actorID) == "" {
 		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	announcement, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
+	}
+	update, err := s.repo.GetUpdate(ctx, id, updateID)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
+	}
+	posted := make(map[string]bool, len(update.PostedCaseIDs))
+	for _, c := range update.PostedCaseIDs {
+		posted[c] = true
+	}
+	missing := 0
+	for _, c := range announcement.PublishedCaseIDs {
+		if !posted[c] {
+			missing++
+		}
+	}
+	if missing > 0 {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: fmt.Sprintf("the follow-up has not been posted to %d of the announcement's cases yet", missing)}
 	}
 	return s.repo.MarkUpdatePosted(ctx, id, updateID, actorID)
 }

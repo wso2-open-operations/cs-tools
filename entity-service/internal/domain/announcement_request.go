@@ -289,6 +289,16 @@ type AnnouncementRequestUpdate struct {
 	ApprovalID *string `json:"approvalId,omitempty"`
 	// PostedOn is when the comments went out.
 	PostedOn *time.Time `json:"postedOn,omitempty"`
+	// PostedCaseIDs are the cases the comment has already been posted to, so a
+	// second poster skips them.
+	PostedCaseIDs []string `json:"postedCaseIds"`
+}
+
+// RecordAnnouncementUpdateDeliveriesRequest records cases a follow-up was just
+// posted to.
+type RecordAnnouncementUpdateDeliveriesRequest struct {
+	ActorID string   `json:"actorId"`
+	CaseIDs []string `json:"caseIds"`
 }
 
 // States of an AnnouncementRequestUpdate.

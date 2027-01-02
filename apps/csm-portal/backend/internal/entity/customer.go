@@ -1267,6 +1267,11 @@ func (c *CustomerEntityClient) ReleaseAnnouncementRequestUpdatePost(ctx context.
 	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/announcement-requests/%s/updates/%s/post-claim", url.PathEscape(id), url.PathEscape(updateID)), body)
 }
 
+// RecordAnnouncementRequestUpdateDeliveries calls POST /announcement-requests/{id}/updates/{updateId}/deliveries on the entity service.
+func (c *CustomerEntityClient) RecordAnnouncementRequestUpdateDeliveries(ctx context.Context, id, updateID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/announcement-requests/%s/updates/%s/deliveries", url.PathEscape(id), url.PathEscape(updateID)), body)
+}
+
 // MarkAnnouncementRequestUpdatePosted calls POST /announcement-requests/{id}/updates/{updateId}/posted on the entity service.
 func (c *CustomerEntityClient) MarkAnnouncementRequestUpdatePosted(ctx context.Context, id, updateID string, body []byte) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/announcement-requests/%s/updates/%s/posted", url.PathEscape(id), url.PathEscape(updateID)), body)

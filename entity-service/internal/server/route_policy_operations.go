@@ -43,6 +43,7 @@ var routePoliciesOperations = routePolicyTable{
 	"POST /announcement-requests/{id}/submit":                          {Policy: PolicyInternal},
 	"POST /announcement-requests/{id}/updates/{updateId}/post-claim":   {Policy: PolicyInternal},
 	"DELETE /announcement-requests/{id}/updates/{updateId}/post-claim": {Policy: PolicyInternal},
+	"POST /announcement-requests/{id}/updates/{updateId}/deliveries":   {Policy: PolicyInternal},
 	"POST /announcement-requests/{id}/updates/{updateId}/posted":       {Policy: PolicyInternal},
 	"GET /announcement-requests/{id}/updates":                          {Policy: PolicyInternal},
 	"POST /announcement-requests/{id}/updates":                         {Policy: PolicyInternal},

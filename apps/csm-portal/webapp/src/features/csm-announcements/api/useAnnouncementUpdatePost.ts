@@ -25,6 +25,8 @@ export interface AnnouncementUpdatePost {
   claim: (requestId: string, updateId: string) => Promise<AnnouncementRequestUpdate>;
   /** Best effort: a claim nobody releases lapses on its own after a while. */
   release: (requestId: string, updateId: string) => Promise<void>;
+  /** Records one case the comment was just posted to, so a later poster skips it. */
+  recordDelivery: (requestId: string, updateId: string, caseId: string) => Promise<void>;
   /** Records that the comments went out; the follow-up becomes `posted`. */
   markPosted: (requestId: string, updateId: string) => Promise<AnnouncementRequestUpdate>;
 }
@@ -50,6 +52,11 @@ export function useAnnouncementUpdatePost(): AnnouncementUpdatePost {
         } catch {
           // The claim lapses by itself; a failed release must not fail the post.
         }
+      },
+      recordDelivery: async (requestId, updateId, caseId) => {
+        await api.post<{ caseIds: string[] }, AnnouncementRequestUpdate>(`${updatePath(requestId, updateId)}/deliveries`, {
+          caseIds: [caseId],
+        });
       },
       markPosted: async (requestId, updateId) => {
         const posted = await api.post<Record<string, never>, AnnouncementRequestUpdate>(`${updatePath(requestId, updateId)}/posted`, {});

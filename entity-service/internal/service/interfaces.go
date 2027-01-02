@@ -591,19 +591,22 @@ type AnnouncementRequestService interface {
 	// outstanding case-creation/tag failures (safe to call again — it
 	// resumes from the delivery ledger exactly like a manual retry would).
 	AutoPublish(ctx context.Context, id string) (domain.AnnouncementRequest, error)
-	// AddUpdate posts a new AnnouncementRequestUpdate for a published
-	// request. Does not itself apply Content as a comment anywhere -- the
-	// caller's own fan-out does that, separately, after this call succeeds
-	// (same separation as MarkPublished). A ConflictError is returned
-	// unless the current state is published; a ForbiddenError unless
-	// actorID matches the request's own CreatedBy (same creator-only
-	// restriction as MarkPublished, for the same reason).
+	// AddUpdate saves a new AnnouncementRequestUpdate for a published request,
+	// pending approval, and sends it for approval. Does not itself apply
+	// Content as a comment anywhere -- the caller's own fan-out does that,
+	// once the follow-up is approved (same separation as MarkPublished). A
+	// ConflictError is returned unless the current state is published. Anyone
+	// the CSM portal backend lets create announcements may add one.
 	AddUpdate(ctx context.Context, id string, req domain.CreateAnnouncementRequestUpdateRequest) (domain.AnnouncementRequestUpdate, error)
 	// ClaimUpdatePost, ReleaseUpdatePostClaim and MarkUpdatePosted are the
 	// follow-up's counterparts of the publish claim and MarkPublished.
 	ClaimUpdatePost(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
 	ReleaseUpdatePostClaim(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
 	MarkUpdatePosted(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
+	// RecordUpdateDeliveries records cases the follow-up was just posted to, so
+	// a later poster skips them; MarkUpdatePosted is refused until every case
+	// of the announcement is recorded.
+	RecordUpdateDeliveries(ctx context.Context, id, updateID string, req domain.RecordAnnouncementUpdateDeliveriesRequest) (domain.AnnouncementRequestUpdate, error)
 	// ListUpdates returns every update posted for id, newest first. A
 	// NotFoundError is returned if the request itself doesn't exist.
 	ListUpdates(ctx context.Context, id string) (domain.SearchAnnouncementRequestUpdatesResponse, error)

@@ -716,6 +716,7 @@ func main() {
 	routeAll("DELETE /announcement-requests/{id}/publish-claim", announcementRequestHandler.ReleaseAnnouncementRequestPublish, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/updates/{updateId}/post-claim", announcementRequestHandler.ClaimAnnouncementRequestUpdatePost, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("DELETE /announcement-requests/{id}/updates/{updateId}/post-claim", announcementRequestHandler.ReleaseAnnouncementRequestUpdatePost, handler.PermWrite, handler.PermCreateAnnouncement)
+	routeAll("POST /announcement-requests/{id}/updates/{updateId}/deliveries", announcementRequestHandler.RecordAnnouncementRequestUpdateDeliveries, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/updates/{updateId}/posted", announcementRequestHandler.MarkAnnouncementRequestUpdatePosted, handler.PermWrite, handler.PermCreateAnnouncement)
 	routeAll("POST /announcement-requests/{id}/updates", announcementRequestHandler.CreateAnnouncementRequestUpdate, handler.PermWrite, handler.PermCreateAnnouncement)
 	route("GET /announcement-requests/{id}/updates", handler.PermView, announcementRequestHandler.ListAnnouncementRequestUpdates)

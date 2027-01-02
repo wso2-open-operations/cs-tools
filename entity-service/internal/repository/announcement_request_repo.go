@@ -98,6 +98,9 @@ type AnnouncementRequestRepository interface {
 	// it back. Mirrors ClaimForPublish.
 	ClaimUpdatePost(ctx context.Context, announcementRequestID, updateID string, staleAfter time.Duration) (domain.AnnouncementRequestUpdate, error)
 	ReleaseUpdatePostClaim(ctx context.Context, announcementRequestID, updateID string) error
+	// RecordUpdateDeliveries records cases an approved follow-up was posted to;
+	// a case already recorded is left as it is.
+	RecordUpdateDeliveries(ctx context.Context, announcementRequestID, updateID string, caseIDs []string) (domain.AnnouncementRequestUpdate, error)
 	// MarkUpdatePosted moves an approved update to posted and clears its claim.
 	MarkUpdatePosted(ctx context.Context, announcementRequestID, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
 	// ListUpdates returns every update for announcementRequestID, newest first.
@@ -609,13 +612,14 @@ func (r *announcementRequestRepo) MarkPublished(ctx context.Context, id, actorID
 
 const announcementUpdateColumns = `u.id, u.announcement_request_id, u.content, u.created_by, u.created_by_email, u.created_on,
 	u.state, u.posted_on,
+	COALESCE((SELECT array_agg(d.case_id ORDER BY d.created_on) FROM announcement_request_update_deliveries d WHERE d.update_id = u.id), '{}'::text[]),
 	(SELECT a.id::text FROM approval_request a WHERE a.entity_type = 'announcement_update' AND a.entity_id = u.id
 		ORDER BY a.requested_on DESC LIMIT 1)`
 
 func scanAnnouncementUpdate(row pgx.Row) (domain.AnnouncementRequestUpdate, error) {
 	var u domain.AnnouncementRequestUpdate
 	err := row.Scan(&u.ID, &u.AnnouncementRequestID, &u.Content, &u.CreatedBy, &u.CreatedByEmail, &u.CreatedOn,
-		&u.State, &u.PostedOn, &u.ApprovalID)
+		&u.State, &u.PostedOn, &u.PostedCaseIDs, &u.ApprovalID)
 	return u, err
 }
 
@@ -714,6 +718,22 @@ func (r *announcementRequestRepo) ReleaseUpdatePostClaim(ctx context.Context, an
 		return fmt.Errorf("release announcement_request_update post claim: %w", err)
 	}
 	return nil
+}
+
+// RecordUpdateDeliveries implements AnnouncementRequestRepository.
+func (r *announcementRequestRepo) RecordUpdateDeliveries(ctx context.Context, announcementRequestID, updateID string, caseIDs []string) (domain.AnnouncementRequestUpdate, error) {
+	current, err := r.GetUpdate(ctx, announcementRequestID, updateID)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
+	}
+	if current.State != domain.AnnouncementUpdateApproved {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: "only an approved follow-up can be posted, not " + current.State}
+	}
+	if _, err := r.db.Exec(ctx, `INSERT INTO announcement_request_update_deliveries (update_id, case_id)
+		SELECT $1::uuid, c FROM unnest($2::text[]) AS c ON CONFLICT DO NOTHING`, updateID, caseIDs); err != nil {
+		return domain.AnnouncementRequestUpdate{}, fmt.Errorf("record announcement_request_update deliveries: %w", err)
+	}
+	return r.GetUpdate(ctx, announcementRequestID, updateID)
 }
 
 // MarkUpdatePosted implements AnnouncementRequestRepository.
