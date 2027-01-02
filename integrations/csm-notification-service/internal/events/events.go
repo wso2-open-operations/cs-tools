@@ -404,6 +404,16 @@ type CommentAddedPayload struct {
 	// IsSupportEngineerResponse (no CS_ENGINEER_ROLE, or the author or role
 	// lookup failed), so a false there is not a confirmed non-engineer.
 	SupportEngineerUnknown bool `json:"supportEngineerUnknown,omitempty"`
+	// AuthorIsProjectContact is whether the comment's author is a registered
+	// (or invited) contact of the case's project, as entity-service works it out
+	// when the comment is created: true is a customer, false is anyone else (a
+	// member of the support team), and absent means it could not be decided (the
+	// author does not resolve to a user, or an older publisher). A pointer so
+	// absent stays distinct from false. dispatch.handleCommentAdded uses it to pick
+	// the support-reply layout (RenderEngineerCommentAddedEmail) for a comment
+	// from someone who is not a contact, and the normal layout for a contact's;
+	// when it is absent the layout follows IsSupportEngineerResponse.
+	AuthorIsProjectContact *bool `json:"authorIsProjectContact,omitempty"`
 	// CreatedOn is when the comment was published (RFC 3339, UTC). The
 	// paging engine uses it to ignore a comment written before the severity
 	// change that started the running chain. Empty from older publishers.
@@ -444,6 +454,16 @@ type StatusChangedPayload struct {
 	CustomerRecipients *[]string `json:"customerRecipients,omitempty"`
 	// RecipientUserIDs: see CommentAddedPayload's own doc comment.
 	RecipientUserIDs map[string]string `json:"recipientUserIds,omitempty"`
+	// ClosedByName is who closed the case, sent only when NewStatus is Closed: a
+	// person's name, or "System" when the auto-closure workflow (or another system
+	// process) closed it. Absent when the closer is not known, and the email then
+	// says nothing about who closed it.
+	ClosedByName string `json:"closedByName,omitempty"`
+	// ClosedByIsSupport is true when ClosedByName is a member of the support team (a
+	// known user who is not a contact of the case's project): the email follows the
+	// name with "(Choreo Labs Support)". False for a customer who closed their own
+	// case, for "System" and when the publisher is older.
+	ClosedByIsSupport bool `json:"closedByIsSupport,omitempty"`
 }
 
 // CaseAssignedPayload is TypeCaseAssigned's payload. See CaseCreatedPayload's

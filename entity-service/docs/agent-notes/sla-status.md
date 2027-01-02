@@ -372,6 +372,15 @@ owns the role data. `case.created`/`case.status_changed` already carry
 everything else that service's own tracking needs (`Priority`/`CreatedAt`,
 `NewStatus`), so neither payload needed any change for this.
 
+**`events.CommentAddedPayload.AuthorIsProjectContact`** says whether the comment's author is a
+registered (or invited) contact of the case's project, via `caseService.authorIsProjectContact`
+(`CaseRepository.IsProjectContact`, the same rule `fetchCaseWatchers` uses for
+`WatchListUser.IsProjectContact`): true is a customer, false is anyone else, so
+csm-notification-service marks the reply as a support reply. It is a pointer, left out when it
+cannot be decided (the case has no project, the author's email resolves to no user, as on the M2M
+`CreateCaseCommentAs` path, or the lookup fails), so "unknown" never reads as "not a contact".
+Deploy csm-notification-service first: it decodes this payload strictly.
+
 **The CSM portal's "Recalculate SLA" admin action**
 (`SLAStatusService.RequestRecalculation`, `POST /sla-engine/recalculate`) —
 for recovering `csm-notification-service`'s own Redis-held SLA tracking

@@ -932,6 +932,38 @@ func TestDispatcher_Handle_CommentAdded(t *testing.T) {
 	}
 }
 
+// A public reply by a WSO2 engineer (entity-service's IsSupportEngineerResponse)
+// carries the "(Choreo Labs Support)" label and the box stripe; anyone else's does not.
+func TestDispatcher_Handle_CommentAdded_EngineerLabelOnlyForEngineerReplies(t *testing.T) {
+	for label, c := range map[string]struct {
+		engineer bool
+		want     bool
+	}{"engineer reply": {true, true}, "other comment": {false, false}} {
+		t.Run(label, func(t *testing.T) {
+			mock := &mockEmailSender{}
+			d := newTestDispatcher(mock, &mockGoogleChatSender{}, &mockCallSender{})
+			flag := ""
+			if c.engineer {
+				flag = `,"isSupportEngineerResponse":true`
+			}
+			record := eventbus.Record{Value: []byte(`{"type":"case.comment_added","entityId":"CASE-1","payload":{"name":"Commenter","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"Something broke","caseComment":"fixed it","commentId":"C-1","recipients":["test-recipient@example.com"]` + flag + `}}`)}
+			if err := d.Handle(context.Background(), record); err != nil {
+				t.Fatalf("Handle() error = %v", err)
+			}
+			if len(mock.calls) != 1 {
+				t.Fatalf("expected 1 email, got %d", len(mock.calls))
+			}
+			body := mock.calls[0].htmlBody
+			if got := strings.Contains(body, "(Choreo Labs Support)"); got != c.want {
+				t.Errorf("label present = %v, want %v", got, c.want)
+			}
+			if got := strings.Contains(body, "border-left:4px solid"); got != c.want {
+				t.Errorf("stripe present = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 // TestDispatcher_Handle_CommentAdded_BlankAuthorName_ShowsSystem covers a
 // comment from an automated integration with no resolvable author: Name is
 // blank (or whitespace-only), the event must still validate and send, and the
@@ -1679,8 +1711,97 @@ func TestDispatcher_Handle_CaseAssigned(t *testing.T) {
 	if err := d.Handle(context.Background(), record); err != nil {
 		t.Fatalf("Handle() error = %v", err)
 	}
-	if !strings.Contains(mock.calls[0].htmlBody, "assignee@example.com") {
-		t.Error("htmlBody does not contain the assignee's email")
+	body := mock.calls[0].htmlBody
+	if !strings.Contains(body, "Assignee") {
+		t.Error("htmlBody does not contain the assignee's name")
+	}
+	if !strings.Contains(body, "(Choreo Labs Support)") {
+		t.Error("an assignee is a support team member, so the name is followed by the support label")
+	}
+	if strings.Contains(body, "assignee@example.com") {
+		t.Error("htmlBody shows the assignee's email address, it must show the name only")
+	}
+}
+
+// A person with no name on record arrives with their email as the name; the email
+// must still not be shown.
+func TestDispatcher_Handle_CaseAssigned_NameThatIsAnEmailIsNotShown(t *testing.T) {
+	mock := &mockEmailSender{}
+	d := newTestDispatcher(mock, &mockGoogleChatSender{}, &mockCallSender{})
+
+	record := eventbus.Record{Value: []byte(`{"type":"case.assigned","entityId":"CASE-1","payload":{"assigneeName":"assignee@example.com","assigneeEmail":"assignee@example.com","projectId":"PROJ-1","caseId":"CASE-1","recipients":["test-recipient@example.com"]}}`)}
+
+	if err := d.Handle(context.Background(), record); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	body := mock.calls[0].htmlBody
+	if strings.Contains(body, "assignee@example.com") || !strings.Contains(body, "A support engineer") {
+		t.Error("an email used as the name must be replaced by \"A support engineer\"")
+	}
+	if strings.Contains(body, "(Choreo Labs Support)") {
+		t.Error("\"A support engineer\" needs no label")
+	}
+}
+
+// Who closed the case is shown only when the publisher says so.
+func TestDispatcher_Handle_StatusChanged_ClosedBy(t *testing.T) {
+	for label, c := range map[string]struct {
+		extra string
+		want  string
+	}{
+		"a person":              {`,"closedByName":"Jane Doe"`, "to <b>Closed</b> by <b>Jane Doe</b>"},
+		"a support team member": {`,"closedByName":"Jane Doe","closedByIsSupport":true`, "by <b>Jane Doe</b> <span"},
+		"the system":            {`,"closedByName":"System"`, "to <b>Closed</b> by <b>System</b>"},
+		"nobody is known":       {``, ""},
+	} {
+		t.Run(label, func(t *testing.T) {
+			mock := &mockEmailSender{}
+			d := newTestDispatcher(mock, &mockGoogleChatSender{}, &mockCallSender{})
+			record := eventbus.Record{Value: []byte(`{"type":"case.status_changed","entityId":"CASE-1","payload":{"projectId":"PROJ-1","caseId":"CASE-1","newStatus":"Closed","recipients":["test-recipient@example.com"]` + c.extra + `}}`)}
+			if err := d.Handle(context.Background(), record); err != nil {
+				t.Fatalf("Handle() error = %v", err)
+			}
+			body := mock.calls[0].htmlBody
+			if c.want == "" {
+				if strings.Contains(body, "</b> by <b>") {
+					t.Error("an email with no known closer must not say who closed the case")
+				}
+				return
+			}
+			if !strings.Contains(body, c.want) {
+				t.Errorf("htmlBody does not contain %q", c.want)
+			}
+			// The support label follows the name only for a support team member.
+			if got := strings.Contains(body, "(Choreo Labs Support)"); got != strings.Contains(c.extra, `"closedByIsSupport":true`) {
+				t.Errorf("support label present = %v for %s", got, label)
+			}
+		})
+	}
+}
+
+// The support-reply layout follows whether the author is a contact of the project.
+func TestDispatcher_Handle_CommentAdded_SupportReplyFollowsTheAuthorBeingAContact(t *testing.T) {
+	for label, c := range map[string]struct {
+		extra string
+		want  bool
+	}{
+		"a contact is a customer":                      {`,"authorIsProjectContact":true`, false},
+		"someone who is not a contact is support":      {`,"authorIsProjectContact":false`, true},
+		"a contact who also holds the engineer role":   {`,"authorIsProjectContact":true,"isSupportEngineerResponse":true`, false},
+		"unknown falls back to the engineer role: yes": {`,"isSupportEngineerResponse":true`, true},
+		"unknown falls back to the engineer role: no":  {``, false},
+	} {
+		t.Run(label, func(t *testing.T) {
+			mock := &mockEmailSender{}
+			d := newTestDispatcher(mock, &mockGoogleChatSender{}, &mockCallSender{})
+			record := eventbus.Record{Value: []byte(`{"type":"case.comment_added","entityId":"CASE-1","payload":{"name":"Commenter","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"Something broke","caseComment":"fixed it","commentId":"C-1","recipients":["test-recipient@example.com"]` + c.extra + `}}`)}
+			if err := d.Handle(context.Background(), record); err != nil {
+				t.Fatalf("Handle() error = %v", err)
+			}
+			if got := strings.Contains(mock.calls[0].htmlBody, "(Choreo Labs Support)"); got != c.want {
+				t.Errorf("support label present = %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 

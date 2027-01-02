@@ -1067,7 +1067,7 @@ func publishWorkaroundProvidedEvent(ctx context.Context, publisher EventPublishe
 // caller has already used it (or the equivalent pre-update value) to
 // confirm the state is actually transitioning, not a caller re-PATCHing
 // the current value.
-func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), caseID, newStatus string, before domain.CaseView) {
+func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), caseID, newStatus string, before domain.CaseView, closedByName string, closedByIsSupport bool) {
 	if publisher == nil || newStatus == "" {
 		return
 	}
@@ -1106,6 +1106,8 @@ func publishStatusChangedEvent(ctx context.Context, publisher EventPublisherServ
 		Recipients:         recipients,
 		CustomerRecipients: caseCustomerRecipients(before, defaultWatchers, recipients),
 		RecipientUserIDs:   recipientUserIDs(before, recipients),
+		ClosedByName:       closedByName,
+		ClosedByIsSupport:  closedByIsSupport && closedByName != "",
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "update case: encode case.status_changed payload failed", "caseId", caseID, "error", err)
@@ -1297,7 +1299,7 @@ func publishIncidentCreatedEvent(ctx context.Context, publisher EventPublisherSe
 // caseService.isSupportEngineerAuthor on the Postgres side) rather than
 // looked up here, since "is this author a support engineer" is answered via
 // a different mechanism on each data source.
-func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), resolveProjectOnboardingInfo func(context.Context, string) (string, bool, error), cv domain.CaseView, req domain.CreateCaseCommentRequest, commentID, authorName, authorEmail string, isSupportEngineerResponse bool) {
+func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), resolveProjectOnboardingInfo func(context.Context, string) (string, bool, error), cv domain.CaseView, req domain.CreateCaseCommentRequest, commentID, authorName, authorEmail string, isSupportEngineerResponse bool, authorIsProjectContact *bool) {
 	if publisher == nil {
 		return
 	}
@@ -1360,6 +1362,7 @@ func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherServi
 		IsEvaluationAccount:       isEvaluationAccount,
 		ProjectOnboardingStatus:   onboardingStatus,
 		IsSupportEngineerResponse: isSupportEngineerResponse,
+		AuthorIsProjectContact:    authorIsProjectContact,
 		CaseType:                  strings.ToUpper(derefString(cv.Type)),
 		EngagementType:            derefString(cv.EngagementType),
 	})
