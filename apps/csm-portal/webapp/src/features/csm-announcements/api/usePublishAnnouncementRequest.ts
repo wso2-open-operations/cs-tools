@@ -32,7 +32,61 @@ import { useRecordAnnouncementRequestDeliveries } from "@features/csm-announceme
 import type {
   AnnouncementRequest,
   RecordAnnouncementRequestDeliveryEntry,
+  SearchAnnouncementRequestDeliveriesResponse,
 } from "@features/csm-announcements/types/announcementRequests";
+
+interface Ledger {
+  succeeded: string[];
+  caseIds: Record<string, string>;
+  failed: string[];
+  failedTags: string[];
+  failedTagCases: Record<string, string>;
+}
+
+/** Sorts the persisted deliveries into what the send must skip, retry or resend. */
+function readLedger(deliveries: SearchAnnouncementRequestDeliveriesResponse["deliveries"]): Ledger {
+  const ledger: Ledger = { succeeded: [], caseIds: {}, failed: [], failedTags: [], failedTagCases: {} };
+  for (const d of deliveries) {
+    if (d.status === "succeeded") {
+      ledger.succeeded.push(d.projectId);
+      if (d.caseId) ledger.caseIds[d.projectId] = d.caseId;
+    } else if (d.status === "tag_failed") {
+      // The case is real either way, so it must not be re-created by a future
+      // fan-out pass; only its tag is retried.
+      ledger.succeeded.push(d.projectId);
+      ledger.failedTags.push(d.projectId);
+      if (d.caseId) {
+        ledger.caseIds[d.projectId] = d.caseId;
+        ledger.failedTagCases[d.projectId] = d.caseId;
+      }
+    } else {
+      ledger.failed.push(d.projectId);
+    }
+  }
+  return ledger;
+}
+
+/**
+ * Combines what this dialog already knows with a fresh read of the ledger. A
+ * project this dialog saw succeed stays succeeded even if its ledger write
+ * failed; anything the fresh read shows that the dialog missed (another
+ * session reached it) is added, and a tag the other session fixed is no longer
+ * pending.
+ */
+function mergeLedger(local: Ledger, fresh: Ledger): Ledger {
+  const freshTagFixed = (id: string): boolean => fresh.succeeded.includes(id) && !fresh.failedTags.includes(id);
+  const succeeded = [...new Set([...local.succeeded, ...fresh.succeeded])];
+  const failedTags = [
+    ...new Set([...local.failedTags.filter((id) => !freshTagFixed(id)), ...fresh.failedTags]),
+  ];
+  return {
+    succeeded,
+    caseIds: { ...local.caseIds, ...fresh.caseIds },
+    failed: fresh.failed.filter((id) => !succeeded.includes(id)),
+    failedTags,
+    failedTagCases: { ...local.failedTagCases, ...fresh.failedTagCases },
+  };
+}
 
 export interface PublishProgress {
   completed: number;
@@ -160,6 +214,8 @@ export function usePublishAnnouncementRequest(
   // going through the case-create fan-out again (which would send a
   // duplicate case to a project that already has one).
   const [failedTagCaseIds, setFailedTagCaseIds] = useState<Record<string, string>>({});
+  const failedTagCaseIdsRef = useRef(failedTagCaseIds);
+  failedTagCaseIdsRef.current = failedTagCaseIds;
   const [published, setPublished] = useState<AnnouncementRequest | null>(null);
 
   // Seeds local state from the persisted ledger exactly once per request id
@@ -169,6 +225,20 @@ export function usePublishAnnouncementRequest(
   // would leave succeededProjectIds empty and let handlePublish resend a
   // case to every project, including ones that already succeeded in an
   // earlier session).
+  // Seeds the local copies of the ledger (also used to refresh them from a
+  // newer read once the claim is held). Empty pieces leave state untouched on
+  // first hydration, as before.
+  const applyLedger = (ledger: Ledger): void => {
+    if (ledger.succeeded.length > 0) {
+      setSucceededProjectIds(ledger.succeeded);
+      setCaseIdByProjectId(ledger.caseIds);
+    }
+    if (ledger.failed.length > 0) setFailedProjectIds(ledger.failed);
+    if (ledger.failedTags.length > 0) {
+      setFailedTagProjectIds(ledger.failedTags);
+      setFailedTagCaseIds(ledger.failedTagCases);
+    }
+  };
   const [hydratedRequestId, setHydratedRequestId] = useState<string | null>(null);
   const hydratedRequestIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -177,39 +247,7 @@ export function usePublishAnnouncementRequest(
     hydratedRequestIdRef.current = request.id;
     setHydratedRequestId(request.id);
 
-    const succeeded: string[] = [];
-    const caseIds: Record<string, string> = {};
-    const failed: string[] = [];
-    const failedTags: string[] = [];
-    const failedTagCases: Record<string, string> = {};
-
-    for (const d of deliveriesQuery.data?.deliveries ?? []) {
-      if (d.status === "succeeded") {
-        succeeded.push(d.projectId);
-        if (d.caseId) caseIds[d.projectId] = d.caseId;
-      } else if (d.status === "tag_failed") {
-        // The case is real either way — must not be re-created by a
-        // future fan-out pass, only its tag retried (see failedTagCaseIds).
-        succeeded.push(d.projectId);
-        failedTags.push(d.projectId);
-        if (d.caseId) {
-          caseIds[d.projectId] = d.caseId;
-          failedTagCases[d.projectId] = d.caseId;
-        }
-      } else {
-        failed.push(d.projectId);
-      }
-    }
-
-    if (succeeded.length > 0) {
-      setSucceededProjectIds(succeeded);
-      setCaseIdByProjectId(caseIds);
-    }
-    if (failed.length > 0) setFailedProjectIds(failed);
-    if (failedTags.length > 0) {
-      setFailedTagProjectIds(failedTags);
-      setFailedTagCaseIds(failedTagCases);
-    }
+    applyLedger(readLedger(deliveriesQuery.data?.deliveries ?? []));
   }, [request?.id, deliveriesQuery.data, deliveriesQuery.isSuccess]);
 
   const readyToPublish =
@@ -240,19 +278,21 @@ export function usePublishAnnouncementRequest(
   };
 
   // Takes the server-side claim before any case is created, and gives it back
-  // when the send ends. Two people publishing at once would otherwise each
-  // create a case for every project: the delivery ledger is read only when the
-  // dialog opens, and the final /publish call conflicts after the cases exist.
+  // when the send ends. Once the claim is held, the request and its delivery
+  // ledger are read again and the send works from those, not from what the
+  // dialog loaded: someone else may have sent to some projects, or edited the
+  // text, since it opened.
   const handlePublish = async (): Promise<void> => {
     if (!request || request.state !== "approved" || publishing) return;
     if (!readyToPublish) return;
     if ((request.resolvedProjectIds ?? []).length === 0) {
-      await sendToProjects();
+      showError("This request has no resolved audience to publish to.");
       return;
     }
     setPublishing(true);
+    let claimed: AnnouncementRequest;
     try {
-      await publishClaim.claim(request.id);
+      claimed = await publishClaim.claim(request.id);
     } catch (error) {
       setPublishing(false);
       showError(
@@ -263,36 +303,60 @@ export function usePublishAnnouncementRequest(
       return;
     }
     try {
-      await sendToProjects();
+      let ledger: Ledger;
+      try {
+        const fresh = await api.get<SearchAnnouncementRequestDeliveriesResponse>(
+          `/announcement-requests/${encodeURIComponent(request.id)}/deliveries`,
+        );
+        ledger = mergeLedger(
+          {
+            succeeded: succeededProjectIds,
+            caseIds: caseIdByProjectId,
+            failed: failedProjectIds,
+            failedTags: failedTagProjectIds,
+            failedTagCases: failedTagCaseIdsRef.current,
+          },
+          readLedger(fresh?.deliveries ?? []),
+        );
+      } catch {
+        setPublishing(false);
+        showError("Couldn't check what was already sent. Try again.");
+        return;
+      }
+      setSucceededProjectIds(ledger.succeeded);
+      setCaseIdByProjectId(ledger.caseIds);
+      setFailedProjectIds(ledger.failed);
+      setFailedTagProjectIds(ledger.failedTags);
+      setFailedTagCaseIds(ledger.failedTagCases);
+      await sendToProjects(claimed, ledger);
     } finally {
       await publishClaim.release(request.id);
     }
   };
 
-  const sendToProjects = async (): Promise<void> => {
-    if (!request) return;
+  const sendToProjects = async (current: AnnouncementRequest, ledger: Ledger): Promise<void> => {
 
-    const allProjectIds = request.resolvedProjectIds ?? [];
+    const allProjectIds = current.resolvedProjectIds ?? [];
     if (allProjectIds.length === 0) {
-      showError("This request has no resolved audience to publish to.");
+      showError("This current has no resolved audience to publish to.");
       return;
     }
-    const pendingProjectIds = allProjectIds.filter((id) => !succeededProjectIds.includes(id));
+    const pendingProjectIds = allProjectIds.filter((id) => !ledger.succeeded.includes(id));
 
     setPublishing(true);
 
     // Retry any security-tag attach that failed on an *earlier* call first —
-    // the case already exists (see failedTagCaseIds), so this calls addTag
+    // the case already exists (see ledger.failedTagCases), so this calls addTag
     // directly rather than going through the case-create fan-out again
     // (which would send a duplicate case to a project that already has
     // one). This is attempted once per handlePublish call, same as the
     // case-create fan-out below never retries its own failures within the
     // same call — a tag that fails again here just blocks, it isn't looped.
-    if (request.isSecurityAnnouncement && failedTagProjectIds.length > 0) {
+    if (current.isSecurityAnnouncement && ledger.failedTags.length > 0) {
       const stillFailingTags: string[] = [];
       const tagRetryEntries: RecordAnnouncementRequestDeliveryEntry[] = [];
-      for (const projectId of failedTagProjectIds) {
-        const caseId = failedTagCaseIds[projectId];
+      for (const projectId of ledger.failedTags) {
+        const caseId = ledger.failedTagCases[projectId];
         if (!caseId) continue;
         try {
           await addTag.mutateAsync({ caseId, label: SECURITY_ANNOUNCEMENT_TAG_LABEL });
@@ -323,11 +387,11 @@ export function usePublishAnnouncementRequest(
     // below, since a retry here is exactly for the case where the fan-out
     // fully succeeded last time but *that* call failed. Returning early
     // instead (as this used to) left that state permanently stuck: nothing
-    // was ever outstanding to retry, yet the request was never marked
+    // was ever outstanding to retry, yet the current was never marked
     // published either.
     // Case ids for THIS call's /publish body: whatever succeeded in earlier
-    // attempts (the closure's own caseIdByProjectId, read once at call
-    // start same as succeededProjectIds above) plus whatever the fan-out
+    // attempts (the closure's own ledger.caseIds, read once at call
+    // start same as ledger.succeeded above) plus whatever the fan-out
     // below adds — never read back from state after setting it, since
     // React state updates aren't visible synchronously within this same
     // function body.
@@ -346,16 +410,16 @@ export function usePublishAnnouncementRequest(
           const created = await postCase.mutateAsync({
             type: "announcement",
             projectId,
-            subject: request.subject,
-            description: request.description,
-            isSecurityAnnouncement: request.isSecurityAnnouncement,
+            subject: current.subject,
+            description: current.description,
+            isSecurityAnnouncement: current.isSecurityAnnouncement,
           });
           // The case genuinely exists the moment postCase succeeds,
           // independent of whether the security tag below then fails —
           // tracked unconditionally so a later tag-only retry (which
           // reuses this same case rather than recreating it) still has it.
           caseIdsForPublish[projectId] = created.id;
-          if (request.isSecurityAnnouncement) {
+          if (current.isSecurityAnnouncement) {
             try {
               await addTag.mutateAsync({ caseId: created.id, label: SECURITY_ANNOUNCEMENT_TAG_LABEL });
             } catch {
@@ -380,7 +444,7 @@ export function usePublishAnnouncementRequest(
       setSucceededProjectIds((prev) => [...prev, ...newlySucceeded]);
       setCaseIdByProjectId((prev) => ({ ...prev, ...caseIdsForPublish }));
       setFailedProjectIds(stillFailing);
-      // failedTagProjectIds is empty at this point (either there was nothing
+      // ledger.failedTags is empty at this point (either there was nothing
       // to retry above, or the retry pass fully succeeded), so this is a
       // plain assignment, not a merge with what was just retried away.
       setFailedTagProjectIds(newlyFailedTagIds);
@@ -422,12 +486,12 @@ export function usePublishAnnouncementRequest(
 
     try {
       const result = await api.post<{ caseIds: string[] }, AnnouncementRequest>(
-        `/announcement-requests/${encodeURIComponent(request.id)}/publish`,
+        `/announcement-requests/${encodeURIComponent(current.id)}/publish`,
         { caseIds: Object.values(caseIdsForPublish) },
       );
       setPublished(result);
       queryClient.invalidateQueries({
-        queryKey: [ApiQueryKeys.ANNOUNCEMENT_REQUEST_DETAIL, request.id],
+        queryKey: [ApiQueryKeys.ANNOUNCEMENT_REQUEST_DETAIL, current.id],
       });
       queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.ANNOUNCEMENT_REQUESTS_SEARCH] });
       queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.CSM_ANNOUNCEMENTS] });
@@ -436,7 +500,7 @@ export function usePublishAnnouncementRequest(
       // own bookkeeping row failed to flip, so this must not imply the send
       // itself needs retrying (it would duplicate every case).
       showError(
-        "Every project received the announcement, but marking the request published failed. Try again — it won't resend the cases.",
+        "Every project received the announcement, but marking the current published failed. Try again — it won't resend the cases.",
       );
     } finally {
       setPublishing(false);

@@ -16,10 +16,11 @@
 
 import { useMemo } from "react";
 import { useBackendApi } from "@api/backend/client";
+import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
 
 export interface PublishClaim {
-  /** Rejects (409) when someone else is already sending this announcement. */
-  claim: (id: string) => Promise<void>;
+  /** Rejects (409) when someone else is already sending this announcement. Resolves with the request as it is now. */
+  claim: (id: string) => Promise<AnnouncementRequest>;
   /** Best effort: a claim nobody releases lapses on its own after a while. */
   release: (id: string) => Promise<void>;
 }
@@ -35,9 +36,8 @@ export function usePublishClaim(): PublishClaim {
   const api = useBackendApi();
   return useMemo(
     () => ({
-      claim: async (id: string): Promise<void> => {
-        await api.post(`/announcement-requests/${encodeURIComponent(id)}/publish-claim`, {});
-      },
+      claim: (id: string): Promise<AnnouncementRequest> =>
+        api.post<Record<string, never>, AnnouncementRequest>(`/announcement-requests/${encodeURIComponent(id)}/publish-claim`, {}),
       release: async (id: string): Promise<void> => {
         try {
           await api.delete(`/announcement-requests/${encodeURIComponent(id)}/publish-claim`);

@@ -20,6 +20,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const postMock = vi.fn();
+const getMock = vi.fn();
 const showErrorMock = vi.fn();
 const postCaseMutateAsyncMock = vi.fn();
 const addTagMutateAsyncMock = vi.fn();
@@ -29,7 +30,7 @@ const claimMock = vi.fn();
 const releaseMock = vi.fn();
 
 vi.mock("@api/backend/client", () => ({
-  useBackendApi: () => ({ post: postMock }),
+  useBackendApi: () => ({ post: postMock, get: getMock }),
   BackendApiError: class BackendApiError extends Error {
     constructor(
       public status: number,
@@ -63,8 +64,17 @@ vi.mock("@features/csm-announcements/api/useListAnnouncementRequestDeliveries", 
 }));
 
 // Imported after the mocks above so the module picks them up.
-import { usePublishAnnouncementRequest } from "@features/csm-announcements/api/usePublishAnnouncementRequest";
+import { usePublishAnnouncementRequest as usePublishReal } from "@features/csm-announcements/api/usePublishAnnouncementRequest";
 import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
+
+// The claim answers with the request as the server holds it, which in these
+// tests is whatever request the hook under test was given.
+let serverRequest: AnnouncementRequest;
+function usePublishAnnouncementRequest(request: AnnouncementRequest | null | undefined) {
+  // eslint-disable-next-line react-hooks/globals -- test double for the server's copy
+  if (request) serverRequest = request;
+  return usePublishReal(request);
+}
 
 function wrapper({ children }: { children: ReactNode }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -95,7 +105,19 @@ beforeEach(() => {
   recordDeliveriesMutateAsyncMock.mockResolvedValue({ deliveries: [] });
   listDeliveriesMock.mockReset();
   claimMock.mockReset();
-  claimMock.mockResolvedValue(undefined);
+  claimMock.mockImplementation(async () => serverRequest);
+  // The send re-reads the ledger once it holds the claim; by default that is
+  // whatever the hook-level ledger mock says.
+  getMock.mockReset();
+  // Recorded outcomes are layered on top, as the real ledger would hold them.
+  getMock.mockImplementation(async () => {
+    const byProject = new Map<string, unknown>();
+    for (const d of listDeliveriesMock().data?.deliveries ?? []) byProject.set(d.projectId, d);
+    for (const call of recordDeliveriesMutateAsyncMock.mock.calls) {
+      for (const d of call[0]?.payload?.deliveries ?? []) byProject.set(d.projectId, d);
+    }
+    return { deliveries: [...byProject.values()] };
+  });
   releaseMock.mockReset();
   releaseMock.mockResolvedValue(undefined);
   // No persisted deliveries by default — every existing test below starts
@@ -111,7 +133,10 @@ describe("usePublishAnnouncementRequest — publish claim", () => {
     postCaseMutateAsyncMock.mockResolvedValue({ id: "case-1" });
     postMock.mockResolvedValue({ ...APPROVED_REQUEST, state: "published" });
     const order: string[] = [];
-    claimMock.mockImplementation(async () => void order.push("claim"));
+    claimMock.mockImplementation(async () => {
+      order.push("claim");
+      return serverRequest;
+    });
     postCaseMutateAsyncMock.mockImplementation(async () => {
       order.push("case");
       return { id: "case-1" };
@@ -127,6 +152,37 @@ describe("usePublishAnnouncementRequest — publish claim", () => {
     expect(releaseMock).toHaveBeenCalledWith("req-1");
     expect(order[0]).toBe("claim");
     expect(order[order.length - 1]).toBe("release");
+  });
+
+  it("works from the ledger read after the claim, not the one the dialog loaded", async () => {
+    postCaseMutateAsyncMock.mockResolvedValue({ id: "case-2" });
+    postMock.mockResolvedValue({ ...APPROVED_REQUEST, state: "published" });
+    // The dialog opened on an empty ledger; by the time the claim is held
+    // another session has already reached p-1.
+    getMock.mockResolvedValue({
+      deliveries: [{ projectId: "p-1", caseId: "case-1", status: "succeeded" }],
+    });
+
+    const { result } = renderHook(() => usePublishAnnouncementRequest(APPROVED_REQUEST), { wrapper });
+    await act(async () => {
+      await result.current.handlePublish();
+    });
+
+    expect(postCaseMutateAsyncMock).toHaveBeenCalledTimes(1);
+    expect(postCaseMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p-2" }));
+  });
+
+  it("sends the text of the request the claim returns", async () => {
+    postCaseMutateAsyncMock.mockResolvedValue({ id: "case-1" });
+    postMock.mockResolvedValue({ ...APPROVED_REQUEST, state: "published" });
+    claimMock.mockResolvedValue({ ...APPROVED_REQUEST, subject: "Edited subject" });
+
+    const { result } = renderHook(() => usePublishAnnouncementRequest(APPROVED_REQUEST), { wrapper });
+    await act(async () => {
+      await result.current.handlePublish();
+    });
+
+    expect(postCaseMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({ subject: "Edited subject" }));
   });
 
   it("creates no case when someone else already holds the claim", async () => {
