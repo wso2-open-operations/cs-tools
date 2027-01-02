@@ -55,7 +55,7 @@ describe("appName", () => {
 });
 
 describe("companyName", () => {
-  it("defaults to WSO2 LLC when unset", () => {
+  it("defaults to Choreo Labs LLC when unset", () => {
     setConfig({});
     expect(companyName()).toBe(DEFAULT_COMPANY_NAME);
   });

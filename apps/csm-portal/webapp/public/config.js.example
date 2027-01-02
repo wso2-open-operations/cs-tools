@@ -50,7 +50,7 @@ window.config = {
   //
   // CSM_PORTAL_APP_NAME  (default: "CSM Portal")
   //   Product name shown beside the logo in the header and in the browser tab.
-  // CSM_PORTAL_COMPANY_NAME  (default: "Choreo Labs")
+  // CSM_PORTAL_COMPANY_NAME  (default: "Choreo Labs LLC")
   //   Company named in the sidebar footer's copyright line
   //   ("© <year> <company>. All rights reserved.").
   // CSM_PORTAL_LOGO_LIGHT_MODE_URL  (default: "/logo-dark.svg")
