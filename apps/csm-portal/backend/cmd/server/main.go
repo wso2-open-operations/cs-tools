@@ -1302,7 +1302,9 @@ func main() {
 				middleware.CorrelationID(
 					middleware.UserAgent(
 						authMiddleware(
-							middleware.Logger(mux),
+							accessGuard.HideSecurityComplianceCases(
+								middleware.Logger(mux),
+							),
 						),
 					),
 				),

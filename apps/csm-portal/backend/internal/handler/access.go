@@ -414,6 +414,13 @@ const (
 	// waiting for them. It is wider than PermApproveRequest on purpose and grants
 	// nothing else the approver role was not already given.
 	PermViewApprovals
+	// PermViewSecurityComplianceCases is seeing a case whose issue type is
+	// security or compliance, anywhere in the portal: cs_engineer, admin, cs_lead
+	// and security_team. Everyone else does not see such a case at all (not in a
+	// list, not by its id), which HideSecurityComplianceCases enforces by asking
+	// entity-service to leave them out. It grants no read access by itself: cs_lead
+	// on its own still sees nothing, as it holds no PermView.
+	PermViewSecurityComplianceCases
 )
 
 // AccessConfig names, per portal role, the role names on the token that grant
@@ -757,6 +764,9 @@ func NewAccessGuard(cfg AccessConfig) *AccessGuard {
 			PermViewApprovals: build(cfg.Viewer, cfg.Escalator, cfg.AttachmentDownloader,
 				cfg.UsageMetricsViewer, cfg.CsEngineer, cfg.Admin, cfg.TimecardApprover, cfg.DashboardDesigner,
 				cfg.SecurityTeam, cfg.Approver),
+			// cs_engineer, admin, cs_lead and security_team -- see
+			// PermViewSecurityComplianceCases' own doc comment.
+			PermViewSecurityComplianceCases: build(cfg.CsEngineer, cfg.Admin, cfg.CsLead, cfg.SecurityTeam),
 		},
 	}
 }

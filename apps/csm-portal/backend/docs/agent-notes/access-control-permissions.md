@@ -1,6 +1,6 @@
 # Access control: individual permissions and role lookups
 
-Read when adding or changing a `Perm*` permission, an in-handler permission check, a route that needs more than one permission (`routeAll`, as the announcement request routes do with `PermCreateAnnouncement`), a PLG route or PLG configuration (route permissions, the PLG identity check, Cloud region rules), how `GET /users/me` or `GET /users/{id}` report roles, the `product_team` role, Security Center access, project closure state, case reopening, or de-escalation.
+Read when adding or changing a `Perm*` permission, an in-handler permission check, a route that needs more than one permission (`routeAll`, as the announcement request routes do with `PermCreateAnnouncement`), a PLG route or PLG configuration (route permissions, the PLG identity check, Cloud region rules), how `GET /users/me` or `GET /users/{id}` report roles, the `product_team` role, Security Center access, hiding security and compliance cases, project closure state, case reopening, or de-escalation.
 
 Moved verbatim from this component's `CLAUDE.md`. Words such as "above" and "below" refer to the original single-file order; use the index in [`CLAUDE.md`](../../CLAUDE.md) to find a section that now lives in another file.
 
@@ -113,6 +113,20 @@ already running for the target) and the entity service's validation 400 reach th
 keep the fixed messages and 5xx never echoes the upstream body. The request body is never logged (it carries ids).
 A resync can take about a minute, which is the same as the default `ENTITY_SERVICE_TIMEOUT` and `REST_WRITE_TIMEOUT`
 (60s each): raise both together if resyncs start timing out.
+
+## Security and compliance cases (PermViewSecurityComplianceCases)
+
+A case whose **issue type** is security or compliance is visible only to `cs_engineer`, `admin`, `cs_lead` and `security_team`; everyone else does not see it at all,
+not in a list, not by id, and not its comments, attachments or activity. This is not the Security Center rule above (that one is about the
+`security_report_analysis` case *type* and a search filter); it is a hard rule enforced in entity-service.
+
+- `AccessGuard.HideSecurityComplianceCases` is middleware mounted once in `cmd/server/main.go`, after `Auth`. For a signed-in caller without
+  `PermViewSecurityComplianceCases` it marks the request context (`entity.WithHideSecurityComplianceCases`), so no route has to remember it.
+- The entity client (`callerHeaders`, a `RoundTripper` on all three of its HTTP clients) turns that mark into `x-hide-security-cases: true` on every request it
+  sends, whichever method built it. entity-service then leaves those cases out (`entity-service` migration `100039`); see its `auth-and-access.md`.
+- The permission grants no read access by itself: `cs_lead` alone still holds no `PermView`. An unset role list means nobody holds that role, so with no
+  `AUTH_..._ROLES` configured for any of the four, every caller is hidden from these cases.
+- PLG has its own entity client and reads no cases, so it does not send the header. A new client that reads cases must send it the same way.
 
 ## Security Center access (PermViewSecurityCenter / PermViewSecurityReportCases)
 

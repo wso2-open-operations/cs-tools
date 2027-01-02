@@ -39,6 +39,32 @@ type ctxKey string
 const userIDTokenKey ctxKey = "x-user-id-token"        // #nosec G101 -- context map key, not a credential
 const correlationIDKey ctxKey = "x-csm-correlation-id" // #nosec G101 -- context map key, not a credential
 
+// hideSecurityCasesHeader asks entity-service to leave out the cases whose issue
+// type is security or compliance. It only ever narrows.
+const hideSecurityCasesHeader = "x-hide-security-cases"
+
+const hideSecurityCasesKey ctxKey = "x-hide-security-cases"
+
+// WithHideSecurityComplianceCases returns a copy of ctx that marks every entity
+// request made with it as one for a user who may not see security and
+// compliance cases. The client sends the header itself (callerHeaders), so no
+// call site can forget it.
+func WithHideSecurityComplianceCases(ctx context.Context) context.Context {
+	return context.WithValue(ctx, hideSecurityCasesKey, true)
+}
+
+// callerHeaders adds the headers every entity request carries for the caller
+// that the request's context decides, whichever method built the request.
+type callerHeaders struct{ base http.RoundTripper }
+
+func (t callerHeaders) RoundTrip(req *http.Request) (*http.Response, error) {
+	if hide, _ := req.Context().Value(hideSecurityCasesKey).(bool); hide {
+		req = req.Clone(req.Context())
+		req.Header.Set(hideSecurityCasesHeader, "true")
+	}
+	return t.base.RoundTrip(req)
+}
+
 // userAgentHeader carries the end user's sanitized User-Agent to entity-service.
 const userAgentHeader = "X-CSM-User-Agent"
 
@@ -141,6 +167,7 @@ func NewCustomerEntityClient(cfg CustomerEntityConfig) *CustomerEntityClient {
 	tokenCtx := context.WithValue(context.Background(), oauth2.HTTPClient,
 		&http.Client{Timeout: tokenFetchTimeout})
 	httpClient := cc.Client(tokenCtx)
+	httpClient.Transport = callerHeaders{base: httpClient.Transport}
 	httpClient.Timeout = cfg.Timeout
 	if httpClient.Timeout <= 0 {
 		httpClient.Timeout = defaultCustomerEntityTimeout
@@ -153,6 +180,7 @@ func NewCustomerEntityClient(cfg CustomerEntityConfig) *CustomerEntityClient {
 	// returns, so it is cleared here: it must not cut off a large file. (The token
 	// fetch keeps it: that client is the one the token source was built with.)
 	fileClient := cc.Client(tokenCtx)
+	fileClient.Transport = callerHeaders{base: fileClient.Transport}
 	fileClient.Timeout = 0
 
 	return &CustomerEntityClient{
