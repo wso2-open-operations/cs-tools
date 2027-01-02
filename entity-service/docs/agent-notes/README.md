@@ -298,3 +298,7 @@ A code comment or another document that cites a section of `entity-service/CLAUD
 ### [error-codes.md](error-codes.md)
 
 - Error types (`internal/apierror`): the `errorCode` table only
+
+### [approval-requests.md](approval-requests.md)
+
+- Approval requests (banners and announcements)

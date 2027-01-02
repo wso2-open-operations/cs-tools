@@ -22,6 +22,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { useBackendApi } from "@api/backend/client";
+import type { BannerApproval } from "@features/csm-approvals/types/approvalRequests";
 
 export type BannerStatus = "draft" | "published" | "unpublished";
 
@@ -34,6 +35,8 @@ export interface PortalBanner {
   html: string;
   startsAt: string | null;
   expiresAt: string | null;
+  /** The latest approval request for this banner; null when none was ever made. */
+  approval?: BannerApproval | null;
 }
 
 export interface SavePortalBanner {

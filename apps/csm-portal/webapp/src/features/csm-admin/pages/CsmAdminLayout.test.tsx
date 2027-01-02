@@ -83,7 +83,7 @@ describe("CsmAdminLayout — top-level tabs", () => {
   it("shows User management, Dashboards, and Banners at the top level, for an admin user", () => {
     mockRoles = ["admin"];
     renderLayout("/admin/dashboards");
-    expect(screen.getByRole("tab", { name: "User management" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "User Management" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Dashboards" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Banners" })).toBeInTheDocument();
     // The five directory pages are only reachable as tiles on the User
@@ -100,7 +100,7 @@ describe("CsmAdminLayout — top-level tabs", () => {
     renderLayout("/admin/user-management/users");
     expect(screen.queryByRole("tab", { name: "Dashboards" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Banners" })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "User management" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "User Management" })).toBeInTheDocument();
   });
 });
 
@@ -141,7 +141,7 @@ describe("CsmAdminLayout — back link to the User management tile grid", () => 
     renderLayout("/admin/user-management/roles");
     const back = screen.getByRole("button", { name: "Back" });
     const heading = screen.getByRole("heading", { name: "Settings" });
-    const tabStrip = screen.getByRole("tab", { name: "User management" });
+    const tabStrip = screen.getByRole("tab", { name: "User Management" });
 
     expect(back.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(back.compareDocumentPosition(tabStrip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

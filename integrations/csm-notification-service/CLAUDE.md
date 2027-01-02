@@ -121,3 +121,4 @@ govulncheck ./...         # checks dependencies against Go's official vulnerabil
 - [`docs/agent-notes/incident-call-escalation.md`](docs/agent-notes/incident-call-escalation.md): read when changing `internal/paging` or `internal/escalation`: the call ladder, the SRE ladder and team schedule, or the Special Ops (SME) page.
 - [`docs/agent-notes/case-paging.md`](docs/agent-notes/case-paging.md): read when changing paging that starts from a customer case (`cases.go`).
 - [`docs/agent-notes/frustration-detection.md`](docs/agent-notes/frustration-detection.md): read when changing the `case.comment_added` frustration detection.
+- [`docs/agent-notes/approval-emails.md`](docs/agent-notes/approval-emails.md): read when changing the `approval.requested` / `approval.decided` emails.

@@ -17,7 +17,7 @@ This file holds only what applies to every change in this backend. Feature notes
 
 ## Rules for every change
 
-1. Every route is registered through `route(pattern, perm, handler)` with an explicit permission (see "Access control (roles)" below). A route that must require several permissions at once uses `routeAll(pattern, handler, perms...)` instead: the `/announcement-requests` writes and the request list need both `PermWrite` and `PermCreateAnnouncement`. The one exception is `POST /announcement-requests/{id}/approve`, which stays on `route` with `PermWrite` alone, because someone other than the creator may record the decision (see [`docs/agent-notes/access-control-permissions.md`](docs/agent-notes/access-control-permissions.md)).
+1. Every route is registered through `route(pattern, perm, handler)` with an explicit permission (see "Access control (roles)" below). A route that must require several permissions at once uses `routeAll(pattern, handler, perms...)` instead: the `/announcement-requests` writes and the request list need both `PermWrite` and `PermCreateAnnouncement`. The one exception is `POST /announcement-requests/{id}/approve`, which stays on `route` with `PermApproveRequest` (approver or admin) instead, because the second person decides it (see [`docs/agent-notes/access-control-permissions.md`](docs/agent-notes/access-control-permissions.md)).
 2. Every handler follows "Handler conventions" below: identity check first, body cap, path parameter guards, and `mapUpstreamErrorGeneric` for upstream errors unless a documented exception applies.
 3. Update `openapi.yaml` whenever the API changes (see "OpenAPI spec" below).
 4. Portal-built JSON is camelCase; raw passthrough keeps upstream naming.
@@ -138,3 +138,4 @@ Follow these steps in order:
 - [`docs/agent-notes/upstream-modules-and-risk.md`](docs/agent-notes/upstream-modules-and-risk.md): read when adding or changing an upstream client package under `internal/` (entity, scim, updates, csmai and others), shared OAuth2 credentials, request timeouts, or `internal/risk`.
 - [`docs/agent-notes/viewer-access-and-customer-health.md`](docs/agent-notes/viewer-access-and-customer-health.md): read when changing a viewer-access route, its optional upstreams, or the Customer Health summary, detail, filters and risk flags.
 - [`docs/agent-notes/custom-dashboards.md`](docs/agent-notes/custom-dashboards.md): read when changing `/dashboards/generate`, `/dashboards/custom/*` or `/dashboards/shared/*`.
+- [`docs/agent-notes/approval-requests.md`](docs/agent-notes/approval-requests.md): read when changing `/approval-requests`, `PermApproveRequest` or `PermViewApprovals`, or who is emailed about an approval request.

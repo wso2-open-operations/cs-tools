@@ -46,7 +46,7 @@ import (
 // claim (the scheduled task's process killed mid-attempt, never reaching
 // the release above) is recognized as stale close to the next tick anyway,
 // not several ticks later.
-const autoPublishClaimStaleAfter = 13 * time.Minute
+const autoPublishClaimStaleAfter = repository.PublishClaimStaleAfter
 
 // autoPublishFanOutConcurrency bounds how many projects' case creation (and,
 // for a security announcement, tag attach) AutoPublish runs at once. Mirrors
@@ -87,6 +87,23 @@ type announcementRequestService struct {
 	repo   repository.AnnouncementRequestRepository
 	cases  caseFanOutClient
 	access AccessService
+	// approvals and notifier are set by WithAnnouncementApprovals; without them
+	// no approval email is published (the approval request itself is still
+	// opened and decided by the repository).
+	approvals repository.ApprovalRequestRepository
+	notifier  *approvalNotifier
+}
+
+// WithAnnouncementApprovals attaches the approval request lookup and the
+// approval.requested / approval.decided publisher to an announcement request
+// service. publisher may be nil. A no-op if svc is not the Postgres
+// *announcementRequestService.
+func WithAnnouncementApprovals(svc AnnouncementRequestService, approvals repository.ApprovalRequestRepository, publisher EventPublisherService) AnnouncementRequestService {
+	if as, ok := svc.(*announcementRequestService); ok {
+		as.approvals = approvals
+		as.notifier = newApprovalNotifier(publisher)
+	}
+	return svc
 }
 
 // NewAnnouncementRequestService constructs an AnnouncementRequestService
@@ -200,10 +217,23 @@ func (s *announcementRequestService) Update(ctx context.Context, id string, req 
 		if len(req.AudienceDefinition) > 0 {
 			return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "audience cannot be changed on an approved request — the approved audience snapshot is frozen"}
 		}
+		// The approval covers the text an approver saw. A change to it takes the
+		// request back to draft, so it is reviewed again before anyone sends it.
+		if announcementContentChanged(current, req) {
+			return s.repo.RevertToDraft(ctx, id, req)
+		}
 		return s.repo.Update(ctx, id, domain.AnnouncementRequestStateApproved, req)
 	default: // published
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "a published announcement request cannot be edited"}
 	}
+}
+
+// announcementContentChanged reports whether req would change what an approver
+// reviewed: the subject, the description or the security flag.
+func announcementContentChanged(current domain.AnnouncementRequest, req domain.UpdateAnnouncementRequestRequest) bool {
+	return (req.Subject != nil && *req.Subject != current.Subject) ||
+		(req.Description != nil && *req.Description != current.Description) ||
+		(req.IsSecurityAnnouncement != nil && *req.IsSecurityAnnouncement != current.IsSecurityAnnouncement)
 }
 
 // RecordDryRun implements AnnouncementRequestService. Allowed only from
@@ -241,6 +271,10 @@ func (s *announcementRequestService) Submit(ctx context.Context, id string, req 
 		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "resolvedProjectIds must not be empty"}
 	}
 
+	email, err := newApprovalEmail(req.SendEmail, req.NotifyEmails, req.CCEmails, req.Message)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
 	current, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.AnnouncementRequest{}, err
@@ -251,14 +285,49 @@ func (s *announcementRequestService) Submit(ctx context.Context, id string, req 
 	if current.DryRunCaseID == nil {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "a dry run must be recorded before submitting for approval"}
 	}
-	return s.repo.Submit(ctx, id, req)
+	submitted, err := s.repo.Submit(ctx, id, req)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	s.announceApproval(ctx, domain.ApprovalEntityAnnouncement, submitted.ID, email, false)
+	return submitted, nil
+}
+
+// announceApproval publishes the approval event for the announcement's newest
+// approval request: requested after a submit, decided after an approval. It
+// never fails the call it follows.
+func (s *announcementRequestService) announceApproval(ctx context.Context, entityType, entityID string, email approvalEmail, decided bool) {
+	if s.approvals == nil || s.notifier == nil {
+		return
+	}
+	// The approval has already committed: a caller that has gone away must not
+	// stop the notice, so it runs on a detached, bounded context.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalPublishTimeout)
+	defer cancel()
+	row, err := s.approvals.LatestForEntity(ctx, entityType, entityID)
+	if err != nil || row == nil {
+		slog.ErrorContext(ctx, "announcement approval: could not read the approval request to announce", "entityType", entityType, "entityId", entityID)
+		return
+	}
+	if decided {
+		s.notifier.decided(ctx, *row, approvalCreatorEmail(ctx, s.approvals, *row))
+		return
+	}
+	*row = saveApprovalEmail(ctx, s.approvals, *row, email)
+	if !email.Send {
+		return
+	}
+	banner, announcement := approvalPreviewForEmail(ctx, s.approvals, *row)
+	s.notifier.requested(ctx, *row, approvalFirstNames(ctx, s.approvals, row.Recipients), banner, announcement)
 }
 
 // Approve implements AnnouncementRequestService. Rejects unless the current
-// state is pending_approval. There is deliberately no approver-role check
-// here — the real approval decision already happened over email, outside
-// this service; this call only records that whoever is working the
-// request says it's been approved.
+// state is pending_approval. There is no approver-role check here: whether the
+// caller may approve (the approver role or an admin) is csm-portal-backend's
+// route check, as for banners. The rule kept here is the second person: the
+// repository refuses (403 approval_self_decision) the person who wrote or
+// submitted the announcement, under the row lock, and decides the announcement's
+// approval request in the same transaction.
 func (s *announcementRequestService) Approve(ctx context.Context, id, actorID, actorEmail string) (domain.AnnouncementRequest, error) {
 	if strings.TrimSpace(actorID) == "" {
 		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "actorId is required"}
@@ -271,7 +340,12 @@ func (s *announcementRequestService) Approve(ctx context.Context, id, actorID, a
 	if current.State != domain.AnnouncementRequestStatePendingApproval {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only a request pending approval can be approved, not " + string(current.State)}
 	}
-	return s.repo.Approve(ctx, id, actorID, actorEmail)
+	approved, err := s.repo.Approve(ctx, id, actorID, actorEmail)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	s.announceApproval(ctx, domain.ApprovalEntityAnnouncement, approved.ID, approvalEmail{}, true)
+	return approved, nil
 }
 
 // MarkPublished implements AnnouncementRequestService. Rejects unless the
@@ -294,25 +368,17 @@ func (s *announcementRequestService) MarkPublished(ctx context.Context, id, acto
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be published, not " + string(current.State)}
 	}
-	// Publish sends real cases to real customers, so it's restricted to the
-	// request's own creator -- an approver's job is only to approve; per
-	// Danidu's explicit instruction, they must not also be able to trigger
-	// the send themselves. Self-approval (a creator approving their own
-	// request) is deliberately still allowed for now, unlike this -- there's
-	// no approver-role concept yet to enforce a "different person" rule at
-	// that step, and that's an intentional, temporary gap to revisit once
-	// one exists. This check has no such excuse: CreatedBy is always known
-	// and unambiguous.
-	if current.CreatedBy != actorID {
-		return domain.AnnouncementRequest{}, &apierror.ForbiddenError{Msg: "only the request's creator can publish it"}
-	}
+	// Anyone the CSM portal backend lets create announcements may send an
+	// approved one, not only its creator: the creator can be away when it is
+	// due, and the approval is what authorises the send. The route's own
+	// permission is the one check, and the cases are attributed to whoever
+	// sends them.
 	return s.repo.MarkPublished(ctx, id, actorID, actorEmail, caseIDs)
 }
 
 // Schedule implements AnnouncementRequestService. Sets or clears (nil)
-// scheduledFor for an approved request -- creator-only, same rule and same
-// reasoning as MarkPublished's own check: scheduling *is* choosing when
-// Publish happens, so it needs the identical restriction. A non-nil
+// scheduledFor for an approved request -- open to anyone who may publish it,
+// as scheduling is only choosing when Publish happens. A non-nil
 // scheduledFor must be strictly in the future; scheduling "now" or the past
 // makes no sense here -- use Publish directly instead.
 func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, actorEmail string, scheduledFor *time.Time) (domain.AnnouncementRequest, error) {
@@ -330,10 +396,35 @@ func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, 
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be scheduled, not " + string(current.State)}
 	}
-	if current.CreatedBy != actorID {
-		return domain.AnnouncementRequest{}, &apierror.ForbiddenError{Msg: "only the request's creator can schedule it"}
-	}
 	return s.repo.SetSchedule(ctx, id, scheduledFor)
+}
+
+// ClaimPublish implements AnnouncementRequestService. Only an approved request
+// can be claimed; the claim is the same one AutoPublish takes, so a person's
+// send and the scheduled one exclude each other too.
+func (s *announcementRequestService) ClaimPublish(ctx context.Context, id, actorID string) (domain.AnnouncementRequest, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	current, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	if current.State != domain.AnnouncementRequestStateApproved {
+		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be published, not " + string(current.State)}
+	}
+	return s.repo.ClaimForPublish(ctx, id, autoPublishClaimStaleAfter)
+}
+
+// ReleasePublishClaim implements AnnouncementRequestService.
+func (s *announcementRequestService) ReleasePublishClaim(ctx context.Context, id, actorID string) (domain.AnnouncementRequest, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	if err := s.repo.ReleaseAutoPublishClaim(ctx, id); err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	return s.repo.Get(ctx, id)
 }
 
 // AutoPublish implements AnnouncementRequestService. Internal-caller-only
@@ -633,17 +724,21 @@ func (s *announcementRequestService) AutoPublish(ctx context.Context, id string)
 	return s.MarkPublished(context.WithoutCancel(ctx), id, current.CreatedBy, actorEmail, caseIDs)
 }
 
-// AddUpdate implements AnnouncementRequestService. Rejects unless the
-// current state is published and actorID matches the request's own
-// CreatedBy -- same creator-only restriction as MarkPublished, and for the
-// same reason: this is what gates who can post a follow-up that will be
-// applied as a real comment on every one of PublishedCaseIDs.
-func (s *announcementRequestService) AddUpdate(ctx context.Context, id, actorID, actorEmail, content string) (domain.AnnouncementRequestUpdate, error) {
-	if strings.TrimSpace(actorID) == "" {
+// AddUpdate implements AnnouncementRequestService. Rejects unless the current
+// state is published. The follow-up is saved pending approval and sent for
+// approval like the announcement was: nothing reaches a customer until an
+// approver approves it and a person posts it. Anyone the CSM portal backend
+// lets create announcements may add one, as for Publish.
+func (s *announcementRequestService) AddUpdate(ctx context.Context, id string, req domain.CreateAnnouncementRequestUpdateRequest) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(req.ActorID) == "" {
 		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
 	}
-	if strings.TrimSpace(content) == "" {
+	if strings.TrimSpace(req.Content) == "" {
 		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "content is required"}
+	}
+	email, err := newApprovalEmail(req.SendEmail, req.NotifyEmails, req.CCEmails, req.Message)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
 	}
 
 	current, err := s.repo.Get(ctx, id)
@@ -653,10 +748,80 @@ func (s *announcementRequestService) AddUpdate(ctx context.Context, id, actorID,
 	if current.State != domain.AnnouncementRequestStatePublished {
 		return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: "an update can only be posted for a published request, not " + string(current.State)}
 	}
-	if current.CreatedBy != actorID {
-		return domain.AnnouncementRequestUpdate{}, &apierror.ForbiddenError{Msg: "only the request's creator can post an update"}
+	update, err := s.repo.CreateUpdate(ctx, id, req.Content, req.ActorID, req.ActorEmail)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
 	}
-	return s.repo.CreateUpdate(ctx, id, content, actorID, actorEmail)
+	s.announceApproval(ctx, domain.ApprovalEntityAnnouncementUpdate, update.ID, email, false)
+	return update, nil
+}
+
+// ClaimUpdatePost implements AnnouncementRequestService: only an approved
+// follow-up can be claimed, and only by one person at a time.
+func (s *announcementRequestService) ClaimUpdatePost(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	return s.repo.ClaimUpdatePost(ctx, id, updateID, autoPublishClaimStaleAfter)
+}
+
+// ReleaseUpdatePostClaim implements AnnouncementRequestService.
+func (s *announcementRequestService) ReleaseUpdatePostClaim(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	if err := s.repo.ReleaseUpdatePostClaim(ctx, id, updateID); err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
+	}
+	return s.repo.GetUpdate(ctx, id, updateID)
+}
+
+// RecordUpdateDeliveries implements AnnouncementRequestService.
+func (s *announcementRequestService) RecordUpdateDeliveries(ctx context.Context, id, updateID string, req domain.RecordAnnouncementUpdateDeliveriesRequest) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(req.ActorID) == "" {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	if len(req.CaseIDs) == 0 {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "caseIds must not be empty"}
+	}
+	for _, c := range req.CaseIDs {
+		if strings.TrimSpace(c) == "" || len(c) > 100 {
+			return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "caseIds must be non-empty and at most 100 characters each"}
+		}
+	}
+	return s.repo.RecordUpdateDeliveries(ctx, id, updateID, req.CaseIDs)
+}
+
+// MarkUpdatePosted implements AnnouncementRequestService: records that the
+// browser's fan-out put the approved follow-up on the cases. It is refused
+// (409) while any case the announcement created has no delivery recorded, so a
+// follow-up is never marked posted without having been sent.
+func (s *announcementRequestService) MarkUpdatePosted(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	announcement, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
+	}
+	update, err := s.repo.GetUpdate(ctx, id, updateID)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
+	}
+	posted := make(map[string]bool, len(update.PostedCaseIDs))
+	for _, c := range update.PostedCaseIDs {
+		posted[c] = true
+	}
+	missing := 0
+	for _, c := range announcement.PublishedCaseIDs {
+		if !posted[c] {
+			missing++
+		}
+	}
+	if missing > 0 {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: fmt.Sprintf("the follow-up has not been posted to %d of the announcement's cases yet", missing)}
+	}
+	return s.repo.MarkUpdatePosted(ctx, id, updateID, actorID)
 }
 
 // ListUpdates implements AnnouncementRequestService.
@@ -703,9 +868,6 @@ func (s *announcementRequestService) RecordDeliveries(ctx context.Context, id, a
 	}
 	if current.State != domain.AnnouncementRequestStateApproved {
 		return domain.SearchAnnouncementRequestDeliveriesResponse{}, &apierror.ConflictError{Msg: "deliveries can only be recorded while the request is approved, not " + string(current.State)}
-	}
-	if current.CreatedBy != actorID {
-		return domain.SearchAnnouncementRequestDeliveriesResponse{}, &apierror.ForbiddenError{Msg: "only the request's creator can record deliveries"}
 	}
 
 	resolved := make(map[string]bool, len(current.ResolvedProjectIDs))

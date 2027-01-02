@@ -81,6 +81,7 @@ describe("top-level nav order", () => {
       "engagements",
       "allocations",
       "announcements",
+      "approvals",
       "security-center",
       "customers",
       "kb-articles",
@@ -119,7 +120,7 @@ describe("product catalogue in Settings", () => {
       ["admin.product-catalog.products", "Products"],
       ["admin.product-catalog.services", "Services"],
       ["admin.product-catalog.apps", "Apps"],
-      ["admin.product-catalog.release-lines", "Release lines"],
+      ["admin.product-catalog.release-lines", "Release Lines"],
     ]);
   });
 

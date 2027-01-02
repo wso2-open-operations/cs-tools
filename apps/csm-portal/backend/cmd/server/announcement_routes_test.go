@@ -31,8 +31,8 @@ import (
 // request (and its updates and deliveries) stays PermView, because a published
 // announcement in the main list opens the same request dialog; the request LIST
 // (the Requests tab: drafts and requests awaiting approval) is the creators'
-// workspace and needs both permissions. Approving stays PermWrite on purpose (it
-// only records a decision taken over email, see handler.PermCreateAnnouncement).
+// workspace and needs both permissions. Approving is PermApproveRequest
+// (approver or admin), not a write by any engineer.
 func TestAnnouncementRequestRoutePermissions(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	if err != nil {
@@ -56,7 +56,7 @@ func TestAnnouncementRequestRoutePermissions(t *testing.T) {
 		case method == "GET":
 			wantKind, wantPerms = "route", []string{"PermView"}
 		case method == "POST" && strings.HasSuffix(path, "/approve"):
-			wantKind, wantPerms = "route", []string{"PermWrite"}
+			wantKind, wantPerms = "route", []string{"PermApproveRequest"}
 		default:
 			wantKind, wantPerms = "routeAll", []string{"PermWrite", "PermCreateAnnouncement"}
 		}

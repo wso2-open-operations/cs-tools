@@ -152,10 +152,21 @@ export interface AnnouncementRequestUpdate {
   /** Display-only companion to createdBy — see AnnouncementRequest.createdByEmail. */
   createdByEmail?: string | null;
   createdOn: string;
+  /** Where the follow-up is: only an `approved` one can be posted to the cases. */
+  state: "pending_approval" | "approved" | "posted" | "declined";
+  /** Its newest approval request. */
+  approvalId?: string | null;
+  postedOn?: string | null;
+  /** The cases the comment has already been posted to. */
+  postedCaseIds?: string[];
 }
 
 export interface CreateAnnouncementRequestUpdatePayload {
   content: string;
+  /** False: nobody is emailed (the requester shares the approval link). Default true. */
+  sendEmail?: boolean;
+  extraRecipients?: string[];
+  message?: string;
 }
 
 export interface SearchAnnouncementRequestUpdatesResponse {

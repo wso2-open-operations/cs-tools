@@ -73,6 +73,11 @@ type AnnouncementRequestRepository interface {
 	// safe to call even if the row has since moved to published, or was
 	// never claimed at all.
 	ReleaseAutoPublishClaim(ctx context.Context, id string) error
+	// ClaimForPublish is ClaimForAutoPublish for a person's own Publish: it
+	// needs no schedule, and a row already claimed and not stale is refused
+	// with a 409 saying so. The same claim column keeps the browser-driven send
+	// and the automatic one from running together.
+	ClaimForPublish(ctx context.Context, id string, staleAfter time.Duration) (domain.AnnouncementRequest, error)
 	// RevertToDraft moves state back to draft, clearing
 	// resolved_project_ids/resolved_project_count/dry_run_case_id/
 	// dry_run_on/dry_run_by/submitted_by/submitted_on, and — in the same
@@ -83,8 +88,21 @@ type AnnouncementRequestRepository interface {
 	// MarkPublished moves state to published, sets published_by/published_on,
 	// and stores caseIDs as published_case_ids.
 	MarkPublished(ctx context.Context, id, actorID, actorEmail string, caseIDs []string) (domain.AnnouncementRequest, error)
-	// CreateUpdate inserts a new announcement_request_updates row.
+	// CreateUpdate inserts a new announcement_request_updates row, pending
+	// approval, and opens its approval request in the same transaction.
 	CreateUpdate(ctx context.Context, announcementRequestID, content, createdBy, createdByEmail string) (domain.AnnouncementRequestUpdate, error)
+	// GetUpdate returns one update of the announcement, or a NotFoundError.
+	GetUpdate(ctx context.Context, announcementRequestID, updateID string) (domain.AnnouncementRequestUpdate, error)
+	// ClaimUpdatePost takes the post claim on an approved update, refusing (409)
+	// while another person's claim has not lapsed; ReleaseUpdatePostClaim gives
+	// it back. Mirrors ClaimForPublish.
+	ClaimUpdatePost(ctx context.Context, announcementRequestID, updateID string, staleAfter time.Duration) (domain.AnnouncementRequestUpdate, error)
+	ReleaseUpdatePostClaim(ctx context.Context, announcementRequestID, updateID string) error
+	// RecordUpdateDeliveries records cases an approved follow-up was posted to;
+	// a case already recorded is left as it is.
+	RecordUpdateDeliveries(ctx context.Context, announcementRequestID, updateID string, caseIDs []string) (domain.AnnouncementRequestUpdate, error)
+	// MarkUpdatePosted moves an approved update to posted and clears its claim.
+	MarkUpdatePosted(ctx context.Context, announcementRequestID, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
 	// ListUpdates returns every update for announcementRequestID, newest first.
 	ListUpdates(ctx context.Context, announcementRequestID string) ([]domain.AnnouncementRequestUpdate, error)
 	// UpsertDeliveries records (inserts or overwrites) one delivery row per
@@ -109,6 +127,10 @@ func NewAnnouncementRequestRepository(db *pgxpool.Pool) AnnouncementRequestRepos
 // announcementRequestColumns is the column list shared by every query that
 // returns a full row, kept in one place so it can't drift out of sync with
 // scanAnnouncementRequest's field order.
+// PublishClaimStaleAfter is how long a publish claim is honored once taken; it
+// must outlast the longest send (the auto-publish handler timeout).
+const PublishClaimStaleAfter = 13 * time.Minute
+
 const announcementRequestColumns = `
 	id, kind, state, subject, description, announcement_type::TEXT,
 	audience_definition, resolved_project_ids, resolved_project_count,
@@ -352,7 +374,17 @@ func (r *announcementRequestRepo) Submit(ctx context.Context, id string, req dom
 		WHERE id = $1 AND state = 'draft' AND dry_run_case_id IS NOT NULL
 		RETURNING ` + announcementRequestColumns
 
-	ar, err := scanAnnouncementRequest(r.db.QueryRow(ctx, query, id, projectIDs, len(req.ResolvedProjectIDs), req.ActorID, req.ActorEmail))
+	// The approval request is opened in the same transaction, so a request in
+	// pending approval always has one waiting for a decision.
+	var ar domain.AnnouncementRequest
+	err = withTx(ctx, r.db, "submit announcement_request", func(tx pgx.Tx) error {
+		var scanErr error
+		ar, scanErr = scanAnnouncementRequest(tx.QueryRow(ctx, query, id, projectIDs, len(req.ResolvedProjectIDs), req.ActorID, req.ActorEmail))
+		if scanErr != nil {
+			return scanErr
+		}
+		return openAnnouncementApproval(ctx, tx, ar.ID, ar.Subject, ar.Description, req.ActorID, req.ActorEmail)
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "submit for approval")
@@ -362,20 +394,62 @@ func (r *announcementRequestRepo) Submit(ctx context.Context, id string, req dom
 	return ar, nil
 }
 
-// Approve implements AnnouncementRequestRepository.
+// Approve implements AnnouncementRequestRepository. The announcement's own
+// approval request (opened at submit; created here for one submitted before
+// approval requests existed) is decided in the same transaction, by the same
+// rules as POST /approval-requests/{id}/approve: never by the person who wrote
+// or submitted it.
 func (r *announcementRequestRepo) Approve(ctx context.Context, id, actorID, actorEmail string) (domain.AnnouncementRequest, error) {
-	query := `
-		UPDATE announcement_requests SET
-			state = 'approved', approved_by = $2, approved_by_email = NULLIF($3, ''), approved_on = NOW(), updated_on = NOW()
-		WHERE id = $1 AND state = 'pending_approval'
-		RETURNING ` + announcementRequestColumns
-
-	ar, err := scanAnnouncementRequest(r.db.QueryRow(ctx, query, id, actorID, actorEmail))
-	if err != nil {
+	approver := actorEmail
+	if approver == "" {
+		approver = actorID
+	}
+	var ar domain.AnnouncementRequest
+	err := withTx(ctx, r.db, "approve announcement_request", func(tx pgx.Tx) error {
+		// The announcement row first, as its other writers take the locks.
+		var state, subject, description, submittedBy string
+		var submittedByEmail *string
+		err := tx.QueryRow(ctx, `SELECT state, subject, description, COALESCE(submitted_by, ''), submitted_by_email
+			FROM announcement_requests WHERE id = $1::uuid FOR UPDATE`, id).
+			Scan(&state, &subject, &description, &submittedBy, &submittedByEmail)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "approve")
+			return &apierror.NotFoundError{Msg: "announcement request not found: " + id}
 		}
-		return domain.AnnouncementRequest{}, fmt.Errorf("approve announcement_request: %w", err)
+		if err != nil {
+			return err
+		}
+		if state != string(domain.AnnouncementRequestStatePendingApproval) {
+			return &apierror.ConflictError{Msg: "only a request pending approval can be approved, not " + state}
+		}
+		var approvalID string
+		err = tx.QueryRow(ctx, `SELECT id::text FROM approval_request
+			WHERE entity_type = $2 AND entity_id = $1::uuid AND status = 'pending'`,
+			id, domain.ApprovalEntityAnnouncement).Scan(&approvalID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			email := ""
+			if submittedByEmail != nil {
+				email = *submittedByEmail
+			}
+			if err := openAnnouncementApproval(ctx, tx, id, subject, description, submittedBy, email); err != nil {
+				return err
+			}
+			err = tx.QueryRow(ctx, `SELECT id::text FROM approval_request
+				WHERE entity_type = $2 AND entity_id = $1::uuid AND status = 'pending'`,
+				id, domain.ApprovalEntityAnnouncement).Scan(&approvalID)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := decideApprovalTx(ctx, tx, approvalID, ApprovalDecision{
+			Action: ApprovalActionApprove, ActorEmail: approver, ActorID: actorID,
+		}); err != nil {
+			return err
+		}
+		ar, err = scanAnnouncementRequest(tx.QueryRow(ctx, `SELECT `+announcementRequestColumns+` FROM announcement_requests WHERE id = $1`, id))
+		return err
+	})
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
 	}
 	return ar, nil
 }
@@ -421,6 +495,32 @@ func (r *announcementRequestRepo) ClaimForAutoPublish(ctx context.Context, id st
 	return ar, nil
 }
 
+// ClaimForPublish implements AnnouncementRequestRepository.
+func (r *announcementRequestRepo) ClaimForPublish(ctx context.Context, id string, staleAfter time.Duration) (domain.AnnouncementRequest, error) {
+	query := `
+		UPDATE announcement_requests SET
+			publish_claimed_on = NOW()
+		WHERE id = $1 AND state = 'approved'
+			AND (publish_claimed_on IS NULL OR publish_claimed_on <= NOW() - ($2 * INTERVAL '1 second'))
+		RETURNING ` + announcementRequestColumns
+
+	ar, err := scanAnnouncementRequest(r.db.QueryRow(ctx, query, id, staleAfter.Seconds()))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			current, getErr := r.Get(ctx, id)
+			if getErr != nil {
+				return domain.AnnouncementRequest{}, getErr
+			}
+			if current.State == domain.AnnouncementRequestStateApproved {
+				return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "someone else is sending this announcement right now"}
+			}
+			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "claim for publish")
+		}
+		return domain.AnnouncementRequest{}, fmt.Errorf("claim announcement_request for publish: %w", err)
+	}
+	return ar, nil
+}
+
 // ReleaseAutoPublishClaim implements AnnouncementRequestRepository.
 func (r *announcementRequestRepo) ReleaseAutoPublishClaim(ctx context.Context, id string) error {
 	if _, err := r.db.Exec(ctx, `UPDATE announcement_requests SET publish_claimed_on = NULL WHERE id = $1`, id); err != nil {
@@ -429,9 +529,11 @@ func (r *announcementRequestRepo) ReleaseAutoPublishClaim(ctx context.Context, i
 	return nil
 }
 
-// RevertToDraft implements AnnouncementRequestRepository. Only callable from
-// pending_approval — the state condition below prevents this racing a
-// concurrent Approve on the same request.
+// RevertToDraft implements AnnouncementRequestRepository. Callable from
+// pending_approval, or from approved when the content changed — the state
+// condition below prevents this racing a concurrent Approve or Publish. An
+// approved request loses its approval and schedule, and is refused (409) while
+// a send holds an active claim.
 func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, req domain.UpdateAnnouncementRequestRequest) (domain.AnnouncementRequest, error) {
 	query := `
 		UPDATE announcement_requests SET
@@ -442,9 +544,13 @@ func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, 
 			audience_definition = CASE WHEN $5::boolean THEN $6 ELSE audience_definition END,
 			resolved_project_ids = NULL, resolved_project_count = NULL,
 			dry_run_case_id = NULL, dry_run_on = NULL, dry_run_by = NULL,
-			submitted_by = NULL, submitted_on = NULL,
+			submitted_by = NULL, submitted_by_email = NULL, submitted_on = NULL,
+			approved_by = NULL, approved_by_email = NULL, approved_on = NULL,
+			scheduled_on = NULL, publish_claimed_on = NULL,
 			updated_on = NOW()
-		WHERE id = $1 AND state = 'pending_approval'
+		WHERE id = $1 AND (state = 'pending_approval'
+			OR (state = 'approved' AND (publish_claimed_on IS NULL
+				OR publish_claimed_on <= NOW() - ($7 * INTERVAL '1 second'))))
 		RETURNING ` + announcementRequestColumns
 
 	audienceSet := len(req.AudienceDefinition) > 0
@@ -455,11 +561,25 @@ func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, 
 		audience = json.RawMessage(`null`)
 	}
 
-	ar, err := scanAnnouncementRequest(r.db.QueryRow(ctx, query,
-		id, req.Subject, req.Description, announcementTypeEnumValuePtr(req.IsSecurityAnnouncement), audienceSet, audience,
-	))
+	// An edit takes the announcement out of review, so the approval request
+	// waiting on it is closed in the same transaction.
+	var ar domain.AnnouncementRequest
+	err := withTx(ctx, r.db, "revert announcement_request to draft", func(tx pgx.Tx) error {
+		var scanErr error
+		ar, scanErr = scanAnnouncementRequest(tx.QueryRow(ctx, query,
+			id, req.Subject, req.Description, announcementTypeEnumValuePtr(req.IsSecurityAnnouncement), audienceSet, audience,
+			PublishClaimStaleAfter.Seconds(),
+		))
+		if scanErr != nil {
+			return scanErr
+		}
+		return cancelAnnouncementApproval(ctx, tx, id, req.ActorID)
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			if current, getErr := r.Get(ctx, id); getErr == nil && current.State == domain.AnnouncementRequestStateApproved {
+				return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "this announcement is being sent right now; edit it after the send ends"}
+			}
 			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "revert to draft")
 		}
 		return domain.AnnouncementRequest{}, fmt.Errorf("revert announcement_request to draft: %w", err)
@@ -476,7 +596,7 @@ func (r *announcementRequestRepo) MarkPublished(ctx context.Context, id, actorID
 	query := `
 		UPDATE announcement_requests SET
 			state = 'published', published_by = $2, published_by_email = NULLIF($3, ''), published_on = NOW(),
-			published_case_ids = $4, updated_on = NOW()
+			published_case_ids = $4, publish_claimed_on = NULL, updated_on = NOW()
 		WHERE id = $1 AND state = 'approved'
 		RETURNING ` + announcementRequestColumns
 
@@ -490,30 +610,53 @@ func (r *announcementRequestRepo) MarkPublished(ctx context.Context, id, actorID
 	return ar, nil
 }
 
+const announcementUpdateColumns = `u.id, u.announcement_request_id, u.content, u.created_by, u.created_by_email, u.created_on,
+	u.state, u.posted_on,
+	COALESCE((SELECT array_agg(d.case_id ORDER BY d.created_on) FROM announcement_request_update_deliveries d WHERE d.update_id = u.id), '{}'::text[]),
+	(SELECT a.id::text FROM approval_request a WHERE a.entity_type = 'announcement_update' AND a.entity_id = u.id
+		ORDER BY a.requested_on DESC LIMIT 1)`
+
+func scanAnnouncementUpdate(row pgx.Row) (domain.AnnouncementRequestUpdate, error) {
+	var u domain.AnnouncementRequestUpdate
+	err := row.Scan(&u.ID, &u.AnnouncementRequestID, &u.Content, &u.CreatedBy, &u.CreatedByEmail, &u.CreatedOn,
+		&u.State, &u.PostedOn, &u.PostedCaseIDs, &u.ApprovalID)
+	return u, err
+}
+
 // CreateUpdate implements AnnouncementRequestRepository.
 func (r *announcementRequestRepo) CreateUpdate(ctx context.Context, announcementRequestID, content, createdBy, createdByEmail string) (domain.AnnouncementRequestUpdate, error) {
-	query := `
-		INSERT INTO announcement_request_updates (announcement_request_id, content, created_by, created_by_email)
-		VALUES ($1, $2, $3, NULLIF($4, ''))
-		RETURNING id, announcement_request_id, content, created_by, created_by_email, created_on`
-
-	var u domain.AnnouncementRequestUpdate
-	err := r.db.QueryRow(ctx, query, announcementRequestID, content, createdBy, createdByEmail).Scan(
-		&u.ID, &u.AnnouncementRequestID, &u.Content, &u.CreatedBy, &u.CreatedByEmail, &u.CreatedOn,
-	)
+	var out domain.AnnouncementRequestUpdate
+	err := withTx(ctx, r.db, "create announcement_request_update", func(tx pgx.Tx) error {
+		var subject string
+		if err := tx.QueryRow(ctx, `SELECT subject FROM announcement_requests WHERE id = $1::uuid FOR SHARE`, announcementRequestID).Scan(&subject); err != nil {
+			return err
+		}
+		var id string
+		if err := tx.QueryRow(ctx, `INSERT INTO announcement_request_updates (announcement_request_id, content, created_by, created_by_email, state)
+			VALUES ($1, $2, $3, NULLIF($4, ''), 'pending_approval') RETURNING id::text`,
+			announcementRequestID, content, createdBy, createdByEmail).Scan(&id); err != nil {
+			return err
+		}
+		if err := openAnnouncementUpdateApproval(ctx, tx, id, subject, content, createdBy, createdByEmail); err != nil {
+			return err
+		}
+		u, err := scanAnnouncementUpdate(tx.QueryRow(ctx, `SELECT `+announcementUpdateColumns+` FROM announcement_request_updates u WHERE u.id = $1::uuid`, id))
+		out = u
+		return err
+	})
 	if err != nil {
 		return domain.AnnouncementRequestUpdate{}, fmt.Errorf("create announcement_request_update: %w", err)
 	}
-	return u, nil
+	return out, nil
 }
 
 // ListUpdates implements AnnouncementRequestRepository.
 func (r *announcementRequestRepo) ListUpdates(ctx context.Context, announcementRequestID string) ([]domain.AnnouncementRequestUpdate, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT id, announcement_request_id, content, created_by, created_by_email, created_on
-		 FROM announcement_request_updates
-		 WHERE announcement_request_id = $1
-		 ORDER BY created_on DESC`, announcementRequestID)
+		`SELECT `+announcementUpdateColumns+`
+		 FROM announcement_request_updates u
+		 WHERE u.announcement_request_id = $1
+		 ORDER BY u.created_on DESC`, announcementRequestID)
 	if err != nil {
 		return nil, fmt.Errorf("list announcement_request_updates: %w", err)
 	}
@@ -521,8 +664,8 @@ func (r *announcementRequestRepo) ListUpdates(ctx context.Context, announcementR
 
 	updates := []domain.AnnouncementRequestUpdate{}
 	for rows.Next() {
-		var u domain.AnnouncementRequestUpdate
-		if err := rows.Scan(&u.ID, &u.AnnouncementRequestID, &u.Content, &u.CreatedBy, &u.CreatedByEmail, &u.CreatedOn); err != nil {
+		u, err := scanAnnouncementUpdate(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan announcement_request_update: %w", err)
 		}
 		updates = append(updates, u)
@@ -531,6 +674,83 @@ func (r *announcementRequestRepo) ListUpdates(ctx context.Context, announcementR
 		return nil, fmt.Errorf("iterate announcement_request_updates: %w", err)
 	}
 	return updates, nil
+}
+
+// GetUpdate implements AnnouncementRequestRepository.
+func (r *announcementRequestRepo) GetUpdate(ctx context.Context, announcementRequestID, updateID string) (domain.AnnouncementRequestUpdate, error) {
+	u, err := scanAnnouncementUpdate(r.db.QueryRow(ctx, `SELECT `+announcementUpdateColumns+`
+		FROM announcement_request_updates u WHERE u.id = $2::uuid AND u.announcement_request_id = $1::uuid`, announcementRequestID, updateID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.AnnouncementRequestUpdate{}, &apierror.NotFoundError{Msg: "announcement update not found: " + updateID}
+	}
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, fmt.Errorf("get announcement_request_update: %w", err)
+	}
+	return u, nil
+}
+
+// ClaimUpdatePost implements AnnouncementRequestRepository.
+func (r *announcementRequestRepo) ClaimUpdatePost(ctx context.Context, announcementRequestID, updateID string, staleAfter time.Duration) (domain.AnnouncementRequestUpdate, error) {
+	tag, err := r.db.Exec(ctx, `UPDATE announcement_request_updates SET post_claimed_on = NOW()
+		WHERE id = $2::uuid AND announcement_request_id = $1::uuid AND state = 'approved'
+			AND (post_claimed_on IS NULL OR post_claimed_on <= NOW() - ($3 * INTERVAL '1 second'))`,
+		announcementRequestID, updateID, staleAfter.Seconds())
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, fmt.Errorf("claim announcement_request_update for posting: %w", err)
+	}
+	current, getErr := r.GetUpdate(ctx, announcementRequestID, updateID)
+	if getErr != nil {
+		return domain.AnnouncementRequestUpdate{}, getErr
+	}
+	if tag.RowsAffected() == 0 {
+		if current.State == domain.AnnouncementUpdateApproved {
+			return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: "someone else is posting this follow-up right now"}
+		}
+		return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: "only an approved follow-up can be posted, not " + current.State}
+	}
+	return current, nil
+}
+
+// ReleaseUpdatePostClaim implements AnnouncementRequestRepository.
+func (r *announcementRequestRepo) ReleaseUpdatePostClaim(ctx context.Context, announcementRequestID, updateID string) error {
+	if _, err := r.db.Exec(ctx, `UPDATE announcement_request_updates SET post_claimed_on = NULL
+		WHERE id = $2::uuid AND announcement_request_id = $1::uuid`, announcementRequestID, updateID); err != nil {
+		return fmt.Errorf("release announcement_request_update post claim: %w", err)
+	}
+	return nil
+}
+
+// RecordUpdateDeliveries implements AnnouncementRequestRepository.
+func (r *announcementRequestRepo) RecordUpdateDeliveries(ctx context.Context, announcementRequestID, updateID string, caseIDs []string) (domain.AnnouncementRequestUpdate, error) {
+	current, err := r.GetUpdate(ctx, announcementRequestID, updateID)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
+	}
+	if current.State != domain.AnnouncementUpdateApproved {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: "only an approved follow-up can be posted, not " + current.State}
+	}
+	if _, err := r.db.Exec(ctx, `INSERT INTO announcement_request_update_deliveries (update_id, case_id)
+		SELECT $1::uuid, c FROM unnest($2::text[]) AS c ON CONFLICT DO NOTHING`, updateID, caseIDs); err != nil {
+		return domain.AnnouncementRequestUpdate{}, fmt.Errorf("record announcement_request_update deliveries: %w", err)
+	}
+	return r.GetUpdate(ctx, announcementRequestID, updateID)
+}
+
+// MarkUpdatePosted implements AnnouncementRequestRepository.
+func (r *announcementRequestRepo) MarkUpdatePosted(ctx context.Context, announcementRequestID, updateID, actorID string) (domain.AnnouncementRequestUpdate, error) {
+	tag, err := r.db.Exec(ctx, `UPDATE announcement_request_updates SET state = 'posted', posted_by = $3, posted_on = NOW(), post_claimed_on = NULL
+		WHERE id = $2::uuid AND announcement_request_id = $1::uuid AND state = 'approved'`, announcementRequestID, updateID, actorID)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, fmt.Errorf("mark announcement_request_update posted: %w", err)
+	}
+	current, getErr := r.GetUpdate(ctx, announcementRequestID, updateID)
+	if getErr != nil {
+		return domain.AnnouncementRequestUpdate{}, getErr
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: "only an approved follow-up can be marked posted, not " + current.State}
+	}
+	return current, nil
 }
 
 // announcementRequestDeliveryColumns is the column list shared by every

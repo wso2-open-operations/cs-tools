@@ -31,6 +31,7 @@ func registerAnnouncementRoutes(mux *http.ServeMux, d routeDeps) {
 		db                         = d.db
 		accessSvc                  = d.accessSvc
 		announcementRequestHandler = d.announcementRequestHandler
+		approvalRequestHandler     = d.approvalRequestHandler
 		portalBannerHandler        = d.portalBannerHandler
 	)
 
@@ -56,10 +57,27 @@ func registerAnnouncementRoutes(mux *http.ServeMux, d routeDeps) {
 		mux.HandleFunc("POST /announcement-requests/{id}/schedule", internalOnly(accessSvc, announcementRequestHandler.ScheduleAnnouncementRequest))
 		mux.HandleFunc("POST /announcement-requests/{id}/auto-publish", internalOnly(accessSvc, announcementRequestHandler.AutoPublishAnnouncementRequest))
 		mux.HandleFunc("POST /announcement-requests/{id}/publish", internalOnly(accessSvc, announcementRequestHandler.PublishAnnouncementRequest))
+		mux.HandleFunc("POST /announcement-requests/{id}/publish-claim", internalOnly(accessSvc, announcementRequestHandler.ClaimAnnouncementRequestPublish))
+		mux.HandleFunc("DELETE /announcement-requests/{id}/publish-claim", internalOnly(accessSvc, announcementRequestHandler.ReleaseAnnouncementRequestPublish))
 		mux.HandleFunc("POST /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.CreateAnnouncementRequestUpdate))
+		mux.HandleFunc("POST /announcement-requests/{id}/updates/{updateId}/post-claim", internalOnly(accessSvc, announcementRequestHandler.ClaimAnnouncementRequestUpdatePost))
+		mux.HandleFunc("DELETE /announcement-requests/{id}/updates/{updateId}/post-claim", internalOnly(accessSvc, announcementRequestHandler.ReleaseAnnouncementRequestUpdatePost))
+		mux.HandleFunc("POST /announcement-requests/{id}/updates/{updateId}/deliveries", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestUpdateDeliveries))
+		mux.HandleFunc("POST /announcement-requests/{id}/updates/{updateId}/posted", internalOnly(accessSvc, announcementRequestHandler.MarkAnnouncementRequestUpdatePosted))
 		mux.HandleFunc("GET /announcement-requests/{id}/updates", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestUpdates))
 		mux.HandleFunc("POST /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.RecordAnnouncementRequestDeliveries))
 		mux.HandleFunc("GET /announcement-requests/{id}/deliveries", internalOnly(accessSvc, announcementRequestHandler.ListAnnouncementRequestDeliveries))
+	}
+	if approvalRequestHandler != nil {
+		// Requests to approve a banner or an announcement before it goes out.
+		// Only the CSM portal backend acting for a signed-in person is accepted;
+		// the approver-or-admin check is that backend's route gate.
+		mux.HandleFunc("POST /approval-requests", approvalRequestHandler.CreateApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/search", approvalRequestHandler.SearchApprovalRequests)
+		mux.HandleFunc("GET /approval-requests/{id}", approvalRequestHandler.GetApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/approve", approvalRequestHandler.ApproveApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/reject", approvalRequestHandler.RejectApprovalRequest)
+		mux.HandleFunc("POST /approval-requests/{id}/cancel", approvalRequestHandler.CancelApprovalRequest)
 	}
 	// One-shot read of every announcement case for the CSM announcement
 	// registry (it groups the whole set, so paging 50 at a time through

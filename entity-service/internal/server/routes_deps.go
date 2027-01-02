@@ -48,6 +48,7 @@ type routeDeps struct {
 	alertIncidentMappingHandler         *handler.AlertIncidentMappingHandler
 	pendingVerificationHandler          *handler.PendingVerificationHandler
 	announcementRequestHandler          *handler.AnnouncementRequestHandler
+	approvalRequestHandler              *handler.ApprovalRequestHandler
 	scheduleHandler                     *handler.ScheduleHandler
 	publicHolidayHandler                *handler.PublicHolidayHandler
 	holidayAvailabilityHandler          *handler.HolidayAvailabilityHandler

@@ -46,6 +46,18 @@ vi.mock("react-router", () => ({
 vi.mock("@context/error-banner/ErrorBannerContext", () => ({
   useErrorBanner: () => ({ showError: showErrorMock }),
 }));
+vi.mock("@features/csm-approvals/components/ApprovalEmailOptions", () => ({
+  default: (props: { sendEmail: boolean; onSendEmailChange: (next: boolean) => void }) => (
+    <label>
+      <input type="checkbox" checked={props.sendEmail} onChange={(e) => props.onSendEmailChange(e.target.checked)} />
+      Email the approvers
+    </label>
+  ),
+}));
+vi.mock("@features/csm-approvals/components/ApprovalLinkDialog", () => ({
+  default: (props: { open: boolean; onClose: () => void }) =>
+    props.open ? <button onClick={props.onClose}>Done</button> : null,
+}));
 vi.mock("@features/csm-cases/api/usePostCsmCase", () => ({
   usePostCsmCase: () => ({ mutateAsync: postCaseMutateAsyncMock }),
 }));
@@ -244,7 +256,7 @@ describe("CsmAnnouncementCreatePage", () => {
     await waitFor(() =>
       expect(recordDryRunMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", caseId: "case-test-1" }),
     );
-    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1" }));
+    await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", sendEmail: true, extraRecipients: [], message: "" }));
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/announcements?tab=pending", undefined));
   });
 
@@ -573,7 +585,7 @@ describe("CsmAnnouncementCreatePage", () => {
       await waitFor(() =>
         expect(recordDryRunMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", caseId: "case-eol-test-1" }),
       );
-      await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1" }));
+      await waitFor(() => expect(submitMock.mutateAsync).toHaveBeenCalledWith({ id: "draft-1", sendEmail: true, extraRecipients: [], message: "" }));
       await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/announcements?tab=pending", undefined));
     });
 

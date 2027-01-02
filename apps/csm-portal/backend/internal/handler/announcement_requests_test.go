@@ -50,6 +50,10 @@ type mockEntityAnnouncementRequestClient struct {
 	gotApproveBody               []byte
 	gotScheduleBody              []byte
 	gotPublishBody               []byte
+	gotClaimBody                 []byte
+	gotUpdateActionBody          []byte
+	gotReleaseBody               []byte
+	claimErr                     error
 	gotSubmitBody                []byte
 	gotCreateUpdateBody          []byte
 	gotRecordDeliveriesBody      []byte
@@ -140,6 +144,36 @@ func (m *mockEntityAnnouncementRequestClient) PublishAnnouncementRequest(ctx con
 	return body, nil
 }
 
+func (m *mockEntityAnnouncementRequestClient) ClaimAnnouncementRequestUpdatePost(_ context.Context, _, _ string, body []byte) ([]byte, error) {
+	m.gotUpdateActionBody = body
+	return body, m.claimErr
+}
+
+func (m *mockEntityAnnouncementRequestClient) ReleaseAnnouncementRequestUpdatePost(_ context.Context, _, _ string, body []byte) ([]byte, error) {
+	m.gotUpdateActionBody = body
+	return body, nil
+}
+
+func (m *mockEntityAnnouncementRequestClient) RecordAnnouncementRequestUpdateDeliveries(_ context.Context, _, _ string, body []byte) ([]byte, error) {
+	m.gotUpdateActionBody = body
+	return body, nil
+}
+
+func (m *mockEntityAnnouncementRequestClient) MarkAnnouncementRequestUpdatePosted(_ context.Context, _, _ string, body []byte) ([]byte, error) {
+	m.gotUpdateActionBody = body
+	return body, nil
+}
+
+func (m *mockEntityAnnouncementRequestClient) ClaimAnnouncementRequestPublish(_ context.Context, _ string, body []byte) ([]byte, error) {
+	m.gotClaimBody = body
+	return body, m.claimErr
+}
+
+func (m *mockEntityAnnouncementRequestClient) ReleaseAnnouncementRequestPublish(_ context.Context, _ string, body []byte) ([]byte, error) {
+	m.gotReleaseBody = body
+	return body, nil
+}
+
 func (m *mockEntityAnnouncementRequestClient) CreateAnnouncementRequestUpdate(ctx context.Context, id string, body []byte) ([]byte, error) {
 	m.gotCreateUpdateBody = body
 	if m.createUpdateFn != nil {
@@ -191,6 +225,8 @@ func TestAnnouncementRequestHandler_RequiresAuth(t *testing.T) {
 		{"dry-run", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/dry-run", `{"caseId":"case-1"}`, h.RecordAnnouncementRequestDryRun},
 		{"submit", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/submit", "", h.SubmitAnnouncementRequest},
 		{"approve", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/approve", "", h.ApproveAnnouncementRequest},
+		{"claim publish", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/publish-claim", "", h.ClaimAnnouncementRequestPublish},
+		{"release publish claim", http.MethodDelete, "/announcement-requests/" + testAnnouncementRequestID + "/publish-claim", "", h.ReleaseAnnouncementRequestPublish},
 		{"publish", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/publish", "", h.PublishAnnouncementRequest},
 		{"create-update", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/updates", `{"content":"x"}`, h.CreateAnnouncementRequestUpdate},
 		{"list-updates", http.MethodGet, "/announcement-requests/" + testAnnouncementRequestID + "/updates", "", h.ListAnnouncementRequestUpdates},
@@ -418,6 +454,38 @@ func TestApproveAnnouncementRequest_IgnoresRequestBodyEntirely(t *testing.T) {
 	}
 }
 
+// ----- Publish claim -----
+
+func TestPublishClaim_ForcesActorIDAndSurfacesAConflict(t *testing.T) {
+	client := &mockEntityAnnouncementRequestClient{}
+	h := NewAnnouncementRequestHandler(client, nil)
+	r := withUser(httptest.NewRequest(http.MethodPost, "/announcement-requests/"+testAnnouncementRequestID+"/publish-claim",
+		strings.NewReader(`{"actorId":"someone-else"}`)))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	w := httptest.NewRecorder()
+	h.ClaimAnnouncementRequestPublish(w, r)
+	assertStatus(t, w, http.StatusOK)
+	if !strings.Contains(string(client.gotClaimBody), testUser.UserID) || strings.Contains(string(client.gotClaimBody), "someone-else") {
+		t.Fatalf("claim body = %s, want the authenticated caller's id only", client.gotClaimBody)
+	}
+
+	client.claimErr = &apierror.Error{StatusCode: http.StatusConflict, Body: `{"message":"someone else is sending this announcement right now"}`}
+	r = withUser(httptest.NewRequest(http.MethodPost, "/announcement-requests/"+testAnnouncementRequestID+"/publish-claim", nil))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	w = httptest.NewRecorder()
+	h.ClaimAnnouncementRequestPublish(w, r)
+	assertStatus(t, w, http.StatusConflict)
+
+	r = withUser(httptest.NewRequest(http.MethodDelete, "/announcement-requests/"+testAnnouncementRequestID+"/publish-claim", nil))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	w = httptest.NewRecorder()
+	h.ReleaseAnnouncementRequestPublish(w, r)
+	assertStatus(t, w, http.StatusOK)
+	if !strings.Contains(string(client.gotReleaseBody), testUser.UserID) {
+		t.Fatalf("release body = %s, want the authenticated caller's id", client.gotReleaseBody)
+	}
+}
+
 // ----- PublishAnnouncementRequest -----
 
 // TestPublishAnnouncementRequest_ForwardsCaseIDsAndForcesActorID locks in
@@ -560,6 +628,78 @@ func TestCreateAnnouncementRequestUpdate_ForwardsContentAndForcesActorID(t *test
 	if got.ActorID != testUser.UserID {
 		t.Fatalf("actorId = %q, want the authenticated caller %q, not the client-supplied value", got.ActorID, testUser.UserID)
 	}
+}
+
+func TestCreateAnnouncementRequestUpdate_ForwardsTheEmailOptions(t *testing.T) {
+	client := &mockEntityAnnouncementRequestClient{}
+	h := NewAnnouncementRequestHandler(client, nil)
+	r := withUser(httptest.NewRequest(http.MethodPost, "/announcement-requests/"+testAnnouncementRequestID+"/updates",
+		strings.NewReader(`{"content":"A correction.","sendEmail":false,"message":"<p>Please check</p>"}`)))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	w := httptest.NewRecorder()
+	h.CreateAnnouncementRequestUpdate(w, r)
+	assertStatus(t, w, http.StatusCreated)
+	if !strings.Contains(string(client.gotCreateUpdateBody), `"sendEmail":false`) {
+		t.Fatalf("sendEmail:false was not forwarded: %s", client.gotCreateUpdateBody)
+	}
+
+	tooLong := withUser(httptest.NewRequest(http.MethodPost, "/announcement-requests/"+testAnnouncementRequestID+"/updates",
+		strings.NewReader(`{"content":"x","message":"`+strings.Repeat("a", 20001)+`"}`)))
+	tooLong.SetPathValue("id", testAnnouncementRequestID)
+	w = httptest.NewRecorder()
+	h.CreateAnnouncementRequestUpdate(w, tooLong)
+	assertStatus(t, w, http.StatusBadRequest)
+}
+
+func TestAnnouncementRequestUpdatePostActions_ForceActorID(t *testing.T) {
+	const updateID = "22222222-2222-4222-8222-222222222222"
+	client := &mockEntityAnnouncementRequestClient{}
+	h := NewAnnouncementRequestHandler(client, nil)
+	for name, handle := range map[string]http.HandlerFunc{
+		"claim":   h.ClaimAnnouncementRequestUpdatePost,
+		"release": h.ReleaseAnnouncementRequestUpdatePost,
+		"posted":  h.MarkAnnouncementRequestUpdatePosted,
+	} {
+		client.gotUpdateActionBody = nil
+		r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"actorId":"someone-else"}`)))
+		r.SetPathValue("id", testAnnouncementRequestID)
+		r.SetPathValue("updateId", updateID)
+		w := httptest.NewRecorder()
+		handle(w, r)
+		assertStatus(t, w, http.StatusOK)
+		if !strings.Contains(string(client.gotUpdateActionBody), testUser.UserID) || strings.Contains(string(client.gotUpdateActionBody), "someone-else") {
+			t.Fatalf("%s body = %s, want the authenticated caller's id only", name, client.gotUpdateActionBody)
+		}
+	}
+	bad := withUser(httptest.NewRequest(http.MethodPost, "/x", nil))
+	bad.SetPathValue("id", testAnnouncementRequestID)
+	bad.SetPathValue("updateId", "not-a-uuid")
+	w := httptest.NewRecorder()
+	h.ClaimAnnouncementRequestUpdatePost(w, bad)
+	assertStatus(t, w, http.StatusBadRequest)
+}
+
+func TestRecordAnnouncementRequestUpdateDeliveries_ForcesActorID(t *testing.T) {
+	const updateID = "22222222-2222-4222-8222-222222222222"
+	client := &mockEntityAnnouncementRequestClient{}
+	h := NewAnnouncementRequestHandler(client, nil)
+	r := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"caseIds":["c-1"],"actorId":"someone-else"}`)))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	r.SetPathValue("updateId", updateID)
+	w := httptest.NewRecorder()
+	h.RecordAnnouncementRequestUpdateDeliveries(w, r)
+	assertStatus(t, w, http.StatusOK)
+	got := string(client.gotUpdateActionBody)
+	if !strings.Contains(got, testUser.UserID) || strings.Contains(got, "someone-else") || !strings.Contains(got, `"c-1"`) {
+		t.Fatalf("forwarded body = %s", got)
+	}
+
+	empty := withUser(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"caseIds":[]}`)))
+	empty.SetPathValue("id", testAnnouncementRequestID)
+	empty.SetPathValue("updateId", updateID)
+	w = httptest.NewRecorder()
+	h.RecordAnnouncementRequestUpdateDeliveries(w, empty)
+	assertStatus(t, w, http.StatusBadRequest)
 }
 
 func TestCreateAnnouncementRequestUpdate_RejectsEmptyContent(t *testing.T) {

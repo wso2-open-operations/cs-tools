@@ -197,6 +197,27 @@ type PortalBannerService interface {
 	Update(ctx context.Context, id string, req domain.SavePortalBannerRequest) (domain.PortalBanner, error)
 }
 
+// ApprovalRequestService records requests to approve content (a banner, an
+// announcement) before it goes out, and the decisions on them. Every method
+// accepts only the CSM portal backend acting for a signed-in person; whether
+// that person may approve (approver role or admin) is the backend's check. The
+// person who asked can never approve or reject their own request.
+type ApprovalRequestService interface {
+	// Create opens a pending request for a banner. A ConflictError with code
+	// approval_already_pending when one is already pending, approval_not_applicable
+	// for a published banner.
+	Create(ctx context.Context, req domain.CreateApprovalRequestRequest) (domain.ApprovalRequest, error)
+	Get(ctx context.Context, id string) (domain.ApprovalRequestDetail, error)
+	Search(ctx context.Context, req domain.SearchApprovalRequestsRequest) (domain.SearchApprovalRequestsResponse, error)
+	// Approve and Reject answer a pending request; a ForbiddenError with code
+	// approval_self_decision for the requester, a ConflictError when it is not
+	// pending, or (banner approve) when the banner changed since it was asked.
+	Approve(ctx context.Context, id, note string) (domain.ApprovalRequest, error)
+	Reject(ctx context.Context, id, note string) (domain.ApprovalRequest, error)
+	// Cancel withdraws a pending request; only the requester may.
+	Cancel(ctx context.Context, id string) (domain.ApprovalRequest, error)
+}
+
 // ProductCatalogService reads the product catalogue (products, versions with
 // their EOL and public-feed fields, release lines, Carbon reference data) and
 // applies a catalogue manager's edits.
@@ -554,6 +575,12 @@ type AnnouncementRequestService interface {
 	// choosing when Publish happens); a ValidationError if scheduledFor is
 	// non-nil and not strictly in the future.
 	Schedule(ctx context.Context, id, actorID, actorEmail string, scheduledFor *time.Time) (domain.AnnouncementRequest, error)
+	// ClaimPublish takes the row's publish claim before a person's browser
+	// creates any cases, so a second publisher is refused (409) instead of
+	// sending every project a duplicate. ReleasePublishClaim gives it back when
+	// the send ends, success or not; a claim nobody releases lapses on its own.
+	ClaimPublish(ctx context.Context, id, actorID string) (domain.AnnouncementRequest, error)
+	ReleasePublishClaim(ctx context.Context, id, actorID string) (domain.AnnouncementRequest, error)
 	// AutoPublish runs the entire Publish fan-out in-process (create a case
 	// per unresolved project, attach the security tag, record deliveries,
 	// mark published) for one already-due scheduled request — the automatic
@@ -564,14 +591,22 @@ type AnnouncementRequestService interface {
 	// outstanding case-creation/tag failures (safe to call again — it
 	// resumes from the delivery ledger exactly like a manual retry would).
 	AutoPublish(ctx context.Context, id string) (domain.AnnouncementRequest, error)
-	// AddUpdate posts a new AnnouncementRequestUpdate for a published
-	// request. Does not itself apply Content as a comment anywhere -- the
-	// caller's own fan-out does that, separately, after this call succeeds
-	// (same separation as MarkPublished). A ConflictError is returned
-	// unless the current state is published; a ForbiddenError unless
-	// actorID matches the request's own CreatedBy (same creator-only
-	// restriction as MarkPublished, for the same reason).
-	AddUpdate(ctx context.Context, id, actorID, actorEmail, content string) (domain.AnnouncementRequestUpdate, error)
+	// AddUpdate saves a new AnnouncementRequestUpdate for a published request,
+	// pending approval, and sends it for approval. Does not itself apply
+	// Content as a comment anywhere -- the caller's own fan-out does that,
+	// once the follow-up is approved (same separation as MarkPublished). A
+	// ConflictError is returned unless the current state is published. Anyone
+	// the CSM portal backend lets create announcements may add one.
+	AddUpdate(ctx context.Context, id string, req domain.CreateAnnouncementRequestUpdateRequest) (domain.AnnouncementRequestUpdate, error)
+	// ClaimUpdatePost, ReleaseUpdatePostClaim and MarkUpdatePosted are the
+	// follow-up's counterparts of the publish claim and MarkPublished.
+	ClaimUpdatePost(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
+	ReleaseUpdatePostClaim(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
+	MarkUpdatePosted(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
+	// RecordUpdateDeliveries records cases the follow-up was just posted to, so
+	// a later poster skips them; MarkUpdatePosted is refused until every case
+	// of the announcement is recorded.
+	RecordUpdateDeliveries(ctx context.Context, id, updateID string, req domain.RecordAnnouncementUpdateDeliveriesRequest) (domain.AnnouncementRequestUpdate, error)
 	// ListUpdates returns every update posted for id, newest first. A
 	// NotFoundError is returned if the request itself doesn't exist.
 	ListUpdates(ctx context.Context, id string) (domain.SearchAnnouncementRequestUpdatesResponse, error)

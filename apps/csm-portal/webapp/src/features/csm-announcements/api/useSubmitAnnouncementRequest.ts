@@ -22,9 +22,10 @@ import {
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useBackendApi } from "@api/backend/client";
 import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
+import { approvalEmailBody, type ApprovalEmailInput } from "@features/csm-approvals/api/useApprovalMutations";
 
 /**
- * `POST /announcement-requests/{id}/submit` — takes no body. The backend
+ * `POST /announcement-requests/{id}/submit` — the body is optional (`extraRecipients`: more people to email, `sendEmail: false`: no email, `message`: a note to the approvers). The backend
  * resolves the real audience server-side (exclusion denylist applied) and
  * freezes it as `resolvedProjectIds`; the caller only needs the id. Rejected
  * (409) unless the request is a `draft` with a dry run already recorded.
@@ -34,13 +35,23 @@ import type { AnnouncementRequest } from "@features/csm-announcements/types/anno
  * created the draft/recorded its dry run in the same flow would otherwise
  * close over a stale, pre-creation `id`.
  */
-export function useSubmitAnnouncementRequest(): UseMutationResult<AnnouncementRequest, Error, { id: string }> {
+export function useSubmitAnnouncementRequest(): UseMutationResult<
+  AnnouncementRequest,
+  Error,
+  { id: string } & ApprovalEmailInput
+> {
   const api = useBackendApi();
   const queryClient = useQueryClient();
 
-  return useMutation<AnnouncementRequest, Error, { id: string }>({
-    mutationFn: ({ id }): Promise<AnnouncementRequest> =>
-      api.postEmpty<AnnouncementRequest>(`/announcement-requests/${encodeURIComponent(id)}/submit`),
+  return useMutation<AnnouncementRequest, Error, { id: string } & ApprovalEmailInput>({
+    mutationFn: ({ id, ...email }): Promise<AnnouncementRequest> => {
+      const path = `/announcement-requests/${encodeURIComponent(id)}/submit`;
+      // The body is optional: only sent when the choice differs from the default.
+      const body = approvalEmailBody(email);
+      return Object.keys(body).length
+        ? api.post<typeof body, AnnouncementRequest>(path, body)
+        : api.postEmpty<AnnouncementRequest>(path);
+    },
     onSuccess: (_result, variables) => {
       queryClient.invalidateQueries({
         queryKey: [ApiQueryKeys.ANNOUNCEMENT_REQUEST_DETAIL, variables.id],

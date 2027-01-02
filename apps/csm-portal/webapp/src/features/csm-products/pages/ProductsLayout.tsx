@@ -100,7 +100,7 @@ export default function ProductsLayout(): JSX.Element {
 
       <SectionTabs
         {...tabs}
-        ariaLabel="Product catalogue tabs"
+        ariaLabel="Product Catalogue tabs"
         variant="secondary"
       />
 

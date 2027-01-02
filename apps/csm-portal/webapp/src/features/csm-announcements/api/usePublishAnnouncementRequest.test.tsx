@@ -20,14 +20,25 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const postMock = vi.fn();
+const getMock = vi.fn();
 const showErrorMock = vi.fn();
 const postCaseMutateAsyncMock = vi.fn();
 const addTagMutateAsyncMock = vi.fn();
 const recordDeliveriesMutateAsyncMock = vi.fn();
 const listDeliveriesMock = vi.fn();
+const claimMock = vi.fn();
+const releaseMock = vi.fn();
 
 vi.mock("@api/backend/client", () => ({
-  useBackendApi: () => ({ post: postMock }),
+  useBackendApi: () => ({ post: postMock, get: getMock }),
+  BackendApiError: class BackendApiError extends Error {
+    constructor(
+      public status: number,
+      message: string,
+    ) {
+      super(message);
+    }
+  },
 }));
 vi.mock("@context/error-banner/ErrorBannerContext", () => ({
   useErrorBanner: () => ({ showError: showErrorMock }),
@@ -45,13 +56,25 @@ vi.mock("@features/csm-cases/api/useCaseTags", () => ({
 vi.mock("@features/csm-announcements/api/useRecordAnnouncementRequestDeliveries", () => ({
   useRecordAnnouncementRequestDeliveries: () => ({ mutateAsync: recordDeliveriesMutateAsyncMock }),
 }));
+vi.mock("@features/csm-announcements/api/usePublishClaim", () => ({
+  usePublishClaim: () => ({ claim: claimMock, release: releaseMock }),
+}));
 vi.mock("@features/csm-announcements/api/useListAnnouncementRequestDeliveries", () => ({
   useListAnnouncementRequestDeliveries: () => listDeliveriesMock(),
 }));
 
 // Imported after the mocks above so the module picks them up.
-import { usePublishAnnouncementRequest } from "@features/csm-announcements/api/usePublishAnnouncementRequest";
+import { usePublishAnnouncementRequest as usePublishReal } from "@features/csm-announcements/api/usePublishAnnouncementRequest";
 import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
+
+// The claim answers with the request as the server holds it, which in these
+// tests is whatever request the hook under test was given.
+let serverRequest: AnnouncementRequest;
+function usePublishAnnouncementRequest(request: AnnouncementRequest | null | undefined) {
+  // eslint-disable-next-line react-hooks/globals -- test double for the server's copy
+  if (request) serverRequest = request;
+  return usePublishReal(request);
+}
 
 function wrapper({ children }: { children: ReactNode }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -81,12 +104,104 @@ beforeEach(() => {
   recordDeliveriesMutateAsyncMock.mockReset();
   recordDeliveriesMutateAsyncMock.mockResolvedValue({ deliveries: [] });
   listDeliveriesMock.mockReset();
+  claimMock.mockReset();
+  claimMock.mockImplementation(async () => serverRequest);
+  // The send re-reads the ledger once it holds the claim; by default that is
+  // whatever the hook-level ledger mock says.
+  getMock.mockReset();
+  // Recorded outcomes are layered on top, as the real ledger would hold them.
+  getMock.mockImplementation(async () => {
+    const byProject = new Map<string, unknown>();
+    for (const d of listDeliveriesMock().data?.deliveries ?? []) byProject.set(d.projectId, d);
+    for (const call of recordDeliveriesMutateAsyncMock.mock.calls) {
+      for (const d of call[0]?.payload?.deliveries ?? []) byProject.set(d.projectId, d);
+    }
+    return { deliveries: [...byProject.values()] };
+  });
+  releaseMock.mockReset();
+  releaseMock.mockResolvedValue(undefined);
   // No persisted deliveries by default — every existing test below starts
   // from a blank ledger, the same as before this hook read one at all.
   // isSuccess: true since a genuinely empty ledger is still a *successful*
   // fetch — hydration must complete (and unblock handlePublish) for it,
   // not stay stuck treating "no rows yet" as still loading.
   listDeliveriesMock.mockReturnValue({ data: null, isLoading: false, isError: false, isSuccess: true });
+});
+
+describe("usePublishAnnouncementRequest — publish claim", () => {
+  it("takes the claim before creating cases and releases it after", async () => {
+    postCaseMutateAsyncMock.mockResolvedValue({ id: "case-1" });
+    postMock.mockResolvedValue({ ...APPROVED_REQUEST, state: "published" });
+    const order: string[] = [];
+    claimMock.mockImplementation(async () => {
+      order.push("claim");
+      return serverRequest;
+    });
+    postCaseMutateAsyncMock.mockImplementation(async () => {
+      order.push("case");
+      return { id: "case-1" };
+    });
+    releaseMock.mockImplementation(async () => void order.push("release"));
+
+    const { result } = renderHook(() => usePublishAnnouncementRequest(APPROVED_REQUEST), { wrapper });
+    await act(async () => {
+      await result.current.handlePublish();
+    });
+
+    expect(claimMock).toHaveBeenCalledWith("req-1");
+    expect(releaseMock).toHaveBeenCalledWith("req-1");
+    expect(order[0]).toBe("claim");
+    expect(order[order.length - 1]).toBe("release");
+  });
+
+  it("works from the ledger read after the claim, not the one the dialog loaded", async () => {
+    postCaseMutateAsyncMock.mockResolvedValue({ id: "case-2" });
+    postMock.mockResolvedValue({ ...APPROVED_REQUEST, state: "published" });
+    // The dialog opened on an empty ledger; by the time the claim is held
+    // another session has already reached p-1.
+    getMock.mockResolvedValue({
+      deliveries: [{ projectId: "p-1", caseId: "case-1", status: "succeeded" }],
+    });
+
+    const { result } = renderHook(() => usePublishAnnouncementRequest(APPROVED_REQUEST), { wrapper });
+    await act(async () => {
+      await result.current.handlePublish();
+    });
+
+    expect(postCaseMutateAsyncMock).toHaveBeenCalledTimes(1);
+    expect(postCaseMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p-2" }));
+    // The published list keeps the case the other session created.
+    const publishCall = postMock.mock.calls.find((c) => String(c[0]).endsWith("/publish"));
+    expect([...publishCall![1].caseIds].sort()).toEqual(["case-1", "case-2"]);
+  });
+
+  it("sends the text of the request the claim returns", async () => {
+    postCaseMutateAsyncMock.mockResolvedValue({ id: "case-1" });
+    postMock.mockResolvedValue({ ...APPROVED_REQUEST, state: "published" });
+    claimMock.mockResolvedValue({ ...APPROVED_REQUEST, subject: "Edited subject" });
+
+    const { result } = renderHook(() => usePublishAnnouncementRequest(APPROVED_REQUEST), { wrapper });
+    await act(async () => {
+      await result.current.handlePublish();
+    });
+
+    expect(postCaseMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({ subject: "Edited subject" }));
+  });
+
+  it("creates no case when someone else already holds the claim", async () => {
+    const { BackendApiError } = await import("@api/backend/client");
+    claimMock.mockRejectedValue(new BackendApiError(409, "held"));
+
+    const { result } = renderHook(() => usePublishAnnouncementRequest(APPROVED_REQUEST), { wrapper });
+    await act(async () => {
+      await result.current.handlePublish();
+    });
+
+    expect(postCaseMutateAsyncMock).not.toHaveBeenCalled();
+    expect(releaseMock).not.toHaveBeenCalled();
+    expect(showErrorMock).toHaveBeenCalledWith(expect.stringContaining("Someone else is sending"));
+    expect(result.current.publishing).toBe(false);
+  });
 });
 
 describe("usePublishAnnouncementRequest — guards", () => {

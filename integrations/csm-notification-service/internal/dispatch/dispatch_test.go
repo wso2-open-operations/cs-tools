@@ -399,6 +399,17 @@ func (m *mockLinkResolver) OutageLink(outageID string) string {
 	return "https://csm.example/operations/outages/" + outageID
 }
 
+func (m *mockLinkResolver) ApprovalLink(approvalID string) string {
+	return "https://csm.example/approvals/" + approvalID
+}
+
+func (m *mockLinkResolver) PortalHomeLink(audience string) string {
+	if audience == "customer" {
+		return "https://customer.example"
+	}
+	return "https://csm.example"
+}
+
 func (m *mockLinkResolver) ProjectLink(projectID string) string {
 	return "https://csm.example/customers/projects/" + projectID
 }

@@ -182,6 +182,11 @@ type UpdateAnnouncementRequestRequest struct {
 	ActorID string `json:"actorId"`
 }
 
+// PublishClaimRequest is the body of the publish-claim calls: who is sending.
+type PublishClaimRequest struct {
+	ActorID string `json:"actorId"`
+}
+
 // ScheduleAnnouncementRequestRequest sets or clears an approved request's
 // automatic-publish time — a dedicated action endpoint, not folded into the
 // generic Update, so it never interacts with that method's own
@@ -215,6 +220,13 @@ type RecordAnnouncementDryRunRequest struct {
 type SubmitAnnouncementRequestRequest struct {
 	ResolvedProjectIDs []string `json:"resolvedProjectIds"`
 	ActorID            string   `json:"actorId"`
+	// NotifyEmails are the approvers to email about the new approval request,
+	// resolved by csm-portal-backend. Optional: with none, nobody is emailed.
+	NotifyEmails []string `json:"notifyEmails,omitempty"`
+	// SendEmail, CCEmails and Message are as on CreateApprovalRequestRequest.
+	SendEmail *bool    `json:"sendEmail,omitempty"`
+	CCEmails  []string `json:"ccEmails,omitempty"`
+	Message   string   `json:"message,omitempty"`
 	// ActorEmail is optional — see AnnouncementRequest.CreatedByEmail's own
 	// doc comment for what it's for.
 	ActorEmail string `json:"actorEmail,omitempty"`
@@ -270,7 +282,32 @@ type AnnouncementRequestUpdate struct {
 	// etc., which only got the DB-column half of that fix to avoid an
 	// unrelated wire-contract break.
 	CreatedOn time.Time `json:"createdOn"`
+	// State is where the follow-up is: pending_approval, approved, posted or
+	// declined (see AnnouncementUpdateState*). Only an approved one can be posted.
+	State string `json:"state"`
+	// ApprovalID is the follow-up's newest approval request, when it has one.
+	ApprovalID *string `json:"approvalId,omitempty"`
+	// PostedOn is when the comments went out.
+	PostedOn *time.Time `json:"postedOn,omitempty"`
+	// PostedCaseIDs are the cases the comment has already been posted to, so a
+	// second poster skips them.
+	PostedCaseIDs []string `json:"postedCaseIds"`
 }
+
+// RecordAnnouncementUpdateDeliveriesRequest records cases a follow-up was just
+// posted to.
+type RecordAnnouncementUpdateDeliveriesRequest struct {
+	ActorID string   `json:"actorId"`
+	CaseIDs []string `json:"caseIds"`
+}
+
+// States of an AnnouncementRequestUpdate.
+const (
+	AnnouncementUpdatePendingApproval = "pending_approval"
+	AnnouncementUpdateApproved        = "approved"
+	AnnouncementUpdatePosted          = "posted"
+	AnnouncementUpdateDeclined        = "declined"
+)
 
 // CreateAnnouncementRequestUpdateRequest posts a new AnnouncementRequestUpdate.
 // This only records that the update happened, by whom and when, and what it
@@ -284,6 +321,12 @@ type CreateAnnouncementRequestUpdateRequest struct {
 	// ActorEmail is optional — see AnnouncementRequest.CreatedByEmail's own
 	// doc comment for what it's for.
 	ActorEmail string `json:"actorEmail,omitempty"`
+	// SendEmail, NotifyEmails, CCEmails and Message are the approval email's
+	// options, as on SubmitAnnouncementRequestRequest.
+	SendEmail    *bool    `json:"sendEmail,omitempty"`
+	NotifyEmails []string `json:"notifyEmails,omitempty"`
+	CCEmails     []string `json:"ccEmails,omitempty"`
+	Message      string   `json:"message,omitempty"`
 }
 
 // SearchAnnouncementRequestUpdatesResponse lists every update posted for one

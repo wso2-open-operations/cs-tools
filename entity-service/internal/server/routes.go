@@ -342,6 +342,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	// Constructed further below (once activeCaseSvc exists), not here —
 	// AutoPublish needs it for its own in-process case-creation fan-out.
 	var announcementRequestHandler *handler.AnnouncementRequestHandler
+	var approvalRequestHandler *handler.ApprovalRequestHandler
 	// Team Schedule is portal-native, like announcement_requests: it exists
 	// only in Postgres, so its routes are registered only when a pool is
 	// configured.
@@ -1002,8 +1003,16 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	}
 	caseHandler := handler.NewCaseHandler(activeCaseSvc, cfg.M2MClientIDs)
 	if db != nil {
+		approvalRequestRepo := repository.NewApprovalRequestRepository(db)
 		announcementRequestHandler = handler.NewAnnouncementRequestHandler(
-			service.NewAnnouncementRequestService(repository.NewAnnouncementRequestRepository(db), activeCaseSvc, accessSvc),
+			service.WithAnnouncementApprovals(
+				service.NewAnnouncementRequestService(repository.NewAnnouncementRequestRepository(db), activeCaseSvc, accessSvc),
+				approvalRequestRepo, eventPublisher),
+		)
+		// Approval requests for banners and announcements. Who may approve is
+		// csm-portal-backend's check; the second-person rule is enforced here.
+		approvalRequestHandler = handler.NewApprovalRequestHandler(
+			service.NewApprovalRequestService(approvalRequestRepo, accessSvc, cfg.CSMPortalBackendClientID, eventPublisher),
 		)
 		scheduleSvc := service.WithScheduleAdminRoles(service.NewScheduleService(repository.NewScheduleRepository(db), accessSvc), cfg.AuthAdminRoles)
 		scheduleHandler = handler.NewScheduleHandler(scheduleSvc)
@@ -1352,7 +1361,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		runbookRepo = repository.NewRunbookRepository(db)
 		runbookHandler = handler.NewRunbookHandler(service.NewRunbookService(runbookRepo))
 		portalBannerHandler = handler.NewPortalBannerHandler(
-			service.NewPortalBannerService(repository.NewPortalBannerRepository(db), accessSvc, cfg.CSMPortalBackendClientID),
+			service.WithBannerApprovals(
+				service.NewPortalBannerService(repository.NewPortalBannerRepository(db), accessSvc, cfg.CSMPortalBackendClientID),
+				repository.NewApprovalRequestRepository(db)),
 		)
 		// Product catalogue routes of the products API. Writes are accepted
 		// only from csm-portal-backend (CSM_PORTAL_BACKEND_CLIENT_ID), whose
@@ -1587,6 +1598,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		alertIncidentMappingHandler:         alertIncidentMappingHandler,
 		pendingVerificationHandler:          pendingVerificationHandler,
 		announcementRequestHandler:          announcementRequestHandler,
+		approvalRequestHandler:              approvalRequestHandler,
 		scheduleHandler:                     scheduleHandler,
 		publicHolidayHandler:                publicHolidayHandler,
 		holidayAvailabilityHandler:          holidayAvailabilityHandler,

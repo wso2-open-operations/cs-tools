@@ -182,6 +182,14 @@ const (
 	// re-sync this engine's own Redis-held clock tracking with
 	// entity-service's now-revised state.
 	TypeCaseTypeChanged Type = "case.type_changed"
+
+	// TypeApprovalRequested is published by entity-service when a banner or an
+	// announcement is put up for approval; dispatch emails the approvers.
+	// Keyed by the approval request id.
+	TypeApprovalRequested Type = "approval.requested"
+	// TypeApprovalDecided is published when an approver approves or rejects
+	// that request; dispatch emails the requester.
+	TypeApprovalDecided Type = "approval.decided"
 )
 
 // KnownTypes lists every Type this service accepts, in the order they're
@@ -203,6 +211,7 @@ var KnownTypes = []Type{
 	TypeMailAlertReceived,
 	TypeCaseTypeChanged,
 	TypeCaseGitHubIssueOpened,
+	TypeApprovalRequested, TypeApprovalDecided,
 }
 
 // Envelope is the wire shape of every record on the event bus: Payload's

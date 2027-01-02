@@ -224,6 +224,36 @@ func (h *AnnouncementRequestHandler) PublishAnnouncementRequest(w http.ResponseW
 	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
 }
 
+// ClaimAnnouncementRequestPublish handles
+// POST /announcement-requests/{id}/publish-claim.
+func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestPublish(w http.ResponseWriter, r *http.Request) {
+	var req domain.PublishClaimRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.ClaimPublish(r.Context(), r.PathValue("id"), req.ActorID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
+}
+
+// ReleaseAnnouncementRequestPublish handles
+// DELETE /announcement-requests/{id}/publish-claim.
+func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestPublish(w http.ResponseWriter, r *http.Request) {
+	var req domain.PublishClaimRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.ReleasePublishClaim(r.Context(), r.PathValue("id"), req.ActorID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
+}
+
 // CreateAnnouncementRequestUpdate handles
 // POST /announcement-requests/{id}/updates.
 func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.ResponseWriter, r *http.Request) {
@@ -231,12 +261,72 @@ func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.Resp
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.AddUpdate(r.Context(), r.PathValue("id"), req.ActorID, req.ActorEmail, req.Content)
+	resp, err := h.svc.AddUpdate(r.Context(), r.PathValue("id"), req)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
 	writeAnnouncementRequestJSON(w, http.StatusCreated, resp)
+}
+
+// ClaimAnnouncementRequestUpdatePost handles
+// POST /announcement-requests/{id}/updates/{updateId}/post-claim.
+func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
+	var req domain.PublishClaimRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.ClaimUpdatePost(r.Context(), r.PathValue("id"), r.PathValue("updateId"), req.ActorID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
+}
+
+// ReleaseAnnouncementRequestUpdatePost handles
+// DELETE /announcement-requests/{id}/updates/{updateId}/post-claim.
+func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
+	var req domain.PublishClaimRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.ReleaseUpdatePostClaim(r.Context(), r.PathValue("id"), r.PathValue("updateId"), req.ActorID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
+}
+
+// RecordAnnouncementRequestUpdateDeliveries handles
+// POST /announcement-requests/{id}/updates/{updateId}/deliveries.
+func (h *AnnouncementRequestHandler) RecordAnnouncementRequestUpdateDeliveries(w http.ResponseWriter, r *http.Request) {
+	var req domain.RecordAnnouncementUpdateDeliveriesRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.RecordUpdateDeliveries(r.Context(), r.PathValue("id"), r.PathValue("updateId"), req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
+}
+
+// MarkAnnouncementRequestUpdatePosted handles
+// POST /announcement-requests/{id}/updates/{updateId}/posted.
+func (h *AnnouncementRequestHandler) MarkAnnouncementRequestUpdatePosted(w http.ResponseWriter, r *http.Request) {
+	var req domain.PublishClaimRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.MarkUpdatePosted(r.Context(), r.PathValue("id"), r.PathValue("updateId"), req.ActorID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
 }
 
 // ListAnnouncementRequestUpdates handles

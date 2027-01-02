@@ -34,6 +34,31 @@ import { useAnnouncementDryRun } from "@features/csm-announcements/api/useAnnoun
 import { useIdTokenClaims } from "@hooks/useIdTokenClaims";
 import type { AnnouncementRequest } from "@features/csm-announcements/types/announcementRequests";
 
+// The recipients picker searches users, which these tests do not exercise.
+vi.mock("@features/csm-approvals/components/ApprovalEmailOptions", () => ({
+  default: (props: { sendEmail: boolean; onSendEmailChange: (next: boolean) => void }) => (
+    <label>
+      <input type="checkbox" checked={props.sendEmail} onChange={(e) => props.onSendEmailChange(e.target.checked)} />
+      Email the approvers
+    </label>
+  ),
+}));
+vi.mock("@features/csm-approvals/components/ApprovalShareLink", () => ({ default: () => null }));
+vi.mock("@features/csm-approvals/components/ApprovalLinkDialog", () => ({ default: () => null }));
+const updatePostMock = vi.hoisted(() => ({
+  claim: vi.fn(),
+  release: vi.fn(),
+  markPosted: vi.fn(),
+  recordDelivery: vi.fn(),
+}));
+vi.mock("@features/csm-announcements/api/useAnnouncementUpdatePost", () => ({
+  useAnnouncementUpdatePost: () => updatePostMock,
+}));
+const savedRecipients = vi.hoisted(() => ({ value: [] as string[] }));
+vi.mock("@features/csm-approvals/api/useSavedApprovalRecipients", () => ({
+  useSavedApprovalRecipients: () => savedRecipients.value,
+}));
+
 vi.mock("@api/backend/client", () => ({
   BackendApiError: class BackendApiError extends Error {},
   useBackendApi: () => ({ post: vi.fn(), postEmpty: vi.fn() }),
@@ -85,6 +110,7 @@ vi.mock("@hooks/useIdTokenClaims", () => ({
 // off; canWrite stays true throughout (a CS engineer without the announcement
 // creator role is exactly the caller those tests are about).
 let mockCanCreateAnnouncement = true;
+let mockCanApproveRequests = true;
 vi.mock("@context/current-user/usePortalAccess", () => ({
   usePortalAccess: () => ({
     hasAnyRole: true,
@@ -94,6 +120,7 @@ vi.mock("@context/current-user/usePortalAccess", () => ({
     canUseTimeCardsAndUpdates: true,
     canWrite: true,
     canCreateAnnouncement: mockCanCreateAnnouncement,
+    canApproveRequests: mockCanApproveRequests,
   }),
 }));
 // PublishConfirmationDialog's useResolvedAudiencePreview needs both of
@@ -168,7 +195,9 @@ function render(ui: ReactElement): ReturnType<typeof rtlRender> {
 }
 
 beforeEach(() => {
+  savedRecipients.value = [];
   mockCanCreateAnnouncement = true;
+  mockCanApproveRequests = true;
   mockedGet.mockReset();
   mockedUpdate.mockReset();
   mockedRecordDryRun.mockReset();
@@ -225,6 +254,7 @@ beforeEach(() => {
     failedCaseIds: [],
     done: false,
     handlePost: vi.fn(),
+    postSample: vi.fn(),
     reset: vi.fn(),
   });
 });
@@ -326,7 +356,74 @@ describe("AnnouncementRequestDialog — draft", () => {
 
     expect(handleRunDryRun).toHaveBeenCalled();
     await vi.waitFor(() => expect(recordDryRunMutateAsync).toHaveBeenCalledWith({ id: "req-1", caseId: "case-123" }));
-    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1" }));
+    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", sendEmail: true, extraRecipients: [], message: "" }));
+  });
+
+  it("sends the people the last request was emailed to when the requester adds no one", async () => {
+    savedRecipients.value = ["saved@wso2.com"];
+    mockGet({ state: "draft" });
+    const handleRunDryRun = vi.fn().mockResolvedValue({ caseId: "case-123", displayId: "WSO2-1" });
+    mockedDryRun.mockReturnValue({
+      runningDryRun: false,
+      dryRunResult: null,
+      canRunDryRun: true,
+      handleRunDryRun,
+    });
+    const recordDryRunMutateAsync = vi.fn().mockResolvedValue({});
+    mockedRecordDryRun.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: recordDryRunMutateAsync,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRecordAnnouncementRequestDryRun>);
+    const submitMutateAsync = vi.fn().mockResolvedValue({});
+    mockedSubmit.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: submitMutateAsync,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useSubmitAnnouncementRequest>);
+
+    render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
+    const submitBtn = screen.getByRole("button", { name: /submit for approval/i });
+    expect(submitBtn).not.toBeDisabled();
+    fireEvent.click(submitBtn);
+
+    expect(handleRunDryRun).toHaveBeenCalled();
+    await vi.waitFor(() => expect(recordDryRunMutateAsync).toHaveBeenCalledWith({ id: "req-1", caseId: "case-123" }));
+    await vi.waitFor(() => expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", sendEmail: true, extraRecipients: ["saved@wso2.com"], message: "" }));
+  });
+
+  it("submits with no email when the requester unchecks Email the approvers", async () => {
+    mockGet({ state: "draft" });
+    const handleRunDryRun = vi.fn().mockResolvedValue({ caseId: "case-123", displayId: "WSO2-1" });
+    mockedDryRun.mockReturnValue({ runningDryRun: false, dryRunResult: null, canRunDryRun: true, handleRunDryRun });
+    mockedRecordDryRun.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRecordAnnouncementRequestDryRun>);
+    const submitMutateAsync = vi.fn().mockResolvedValue({});
+    mockedSubmit.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: submitMutateAsync,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useSubmitAnnouncementRequest>);
+
+    render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
+    const email = screen.getByLabelText("Email the approvers");
+    expect(email).toBeChecked();
+    fireEvent.click(email);
+    fireEvent.click(screen.getByRole("button", { name: /submit for approval/i }));
+    await vi.waitFor(() =>
+      expect(submitMutateAsync).toHaveBeenCalledWith({ id: "req-1", sendEmail: false, extraRecipients: [], message: "" }),
+    );
   });
 
   it("does not record or submit anything when the dry run itself fails", async () => {
@@ -392,8 +489,10 @@ describe("AnnouncementRequestDialog — draft", () => {
 });
 
 describe("AnnouncementRequestDialog — pending_approval", () => {
-  it("shows read-only content with Mark as approved and Edit, and approving calls the mutation", () => {
+  it("shows read-only content with Approve and Edit, and approving calls the mutation", () => {
     mockGet({ state: "pending_approval", submittedBy: "jane@example.com", submittedAt: "2026-07-02T10:00:00Z" });
+    // An approver who is not the creator.
+    mockedIdTokenClaims.mockReturnValue({ userid: "approver@example.com" });
     const approveMutate = vi.fn();
     mockedApprove.mockReturnValue({
       mutate: approveMutate,
@@ -407,8 +506,24 @@ describe("AnnouncementRequestDialog — pending_approval", () => {
     expect(screen.queryByDisplayValue("Scheduled maintenance")).not.toBeInTheDocument();
     expect(screen.getByText("Scheduled maintenance")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /mark as approved/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^approve$/i }));
     expect(approveMutate).toHaveBeenCalled();
+  });
+
+  it("disables Approve for the creator, who cannot approve their own request", () => {
+    mockGet({ state: "pending_approval" });
+    render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /^approve$/i })).toBeDisabled();
+    expect(screen.getByText(/someone else has to approve/i)).toBeInTheDocument();
+  });
+
+  it("disables Approve without the approver permission", () => {
+    mockGet({ state: "pending_approval" });
+    mockCanApproveRequests = false;
+    mockedIdTokenClaims.mockReturnValue({ userid: "other@example.com" });
+    render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /^approve$/i })).toBeDisabled();
+    expect(screen.getByText(/waiting for an approver/i)).toBeInTheDocument();
   });
 
   it("requires confirming before switching to edit mode", () => {
@@ -746,11 +861,10 @@ describe("AnnouncementRequestDialog — approved", () => {
     expect(handlePublish).not.toHaveBeenCalled();
   });
 
-  it("disables Publish and explains why when the current user isn't the request's creator", () => {
+  it("lets someone other than the creator publish an approved request", () => {
     mockGet({ state: "approved", resolvedProjectIds: ["p-1"], resolvedProjectCount: 1 });
-    // BASE_REQUEST.createdBy is jane@example.com — a different signed-in
-    // user must not be able to trigger the real send just because they can
-    // see the approved request (e.g. after approving it themselves).
+    // BASE_REQUEST.createdBy is jane@example.com — anyone who may create
+    // announcements can send an approved one, not only its creator.
     mockedIdTokenClaims.mockReturnValue({ userid: "someone-else@example.com" });
     const handlePublish = vi.fn();
     mockedPublish.mockReturnValue({
@@ -770,11 +884,8 @@ describe("AnnouncementRequestDialog — approved", () => {
     render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
 
     const publishBtn = screen.getByRole("button", { name: /^publish$/i });
-    expect(publishBtn).toBeDisabled();
-    expect(screen.getByText(/only jane@example.com can publish this request/i)).toBeInTheDocument();
-
-    fireEvent.click(publishBtn);
-    expect(handlePublish).not.toHaveBeenCalled();
+    expect(publishBtn).toBeEnabled();
+    expect(screen.queryByText(/can publish this request/i)).not.toBeInTheDocument();
   });
 
   // useIdTokenClaims genuinely returns undefined for a moment after mount
@@ -883,7 +994,7 @@ describe("AnnouncementRequestDialog — published", () => {
 
     expect(screen.queryByDisplayValue("Scheduled maintenance")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /submit for approval/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /mark as approved/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^approve$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^publish$/i })).not.toBeInTheDocument();
   });
 
@@ -960,7 +1071,55 @@ describe("AnnouncementRequestDialog — published", () => {
     expect(screen.queryByText(/^delivered to/i)).not.toBeInTheDocument();
   });
 
-  it("posting an update records it, then fans out a comment to every published case, via a confirmation popup", async () => {
+  it("writing a follow-up sends it for approval; nothing is posted to the cases yet", async () => {
+    mockGet({
+      state: "published",
+      dryRunCaseId: "dry-run-case",
+      resolvedProjectIds: ["p-1", "p-2"],
+      resolvedProjectCount: 2,
+      publishedBy: "jane@example.com",
+      publishedAt: "2026-07-03T10:00:00Z",
+      publishedCaseIds: ["case-1", "case-2"],
+    });
+    const createUpdateMutateAsync = vi.fn().mockResolvedValue({ id: "u-1", content: "A correction.", state: "pending_approval" });
+    mockedCreateUpdate.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: createUpdateMutateAsync,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useCreateAnnouncementRequestUpdate>);
+    const handlePost = vi.fn().mockResolvedValue(true);
+    const postSample = vi.fn().mockResolvedValue(undefined);
+    mockedPostUpdateComments.mockReturnValue({
+      posting: false,
+      progress: null,
+      succeededCaseIds: [],
+      failedCaseIds: [],
+      done: false,
+      handlePost,
+      postSample,
+      reset: vi.fn(),
+    });
+
+    render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "A correction." } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^send for approval$/i }));
+      await Promise.resolve();
+    });
+
+    expect(createUpdateMutateAsync).toHaveBeenCalledWith({
+      id: "req-1",
+      payload: { content: "A correction." },
+    });
+    expect(handlePost).not.toHaveBeenCalled();
+    // The sample case in the test project gets it, so the approver can preview it.
+    expect(postSample).toHaveBeenCalledWith("dry-run-case", "A correction.", "jane@example.com");
+  });
+
+  it("posts an approved follow-up under the claim, then records it as posted", async () => {
     mockGet({
       state: "published",
       resolvedProjectIds: ["p-1", "p-2"],
@@ -969,15 +1128,27 @@ describe("AnnouncementRequestDialog — published", () => {
       publishedAt: "2026-07-03T10:00:00Z",
       publishedCaseIds: ["case-1", "case-2"],
     });
-    const createUpdateMutateAsync = vi.fn().mockResolvedValue({ id: "u-1", content: "A correction." });
-    mockedCreateUpdate.mockReturnValue({
-      mutate: vi.fn(),
-      mutateAsync: createUpdateMutateAsync,
-      isPending: false,
+    mockedListUpdates.mockReturnValue({
+      data: {
+        updates: [
+          { id: "u-1", announcementRequestId: "req-1", content: "A correction.", createdBy: "jane", createdOn: "2026-07-04T10:00:00Z", state: "approved", approvalId: "ap-1" },
+          { id: "u-2", announcementRequestId: "req-1", content: "Waiting one.", createdBy: "jane", createdOn: "2026-07-04T11:00:00Z", state: "pending_approval", approvalId: "ap-2" },
+        ],
+      },
+      isLoading: false,
       isError: false,
-      error: null,
-    } as unknown as ReturnType<typeof useCreateAnnouncementRequestUpdate>);
-    const handlePost = vi.fn().mockResolvedValue(undefined);
+    } as unknown as ReturnType<typeof useListAnnouncementRequestUpdates>);
+    const order: string[] = [];
+    updatePostMock.claim.mockImplementation(async () => {
+      order.push("claim");
+      return { id: "u-1", content: "Approved text.", state: "approved", postedCaseIds: ["case-1"] };
+    });
+    updatePostMock.release.mockImplementation(async () => void order.push("release"));
+    updatePostMock.markPosted.mockImplementation(async () => void order.push("posted"));
+    const handlePost = vi.fn().mockImplementation(async () => {
+      order.push("comments");
+      return true;
+    });
     mockedPostUpdateComments.mockReturnValue({
       posting: false,
       progress: null,
@@ -985,28 +1156,32 @@ describe("AnnouncementRequestDialog — published", () => {
       failedCaseIds: [],
       done: false,
       handlePost,
+      postSample: vi.fn(),
       reset: vi.fn(),
     });
 
     render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
 
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "A correction." } });
-    fireEvent.click(screen.getByRole("button", { name: /^post update$/i }));
+    // Only the approved one can be posted; the other is still waiting.
+    expect(screen.getAllByRole("button", { name: /^post to cases$/i })).toHaveLength(1);
+    expect(screen.getByTestId("update-state-u-2").textContent).toMatch(/waiting for approval/i);
 
+    fireEvent.click(screen.getByRole("button", { name: /^post to cases$/i }));
     expect(await screen.findByText("Confirm update")).toBeInTheDocument();
-    expect(createUpdateMutateAsync).not.toHaveBeenCalled();
+    expect(updatePostMock.claim).not.toHaveBeenCalled();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^post to 2 cases$/i }));
-      await Promise.resolve();
-      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
     });
 
-    expect(createUpdateMutateAsync).toHaveBeenCalledWith({
-      id: "req-1",
-      payload: { content: "A correction." },
+    // The text posted is the one the claim returned, not what the dialog loaded.
+    // Cases the server already records for this follow-up are skipped.
+    expect(handlePost).toHaveBeenCalledWith(["case-1", "case-2"], "Approved text.", "jane@example.com", {
+      alreadyPosted: ["case-1"],
+      onPosted: expect.any(Function),
     });
-    expect(handlePost).toHaveBeenCalledWith(["case-1", "case-2"], "A correction.", "jane@example.com");
+    expect(order).toEqual(["claim", "comments", "posted", "release"]);
   });
 
   it("disables Post update and explains why for a request published before case tracking existed", () => {
@@ -1019,7 +1194,7 @@ describe("AnnouncementRequestDialog — published", () => {
     });
     render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
 
-    expect(screen.queryByRole("button", { name: /^post update$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^send for approval$/i })).not.toBeInTheDocument();
     expect(screen.getByText(/published before case tracking existed/i)).toBeInTheDocument();
   });
 });
@@ -1027,8 +1202,8 @@ describe("AnnouncementRequestDialog — published", () => {
 // A CS engineer without the announcement creator role has write access but may
 // not create or send an announcement: the backend refuses every one of these
 // actions with a 403 (PermCreateAnnouncement), so the dialog must not offer
-// them. Marking a request as approved only records a decision taken over
-// email, so it stays available.
+// them. Approving is a separate permission (the approver role), so it stays
+// available to an approver.
 describe("AnnouncementRequestDialog — without the announcement creator role", () => {
   beforeEach(() => {
     mockCanCreateAnnouncement = false;
@@ -1058,8 +1233,9 @@ describe("AnnouncementRequestDialog — without the announcement creator role", 
     expect(mutate).not.toHaveBeenCalled();
   });
 
-  it("still lets a pending request be marked as approved, but not edited", () => {
+  it("still lets an approver approve a pending request, but not edit it", () => {
     mockGet({ state: "pending_approval", submittedBy: "jane@example.com", submittedAt: "2026-07-02T10:00:00Z" });
+    mockedIdTokenClaims.mockReturnValue({ userid: "approver@example.com" });
     const approveMutate = vi.fn();
     mockedApprove.mockReturnValue({
       mutate: approveMutate,
@@ -1070,7 +1246,7 @@ describe("AnnouncementRequestDialog — without the announcement creator role", 
     render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
 
     expect(screen.getByRole("button", { name: /^edit$/i })).toBeDisabled();
-    const approveBtn = screen.getByRole("button", { name: /mark as approved/i });
+    const approveBtn = screen.getByRole("button", { name: /^approve$/i });
     expect(approveBtn).toBeEnabled();
     fireEvent.click(approveBtn);
     expect(approveMutate).toHaveBeenCalled();

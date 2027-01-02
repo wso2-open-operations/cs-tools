@@ -26,6 +26,17 @@ export interface UpdateCommentsProgress {
   total: number;
 }
 
+export interface PostOptions {
+  /**
+   * Cases that already have this follow-up (from the server's record), skipped.
+   * Passed in, not kept here, so a second follow-up posted from the same dialog
+   * never inherits the first one's progress.
+   */
+  alreadyPosted?: string[];
+  /** Called as each comment goes out, to record it; a failure in it is ignored. */
+  onPosted?: (caseId: string) => Promise<void>;
+}
+
 export interface UsePostAnnouncementUpdateCommentsResult {
   posting: boolean;
   progress: UpdateCommentsProgress | null;
@@ -38,7 +49,18 @@ export interface UsePostAnnouncementUpdateCommentsResult {
   /** authorName is display-only (see usePostCsmCaseComment's own doc
    * comment — it's never sent upstream), so any caller-supplied string is
    * fine here. */
-  handlePost: (caseIds: string[], contentHtml: string, authorName: string) => Promise<void>;
+  handlePost: (
+    caseIds: string[],
+    contentHtml: string,
+    authorName: string,
+    options?: PostOptions,
+  ) => Promise<boolean>;
+  /**
+   * Posts a follow-up as a comment on the announcement's dry-run sample case (in
+   * the test project), so an approver can open it and see how it will look.
+   * Best effort: the approval does not depend on it, so a failure is swallowed.
+   */
+  postSample: (caseId: string, contentHtml: string, authorName: string) => Promise<void>;
   /**
    * Clears succeededCaseIds/failedCaseIds/done. The caller (see
    * AnnouncementRequestDialog) must call this before starting a genuinely
@@ -71,13 +93,20 @@ export function usePostAnnouncementUpdateComments(): UsePostAnnouncementUpdateCo
   const [failedCaseIds, setFailedCaseIds] = useState<string[]>([]);
   const [done, setDone] = useState(false);
 
-  const handlePost = async (caseIds: string[], contentHtml: string, authorName: string): Promise<void> => {
-    if (posting || caseIds.length === 0) return;
+  /** Resolves true when every case has the comment, false when some are outstanding. */
+  const handlePost = async (
+    caseIds: string[],
+    contentHtml: string,
+    authorName: string,
+    options: PostOptions = {},
+  ): Promise<boolean> => {
+    if (posting || caseIds.length === 0) return false;
 
-    const pending = caseIds.filter((id) => !succeededCaseIds.includes(id));
+    const alreadyPosted = new Set(options.alreadyPosted ?? []);
+    const pending = caseIds.filter((id) => !alreadyPosted.has(id));
     if (pending.length === 0) {
       setDone(true);
-      return;
+      return true;
     }
 
     setPosting(true);
@@ -86,18 +115,27 @@ export function usePostAnnouncementUpdateComments(): UsePostAnnouncementUpdateCo
     const results = await settleWithConcurrencyLimit(
       pending,
       ANNOUNCEMENT_CASE_CREATE_CONCURRENCY_LIMIT,
-      (caseId) => postComment.mutateAsync({ caseId, bodyHtml: contentHtml, authorName, asSystem: true }),
+      async (caseId) => {
+        const posted = await postComment.mutateAsync({ caseId, bodyHtml: contentHtml, authorName, asSystem: true });
+        try {
+          await options.onPosted?.(caseId);
+        } catch {
+          // Only the record failed; the comment is out.
+        }
+        return posted;
+      },
       (completed, total) => setProgress({ completed, total }),
     );
 
     const newlySucceeded = pending.filter((_, i) => results[i].status === "fulfilled");
     const stillFailing = pending.filter((_, i) => results[i].status === "rejected");
 
-    setSucceededCaseIds((prev) => [...prev, ...newlySucceeded]);
+    setSucceededCaseIds(newlySucceeded);
     setFailedCaseIds(stillFailing);
     setProgress(null);
     setPosting(false);
     setDone(stillFailing.length === 0);
+    return stillFailing.length === 0;
   };
 
   const reset = (): void => {
@@ -106,5 +144,13 @@ export function usePostAnnouncementUpdateComments(): UsePostAnnouncementUpdateCo
     setDone(false);
   };
 
-  return { posting, progress, succeededCaseIds, failedCaseIds, done, handlePost, reset };
+  const postSample = async (caseId: string, contentHtml: string, authorName: string): Promise<void> => {
+    try {
+      await postComment.mutateAsync({ caseId, bodyHtml: contentHtml, authorName, asSystem: true });
+    } catch {
+      // The approver still has the text on the approvals page.
+    }
+  };
+
+  return { posting, progress, succeededCaseIds, failedCaseIds, done, handlePost, postSample, reset };
 }

@@ -22,8 +22,10 @@ info:
     | `upload_attachment` | `POST /attachments/upload` and its chunk/confirm routes — a product-team-only caller may only upload onto an incident, and not on a restricted project | product-team, cs-engineer, admin |
     | `create_incident_comment` | `POST /incidents/{id}/comments` — a product-team-only caller is refused on a project whose subscription type is named in `PRODUCT_TEAM_INCIDENT_RESTRICTED_PROJECT_TYPES` | product-team, cs-engineer, admin |
     | `manage_onboarding` | `PATCH /projects/{id}` when the body sets `onboardingStatus`, `onboardingOwner` or any of the five onboarding dates; any other field in that body still needs `write` | onboarding-lead, admin |
+    | `view_approvals` | `GET /approval-requests`, `GET /approval-requests/{id}` | every role that holds `view`, plus approver |
+    | `approve_request` | `POST /approval-requests/{id}/approve`, `.../reject`, `POST /announcement-requests/{id}/approve` (the requester can never decide their own request) | approver, admin |
     | `write` | every other `POST`/`PATCH`/`DELETE`, including change-request comments and case comments of any type other than `work_note` | cs-engineer, admin |
-    | `admin` | `POST /users`, `GET /portal-banners/manage`, `POST /portal-banners`, `PUT /portal-banners/{id}`, `GET /sla-status/manage`, `POST /sla-engine/recalculate`, `POST /cases/{id}/sla/recalculate` | admin only |
+    | `admin` | `POST /users`, `GET /portal-banners/manage`, `POST /portal-banners`, `PUT /portal-banners/{id}`, `POST /approval-requests`, `GET /sla-status/manage`, `POST /sla-engine/recalculate`, `POST /cases/{id}/sla/recalculate` | admin only |
     | `security_center` | `POST /products/vulnerabilities/search`, `GET /products/vulnerabilities/{id}`, `GET /products/vulnerabilities/meta`, and a `POST /cases/search`/`GET /cases/{id}` naming case type security_report_analysis | cs-engineer, admin |
 security:
   - bearerAuth: []
@@ -4727,9 +4729,12 @@ paths:
         POST /announcements/audience/search resolution — and freezes it as
         the request's resolvedProjectIds snapshot. Rejected unless the
         request is currently a draft and a dry run has already been
-        recorded (see .../dry-run above). Takes no body — everything this
-        needs is already stored on the request itself, plus the
-        authenticated caller as actorId.
+        recorded (see .../dry-run above). The body is optional and may name
+        more people to email (extraRecipients); everything else this needs is
+        already stored on the request itself, plus the authenticated caller as
+        actorId. Submitting also opens an approval
+        request (see /approval-requests) and the members of the approver role
+        are emailed.
       operationId: submitAnnouncementRequest
       parameters:
         - name: id
@@ -4738,6 +4743,28 @@ paths:
           schema:
             type: string
             format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                extraRecipients:
+                  type: array
+                  maxItems: 70
+                  items:
+                    type: string
+                    format: email
+                  description: More people to email (Cc), beyond the approvers (To). Only @wso2.com and @choreolabs.com addresses.
+                sendEmail:
+                  type: boolean
+                  description: Whether the approvers are emailed. Defaults to true; false sends no email and keeps no recipients or message.
+                message:
+                  type: string
+                  maxLength: 20000
+                  description: An optional note to the approvers (HTML from the rich text editor), shown in the email and on the approval page.
       responses:
         "200":
           description: Ok
@@ -4787,11 +4814,10 @@ paths:
     post:
       summary: Approve a request pending approval (Phase 2 draft/approval workflow).
       description: >-
-        There is no approver-role check here — the real approval decision
-        already happened over email, outside the platform entirely; this
-        call only records that whoever's working the request says it's
-        been approved. Takes no body — actorId is always the authenticated
-        caller.
+        Approver or admin only. The person who created the request cannot
+        approve it (403, errorCode approval_self_decision); the refusal reason
+        is shown. The requester is emailed. Takes no body — actorId is always
+        the authenticated caller.
       operationId: approveAnnouncementRequest
       parameters:
         - name: id
@@ -4889,7 +4915,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
-          description: Forbidden — the caller did not create this request.
+          description: Forbidden
           content:
             application/json:
               schema:
@@ -4922,8 +4948,8 @@ paths:
         separately, before this call. caseIds (the real case id created for
         each project) must be supplied so a later update can target them.
         actorId is always the authenticated caller, never read from the
-        body. Restricted to the request's own creator — an approver cannot
-        also publish.
+        body. Any announcement creator may publish; take the publish claim
+        first (POST /announcement-requests/{id}/publish-claim).
       operationId: publishAnnouncementRequest
       parameters:
         - name: id
@@ -4982,6 +5008,368 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /announcement-requests/{id}/publish-claim:
+    post:
+      summary: Claim an approved request before sending it.
+      description: >-
+        The webapp takes the claim before it creates any cases, so two people cannot send the same announcement at once. No body; actorId is the authenticated caller. The claim lapses on its own if never released.
+      operationId: claimAnnouncementRequestPublish
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequest'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the request is not approved, or someone else is sending it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: Release the publish claim.
+      description: >-
+        Called when the send ends, whether or not it succeeded. Safe when nothing is claimed.
+      operationId: releaseAnnouncementRequestPublish
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequest'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /announcement-requests/{id}/updates/{updateId}/post-claim:
+    post:
+      summary: "Claim an approved follow-up before posting it to the cases."
+      operationId: claimAnnouncementRequestUpdatePost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: "Release the follow-up post claim."
+      operationId: releaseAnnouncementRequestUpdatePost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /announcement-requests/{id}/updates/{updateId}/deliveries:
+    post:
+      summary: "Record cases an approved follow-up was just posted to."
+      description: >-
+        Called as each comment goes out, so a later poster skips these cases.
+        Posted is refused until every case of the announcement is recorded.
+        actorId is the authenticated caller.
+      operationId: recordAnnouncementRequestUpdateDeliveries
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [caseIds]
+              additionalProperties: false
+              properties:
+                caseIds:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: BadRequest — invalid id format or empty caseIds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the follow-up is not approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /announcement-requests/{id}/updates/{updateId}/posted:
+    post:
+      summary: "Record that an approved follow-up was posted to every case."
+      operationId: markAnnouncementRequestUpdatePosted
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /announcement-requests/{id}/updates:
     post:
       summary: Post a dated follow-up comment for a published request (Phase 2 draft/approval workflow).
@@ -4989,9 +5377,12 @@ paths:
         Only records the update, by whom, when and what it said — does not
         itself apply content as a comment anywhere; the webapp's own
         fan-out (POST /cases/{id}/comments per id in publishedCaseIds) does
-        that, separately, after this call succeeds. actorId is always the
-        authenticated caller. Restricted to the request's own creator, same
-        as publish.
+        that, separately, once the follow-up is approved. The follow-up is
+        saved pending approval and sent to the approvers like the
+        announcement was (extraRecipients, sendEmail and message as on
+        submit); an approver approves it on the Approvals page, then any
+        announcement creator posts it. actorId is always the authenticated
+        caller.
       operationId: createAnnouncementRequestUpdate
       parameters:
         - name: id
@@ -21764,6 +22155,407 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /approval-requests:
+    get:
+      summary: List approval requests.
+      description: >
+        Banners and announcements waiting for, or decided by, an approver, newest
+        first. Every view holder, plus the approver role. Responses are
+        Cache-Control no-store.
+      operationId: listApprovalRequests
+      parameters:
+        - name: status
+          in: query
+          description: One or more of pending, approved, rejected, cancelled; comma separated or repeated.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [pending, approved, rejected, cancelled]
+          style: form
+          explode: false
+        - name: entityType
+          in: query
+          schema:
+            type: string
+            enum: [banner, announcement, announcement_update]
+        - name: entityId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: A page of requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequestList'
+        "400":
+          description: Invalid status, entity type, id or paging value.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+    post:
+      summary: Send a banner for approval.
+      description: >
+        A CSM admin asks for approval of a draft or unpublished banner. The banner
+        cannot be published until an approver approves a request for its current
+        content. The members of the approver role are emailed. An announcement is
+        not created here: submitting it (POST /announcement-requests/{id}/submit)
+        opens its request. Responses are Cache-Control no-store.
+      operationId: createApprovalRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApprovalRequestBody'
+      responses:
+        "201":
+          description: The pending request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Unknown field, entity type other than banner, or a bad id or length.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — only a CSM admin can send a banner for approval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No banner with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — a request for this banner is already pending, or the banner is not a draft or unpublished (errorCode approval_already_pending, approval_not_applicable).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests/{id}:
+    get:
+      summary: One approval request, with a preview of what is being approved.
+      operationId: getApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No request with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests/{id}/approve:
+    post:
+      summary: Approve a pending request.
+      description: >
+        Approver or admin. The person who asked cannot approve their own request
+        (403, errorCode approval_self_decision). Only a pending request can be
+        decided (409). The requester is emailed.
+      operationId: approveApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionBody'
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid id or note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — not an approver, or the requester deciding their own request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No request with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the request is not pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests/{id}/reject:
+    post:
+      summary: Reject a pending request.
+      description: >
+        Approver or admin, with a reason. Same rules as approve. The requester is
+        emailed with the reason.
+      operationId: rejectApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionBody'
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid id, or no note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — not an approver, or the requester deciding their own request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No request with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the request is not pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
+  /approval-requests/{id}/cancel:
+    post:
+      summary: Withdraw a pending request.
+      description: Only the person who asked can cancel, and only while it is pending.
+      operationId: cancelApprovalRequest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequest'
+        "400":
+          description: Invalid id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden — only the requester can cancel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: No request with that id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the request is not pending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: The upstream service is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+
   /sla-status/manage:
     get:
       summary: Every currently-active SLA clock, for the Recalculate SLA admin page.
@@ -31010,6 +31802,17 @@ components:
       properties:
         content:
           type: string
+        extraRecipients:
+          type: array
+          items:
+            type: string
+          description: "More company addresses to copy on the approval email."
+        sendEmail:
+          type: boolean
+          description: "Whether to email the approvers. Default true."
+        message:
+          type: string
+          description: "An optional rich-text note for the approval email, up to 20000 characters."
 
     AnnouncementRequestUpdate:
       description: One dated follow-up comment applied, after the fact, to every case a published announcement request created.
@@ -31032,6 +31835,22 @@ components:
         createdOn:
           type: string
           format: date-time
+        state:
+          type: string
+          enum: [pending_approval, approved, posted, declined]
+          description: "pending_approval until an approver decides; approved can be posted; posted once the comments are out; declined when changes were requested or it was withdrawn."
+        approvalId:
+          type: string
+          nullable: true
+        postedOn:
+          type: string
+          format: date-time
+          nullable: true
+        postedCaseIds:
+          type: array
+          items:
+            type: string
+          description: "The cases the comment has already been posted to."
 
     SearchAnnouncementRequestUpdatesResponse:
       type: object
@@ -35414,6 +36233,203 @@ components:
         information:
           $ref: '#/components/schemas/SplScanInformation'
 
+    ApprovalRequest:
+      type: object
+      required: [id, entityType, entityId, title, status, requestedBy, requestedOn, stale]
+      properties:
+        id:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+          enum: [banner, announcement, announcement_update]
+        entityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        summary:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, approved, rejected, cancelled]
+        requestedBy:
+          type: string
+          description: The requester's email.
+        requestedByName:
+          type: string
+          nullable: true
+        requestedOn:
+          type: string
+          format: date-time
+        approvedBy:
+          type: string
+          nullable: true
+        approvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        rejectedBy:
+          type: string
+          nullable: true
+        rejectedOn:
+          type: string
+          format: date-time
+          nullable: true
+        decisionNote:
+          type: string
+          nullable: true
+        cancelledOn:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+          description: Approved, but the banner's content changed since, so it must be approved again.
+        recipients:
+          type: array
+          items:
+            type: string
+            format: email
+          description: The approvers emailed (To) when the request was opened, as they were then; never the requester. Empty when no email was sent.
+        ccRecipients:
+          type: array
+          items:
+            type: string
+            format: email
+          description: The people the requester added to the request email (Cc). A banner or announcement sent for approval again starts its "Also notify" field from this list.
+        message:
+          type: string
+          description: The requester's note to the approvers, as HTML; empty when there is none. Sanitise before rendering.
+        banner:
+          type: object
+          nullable: true
+          description: Only on GET /approval-requests/{id}, for a banner request, a preview of what is being approved.
+          required: [html, visibleInCustomerPortal, visibleInCsmPortal]
+          properties:
+            html:
+              type: string
+            visibleInCustomerPortal:
+              type: boolean
+            visibleInCsmPortal:
+              type: boolean
+            startsAt:
+              type: string
+              format: date-time
+              nullable: true
+            expiresAt:
+              type: string
+              format: date-time
+              nullable: true
+        announcement:
+          type: object
+          nullable: true
+          description: Only on GET /approval-requests/{id}, for an announcement request, a preview of what is being approved.
+          properties:
+            subject:
+              type: string
+            description:
+              type: string
+            isSecurityAnnouncement:
+              type: boolean
+            dryRunCaseId:
+              type: string
+              format: uuid
+              description: The sample case the dry run created, when there is one.
+            audience:
+              type: string
+              description: Who the announcement is sent to, in plain words - the criteria chosen and how many projects they resolve to.
+            projects:
+              type: array
+              description: For an audience of specific projects, the ones chosen, so each can be opened.
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  key:
+                    type: string
+            projectsMore:
+              type: integer
+              description: How many chosen projects are not listed in projects.
+    ApprovalRequestList:
+      type: object
+      required: [requests, total, limit, offset]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalRequest'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    CreateApprovalRequestBody:
+      type: object
+      required: [entityType, entityId]
+      additionalProperties: false
+      properties:
+        entityType:
+          type: string
+          enum: [banner]
+        entityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 200
+        summary:
+          type: string
+          maxLength: 2000
+        extraRecipients:
+          type: array
+          maxItems: 70
+          items:
+            type: string
+            format: email
+          description: More people to email (Cc), beyond the approvers (To). Only @wso2.com and @choreolabs.com addresses.
+        sendEmail:
+          type: boolean
+          description: Whether the approvers are emailed. Defaults to true; false sends no email and keeps no recipients or message.
+        message:
+          type: string
+          maxLength: 20000
+          description: An optional note to the approvers (HTML from the rich text editor), shown in the email and on the approval page.
+    ApprovalDecisionBody:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: string
+          maxLength: 2000
+          description: Required to reject.
+    PortalBannerApproval:
+      type: object
+      required: [id, status, stale]
+      description: The latest approval request for a banner.
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, approved, rejected, cancelled]
+        approvedBy:
+          type: string
+          nullable: true
+        approvedOn:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+        decisionNote:
+          type: string
+          nullable: true
     PortalBanner:
       type: object
       required: [id, status, sortOrder, visibleInCustomerPortal, visibleInCsmPortal, html, startsAt, expiresAt, createdOn, createdBy, updatedOn, updatedBy]
@@ -35453,6 +36469,11 @@ components:
           format: date-time
         updatedBy:
           type: string
+        approval:
+          allOf:
+            - $ref: '#/components/schemas/PortalBannerApproval'
+          nullable: true
+          description: The banner's latest approval request, or null if none was made. Only on the Settings list.
     PortalBannerList:
       type: object
       required: [banners]

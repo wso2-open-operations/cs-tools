@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -68,6 +69,12 @@ type fakeAnnouncementRequestRepo struct {
 	scheduleCalled          bool
 
 	gotCreateUpdateReqID          string
+	updateErr                     error
+	updateResult                  domain.AnnouncementRequestUpdate
+	updateRecorded                []string
+	updateClaimed                 string
+	updateReleased                string
+	updatePosted                  string
 	gotCreateUpdateContent        string
 	gotCreateUpdateCreatedBy      string
 	gotCreateUpdateCreatedByEmail string
@@ -174,10 +181,41 @@ func (f *fakeAnnouncementRequestRepo) ClaimForAutoPublish(_ context.Context, id 
 	return f.getResult, nil
 }
 
+func (f *fakeAnnouncementRequestRepo) ClaimForPublish(ctx context.Context, id string, d time.Duration) (domain.AnnouncementRequest, error) {
+	return f.ClaimForAutoPublish(ctx, id, d)
+}
+
 func (f *fakeAnnouncementRequestRepo) ReleaseAutoPublishClaim(_ context.Context, id string) error {
 	f.gotReleaseID = id
 	f.releaseCalled++
 	return f.releaseErr
+}
+
+func (f *fakeAnnouncementRequestRepo) GetUpdate(_ context.Context, _, updateID string) (domain.AnnouncementRequestUpdate, error) {
+	if f.updateResult.ID != "" {
+		return f.updateResult, f.updateErr
+	}
+	return domain.AnnouncementRequestUpdate{ID: updateID, State: domain.AnnouncementUpdateApproved}, f.updateErr
+}
+
+func (f *fakeAnnouncementRequestRepo) RecordUpdateDeliveries(_ context.Context, _, updateID string, caseIDs []string) (domain.AnnouncementRequestUpdate, error) {
+	f.updateRecorded = caseIDs
+	return domain.AnnouncementRequestUpdate{ID: updateID, State: domain.AnnouncementUpdateApproved, PostedCaseIDs: caseIDs}, f.updateErr
+}
+
+func (f *fakeAnnouncementRequestRepo) ClaimUpdatePost(_ context.Context, _, updateID string, _ time.Duration) (domain.AnnouncementRequestUpdate, error) {
+	f.updateClaimed = updateID
+	return domain.AnnouncementRequestUpdate{ID: updateID, State: domain.AnnouncementUpdateApproved}, f.updateErr
+}
+
+func (f *fakeAnnouncementRequestRepo) ReleaseUpdatePostClaim(_ context.Context, _, updateID string) error {
+	f.updateReleased = updateID
+	return f.updateErr
+}
+
+func (f *fakeAnnouncementRequestRepo) MarkUpdatePosted(_ context.Context, _, updateID, _ string) (domain.AnnouncementRequestUpdate, error) {
+	f.updatePosted = updateID
+	return domain.AnnouncementRequestUpdate{ID: updateID, State: domain.AnnouncementUpdatePosted}, f.updateErr
 }
 
 func (f *fakeAnnouncementRequestRepo) CreateUpdate(_ context.Context, announcementRequestID, content, createdBy, createdByEmail string) (domain.AnnouncementRequestUpdate, error) {
@@ -471,21 +509,17 @@ func TestAnnouncementRequestService_MarkPublished(t *testing.T) {
 		}
 	})
 
-	// TestAnnouncementRequestService_MarkPublished/rejects_a_non-creator_actor
-	// locks in that publish -- unlike approve, which anyone can still do for
-	// now (see Approve's own tests) -- is restricted to the request's own
-	// creator: an approver's job is only to approve, per Danidu's explicit
-	// instruction that the person accepting an announcement must not also be
-	// the one who can send it.
-	t.Run("rejects a non-creator actor", func(t *testing.T) {
+	// Publishing is open to anyone the portal backend admits to the route, not
+	// only the request's creator: the approval is what authorises the send.
+	t.Run("lets someone other than the creator publish", func(t *testing.T) {
 		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{
 			State:     domain.AnnouncementRequestStateApproved,
 			CreatedBy: "user-1",
 		}}
 		svc := NewAnnouncementRequestService(repo, nil, nil)
 		_, err := svc.MarkPublished(context.Background(), "req-1", "user-3", "user-3@example.com", []string{"case-1"})
-		if _, ok := err.(*apierror.ForbiddenError); !ok {
-			t.Fatalf("expected *apierror.ForbiddenError, got %T: %v", err, err)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
@@ -502,6 +536,64 @@ func TestAnnouncementRequestService_MarkPublished(t *testing.T) {
 					t.Fatalf("expected a conflict error publishing from state %q, got nil", state)
 				}
 			})
+		}
+	})
+}
+
+func TestAnnouncementRequestService_ClaimPublish(t *testing.T) {
+	t.Run("claims an approved request", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{State: domain.AnnouncementRequestStateApproved}}
+		svc := NewAnnouncementRequestService(repo, nil, nil)
+		if _, err := svc.ClaimPublish(context.Background(), "req-1", "user-1"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !repo.claimCalled || repo.gotClaimID != "req-1" {
+			t.Fatalf("expected a claim on req-1, got called=%v id=%q", repo.claimCalled, repo.gotClaimID)
+		}
+	})
+
+	t.Run("refuses a request that is not approved, without claiming", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{State: domain.AnnouncementRequestStateDraft}}
+		svc := NewAnnouncementRequestService(repo, nil, nil)
+		_, err := svc.ClaimPublish(context.Background(), "req-1", "user-1")
+		var ce *apierror.ConflictError
+		if !errors.As(err, &ce) {
+			t.Fatalf("expected a conflict, got %v", err)
+		}
+		if repo.claimCalled {
+			t.Fatal("must not claim a request that is not approved")
+		}
+	})
+
+	t.Run("passes a held claim through as the conflict", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{
+			getResult: domain.AnnouncementRequest{State: domain.AnnouncementRequestStateApproved},
+			claimErr:  &apierror.ConflictError{Msg: "someone else is sending this announcement right now"},
+		}
+		svc := NewAnnouncementRequestService(repo, nil, nil)
+		_, err := svc.ClaimPublish(context.Background(), "req-1", "user-1")
+		var ce *apierror.ConflictError
+		if !errors.As(err, &ce) {
+			t.Fatalf("expected a conflict, got %v", err)
+		}
+	})
+
+	t.Run("requires an actor", func(t *testing.T) {
+		svc := NewAnnouncementRequestService(&fakeAnnouncementRequestRepo{}, nil, nil)
+		var ve *apierror.ValidationError
+		if _, err := svc.ClaimPublish(context.Background(), "req-1", " "); !errors.As(err, &ve) {
+			t.Fatalf("expected a validation error, got %v", err)
+		}
+	})
+
+	t.Run("release clears the claim", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{State: domain.AnnouncementRequestStateApproved}}
+		svc := NewAnnouncementRequestService(repo, nil, nil)
+		if _, err := svc.ReleasePublishClaim(context.Background(), "req-1", "user-1"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if repo.releaseCalled != 1 || repo.gotReleaseID != "req-1" {
+			t.Fatalf("expected one release of req-1, got %d of %q", repo.releaseCalled, repo.gotReleaseID)
 		}
 	})
 }
@@ -563,15 +655,15 @@ func TestAnnouncementRequestService_Schedule(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects a non-creator actor", func(t *testing.T) {
+	t.Run("lets someone other than the creator schedule", func(t *testing.T) {
 		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{
 			State:     domain.AnnouncementRequestStateApproved,
 			CreatedBy: "user-1",
 		}}
 		svc := NewAnnouncementRequestService(repo, nil, nil)
 		_, err := svc.Schedule(context.Background(), "req-1", "user-3", "user-3@example.com", &future)
-		if _, ok := err.(*apierror.ForbiddenError); !ok {
-			t.Fatalf("expected *apierror.ForbiddenError, got %T: %v", err, err)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
@@ -949,13 +1041,13 @@ func TestAnnouncementRequestService_AutoPublish(t *testing.T) {
 }
 
 func TestAnnouncementRequestService_AddUpdate(t *testing.T) {
-	t.Run("accepts from published when the actor is the creator", func(t *testing.T) {
+	t.Run("accepts from published, saving it pending approval", func(t *testing.T) {
 		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{
 			State:     domain.AnnouncementRequestStatePublished,
 			CreatedBy: "user-3",
 		}}
 		svc := NewAnnouncementRequestService(repo, nil, nil)
-		got, err := svc.AddUpdate(context.Background(), "req-1", "user-3", "user-3@example.com", "A correction to the above.")
+		got, err := svc.AddUpdate(context.Background(), "req-1", domain.CreateAnnouncementRequestUpdateRequest{ActorID: "user-3", ActorEmail: "user-3@example.com", Content: "A correction to the above."})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -976,24 +1068,10 @@ func TestAnnouncementRequestService_AddUpdate(t *testing.T) {
 			State: domain.AnnouncementRequestStatePublished, CreatedBy: "user-3",
 		}}
 		svc := NewAnnouncementRequestService(repo, nil, nil)
-		_, err := svc.AddUpdate(context.Background(), "req-1", "user-3", "user-3@example.com", "   ")
+		_, err := svc.AddUpdate(context.Background(), "req-1", domain.CreateAnnouncementRequestUpdateRequest{ActorID: "user-3", ActorEmail: "user-3@example.com", Content: "   "})
 		var ve *apierror.ValidationError
 		if !isValidationError(err, &ve) {
 			t.Fatalf("expected *apierror.ValidationError, got %T: %v", err, err)
-		}
-	})
-
-	// Same creator-only restriction as MarkPublished, and for the same
-	// reason: an approver's job is only to approve, not to also decide what
-	// gets appended to real customer-facing cases after the fact.
-	t.Run("rejects a non-creator actor", func(t *testing.T) {
-		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{
-			State: domain.AnnouncementRequestStatePublished, CreatedBy: "user-1",
-		}}
-		svc := NewAnnouncementRequestService(repo, nil, nil)
-		_, err := svc.AddUpdate(context.Background(), "req-1", "user-3", "user-3@example.com", "content")
-		if _, ok := err.(*apierror.ForbiddenError); !ok {
-			t.Fatalf("expected *apierror.ForbiddenError, got %T: %v", err, err)
 		}
 	})
 
@@ -1006,10 +1084,73 @@ func TestAnnouncementRequestService_AddUpdate(t *testing.T) {
 			t.Run(string(state), func(t *testing.T) {
 				repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{State: state, CreatedBy: "user-3"}}
 				svc := NewAnnouncementRequestService(repo, nil, nil)
-				if _, err := svc.AddUpdate(context.Background(), "req-1", "user-3", "user-3@example.com", "content"); err == nil {
+				if _, err := svc.AddUpdate(context.Background(), "req-1", domain.CreateAnnouncementRequestUpdateRequest{ActorID: "user-3", ActorEmail: "user-3@example.com", Content: "content"}); err == nil {
 					t.Fatalf("expected a conflict error adding an update from state %q, got nil", state)
 				}
 			})
+		}
+	})
+}
+
+func TestAnnouncementRequestService_UpdatePostClaim(t *testing.T) {
+	svc := func(repo *fakeAnnouncementRequestRepo) AnnouncementRequestService {
+		return NewAnnouncementRequestService(repo, nil, nil)
+	}
+	t.Run("claim, release and mark posted reach the repo", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{}
+		s := svc(repo)
+		if _, err := s.ClaimUpdatePost(context.Background(), "req-1", "u-1", "user-3"); err != nil || repo.updateClaimed != "u-1" {
+			t.Fatalf("claim: err=%v claimed=%q", err, repo.updateClaimed)
+		}
+		if _, err := s.ReleaseUpdatePostClaim(context.Background(), "req-1", "u-1", "user-3"); err != nil || repo.updateReleased != "u-1" {
+			t.Fatalf("release: err=%v released=%q", err, repo.updateReleased)
+		}
+		if got, err := s.MarkUpdatePosted(context.Background(), "req-1", "u-1", "user-3"); err != nil || got.State != domain.AnnouncementUpdatePosted {
+			t.Fatalf("posted: err=%v got=%+v", err, got)
+		}
+	})
+	t.Run("marking posted is refused while a case has no delivery recorded", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{
+			getResult:    domain.AnnouncementRequest{State: domain.AnnouncementRequestStatePublished, PublishedCaseIDs: []string{"c-1", "c-2"}},
+			updateResult: domain.AnnouncementRequestUpdate{ID: "u-1", State: domain.AnnouncementUpdateApproved, PostedCaseIDs: []string{"c-1"}},
+		}
+		var ce *apierror.ConflictError
+		if _, err := svc(repo).MarkUpdatePosted(context.Background(), "req-1", "u-1", "user-3"); !errors.As(err, &ce) {
+			t.Fatalf("expected a conflict, got %v", err)
+		}
+		if repo.updatePosted != "" {
+			t.Fatal("must not mark posted while a case is missing")
+		}
+		repo.updateResult.PostedCaseIDs = []string{"c-1", "c-2"}
+		if _, err := svc(repo).MarkUpdatePosted(context.Background(), "req-1", "u-1", "user-3"); err != nil || repo.updatePosted != "u-1" {
+			t.Fatalf("all recorded: err=%v posted=%q", err, repo.updatePosted)
+		}
+	})
+	t.Run("recording deliveries needs an actor and case ids", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{}
+		var ve *apierror.ValidationError
+		if _, err := svc(repo).RecordUpdateDeliveries(context.Background(), "req-1", "u-1", domain.RecordAnnouncementUpdateDeliveriesRequest{ActorID: "a"}); !errors.As(err, &ve) {
+			t.Fatalf("empty caseIds: %v", err)
+		}
+		if _, err := svc(repo).RecordUpdateDeliveries(context.Background(), "req-1", "u-1", domain.RecordAnnouncementUpdateDeliveriesRequest{ActorID: "a", CaseIDs: []string{"c-1"}}); err != nil || len(repo.updateRecorded) != 1 {
+			t.Fatalf("record: err=%v recorded=%v", err, repo.updateRecorded)
+		}
+	})
+	t.Run("each needs an actor", func(t *testing.T) {
+		s := svc(&fakeAnnouncementRequestRepo{})
+		var ve *apierror.ValidationError
+		if _, err := s.ClaimUpdatePost(context.Background(), "req-1", "u-1", " "); !errors.As(err, &ve) {
+			t.Fatalf("claim: %v", err)
+		}
+		if _, err := s.MarkUpdatePosted(context.Background(), "req-1", "u-1", " "); !errors.As(err, &ve) {
+			t.Fatalf("posted: %v", err)
+		}
+	})
+	t.Run("a held claim is the repo's conflict", func(t *testing.T) {
+		s := svc(&fakeAnnouncementRequestRepo{updateErr: &apierror.ConflictError{Msg: "someone else is posting this follow-up right now"}})
+		var ce *apierror.ConflictError
+		if _, err := s.ClaimUpdatePost(context.Background(), "req-1", "u-1", "user-3"); !errors.As(err, &ce) {
+			t.Fatalf("expected a conflict, got %v", err)
 		}
 	})
 }
@@ -1093,8 +1234,24 @@ func TestAnnouncementRequestService_Update(t *testing.T) {
 		}
 	})
 
-	t.Run("approved: in-place update, no revert, no state change", func(t *testing.T) {
-		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{State: domain.AnnouncementRequestStateApproved}}
+	t.Run("approved: a changed subject goes back to draft and needs a new approval", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{State: domain.AnnouncementRequestStateApproved, Subject: "Approved subject"}}
+		svc := NewAnnouncementRequestService(repo, nil, nil)
+
+		got, err := svc.Update(context.Background(), "req-1", domain.UpdateAnnouncementRequestRequest{Subject: &subject, ActorID: "user-1"})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !repo.revertCalled {
+			t.Fatal("expected RevertToDraft when the content of an approved request changes")
+		}
+		if got.State != domain.AnnouncementRequestStateDraft {
+			t.Fatalf("expected state to become draft, got %q", got.State)
+		}
+	})
+
+	t.Run("approved: unchanged content stays approved, no revert", func(t *testing.T) {
+		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{State: domain.AnnouncementRequestStateApproved, Subject: subject}}
 		svc := NewAnnouncementRequestService(repo, nil, nil)
 
 		got, err := svc.Update(context.Background(), "req-1", domain.UpdateAnnouncementRequestRequest{Subject: &subject, ActorID: "user-1"})
@@ -1102,7 +1259,7 @@ func TestAnnouncementRequestService_Update(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if repo.revertCalled {
-			t.Fatal("expected an in-place Update, not RevertToDraft, when editing an approved request")
+			t.Fatal("expected an in-place Update when nothing an approver reviewed changed")
 		}
 		if repo.gotUpdateExpectedState != domain.AnnouncementRequestStateApproved {
 			t.Fatalf("expected Update's atomic precondition to be approved, got %q", repo.gotUpdateExpectedState)
@@ -1471,7 +1628,7 @@ func TestAnnouncementRequestService_RecordDeliveries(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects a non-creator actor", func(t *testing.T) {
+	t.Run("lets someone other than the creator record deliveries", func(t *testing.T) {
 		repo := &fakeAnnouncementRequestRepo{getResult: domain.AnnouncementRequest{
 			State:              domain.AnnouncementRequestStateApproved,
 			CreatedBy:          "user-1",
@@ -1482,8 +1639,8 @@ func TestAnnouncementRequestService_RecordDeliveries(t *testing.T) {
 		_, err := svc.RecordDeliveries(context.Background(), "req-1", "user-3", []domain.RecordAnnouncementRequestDeliveryInput{
 			{ProjectID: "proj-1", CaseID: &caseID, Status: domain.AnnouncementRequestDeliveryStatusSucceeded},
 		})
-		if _, ok := err.(*apierror.ForbiddenError); !ok {
-			t.Fatalf("expected *apierror.ForbiddenError, got %T: %v", err, err)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 

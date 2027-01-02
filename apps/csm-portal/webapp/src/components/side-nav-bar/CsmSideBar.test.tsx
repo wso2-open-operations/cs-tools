@@ -223,7 +223,7 @@ describe("CsmSideBar — Operations/Security Center submenu", () => {
     // (`useRouteTabs`), untouched by this change — their children must not
     // gain rail entries as a side effect of the Operations/Security work.
     expect(screen.queryByText("Accounts")).not.toBeInTheDocument();
-    expect(screen.queryByText("User management")).not.toBeInTheDocument();
+    expect(screen.queryByText("User Management")).not.toBeInTheDocument();
   });
 
   it("highlights the active child tab, not just the owning section, on a fresh load", () => {

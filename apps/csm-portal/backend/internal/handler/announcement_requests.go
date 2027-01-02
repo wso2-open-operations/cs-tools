@@ -43,6 +43,12 @@ type entityAnnouncementRequestClient interface {
 	ApproveAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
 	ScheduleAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
 	PublishAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
+	ClaimAnnouncementRequestUpdatePost(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
+	ReleaseAnnouncementRequestUpdatePost(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
+	MarkAnnouncementRequestUpdatePosted(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
+	RecordAnnouncementRequestUpdateDeliveries(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
+	ClaimAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error)
+	ReleaseAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error)
 	CreateAnnouncementRequestUpdate(ctx context.Context, id string, body []byte) ([]byte, error)
 	ListAnnouncementRequestUpdates(ctx context.Context, id string) ([]byte, error)
 	RecordAnnouncementRequestDeliveries(ctx context.Context, id string, body []byte) ([]byte, error)
@@ -58,6 +64,16 @@ type entityAnnouncementRequestClient interface {
 type AnnouncementRequestHandler struct {
 	entity              entityAnnouncementRequestClient
 	excludedProjectKeys []string
+	// approvers resolves who is emailed when a request is submitted for
+	// approval. Nil means nobody is: the submit still goes through.
+	approvers *ApproverEmailResolver
+}
+
+// WithApproverEmails sets who SubmitAnnouncementRequest asks entity-service to
+// email. Returns h for chaining at the construction site.
+func (h *AnnouncementRequestHandler) WithApproverEmails(r *ApproverEmailResolver) *AnnouncementRequestHandler {
+	h.approvers = r
+	return h
 }
 
 // NewAnnouncementRequestHandler creates an AnnouncementRequestHandler backed
@@ -328,10 +344,9 @@ func (h *AnnouncementRequestHandler) RecordAnnouncementRequestDryRun(w http.Resp
 // POST /announcement-requests/{id}/approve. Takes no request body — the
 // only input this transition needs is who's performing it, and that's
 // always the authenticated caller, never anything read from the request.
-// There is deliberately no approver-role check here (see
-// entity-service's own AnnouncementRequestService.Approve doc comment):
-// the real approval decision already happened over email, outside this
-// platform entirely.
+// The route requires PermApproveRequest (approver or admin); that the
+// creator cannot approve their own request is entity-service's rule, and its
+// refusal reason (a 403 or 409 the approver can act on) is echoed.
 func (h *AnnouncementRequestHandler) ApproveAnnouncementRequest(w http.ResponseWriter, r *http.Request) {
 	h.actorOnlyTransition(w, r, "approve", h.entity.ApproveAnnouncementRequest, "Failed to approve the announcement request.")
 }
@@ -446,6 +461,140 @@ func (h *AnnouncementRequestHandler) PublishAnnouncementRequest(w http.ResponseW
 	writeJSON(w, http.StatusOK, result)
 }
 
+// ClaimAnnouncementRequestPublish handles
+// POST /announcement-requests/{id}/publish-claim. The webapp takes the claim
+// before it creates any cases and releases it when the send ends, so two people
+// cannot fan the same announcement out at once; entity-service answers 409 when
+// someone else holds it. The body is empty; actorId is the authenticated caller.
+func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestPublish(w http.ResponseWriter, r *http.Request) {
+	h.publishClaim(w, r, "claim", h.entity.ClaimAnnouncementRequestPublish, "Someone else is sending this announcement right now, or it can no longer be sent.")
+}
+
+// ClaimAnnouncementRequestUpdatePost handles
+// POST /announcement-requests/{id}/updates/{updateId}/post-claim: the claim
+// taken before an approved follow-up is posted to the cases.
+func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
+	h.updateAction(w, r, "claim", h.entity.ClaimAnnouncementRequestUpdatePost, "Someone else is posting this follow-up right now, or it can no longer be posted.")
+}
+
+// ReleaseAnnouncementRequestUpdatePost handles
+// DELETE /announcement-requests/{id}/updates/{updateId}/post-claim.
+func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
+	h.updateAction(w, r, "release", h.entity.ReleaseAnnouncementRequestUpdatePost, "Failed to release the follow-up's post claim.")
+}
+
+// RecordAnnouncementRequestUpdateDeliveries handles
+// POST /announcement-requests/{id}/updates/{updateId}/deliveries: the cases an
+// approved follow-up was just posted to, recorded as each comment goes out so a
+// later poster skips them. actorId is the authenticated caller.
+func (h *AnnouncementRequestHandler) RecordAnnouncementRequestUpdateDeliveries(w http.ResponseWriter, r *http.Request) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id, updateID := r.PathValue("id"), r.PathValue("updateId")
+	if !uuidRe.MatchString(id) || !uuidRe.MatchString(updateID) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	body, ok := readJSONBody(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		CaseIDs []string `json:"caseIds"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || len(req.CaseIDs) == 0 {
+		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
+		return
+	}
+	upstreamBody, err := json.Marshal(struct {
+		ActorID string   `json:"actorId"`
+		CaseIDs []string `json:"caseIds"`
+	}{ActorID: user.UserID, CaseIDs: req.CaseIDs})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return
+	}
+	result, err := h.entity.RecordAnnouncementRequestUpdateDeliveries(r.Context(), id, updateID, upstreamBody)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity RecordAnnouncementRequestUpdateDeliveries failed", "userID", user.UserID, "id", id, "updateId", updateID, "err", err)
+		mapUpstreamErrorGeneric(w, err, "Failed to record where the follow-up was posted.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// MarkAnnouncementRequestUpdatePosted handles
+// POST /announcement-requests/{id}/updates/{updateId}/posted: records that the
+// browser's fan-out put the approved follow-up on the cases.
+func (h *AnnouncementRequestHandler) MarkAnnouncementRequestUpdatePosted(w http.ResponseWriter, r *http.Request) {
+	h.updateAction(w, r, "posted", h.entity.MarkAnnouncementRequestUpdatePosted, "Failed to record that the follow-up was posted.")
+}
+
+func (h *AnnouncementRequestHandler) updateAction(w http.ResponseWriter, r *http.Request, op string,
+	call func(ctx context.Context, id, updateID string, body []byte) ([]byte, error), failMsg string) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id, updateID := r.PathValue("id"), r.PathValue("updateId")
+	if !uuidRe.MatchString(id) || !uuidRe.MatchString(updateID) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	upstreamBody, err := json.Marshal(struct {
+		ActorID string `json:"actorId"`
+	}{ActorID: user.UserID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return
+	}
+	result, err := call(r.Context(), id, updateID, upstreamBody)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity follow-up action failed", "op", op, "userID", user.UserID, "id", id, "updateId", updateID, "err", err)
+		mapUpstreamErrorGeneric(w, err, failMsg)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// ReleaseAnnouncementRequestPublish handles
+// DELETE /announcement-requests/{id}/publish-claim.
+func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestPublish(w http.ResponseWriter, r *http.Request) {
+	h.publishClaim(w, r, "release", h.entity.ReleaseAnnouncementRequestPublish, "Failed to release the announcement's send claim.")
+}
+
+func (h *AnnouncementRequestHandler) publishClaim(w http.ResponseWriter, r *http.Request, op string,
+	call func(ctx context.Context, id string, body []byte) ([]byte, error), failMsg string) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" || !uuidRe.MatchString(id) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	upstreamBody, err := json.Marshal(struct {
+		ActorID string `json:"actorId"`
+	}{ActorID: user.UserID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return
+	}
+	result, err := call(r.Context(), id, upstreamBody)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity publish claim failed", "op", op, "userID", user.UserID, "id", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, failMsg)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 // CreateAnnouncementRequestUpdate handles
 // POST /announcement-requests/{id}/updates. content is the follow-up text;
 // actorId is always the authenticated caller. Does not itself apply content
@@ -471,7 +620,10 @@ func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.Resp
 	}
 
 	var req struct {
-		Content string `json:"content"`
+		Content         string   `json:"content"`
+		ExtraRecipients []string `json:"extraRecipients"`
+		SendEmail       *bool    `json:"sendEmail"`
+		Message         string   `json:"message"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
@@ -481,12 +633,28 @@ func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.Resp
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
+	extraRecipients, extraErr := cleanExtraRecipients(req.ExtraRecipients)
+	if extraErr != "" {
+		writeError(w, http.StatusBadRequest, extraErr)
+		return
+	}
+	message, msgErr := cleanApprovalMessage(req.Message)
+	if msgErr != "" {
+		writeError(w, http.StatusBadRequest, msgErr)
+		return
+	}
 
+	// The follow-up is sent for approval like the announcement was, so the
+	// approvers are looked up and forwarded the same way.
 	upstreamBody, err := json.Marshal(struct {
 		Content    string `json:"content"`
 		ActorID    string `json:"actorId"`
 		ActorEmail string `json:"actorEmail,omitempty"`
-	}{Content: req.Content, ActorID: user.UserID, ActorEmail: user.Email})
+		approvalEmailFields
+	}{
+		Content: req.Content, ActorID: user.UserID, ActorEmail: user.Email,
+		approvalEmailFields: resolveApprovalEmail(r.Context(), h.approvers, user.Email, req.SendEmail, extraRecipients, message),
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return
@@ -495,7 +663,7 @@ func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.Resp
 	result, err := h.entity.CreateAnnouncementRequestUpdate(r.Context(), id, upstreamBody)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity CreateAnnouncementRequestUpdate failed", "userID", user.UserID, "id", id, "err", err)
-		mapUpstreamErrorGeneric(w, err, "Failed to post the update.")
+		mapUpstreamErrorGeneric(w, err, "Failed to save the follow-up.")
 		return
 	}
 	writeJSON(w, http.StatusCreated, result)
@@ -541,7 +709,7 @@ type announcementRequestDeliveryInput struct {
 // own Publish fan-out pass result, one entry per project attempted in that
 // pass; actorId is always the authenticated caller, never client-supplied —
 // same restriction as publish, since this is bookkeeping for the same real
-// send only the request's own creator can drive.
+// send, which any announcement creator may drive.
 func (h *AnnouncementRequestHandler) RecordAnnouncementRequestDeliveries(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
 	if user == nil {
@@ -652,7 +820,7 @@ func (h *AnnouncementRequestHandler) actorOnlyTransition(
 	result, err := call(r.Context(), id, body)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity announcement request "+action+" failed", "userID", user.UserID, "id", id, "err", err)
-		mapUpstreamErrorGeneric(w, err, fallbackMsg)
+		mapUpstreamError(w, err, fallbackMsg)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -834,6 +1002,28 @@ func (h *AnnouncementRequestHandler) SubmitAnnouncementRequest(w http.ResponseWr
 		return
 	}
 
+	// The body is optional: it may name more people to email beyond the approvers
+	// (Cc), turn the email off, or add a note to it.
+	var submitReq struct {
+		ExtraRecipients []string `json:"extraRecipients"`
+		SendEmail       *bool    `json:"sendEmail"`
+		Message         string   `json:"message"`
+	}
+	if !bodyIsEmpty(r) && !readStrictJSON(w, r, &submitReq) {
+		return
+	}
+	extraRecipients, extraErr := cleanExtraRecipients(submitReq.ExtraRecipients)
+	if extraErr != "" {
+		writeError(w, http.StatusBadRequest, extraErr)
+		return
+	}
+
+	message, msgErr := cleanApprovalMessage(submitReq.Message)
+	if msgErr != "" {
+		writeError(w, http.StatusBadRequest, msgErr)
+		return
+	}
+
 	currentRaw, err := h.entity.GetAnnouncementRequest(r.Context(), id)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity GetAnnouncementRequest failed", "userID", user.UserID, "id", id, "err", err)
@@ -889,7 +1079,11 @@ func (h *AnnouncementRequestHandler) SubmitAnnouncementRequest(w http.ResponseWr
 		ResolvedProjectIDs []string `json:"resolvedProjectIds"`
 		ActorID            string   `json:"actorId"`
 		ActorEmail         string   `json:"actorEmail,omitempty"`
-	}{ResolvedProjectIDs: projectIDs, ActorID: user.UserID, ActorEmail: user.Email})
+		approvalEmailFields
+	}{
+		ResolvedProjectIDs: projectIDs, ActorID: user.UserID, ActorEmail: user.Email,
+		approvalEmailFields: resolveApprovalEmail(r.Context(), h.approvers, user.Email, submitReq.SendEmail, extraRecipients, message),
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return

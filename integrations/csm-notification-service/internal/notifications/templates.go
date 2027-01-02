@@ -77,6 +77,12 @@ var projectContactRegisteredTemplate string
 //go:embed templates/project_reactivated.html
 var projectReactivatedTemplateRaw string
 
+//go:embed templates/approval_requested.html
+var approvalRequestedTemplateRaw string
+
+//go:embed templates/approval_decided.html
+var approvalDecidedTemplateRaw string
+
 // defaultLogoURL is the dark-coloured logo used on the light header of most
 // emails when EMAIL_LOGO_DARK_URL is unset. It must be a real, publicly
 // fetchable https URL: Gmail (and most major webmail clients) strip data: URI
@@ -86,8 +92,8 @@ var projectReactivatedTemplateRaw string
 const defaultLogoURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-navy-400px.png"
 
 // defaultLogoLightURL is the light-coloured logo for the dark header band of
-// the onboarding emails (EMAIL_LOGO_LIGHT_URL overrides it), written straight
-// into those templates' HTML.
+// the onboarding and approval emails (EMAIL_LOGO_LIGHT_URL overrides it),
+// written straight into those templates' HTML.
 const defaultLogoLightURL = "https://choreolabs.com/themes/wso2theme/images/choreo/brand/choreo-labs-logo-light-400px.png"
 
 // bakeLogo substitutes defaultLogoURL into raw's <!-- [LOGO_SRC] --> placeholder.
@@ -113,6 +119,9 @@ var (
 	projectContactAddedInternalTemplate   = bakeLogo(projectContactAddedInternalTemplateRaw)
 
 	projectReactivatedTemplate = bakeLogo(projectReactivatedTemplateRaw)
+
+	approvalRequestedTemplate = bakeLogo(approvalRequestedTemplateRaw)
+	approvalDecidedTemplate   = bakeLogo(approvalDecidedTemplateRaw)
 )
 
 // logoTemplates lists every template that carries a logo URL.
@@ -125,7 +134,7 @@ func logoTemplates() []*string {
 		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&projectReactivatedTemplate, &slaBreachTeamTemplate, &slaBreachAssigneeTemplate,
 		&caseEscalatedTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
-		&casePagingTemplate,
+		&casePagingTemplate, &approvalRequestedTemplate, &approvalDecidedTemplate,
 	}
 }
 
@@ -371,6 +380,7 @@ func companyNameTemplates() []*string {
 		&projectContactInvitedNewTemplate, &projectContactInvitedExistingTemplate,
 		&projectContactInvitedReminderTemplate, &projectContactRegisteredTemplate, &projectContactAddedInternalTemplate,
 		&casePagingTemplate, &outageNotificationTemplate, &outageCommunicationTemplate,
+		&approvalRequestedTemplate, &approvalDecidedTemplate,
 	}
 }
 

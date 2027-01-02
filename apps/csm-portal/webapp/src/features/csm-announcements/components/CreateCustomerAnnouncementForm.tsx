@@ -40,6 +40,9 @@ import AudienceScopeControls, {
 } from "@features/csm-announcements/components/AudienceScopeControls";
 import ResolvedAudienceList from "@features/csm-announcements/components/ResolvedAudienceList";
 import type { CustomerAudienceDefinition } from "@features/csm-announcements/types/announcementRequests";
+import ApprovalEmailOptions from "@features/csm-approvals/components/ApprovalEmailOptions";
+import { approvalMessageTooLong } from "@features/csm-approvals/utils/approvalRecipients";
+import ApprovalLinkDialog from "@features/csm-approvals/components/ApprovalLinkDialog";
 import { useNavTransition } from "@hooks/useNavTransition";
 
 /**
@@ -120,6 +123,11 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
   const [savingDraft, setSavingDraft] = useState(false);
   const [submittingForApproval, setSubmittingForApproval] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
+  const [extraRecipients, setExtraRecipients] = useState<string[]>([]);
+  const [sendApprovalEmail, setSendApprovalEmail] = useState(true);
+  const [approvalMessage, setApprovalMessage] = useState("");
+  // Set when it was sent with no email: the link to hand to an approver is shown before leaving.
+  const [linkFor, setLinkFor] = useState<string | null>(null);
 
   const createDraft = useCreateAnnouncementRequest();
   const updateDraft = useUpdateAnnouncementRequest();
@@ -181,6 +189,7 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
   const canSaveDraft = subject.trim().length > 0 && !isEmptyHtml(description) && !busy;
 
   const canSubmitForApproval =
+    !approvalMessageTooLong(sendApprovalEmail, approvalMessage) &&
     canRunDryRun &&
     targetProjectIds.length > 0 &&
     !(scope === "all" && resolvedAudience.isLoading) &&
@@ -251,8 +260,9 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
       }
 
       await recordDryRun.mutateAsync({ id, caseId: result.caseId });
-      await submitRequest.mutateAsync({ id });
-      navigate(PENDING_TARGET);
+      await submitRequest.mutateAsync({ id, sendEmail: sendApprovalEmail, extraRecipients, message: approvalMessage });
+      if (sendApprovalEmail) navigate(PENDING_TARGET);
+      else setLinkFor(id);
     } catch (error) {
       showError(
         error instanceof Error && error.message.trim()
@@ -355,6 +365,30 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
           </Box>
         </Grid>
       </Grid>
+
+      <Box sx={{ mt: 2.5 }}>
+        <ApprovalEmailOptions
+          sendEmail={sendApprovalEmail}
+          onSendEmailChange={setSendApprovalEmail}
+          recipients={extraRecipients}
+          onRecipientsChange={setExtraRecipients}
+          message={approvalMessage}
+          onMessageChange={setApprovalMessage}
+          disabled={busy}
+        />
+        <Typography variant="caption" color="text.secondary">
+          These choices are used when you submit for approval. They are not saved with a draft.
+        </Typography>
+      </Box>
+      <ApprovalLinkDialog
+        open={linkFor !== null}
+        entityType="announcement"
+        entityId={linkFor ?? ""}
+        onClose={() => {
+          setLinkFor(null);
+          navigate(PENDING_TARGET);
+        }}
+      />
 
       <Box
         sx={{

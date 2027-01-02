@@ -270,3 +270,4 @@ Each line is a file and when to read it. The section-by-section map is in [`docs
 - [`docs/agent-notes/knowledge-base.md`](docs/agent-notes/knowledge-base.md): read when changing knowledge base article search, history or the public flag.
 - [`docs/agent-notes/plg.md`](docs/agent-notes/plg.md): read when working on the `/plg/*` endpoints.
 - [`docs/agent-notes/error-codes.md`](docs/agent-notes/error-codes.md): read when adding or reading a machine-readable `errorCode`.
+- [`docs/agent-notes/approval-requests.md`](docs/agent-notes/approval-requests.md): read when changing approval requests for banners and announcements (`approval_request`, `/approval-requests`, the `approval.*` events and their recipients).
