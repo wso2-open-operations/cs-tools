@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestResolveWatchListUserIDs_ResolvesKnownEmailsAndDropsUnknown(t *testing.T
 
 	got, err := h.resolveWatchListUserIDs(context.Background(), []string{
 		"alice@example.com", "unknown@example.com", "bob@example.com",
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("resolveWatchListUserIDs() error = %v, want nil", err)
 	}
@@ -123,7 +124,7 @@ func TestResolveWatchListUserIDs_EmptyInputSkipsUpstreamCall(t *testing.T) {
 	}
 	h := NewCaseHandler(fake)
 
-	got, err := h.resolveWatchListUserIDs(context.Background(), nil)
+	got, err := h.resolveWatchListUserIDs(context.Background(), nil, false)
 	if err != nil {
 		t.Fatalf("resolveWatchListUserIDs(nil) error = %v, want nil", err)
 	}
@@ -143,7 +144,7 @@ func TestResolveWatchListUserIDs_UpstreamErrorIsPropagated(t *testing.T) {
 	fake := &fakeWatchListEntityClient{searchUsersErr: errors.New("boom")}
 	h := NewCaseHandler(fake)
 
-	got, err := h.resolveWatchListUserIDs(context.Background(), []string{"alice@example.com"})
+	got, err := h.resolveWatchListUserIDs(context.Background(), []string{"alice@example.com"}, false)
 	if err == nil {
 		t.Fatal("resolveWatchListUserIDs() error = nil, want a propagated error")
 	}
@@ -340,7 +341,7 @@ func TestResolveWatchListUserIDs_BatchesLongLists(t *testing.T) {
 		fake.usersByEmail[email] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i)
 	}
 
-	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(), emails)
+	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(), emails, false)
 	if err != nil {
 		t.Fatalf("resolveWatchListUserIDs() error = %v, want nil", err)
 	}
@@ -405,7 +406,7 @@ func TestResolveWatchListUserIDs_CaseVariantsAllLookedUp(t *testing.T) {
 	const id = "11111111-1111-1111-1111-111111111111"
 	fake := &fakeWatchListEntityClient{usersByEmail: map[string]string{"Alice@Example.com": id}}
 	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(),
-		[]string{"alice@example.com", "Alice@Example.com", "alice@example.com"})
+		[]string{"alice@example.com", "Alice@Example.com", "alice@example.com"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +427,7 @@ func TestResolveWatchListUserIDs_SharedEmailDoesNotCrowdOutOthers(t *testing.T) 
 	// A second user on the first address makes 51 rows for 50 emails.
 	fake.secondUser = map[string]string{emails[0]: "99999999-9999-9999-9999-999999999999"}
 
-	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(), emails)
+	got, err := NewCaseHandler(fake).resolveWatchListUserIDs(context.Background(), emails, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,5 +449,39 @@ func TestPatchCase_WatcherLookupsShareOneDeadline(t *testing.T) {
 		if d.IsZero() || !d.Equal(fake.deadlines[0]) {
 			t.Fatalf("lookups do not share one deadline: %v", fake.deadlines)
 		}
+	}
+}
+
+// Two users can share an email. entity-service returns the newest first: an add
+// or a replace takes that one, and a removal names them all, since either may be
+// the one watching.
+func TestPatchCase_SharedEmail_ForwardedIDs(t *testing.T) {
+	const (
+		email = "jane.doe@example.com"
+		newer = "00000000-0000-0000-0000-000000000002"
+		older = "00000000-0000-0000-0000-000000000001"
+	)
+	for name, tc := range map[string]struct {
+		field string
+		want  []string
+		got   func(entity.UpdateCaseRequest) []string
+	}{
+		"add":       {"addWatchers", []string{newer}, func(r entity.UpdateCaseRequest) []string { return r.AddWatchers }},
+		"remove":    {"removeWatchers", []string{newer, older}, func(r entity.UpdateCaseRequest) []string { return r.RemoveWatchers }},
+		"watchList": {"watchList", []string{newer}, func(r entity.UpdateCaseRequest) []string { return r.WatchList }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeWatchListEntityClient{
+				usersByEmail: map[string]string{email: newer},
+				secondUser:   map[string]string{email: older},
+			}
+			rec := patchWatchers(t, fake, map[string]any{tc.field: []string{email}})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("got %d %s, want 200", rec.Code, rec.Body.String())
+			}
+			if got := tc.got(fake.gotUpdateCaseReq); !slices.Equal(got, tc.want) {
+				t.Fatalf("%s = %v, want %v", tc.field, got, tc.want)
+			}
+		})
 	}
 }
