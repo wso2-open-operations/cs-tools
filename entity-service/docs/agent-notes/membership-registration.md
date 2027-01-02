@@ -283,7 +283,7 @@ Publishers (all best-effort and logged on failure, none fails the request):
 `WSO2CaseID`/`CaseNumber` in every subject line instead of the UUID. `CaseID` is unchanged for
 anything link-related. `publishStatusChangedEvent`/`publishCaseAssigned` additionally set
 `CaseTitle` (`before.Subject`), needed because every `case.*` email subject follows
-`"[WSO2 Support] (<wso2 case id>/<case number>) <title>"` (see that service's `CLAUDE.md`,
+`"[Choreo Labs Support] (<wso2 case id>/<case number>) <title>"` (see that service's `CLAUDE.md`,
 `dispatch.subjectLine`). `publishStatusChangedEvent` also sets `PreviousStatus` (the display
 label of `before.State`, empty when unknown) so a consumer can tell whether the change is
 visible to a given audience: customers see Work In Progress and Waiting On WSO2 as one "In
