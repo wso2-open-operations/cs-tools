@@ -12,7 +12,7 @@ This file holds only what applies to every change in this backend. Feature notes
 - `internal/middleware`: the chain below.
 - `internal/handler`: one file per resource. Each handler declares the minimal client interface it needs; `access.go` holds the access guard.
 - `internal/<upstream>` (`entity`, `scim`, `updates`, `csmai`, `csmnotification`, `csmintegration`, `risk`, `viewer`, `plg`): one client package per upstream service.
-- `internal/dashboard`, `dashboards.example/`: the config-driven dashboards.
+- `internal/dashboard`: the system dashboards (read from the database) and the shared catalogues (`dashboards.example/` holds a sample sections file).
 - `openapi.yaml`: the published contract. `README.md`: setup, configuration and security scanning.
 
 ## Rules for every change
@@ -56,7 +56,7 @@ go run ./cmd/server/main.go
 
 The server auto-loads `.env` from the working directory at startup (silently ignored if absent). No need to `source .env` manually.
 
-`cp .env.example .env` is enough to start: `DASHBOARDS_DIR` points at the committed `dashboards.example/` (a missing directory is fatal). For a real dashboard set, `cp -r dashboards.example dashboards` and repoint it — `./dashboards` is gitignored.
+No dashboard setting is needed to start. System dashboards are rows in the database (`custom_dashboard`, `is_system`), read through the entity service's `GET /system-dashboards` with this backend's own `OAUTH2_*` credentials and cached for 15s; nothing writes or seeds them, so a database with no rows shows no dashboards. `DASHBOARD_PRESETS_FILE`/`DASHBOARD_SECTIONS_FILE` only feed the builder's two catalogue endpoints. See README.md, "Dashboards".
 
 `CSM_TEAM_REGISTRY` (team vocabulary: `teamKey|Display Name|FAMILY|groupId` rows, comma separated) and `CSM_USER_ROLES` (assignable-role allow-list) are read **here**, not in `entity-service` — they moved. Both are resolved once at startup into `internal/directory`, so `POST /roles/search` makes no upstream call. `POST /teams/search` lists the entity service's `team` table (`ReferenceHandler.WithEntityClient`) and swaps each team whose name matches a registry row for that row's entry (registry key as `id`, family, group ids) — consumers resolve a team id by key, so a matched team must keep it; an unmatched team is listed by its `team` id and name, plus, when its `type` is `cre-abt`/`sre-abt`, that family and its row id as `creGroupId`/`sreGroupId` (an account-based team's row id is the group id its accounts' `cre_team_id`/`sre_team_id` hold), so a team missing from or renamed against the registry still appears in the Cases CRE/SRE Team dropdowns. That derived name is capitalised when stored all lower case (as the registry spells them), and an account-based type that entity-service reports with `hasAccounts: false` (a rota-only team no account names) is left out; an entity-service that sends no `hasAccounts` is not filtered. A request with a `family` filter, or a handler with no entity client, is answered from the registry alone, because family lives only there. A malformed row, an unknown family, or a duplicate team key/display name is fatal at startup, naming the row. Both are flat single-line strings on purpose: the deployment platform's configuration UI is one-dimensional and stringifies nested collections, so a structured registry cannot be deployed at all. Do not introduce nested-collection configuration.
 

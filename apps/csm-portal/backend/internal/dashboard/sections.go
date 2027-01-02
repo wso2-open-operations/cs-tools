@@ -19,6 +19,7 @@ package dashboard
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"sort"
 	"strings"
@@ -51,6 +52,11 @@ type SharedSection struct {
 	// it cannot secede.
 	Widgets []WidgetTemplate `json:"widgets"`
 }
+
+const (
+	sectionPositionStart = "start"
+	sectionPositionEnd   = "end"
+)
 
 // SectionInclude is one entry of a dashboard's "includeSections": a
 // reference to a SharedSection plus the per-dashboard adjustments that make
@@ -93,22 +99,32 @@ type SectionInclude struct {
 	ExtraFilters []map[string]any `json:"extraFilters,omitempty"`
 }
 
-const (
-	sectionPositionStart = "start"
-	sectionPositionEnd   = "end"
-)
+// LoadCatalogues reads the shared preset and section files; "" for either
+// means none is configured. A file that cannot be read or parsed, or a
+// section that could not be served, is an error.
+func LoadCatalogues(presetsFile, sectionsFile string) (map[string]map[string]any, map[string]SharedSection, error) {
+	presets, err := LoadSharedPresets(presetsFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	sections, err := LoadSharedSections(sectionsFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := validateSharedSections(sections, presets, sectionsFile); err != nil {
+		return nil, nil, err
+	}
+	return presets, sections, nil
+}
 
 // LoadSharedSections reads path (DASHBOARD_SECTIONS_FILE -- see
 // cmd/server/main.go) as a JSON object mapping sectionKey -> SharedSection.
 // An empty path is legal and yields an empty, nil-error map: a deployment
-// with no shared sections is the normal case, and a dashboard that
-// references one anyway still fails loud at expansion time with the unknown
-// key named.
+// with no shared sections is the normal case.
 //
 // A path that is set but unreadable, unparseable, or that defines a section
 // with no widgets or no displayName, is fatal and names the file: a section
-// that silently expands to nothing is a dashboard missing a whole block of
-// widgets with nothing in the logs to say why.
+// with nothing in it is a mistake that should not pass silently.
 func LoadSharedSections(path string) (map[string]SharedSection, error) {
 	if strings.TrimSpace(path) == "" {
 		return map[string]SharedSection{}, nil
@@ -123,28 +139,21 @@ func LoadSharedSections(path string) (map[string]SharedSection, error) {
 	}
 	// A document of literal `null` parses fine and leaves the map nil, which
 	// would then behave as "no sections configured" -- but the path WAS set, so
-	// this is a malformed file, not an absent one. Left alone it fails much
-	// later and in the wrong place: every includeSections reference reports
-	// "unknown section", pointing whoever reads the log at the dashboards
-	// rather than at the empty file that is actually wrong. An empty object is
-	// a different thing and stays legal: that really is "none configured".
+	// this is a malformed file, not an absent one. An empty object is a
+	// different thing and stays legal: that really is "none configured".
 	if sections == nil {
 		return nil, fmt.Errorf("dashboard sections: %s: document is null; use {} for no sections, or remove DASHBOARD_SECTIONS_FILE", path)
 	}
 	for key, s := range sections {
-		// A key is looked up by its EXACT text, but expandIncludedSections
-		// trims the reference before looking it up (an include of " my-work"
-		// finds "my-work"). So a definition whose own key is not already
-		// trimmed can never be referenced by any include at all -- it would
-		// sit in the file looking configured and silently match nothing.
-		// Rejected here rather than normalized: silently trimming would make
+		// A key is how a section is referenced, so stray whitespace makes it
+		// unreferenceable. Rejected here rather than normalized: silently trimming would make
 		// two keys that differ only in whitespace collide, and quietly picking
 		// a winner between them is worse than refusing the file.
 		if key != strings.TrimSpace(key) {
-			return nil, fmt.Errorf("dashboard sections: %s: section key %q has leading or trailing whitespace; an include is trimmed before lookup, so this key could never be referenced", path, key)
+			return nil, fmt.Errorf("dashboard sections: %s: section key %q has leading or trailing whitespace; this key could never be referenced", path, key)
 		}
 		if key == "" {
-			return nil, fmt.Errorf("dashboard sections: %s: has an empty section key; the key is how a dashboard references the section", path)
+			return nil, fmt.Errorf("dashboard sections: %s: has an empty section key; the key is how the section is referenced", path)
 		}
 		if strings.TrimSpace(s.DisplayName) == "" {
 			return nil, fmt.Errorf("dashboard sections: %s: section %q has an empty \"displayName\"; it is the heading every widget in the section is grouped under", path, key)
@@ -157,33 +166,19 @@ func LoadSharedSections(path string) (map[string]SharedSection, error) {
 }
 
 // validateSharedSections proves every section in the catalogue is usable
-// BEFORE anything can read it, whether or not a dashboard includes it.
-//
-// Without this, a section's widgets are only ever checked as a side effect of
-// being expanded into a dashboard: finalize resolves presets and validates
-// widgets after expansion, so a section nothing references is never looked at.
-// It is then served by GET /dashboards/sections as though it were fine, offered
-// in the builder as something to include, and fails only later — at the moment
-// some author includes it, blaming their dashboard for a fault that was in the
-// section file all along.
+// before anything can read it.
 //
 // Validation runs against a THROWAWAY deep copy put through the real pipeline
 // (resolveDashboardFilterPresets then validateWidgets) rather than a second set
-// of checks written out by hand here: a parallel implementation would drift from
-// the one that actually governs a loaded dashboard, and the whole point is that
-// a section passes exactly the checks its widgets will face once included. The
-// copy is discarded, so the catalogue keeps its authored form — unexpanded
-// {"preset": ...} references and all — which is what the builder edits.
+// of checks written out by hand here, so a section passes exactly the checks
+// its widgets face in a dashboard. The copy is discarded, so the catalogue
+// keeps its authored form — unexpanded {"preset": ...} references and all —
+// which is what the builder edits.
 //
-// presets must be every preset a section could legitimately resolve against,
-// NOT just the shared ones. A dashboard may define its own "filterPresets",
-// section expansion runs before dashboard-local presets are merged in, and a
-// section's reference is therefore resolved against the union -- so validating
-// against the shared file alone would reject a section that works perfectly
-// well once included, and take the whole deploy down with it. Referencing a
-// dashboard-local preset from a shared section is still a bad idea (the
-// section only works for dashboards that happen to define it) but that is a
-// design smell, not something to fail a load over.
+// A preset name the shared file does not define is only warned about: a
+// section may rely on a preset a dashboard defines for itself, and stored
+// dashboards are not read here, so there is no telling it from a typo. The
+// rest of the section is still checked, without those entries.
 //
 // Sections are visited in sorted order so a file with more than one broken
 // section always reports the same one first.
@@ -200,14 +195,53 @@ func validateSharedSections(sections map[string]SharedSection, presets map[strin
 		for _, w := range section.Widgets {
 			probe.Widgets = append(probe.Widgets, copyWidget(w))
 		}
+		for _, w := range probe.Widgets {
+			dropUndefinedPresets(w.Query, presets, path, name)
+			for _, slice := range w.Slices {
+				dropUndefinedPresets(slice.Query, presets, path, name)
+			}
+		}
 		if err := resolveDashboardFilterPresets(&probe, presets, path); err != nil {
-			return fmt.Errorf("dashboard sections: %s: section %q would fail on include: %w", path, name, err)
+			return fmt.Errorf("dashboard sections: %s: section %q is invalid: %w", path, name, err)
 		}
 		if err := validateWidgets(probe, path); err != nil {
-			return fmt.Errorf("dashboard sections: %s: section %q would fail on include: %w", path, name, err)
+			return fmt.Errorf("dashboard sections: %s: section %q is invalid: %w", path, name, err)
 		}
 	}
 	return nil
+}
+
+// dropUndefinedPresets removes from query every {"preset": name} entry whose
+// name presets does not define, warning about each. It edits query in place.
+func dropUndefinedPresets(query map[string]any, presets map[string]map[string]any, path, section string) {
+	drop := func(holder map[string]any) {
+		filters, ok := holder["filters"].([]any)
+		if !ok {
+			return
+		}
+		kept := make([]any, 0, len(filters))
+		for _, f := range filters {
+			if m, ok := f.(map[string]any); ok && len(m) == 1 {
+				if key, ok := m["preset"].(string); ok && strings.TrimSpace(key) != "" {
+					if _, defined := presets[key]; !defined {
+						slog.Warn("dashboard sections: a section references a preset the shared presets file does not define",
+							"path", path, "section", section, "preset", key)
+						continue
+					}
+				}
+			}
+			kept = append(kept, f)
+		}
+		holder["filters"] = kept
+	}
+	drop(query)
+	if anyOf, ok := query["anyOf"].([]any); ok {
+		for _, branch := range anyOf {
+			if m, ok := branch.(map[string]any); ok {
+				drop(m)
+			}
+		}
+	}
 }
 
 // expandIncludedSections replaces d's "includeSections" references with the
@@ -262,6 +296,11 @@ func expandIncludedSections(d *Dashboard, sections map[string]SharedSection, sou
 			cw := copyWidget(w)
 			cw.ID = inc.IDPrefix + cw.ID
 			cw.Section = heading
+			// Before the extra filters: adding them to a widget that has only
+			// the deprecated "filters" key would create a "query" and drop it.
+			probe := Dashboard{ID: d.ID, Widgets: []WidgetTemplate{cw}}
+			migrateLegacyWidgetKeys(&probe, source)
+			cw = probe.Widgets[0]
 			applyExtraFilters(&cw, inc.ExtraFilters)
 			expanded = append(expanded, cw)
 		}
@@ -328,6 +367,14 @@ func copyWidget(w WidgetTemplate) WidgetTemplate {
 	out := w
 	out.Query = deepCopyMap(w.Query)
 	out.SortBy = deepCopyMap(w.SortBy)
+	out.legacyFilters = deepCopyMap(w.legacyFilters)
+	if w.DistinctBy != nil {
+		db := *w.DistinctBy
+		out.DistinctBy = &db
+	}
+	if w.Series != nil {
+		out.Series = append([]LineSeries(nil), w.Series...)
+	}
 	if w.Columns != nil {
 		out.Columns = append([]Column(nil), w.Columns...)
 	}
@@ -340,6 +387,7 @@ func copyWidget(w WidgetTemplate) WidgetTemplate {
 		for i, s := range w.Slices {
 			cs := s
 			cs.Query = deepCopyMap(s.Query)
+			cs.legacyFilters = deepCopyMap(s.legacyFilters)
 			out.Slices[i] = cs
 		}
 	}

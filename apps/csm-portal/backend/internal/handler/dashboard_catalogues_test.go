@@ -53,27 +53,10 @@ const catalogueSectionsJSON = `{
   }
 }`
 
-const catalogueDashboardJSON = `{
-  "id": "cat-dash",
-  "displayName": "Catalogue Dashboard",
-  "type": "cs",
-  "isDefault": true,
-  "widgets": [
-    {
-      "id": "w1",
-      "displayName": "W1",
-      "resourceType": "case",
-      "shape": "count",
-      "gridWidth": 3,
-      "query": {"filters": [{"preset": "activeCaseStates"}]}
-    }
-  ]
-}`
-
-// seedCatalogueRegistry installs a directory-backed registry carrying both
-// shared files, and restores whatever TestMain installed afterwards so the
-// rest of the package still sees its own static registry.
-func seedCatalogueRegistry(t *testing.T, hotReload bool) string {
+// seedCatalogueRegistry installs a registry carrying both shared files, and
+// restores whatever TestMain installed afterwards so the rest of the package
+// still sees its own static registry.
+func seedCatalogueRegistry(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	presets := filepath.Join(dir, "_presets.json")
@@ -85,16 +68,14 @@ func seedCatalogueRegistry(t *testing.T, hotReload bool) string {
 	}
 	write(presets, cataloguePresetsJSON)
 	write(sections, catalogueSectionsJSON)
-	write(filepath.Join(dir, "cat-dash.json"), catalogueDashboardJSON)
 
-	reg, err := dashboard.NewDirRegistry(dir, hotReload, presets, sections)
+	p, sec, err := dashboard.LoadCatalogues(presets, sections)
 	if err != nil {
-		t.Fatalf("NewDirRegistry: %v", err)
+		t.Fatalf("LoadCatalogues: %v", err)
 	}
 	previous := dashboard.Active()
-	dashboard.SetActive(reg)
+	dashboard.SetActive(dashboard.NewSystemRegistry(nil, p, sec))
 	t.Cleanup(func() { dashboard.SetActive(previous) })
-	return dir
 }
 
 func TestGetFilterPresets(t *testing.T) {
@@ -107,7 +88,7 @@ func TestGetFilterPresets(t *testing.T) {
 	})
 
 	t.Run("lists every preset, sorted by name", func(t *testing.T) {
-		seedCatalogueRegistry(t, false)
+		seedCatalogueRegistry(t)
 		w := httptest.NewRecorder()
 		h.GetFilterPresets(w, withUser(httptest.NewRequest(http.MethodGet, "/dashboards/filter-presets", nil)))
 		assertStatus(t, w, http.StatusOK)
@@ -142,26 +123,6 @@ func TestGetFilterPresets(t *testing.T) {
 			t.Errorf("body = %q, want an empty JSON array", body)
 		}
 	})
-
-	t.Run("hot reload picks up an edited presets file", func(t *testing.T) {
-		dir := seedCatalogueRegistry(t, true)
-		edited := `{"onlyOne": {"field": "state", "op": "in", "values": ["closed"]}}`
-		if err := os.WriteFile(filepath.Join(dir, "_presets.json"), []byte(edited), 0o600); err != nil {
-			t.Fatalf("rewriting presets: %v", err)
-		}
-
-		w := httptest.NewRecorder()
-		h.GetFilterPresets(w, withUser(httptest.NewRequest(http.MethodGet, "/dashboards/filter-presets", nil)))
-		assertStatus(t, w, http.StatusOK)
-
-		var got []filterPresetView
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-			t.Fatalf("decoding response: %v", err)
-		}
-		if len(got) != 1 || got[0].Name != "onlyOne" {
-			t.Errorf("hot reload did not pick up the edit: %s", w.Body.String())
-		}
-	})
 }
 
 func TestGetSharedSections(t *testing.T) {
@@ -174,7 +135,7 @@ func TestGetSharedSections(t *testing.T) {
 	})
 
 	t.Run("lists sections with their widgets in the dashboard widget shape", func(t *testing.T) {
-		seedCatalogueRegistry(t, false)
+		seedCatalogueRegistry(t)
 		w := httptest.NewRecorder()
 		h.GetSharedSections(w, withUser(httptest.NewRequest(http.MethodGet, "/dashboards/sections", nil)))
 		assertStatus(t, w, http.StatusOK)
@@ -195,7 +156,7 @@ func TestGetSharedSections(t *testing.T) {
 	})
 
 	t.Run("a section's preset references are NOT expanded", func(t *testing.T) {
-		seedCatalogueRegistry(t, false)
+		seedCatalogueRegistry(t)
 		w := httptest.NewRecorder()
 		h.GetSharedSections(w, withUser(httptest.NewRequest(http.MethodGet, "/dashboards/sections", nil)))
 		assertStatus(t, w, http.StatusOK)
@@ -217,30 +178,6 @@ func TestGetSharedSections(t *testing.T) {
 		// the ability to show (or keep) the preset reference.
 		if entry["preset"] != "activeCaseStates" {
 			t.Errorf("preset reference was expanded away: %#v", entry)
-		}
-	})
-
-	t.Run("the dashboard endpoint still expands, unlike the section endpoint", func(t *testing.T) {
-		seedCatalogueRegistry(t, false)
-		w := httptest.NewRecorder()
-		h.GetDashboardDetail(w, withUser(withDashboardID(
-			httptest.NewRequest(http.MethodGet, "/dashboards/cat-dash", nil), "cat-dash")))
-		assertStatus(t, w, http.StatusOK)
-
-		var got dashboardDetailView
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-			t.Fatalf("decoding response: %v", err)
-		}
-		filters, ok := got.Widgets[0].Query["filters"].([]any)
-		if !ok || len(filters) == 0 {
-			t.Fatalf("query.filters missing: %#v", got.Widgets[0].Query)
-		}
-		entry := filters[0].(map[string]any)
-		if entry["preset"] != nil {
-			t.Errorf("a served dashboard must have no preset references left: %#v", entry)
-		}
-		if entry["field"] != "state" {
-			t.Errorf("preset was not expanded into its filter: %#v", entry)
 		}
 	})
 

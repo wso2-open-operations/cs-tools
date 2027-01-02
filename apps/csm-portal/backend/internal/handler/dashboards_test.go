@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -31,18 +32,10 @@ import (
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
 
-// testDashboardsConfigJSON is a small, entirely dummy 2-dashboard fixture —
-// generic names/ids only, no real WSO2 CS-team structure — extended slightly
-// beyond the DASHBOARDS_CONFIG example documented in .env.example (which has
-// the same two dashboards) with two additional widgets (an "incident"-typed
-// widget with empty filters and a "change_request"-typed widget) purely to
-// keep this file's resourceType-diversity and scalar-filter test coverage,
-// since the trimmed .env.example example doesn't need those shapes to make
-// its point. dashboard.All() is populated from DASHBOARDS_CONFIG only in
-// cmd/server/main.go, which tests never run, so TestMain below seeds it
-// directly via the same parse function production uses — every assertion in
-// this file exercises the real production parsing/lookup/resolution path,
-// just with the config supplied in-process instead of via the environment.
+// testDashboardsConfigJSON is a small, entirely dummy 2-dashboard fixture:
+// generic names and ids only, with widgets of several resource types and
+// scalar filters. TestMain installs it as a static registry, decoded the way a
+// stored definition is.
 const testDashboardsConfigJSON = `[
   {"id":"sample-dashboard","displayName":"Sample Dashboard","isDefault":true,"targetTeam":"sample-team","widgets":[
     {"id":"my-open-cases","displayName":"My Open Cases","resourceType":"case","shape":"count","gridWidth":3,"query":{"filters":[{"field":"assignedUserId","op":"in","values":["__current_user__"]},{"field":"state","op":"in","values":["open","work_in_progress"]}]}},
@@ -64,7 +57,7 @@ const testDashboardsConfigJSON = `[
 
 // filterValuesByField finds the "values" array of the first entry in a case
 // widget's resolved filters (the {"filters":[{"field","op","values"}, ...]}
-// shape, see .env.example's DASHBOARDS_CONFIG) whose "field" matches, and
+// shape, see testDashboardsConfigJSON) whose "field" matches, and
 // reports whether one was found.
 func filterValuesByField(filters map[string]any, field string) ([]any, bool) {
 	arr, ok := filters["filters"].([]any)
@@ -85,13 +78,37 @@ func filterValuesByField(filters map[string]any, field string) ([]any, bool) {
 	return nil, false
 }
 
+// parseDashboards decodes a JSON array of definitions the way stored ones are.
+func parseDashboards(raw string) ([]dashboard.Dashboard, error) {
+	var items []json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &items); err != nil {
+		return nil, err
+	}
+	out := make([]dashboard.Dashboard, 0, len(items))
+	for i, item := range items {
+		d, err := dashboard.DecodeStored(fmt.Sprintf("fixture-%d", i), string(item), nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// activeDashboards is what the installed static registry serves.
+func activeDashboards() []dashboard.Dashboard {
+	dashboards, err := dashboard.List(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	return dashboards
+}
+
 // TestMain installs the active dashboard registry before any test in this
 // package runs. In production it is installed once at process startup by
-// cmd/server/main.go, from DASHBOARDS_DIR or the deprecated DASHBOARDS_CONFIG;
-// tests never invoke main(), so they seed a static registry through the same
-// ParseDashboardsConfig decoder.
+// cmd/server/main.go, over the database.
 func TestMain(m *testing.M) {
-	dashboards, err := dashboard.ParseDashboardsConfig(testDashboardsConfigJSON)
+	dashboards, err := parseDashboards(testDashboardsConfigJSON)
 	if err != nil {
 		panic(fmt.Sprintf("TestMain: seeding the dashboard registry failed: %v", err))
 	}
@@ -195,8 +212,8 @@ func TestGetDashboards(t *testing.T) {
 		if err := json.Unmarshal(body, &results); err != nil {
 			t.Fatalf("decode response body: %v; raw: %s", err, body)
 		}
-		if len(results) != len(dashboard.All()) {
-			t.Fatalf("len(results) = %d, want %d", len(results), len(dashboard.All()))
+		if len(results) != len(activeDashboards()) {
+			t.Fatalf("len(results) = %d, want %d", len(results), len(activeDashboards()))
 		}
 
 		var raw []map[string]json.RawMessage
@@ -207,7 +224,7 @@ func TestGetDashboards(t *testing.T) {
 			assertJSONKeys(t, obj, dashboardListItemJSONKeys, fmt.Sprintf("result[%d]", i))
 		}
 
-		for i, want := range dashboard.All() {
+		for i, want := range activeDashboards() {
 			got := results[i]
 			if got.ID != want.ID {
 				t.Errorf("result[%d].ID = %q, want %q (registry order must be preserved)", i, got.ID, want.ID)
@@ -276,7 +293,7 @@ func withRestrictedDashboard(t *testing.T) {
 			Query:        map[string]any{},
 		}},
 	}
-	dashboards := append(append([]dashboard.Dashboard(nil), dashboard.All()...), restricted)
+	dashboards := append(append([]dashboard.Dashboard(nil), activeDashboards()...), restricted)
 	dashboard.SetActive(dashboard.NewStaticRegistry(dashboards))
 }
 
@@ -382,10 +399,10 @@ func TestGetDashboardDetail_Restricted(t *testing.T) {
 // TestAllDashboardsHaveWidgets is the "no more mock/empty placeholders"
 // guarantee: every dashboard in the registry now has real widgets.
 func TestAllDashboardsHaveWidgets(t *testing.T) {
-	if len(dashboard.All()) != 2 {
-		t.Fatalf("len(dashboard.All()) = %d, want 2", len(dashboard.All()))
+	if len(activeDashboards()) != 2 {
+		t.Fatalf("len(activeDashboards()) = %d, want 2", len(activeDashboards()))
 	}
-	for _, d := range dashboard.All() {
+	for _, d := range activeDashboards() {
 		if len(d.Widgets) == 0 {
 			t.Errorf("dashboard %q has no widgets, want at least 1", d.ID)
 		}
@@ -802,7 +819,7 @@ func TestGetDashboardDetail(t *testing.T) {
 
 	t.Run("every dashboard in the registry now has at least one widget", func(t *testing.T) {
 		h := NewDashboardHandler(NewAccessGuard(testAccessConfig()))
-		for _, d := range dashboard.All() {
+		for _, d := range activeDashboards() {
 			r := withUser(withDashboardID(httptest.NewRequest(http.MethodGet, "/dashboards/"+d.ID, nil), d.ID))
 			w := httptest.NewRecorder()
 			h.GetDashboardDetail(w, r)

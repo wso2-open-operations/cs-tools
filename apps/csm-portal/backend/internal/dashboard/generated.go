@@ -49,7 +49,7 @@ const generatedSource = "generated dashboard"
 var fieldsNotForGenerated = []string{"restricted", "defaultForTeamKeys", "includeSections", "filterPresets"}
 
 // ParseGenerated turns a dashboard definition the model wrote (the file
-// format, as in DASHBOARDS_DIR) into a Dashboard that is checked exactly as a
+// format, as a stored system dashboard) into a Dashboard that is checked exactly as a
 // definition file is: every field must be one this schema has (unlike the
 // file loaders, which ignore an unknown field, so a misspelt one is silently
 // dropped), then the loader's own pipeline runs -- the implied "type" filters

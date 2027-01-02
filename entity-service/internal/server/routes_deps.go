@@ -37,6 +37,7 @@ type routeDeps struct {
 	customDashboardShareHandler         *handler.CustomDashboardShareHandler
 	customDashboardTeamShareHandler     *handler.CustomDashboardTeamShareHandler
 	customDashboardLinkHandler          *handler.CustomDashboardLinkHandler
+	systemDashboardHandler              *handler.SystemDashboardHandler
 	eventPublishFailureHandler          *handler.EventPublishFailureHandler
 	eventPublisher                      service.EventPublisherService
 	slaStatusHandler                    *handler.SLAStatusHandler

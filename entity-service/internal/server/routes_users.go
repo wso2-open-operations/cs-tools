@@ -30,6 +30,7 @@ func registerUserRoutes(mux *http.ServeMux, d routeDeps) {
 		customDashboardShareHandler     = d.customDashboardShareHandler
 		customDashboardTeamShareHandler = d.customDashboardTeamShareHandler
 		customDashboardLinkHandler      = d.customDashboardLinkHandler
+		systemDashboardHandler          = d.systemDashboardHandler
 		teamHandler                     = d.teamHandler
 		groupDetailHandler              = d.groupDetailHandler
 		membershipRegistrationHandler   = d.membershipRegistrationHandler
@@ -73,6 +74,13 @@ func registerUserRoutes(mux *http.ServeMux, d routeDeps) {
 		mux.HandleFunc("PUT /users/me/dashboards/{id}/link", customDashboardLinkHandler.EnableLink)
 		mux.HandleFunc("DELETE /users/me/dashboards/{id}/link", customDashboardLinkHandler.DisableLink)
 		mux.HandleFunc("POST /users/me/shared-dashboards/link", customDashboardLinkHandler.OpenLink)
+	}
+
+	if systemDashboardHandler != nil {
+		// System dashboards (no owner), read by the CSM portal backend; no
+		// other caller is admitted. Read-only: rows are written with SQL.
+		mux.HandleFunc("GET /system-dashboards", systemDashboardHandler.List)
+		mux.HandleFunc("GET /system-dashboards/{key}", systemDashboardHandler.Get)
 	}
 
 	if membershipRegistrationHandler != nil {

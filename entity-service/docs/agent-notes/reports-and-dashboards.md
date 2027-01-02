@@ -272,3 +272,12 @@ one). The rule is "kept while a person or a team share is left":
 - The integration tests pin each case: `custom_dashboard_team_share_repo_integration_test.go`
   (`DeletingTheOwnerKeepsOnlySharedDashboards`), `custom_dashboard_link_repo_integration_test.go`
   (`DeletingTheOwnerTurnsTheLinkOff`) and `custom_dashboard_orphan_integration_test.go` (0277).
+
+## GET /system-dashboards: the dashboards every CSM portal user sees
+
+`custom_dashboard` rows with `is_system` true and no owner (migration `0294`), keyed by
+`system_key`. This service only reads them (`GET /system-dashboards`,
+`GET /system-dashboards/{key}`); there is no write route and nothing populates the table. An
+operator adds or changes one with SQL (see the CSM portal backend's README). Only the CSM portal
+backend's client credential (`CSM_PORTAL_BACKEND_CLIENT_ID`) is admitted, with no user token:
+`systemDashboardService.requireCSMPortalBackendCaller`.

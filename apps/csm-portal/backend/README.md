@@ -115,11 +115,11 @@ backend/
 │   ├── notifications/       # Google Chat and email notification channels
 │   ├── googledrive/         # Google Drive folder browsing
 │   ├── risk/                # Customer-health risk tracking, over the entity client
-│   ├── dashboard/           # Dashboard definition registry (directory loader, presets, sections)
+│   ├── dashboard/           # System dashboards (database-backed) and shared preset/section catalogues
 │   ├── directory/           # Team registry, role allow-list, role-id mapping parsed from config
 │   ├── viewer/              # Viewer-audience helpers
 │   └── plg/                 # Embedded PLG module, mounted onto the same mux (see below)
-├── dashboards.example/      # Committed sample dashboard definitions
+├── dashboards.example/      # Sample shared-sections file
 ├── openapi.yaml             # Published API contract
 ├── .env.example             # Configuration template
 ├── .choreo/component.yaml   # Deployment descriptor (port 8080, schema = openapi.yaml)
@@ -352,7 +352,10 @@ any API change: new, removed or changed endpoints, request/response shapes and e
   the server log line for the failed call.
 - **Slow uploads cut off.** Raise `REST_WRITE_TIMEOUT` and `ENTITY_SERVICE_TIMEOUT` (keep the second
   shorter).
-- **Re-reading dashboards without restarting.** Set `DASHBOARDS_HOT_RELOAD=true` (local only).
+- **No dashboards, or one is missing.** They are database rows (see [Dashboards](#dashboards)); a
+  local database has none. A row that cannot be served is logged as `system dashboard cannot be
+  served`. A `503` from `GET /dashboards` usually means the entity service does not list this
+  backend's client id as `CSM_PORTAL_BACKEND_CLIENT_ID`, or predates `/system-dashboards`.
 - Logs are text on stderr via `log/slog`.
 
 ## Configuration reference
@@ -569,37 +572,66 @@ supply `key|Name||<creGroupId>` to give an id without a family. A `family` filte
 
 ### Dashboards
 
-Dashboard definitions are JSON files, **one file per dashboard**, read once at startup and held in
-memory. The filename is irrelevant: `id`, `displayName` and `type` (`cs`, `cre` or `sre`) come from
-the file. A malformed, unreadable or duplicate-`id` file **fails startup naming the file**. Files
-starting with `_` and non-`.json` files are ignored by the directory loader.
+The dashboards every user sees ("system dashboards") are rows of the entity service's database:
+`custom_dashboard` with `is_system = true`, no owner, and a unique `system_key`. This backend reads
+them through `GET /system-dashboards` with its own `OAUTH2_*` credentials and caches the list for 15
+seconds. It never writes them and nothing seeds them, so a database with no rows shows no
+dashboards. They are listed by display name, then id. A failed read is an error response, not an
+empty list.
+
+#### Adding or changing a system dashboard
+
+Run this against the database (migration `0294` must be applied). The change shows within 15
+seconds; no restart is needed.
+
+```sql
+INSERT INTO custom_dashboard (owner_user_id, is_system, system_key, name, definition)
+VALUES (NULL, true, 'sample-dashboard', 'Sample Dashboard', $json$
+{
+  "id": "sample-dashboard",
+  "displayName": "Sample Dashboard",
+  "type": "cs",
+  "widgets": [
+    {
+      "id": "open-cases",
+      "displayName": "Open Cases",
+      "resourceType": "case",
+      "shape": "count",
+      "gridWidth": 3,
+      "query": {"filters": [{"field": "state", "op": "in", "values": ["open"]}]}
+    }
+  ]
+}
+$json$)
+ON CONFLICT (system_key) WHERE system_key IS NOT NULL DO UPDATE
+SET name = EXCLUDED.name, definition = EXCLUDED.definition, updated_on = NOW();
+```
+
+- `system_key` is 1 to 255 letters, digits, `.`, `_` or `-`, starting with a letter or digit.
+  Upserting the same key changes that dashboard.
+- `definition` is the dashboard JSON, at most 1 MiB. Widgets are keyed `"id"` (the API's responses
+  call it `widgetId`). The dashboard's `id` is what URLs use; without one the key is used.
+- `{"preset": ...}` references and `includeSections` are expanded on each read from
+  `DASHBOARD_PRESETS_FILE` and `DASHBOARD_SECTIONS_FILE`, so such a row depends on those files. One
+  that names a preset or section they do not define is left out. The `type` filter on case widgets
+  is added for you.
+- `"restricted": true` shows the dashboard only to `cs_engineer` and `admin` (others get `403` on
+  `GET /dashboards/{id}`). `defaultForTeamKeys` makes it the landing dashboard of those teams. The
+  API does not return `restricted`, so a definition copied from a response must have it added back.
+- **Warning:** the dashboard builder's export carries neither `restricted` nor `defaultForTeamKeys`.
+  Add them back before upserting, or a restricted dashboard becomes visible to everyone.
+- A definition that is not valid JSON or fails validation is left out and logged. Check the log, and
+  `GET /dashboards`, after a change. To remove one: `DELETE FROM custom_dashboard WHERE is_system AND
+  system_key = '...';`
 
 | Variable | Required | Default | Description | Example |
 |---|---|---|---|---|
-| `DASHBOARDS_DIR` | No | unset (no dashboards unless `DASHBOARDS_CONFIG` is set) | Directory with one `*.json` per dashboard. A set but missing directory is fatal | `./dashboards.example` |
-| `DASHBOARDS_HOT_RELOAD` | No | `false` | Re-read `DASHBOARDS_DIR` on every request instead of serving the startup snapshot. `strconv.ParseBool` values; an unparseable non-empty value warns and is `false`. A failed re-read keeps serving the last good definitions. **Local development only** | `true` |
-| `DASHBOARD_PRESETS_FILE` | No | none | JSON file of `presetKey` to literal filter fragment, shared by every dashboard and referenced as `{"preset": "key"}`. A dashboard's own `filterPresets` shadows it. Only read when `DASHBOARDS_DIR` is set | `./dashboards.example/_presets.json` |
-| `DASHBOARD_SECTIONS_FILE` | No | none | JSON file of reusable widget sections (`sectionKey` to `{displayName, widgets}`) that a dashboard pulls in through `includeSections`. Only read when `DASHBOARDS_DIR` is set | `./dashboards.example/_sections.json` |
-| `DASHBOARDS_CONFIG` | No | none | **Deprecated.** The whole registry as one JSON array. Used only when `DASHBOARDS_DIR` is unset; malformed content is fatal | `[...]` |
+| `DASHBOARD_PRESETS_FILE` | No | none | JSON file of `presetKey` to literal filter fragment, listed by `GET /dashboards/filter-presets`. Read once at startup; an invalid file is fatal | `./presets.json` |
+| `DASHBOARD_SECTIONS_FILE` | No | none | JSON file of reusable widget sections (`sectionKey` to `{displayName, widgets}`), listed by `GET /dashboards/sections`. Read once at startup; an invalid file is fatal | `./dashboards.example/_sections.json` |
 
-A definition may set `"restricted": true`: only callers holding `cs_engineer` or `admin` see it in
-`GET /dashboards`, and `GET /dashboards/{id}` returns `403` to everyone else.
-
-#### `dashboards.example/`
-
-A committed, sanitised sample set that shows the schema; `.env.example` points `DASHBOARDS_DIR` at
-it so a fresh clone starts.
-
-| File | Purpose |
-|---|---|
-| `sample-dashboard.json` | An unrestricted, default (`isDefault`) dashboard of `type: cs`: mostly `count` widgets over case states, each with `id`, `displayName`, `resourceType`, `shape`, `gridWidth`, `section` and a `query.filters` array of `{field, op, values}` |
-| `sample-team-dashboard.json` | A team-scoped dashboard (`type: cre`, `isTeamBased: true`, `targetTeam`) marked `"restricted": true` |
-| `_sections.json` | Shared widget sections (for example "My Work", using the `__current_user__` placeholder). Skipped by the directory loader because of the leading underscore; used by pointing `DASHBOARD_SECTIONS_FILE` at it and referencing it from `includeSections` |
-
-For a real deployment: `cp -r dashboards.example dashboards` (the `./dashboards` directory is
-git-ignored because widget criteria are environment-specific) and set `DASHBOARDS_DIR=./dashboards`.
-A very large dashboard can be split over several files by giving the extra files `"partOf": "<id>"`
-and only `widgets`; any other field in a part file is a startup error.
+`dashboards.example/_sections.json` is a sample sections file (for example "My Work", using the
+`__current_user__` placeholder). `DASHBOARDS_DIR`, `DASHBOARDS_CONFIG` and `DASHBOARDS_HOT_RELOAD`
+are no longer read; startup warns if one is still set.
 
 ### Notifications
 

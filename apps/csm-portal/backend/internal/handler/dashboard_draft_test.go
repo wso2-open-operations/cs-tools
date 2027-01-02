@@ -67,7 +67,7 @@ const authoredDraftDashboard = `{
 // served form, as the webapp holds it and sends it back as "current".
 func servedDraft(t *testing.T, authored string) (dashboard.Dashboard, json.RawMessage) {
 	t.Helper()
-	loaded, err := dashboard.ParseDashboardsConfig("[" + authored + "]")
+	loaded, err := parseDashboards("[" + authored + "]")
 	if err != nil {
 		t.Fatalf("load the authored dashboard: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestDraftToDefinition_RoundTrip(t *testing.T) {
 	}
 
 	// Loads back to the dashboard the draft was served from.
-	reloaded, err := dashboard.ParseDashboardsConfig("[" + string(def) + "]")
+	reloaded, err := parseDashboards("[" + string(def) + "]")
 	if err != nil {
 		t.Fatalf("load the definition: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestDraftToDefinition_KeepsDistinctBy(t *testing.T) {
 	if got, want := asJSONValue(t, def), asJSONValue(t, []byte(authored)); !reflect.DeepEqual(got, want) {
 		t.Errorf("definition lost or changed distinctBy\n got: %s\nwant: %s", def, authored)
 	}
-	reloaded, err := dashboard.ParseDashboardsConfig("[" + string(def) + "]")
+	reloaded, err := parseDashboards("[" + string(def) + "]")
 	if err != nil {
 		t.Fatalf("load the definition: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestDraftToDefinition_KeepsLineSeries(t *testing.T) {
 	if got, want := asJSONValue(t, def), asJSONValue(t, []byte(authored)); !reflect.DeepEqual(got, want) {
 		t.Errorf("definition lost or changed the series\n got: %s\nwant: %s", def, authored)
 	}
-	reloaded, err := dashboard.ParseDashboardsConfig("[" + string(def) + "]")
+	reloaded, err := parseDashboards("[" + string(def) + "]")
 	if err != nil {
 		t.Fatalf("load the definition: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestDraftToDefinition_KeepsLineWindow(t *testing.T) {
 	if got, want := asJSONValue(t, def), asJSONValue(t, []byte(authored)); !reflect.DeepEqual(got, want) {
 		t.Errorf("definition lost or changed the window\n got: %s\nwant: %s", def, authored)
 	}
-	reloaded, err := dashboard.ParseDashboardsConfig("[" + string(def) + "]")
+	reloaded, err := parseDashboards("[" + string(def) + "]")
 	if err != nil {
 		t.Fatalf("load the definition: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestDraftToDefinition_KeepsTimeCardMeasure(t *testing.T) {
 	if got, want := asJSONValue(t, def), asJSONValue(t, []byte(authored)); !reflect.DeepEqual(got, want) {
 		t.Errorf("definition lost or changed the measure\n got: %s\nwant: %s", def, authored)
 	}
-	reloaded, err := dashboard.ParseDashboardsConfig("[" + string(def) + "]")
+	reloaded, err := parseDashboards("[" + string(def) + "]")
 	if err != nil {
 		t.Fatalf("load the definition: %v", err)
 	}

@@ -149,6 +149,15 @@ type CustomDashboardService interface {
 	Delete(ctx context.Context, id string) error
 }
 
+// SystemDashboardService reads the system dashboards (migration 0294):
+// dashboards that belong to nobody. Postgres-only, read-only, and only the CSM
+// portal backend's own client credential may call it; no signed-in person is
+// involved.
+type SystemDashboardService interface {
+	List(ctx context.Context) (domain.SystemDashboardList, error)
+	Get(ctx context.Context, key string) (domain.SystemDashboard, error)
+}
+
 // CustomDashboardShareService shares the caller's saved dashboards with other
 // users, view only (CSM portal Shared Dashboards). Postgres-only. The caller is
 // always resolved from x-user-id-token. Only a dashboard's owner lists or

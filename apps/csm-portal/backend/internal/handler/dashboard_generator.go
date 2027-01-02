@@ -50,8 +50,7 @@ type GeneratedDashboard struct {
 var ErrGenerateUnavailable = errors.New("dashboard generation unavailable")
 
 // generateSampleDashboardID is the dashboard the sample generator returns: a
-// custom dashboard already loaded into the registry from DASHBOARDS_DIR
-// (01.json in dashboards.example, "My Cases and Escalations").
+// system dashboard ("My Cases and Escalations") the database must hold.
 const generateSampleDashboardID = "5e636a12-4c0c-4d86-9ee5-6f4e0eddf981"
 
 // sampleDashboardGenerator answers every message with
@@ -65,8 +64,11 @@ func NewSampleDashboardGenerator() DashboardGenerator {
 }
 
 // Generate returns the sample, or ErrGenerateUnavailable when it is not loaded.
-func (sampleDashboardGenerator) Generate(_ context.Context, _ string, _ json.RawMessage) (GeneratedDashboard, error) {
-	d, ok := dashboard.ByID(generateSampleDashboardID)
+func (sampleDashboardGenerator) Generate(ctx context.Context, _ string, _ json.RawMessage) (GeneratedDashboard, error) {
+	d, ok, err := dashboard.Lookup(ctx, generateSampleDashboardID)
+	if err != nil {
+		return GeneratedDashboard{}, fmt.Errorf("%w: load sample dashboard %q: %w", ErrGenerateUnavailable, generateSampleDashboardID, err)
+	}
 	if !ok {
 		return GeneratedDashboard{}, fmt.Errorf("sample dashboard %q not loaded: %w", generateSampleDashboardID, ErrGenerateUnavailable)
 	}

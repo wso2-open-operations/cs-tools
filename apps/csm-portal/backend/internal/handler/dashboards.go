@@ -17,12 +17,30 @@
 package handler
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 
+	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/dashboard"
 	"github.com/wso2-open-operations/cs-tools/apps/csm-portal/backend/internal/middleware"
 )
+
+const errMsgDashboardsLoadFailed = "The dashboards couldn't be loaded. Try again in a moment."
+
+// writeDashboardsLoadError answers a failed read of the stored dashboards. The
+// read uses this backend's own service credentials, not the caller's, so an
+// upstream 4xx (a rejected credential, a missing route) is not the caller's
+// doing: it is reported as a bad gateway rather than echoed as the caller's
+// own 401/403/404, which the portal would read as a sign-out or a missing page.
+func writeDashboardsLoadError(w http.ResponseWriter, err error) {
+	var apiErr *apierror.Error
+	if errors.As(err, &apiErr) && apiErr.StatusCode < http.StatusInternalServerError {
+		err = &apierror.Error{StatusCode: http.StatusBadGateway}
+	}
+	mapUpstreamErrorGeneric(w, err, errMsgDashboardsLoadFailed)
+}
 
 // dashboardPieSliceView is one wedge of a Shape "pie" widget — see
 // dashboard.PieSlice. Query is this slice's own criteria verbatim, including
@@ -133,7 +151,7 @@ type dashboardListItemView struct {
 	// frontend picks the dashboard to open from it plus the caller's own
 	// team family, so it has to be on the list view: the choice is made
 	// before any detail fetch. Omitted for a definition that predates the
-	// field (only possible via the deprecated DASHBOARDS_CONFIG).
+	// field.
 	Type        dashboard.Type `json:"type,omitempty"`
 	IsDefault   bool           `json:"isDefault"`
 	IsTeamBased bool           `json:"isTeamBased"`
@@ -160,14 +178,14 @@ type dashboardDetailView struct {
 // DashboardHandler handles HTTP requests for the config-driven dashboard
 // widget pilot.
 //
-// It has no upstream dependency: every widget's Query/Slices are served
-// straight from the registry, with any "__current_user__"/"__current_team__"
-// placeholder a filter value carries left exactly as configured for the
-// frontend to resolve client-side. Resolving the current user's own platform
-// id used to require an entity-service round trip (GET /users/me) on every
-// request here; that responsibility moved to the frontend, which already
-// resolves GET /users/me for its own purposes and can substitute the id
-// itself, the same way it already does for "__current_team__" (see
+// Dashboards come from the registry (see dashboard.Registry), with any
+// "__current_user__"/"__current_team__" placeholder a filter value carries left
+// exactly as stored for the frontend to resolve client-side. Resolving the
+// current user's own platform id used to require an entity-service round trip
+// (GET /users/me) on every request here; that responsibility moved to the
+// frontend, which already resolves GET /users/me for its own purposes and can
+// substitute the id itself, the same way it already does for
+// "__current_team__" (see
 // apps/csm-portal/webapp/src/features/csm-dashboard/utils/teamFilterPlaceholder.ts).
 type DashboardHandler struct {
 	// access decides, per request, whether a dashboard.Dashboard.Restricted
@@ -198,7 +216,12 @@ func (h *DashboardHandler) GetDashboards(w http.ResponseWriter, r *http.Request)
 	}
 
 	canSeeRestricted := h.canSeeRestricted(user.Roles)
-	dashboards := dashboard.All()
+	dashboards, err := dashboard.List(r.Context())
+	if err != nil {
+		slog.ErrorContext(r.Context(), "dashboards: load failed", "err", err)
+		writeDashboardsLoadError(w, err)
+		return
+	}
 	views := make([]dashboardListItemView, 0, len(dashboards))
 	for _, d := range dashboards {
 		if d.Restricted && !canSeeRestricted {
@@ -226,7 +249,12 @@ func (h *DashboardHandler) GetDashboardDetail(w http.ResponseWriter, r *http.Req
 	}
 
 	dashboardID := r.PathValue("dashboardId")
-	d, ok := dashboard.ByID(dashboardID)
+	d, ok, err := dashboard.Lookup(r.Context(), dashboardID)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "dashboards: load failed", "err", err)
+		writeDashboardsLoadError(w, err)
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, ErrMsgNotFound)
 		return
@@ -297,9 +325,9 @@ func widgetViews(templates []dashboard.WidgetTemplate) []dashboardWidgetView {
 
 // GetFilterPresets handles GET /dashboards/filter-presets.
 //
-// Lists the shared filter presets a dashboard definition may reference by
-// name. This is builder-support, not dashboard-serving: a served dashboard
-// has every preset reference already expanded.
+// Lists the shared filter presets. This is builder-support, not
+// dashboard-serving: a stored dashboard has every preset reference already
+// expanded.
 //
 // A deployment with no presets file configured is legal and returns an empty
 // array, not an error — the builder then simply offers no presets.
@@ -327,8 +355,7 @@ func (h *DashboardHandler) GetFilterPresets(w http.ResponseWriter, r *http.Reque
 
 // GetSharedSections handles GET /dashboards/sections.
 //
-// Lists the shared reusable sections a dashboard definition may pull in by
-// name via "includeSections". Same builder-support contract, and same
+// Lists the shared reusable sections an author can copy widgets from. Same builder-support contract, and same
 // empty-array-not-error behaviour, as GetFilterPresets.
 func (h *DashboardHandler) GetSharedSections(w http.ResponseWriter, r *http.Request) {
 	user := middleware.UserInfoFromContext(r.Context())
