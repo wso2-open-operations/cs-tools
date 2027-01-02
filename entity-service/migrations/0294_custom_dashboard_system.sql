@@ -18,9 +18,9 @@
 -- used to be loaded from a mounted directory) kept in custom_dashboard next to
 -- the ones users save, so they share its columns and its definition format.
 -- A system dashboard belongs to nobody: is_system is true, owner_user_id is
--- NULL and system_key is its stable key (e.g. the file name the backend
--- derived it from). The CSM backend upserts each one by key on startup, which
--- overwrites name and definition. No user can reach one: every user-facing
+-- NULL and system_key is its stable key. An operator writes these rows with
+-- SQL (see the CSM backend README); the backend only reads them. No user can
+-- change one: every user-facing
 -- query filters by owner_user_id or by a share row, and a system row has
 -- neither.
 --
