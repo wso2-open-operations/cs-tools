@@ -3466,8 +3466,8 @@ paths:
         records a REGISTRATION onboarding step per membership. A caller with no
         such membership - almost every call - does nothing at all. One membership
         failing does not stop the others; an error is reported only when every
-        membership failed. A write that Salesforce rejects (a 4xx other than 408
-        and 429, or a record lock) is not reported as an error: it is logged, and that membership is
+        membership failed. A write that Salesforce rejects (a 4xx other than 401,
+        408 and 429 that is not a record lock) is not reported as an error: it is logged, and that membership is
         not tried again for an hour. Memberships of a project with no Salesforce record (Internal
         App Support) are moved to REGISTERED in the database alone, with no Salesforce
         call. No request body, and no response body.
