@@ -17,6 +17,7 @@
 import type { BeWidgetResourceType } from "@api/backend/types";
 import { usesCaseFieldFilterDsl } from "@features/csm-admin/dashboards/utils/widgetQueryConditions";
 import { describeRelativeDatePlaceholder } from "@utils/resolveRelativeDatePlaceholder";
+import { relabelWaitingState } from "@features/csm-dashboard/utils/abtDashboard";
 
 /** Marker param set only when the filters object being encoded/decoded uses
  * the case-search generic field/op/values DSL (see
@@ -121,7 +122,8 @@ export function appendWidgetTitleParam(href: string, displayName: string | undef
  * default heading. */
 export function readWidgetTitleParam(searchParams: URLSearchParams): string | undefined {
   const v = searchParams.get(WIDGET_TITLE_PARAM);
-  return v && v.length > 0 ? v : undefined;
+  // Relabelled here too: an older link can carry the stored widget title.
+  return v && v.length > 0 ? relabelWaitingState(v) : undefined;
 }
 
 /** Placeholder swapped in for the signed-in user's own id wherever a
@@ -471,7 +473,10 @@ const FILTER_OP_WORDS: Record<string, string> = {
 /** The chip text for one summary entry: `severity: critical` for the default
  * op, `createdOn on or after Oct 4, 2026` or `escalation is not empty`
  * otherwise. An op without words keeps the old `field (op): value` form. */
-export function widgetFilterChipLabel(entry: WidgetFilterSummaryEntry): string {
+export function widgetFilterChipLabel(summary: WidgetFilterSummaryEntry): string {
+  const entry = /state/i.test(summary.field)
+    ? { ...summary, value: relabelWaitingState(summary.value) }
+    : summary;
   if (!entry.op) return `${entry.field}: ${entry.value}`;
   const words = FILTER_OP_WORDS[entry.op];
   if (!words) return `${entry.field} (${entry.op}): ${entry.value}`;

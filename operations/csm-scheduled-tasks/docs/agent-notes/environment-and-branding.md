@@ -30,9 +30,9 @@ a light logo for `internal/notify` and a navy logo for `internal/acp/notify`.
   `sweep.go`/`invoice.go`, which call `notify.CompanyName()` — note this is `internal/acp/notify`'s
   `CompanyName`, not `internal/notify`'s own same-named function; the two packages are independent
   and only share the config value, never package state).
-- **Deliberately NOT routed through this config**: `internal/notify.humanizeState`'s own "wso2" ->
-  "WSO2" case-state mapping (e.g. "Waiting On WSO2") stays hardcoded — see that function's own doc
-  comment for why (an internal-only report audience, no branding reason to vary it).
+- **Deliberately NOT routed through this config**: `internal/notify.humanizeState`'s
+  "waiting_on_wso2" -> "Waiting on Choreo Labs" case-state label is hardcoded: it renames the state
+  in the email only, while the state value from entity-service stays as it is.
   `time_card_report.html` (the one genuinely customer-facing email in this component) and the rota
   reminder emails carry no logo or company name at all, by design — see "Monthly time card report"
   and "Rota reminders" above.

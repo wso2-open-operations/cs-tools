@@ -34,6 +34,7 @@ import { resolveTeamPlaceholder } from "@features/csm-dashboard/utils/teamFilter
 import { resolveRelativeDateFilters } from "@features/csm-dashboard/utils/resolveRelativeDateFilters";
 import { resolveCurrentUserPlaceholder } from "@features/csm-dashboard/utils/currentUserFilterPlaceholder";
 import { resolveWidgetText } from "@features/csm-dashboard/utils/widgetTextPlaceholder";
+import { relabelWaitingState } from "@features/csm-dashboard/utils/abtDashboard";
 
 export interface WidgetInlineDrilldownPanelProps {
   widgetId: string;
@@ -95,7 +96,9 @@ export default function WidgetInlineDrilldownPanel({
   const config = WIDGET_RESOURCE_CONFIG[resourceType];
   const ListRenderer = WIDGET_LIST_RENDERERS[resourceType];
   const hasColumns = Boolean(columns && columns.length > 0);
-  const resolvedDisplayName = resolveWidgetText(displayName, selectedTeamLabel) ?? displayName;
+  const resolvedDisplayName = relabelWaitingState(
+    resolveWidgetText(displayName, selectedTeamLabel) ?? displayName,
+  );
   // Mirrors `DashboardWidgetTile`'s own `inlineColumnCustomizer` state: a
   // list renderer with its own "Customise columns" button (`CaseWidgetList`,
   // or `GenericColumnList` for a `columns`-configured widget) hands it up

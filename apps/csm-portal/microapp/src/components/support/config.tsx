@@ -60,12 +60,18 @@ export const TAB_CONFIG: Record<CaseType, { title: string; subtitle: string; emp
 export const STATE_LABELS: Record<CaseState, string> = {
   open: "Open",
   work_in_progress: "Work in progress",
-  waiting_on_wso2: "Waiting on WSO2",
+  waiting_on_wso2: "Waiting on Choreo Labs",
   awaiting_info: "Awaiting info",
   reopened: "Reopened",
   solution_proposed: "Solution proposed",
   closed: "Closed",
 };
+
+/** The backend still labels this state with its old name in places (e.g. field-change history);
+ * use only on case state values, never on free text. */
+export function relabelWaitingState(value: string): string {
+  return value.replace(/\bwaiting[ _]on[ _]wso2\b/gi, STATE_LABELS.waiting_on_wso2);
+}
 
 export const STATE_CHIP_COLOR_CONFIG: Record<CaseState, NonNullable<ChipProps["color"]>> = {
   open: "info",

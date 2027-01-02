@@ -16,10 +16,10 @@ controls, with a **Simple** / **Advanced** toggle above it:
   status**, and **Project**.
   - **Severity**: S0 (Catastrophic) through S4 (Low / Query). S0 is reserved for Managed Cloud
     projects.
-  - **State**: Open, Work in progress, Solution proposed, Awaiting info, Waiting on WSO2,
+  - **State**: Open, Work in progress, Solution proposed, Awaiting info, Waiting on Choreo Labs,
     Closed. Click a state once to require it, again to exclude it instead, a third time to
     clear it — the chip's color tells you whose move it is: blue for active states on us
-    (Open, Work in progress), amber for an elevated on-us state (Waiting on WSO2), grey for
+    (Open, Work in progress), amber for an elevated on-us state (Waiting on Choreo Labs), grey for
     waiting on the customer (Solution proposed, Awaiting info), green for Closed.
 - **Advanced** replaces the grid with a list of field/operator/value rows — every field Simple
   mode covers, plus more (**Tags** — include or exclude a tag by picking the "includes" or

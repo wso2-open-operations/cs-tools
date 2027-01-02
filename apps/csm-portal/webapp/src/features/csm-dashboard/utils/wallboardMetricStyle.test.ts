@@ -285,4 +285,12 @@ describe("sortByFixedOrder", () => {
       "Waiting On Product",
     ]);
   });
+
+  it("ranks a stored 'Waiting on WSO2' title and its relabelled form the same", () => {
+    for (const name of ["Waiting on WSO2", "Waiting on Choreo Labs"]) {
+      const sorted = sortByFixedOrder([item("Awaiting Info"), item(name)], CRE_SECONDARY_ORDER);
+      expect(sorted.map((i) => i.displayName)).toEqual([name, "Awaiting Info"]);
+    }
+    expect(resolveDisplayNameAlias("Waiting on WSO2")).toBe("Waiting on Choreo Labs");
+  });
 });

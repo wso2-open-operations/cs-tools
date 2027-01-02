@@ -38,6 +38,7 @@ import {
   withWidgetFetchSlot,
 } from "@features/csm-dashboard/utils/widgetFetchConcurrency";
 import { formatDayLabel } from "@features/csm-dashboard/utils/timeCardTotals";
+import { relabelWaitingState } from "@features/csm-dashboard/utils/abtDashboard";
 import { hasStaffNameMarker, stripStaffNameMarker } from "@utils/staffNameMarker";
 
 /** The label of a person whose stored name is only the staff marker. */
@@ -349,6 +350,7 @@ export function useWidgetGroupByData(
   // that is only the marker reads "Unnamed", never the marker itself.
   const groupLabel = (raw: string): string => {
     if (dayLabels) return formatDayLabel(raw);
+    if (groupBy?.field === "state") return relabelWaitingState(raw);
     if (!hasStaffNameMarker(raw)) return raw;
     return stripStaffNameMarker(raw) || UNNAMED_LABEL;
   };

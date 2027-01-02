@@ -14,6 +14,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import { relabelWaitingState } from "@features/csm-dashboard/utils/abtDashboard";
+
 /** How often CS Overview auto-refetches its dashboard metadata and every
  * tile's own count, in milliseconds — matches the reference wallboard
  * implementation (`REFRESH_INTERVAL = 60` seconds), per Chamara's ask
@@ -236,7 +238,7 @@ export function getStatTileColors(
 export const CRE_PRIMARY_ORDER = ["Open", "In-Progress", "SLA Violations", "Escalations"] as const;
 
 /** CRE's own secondary-tier metrics, in the original's exact fixed
- * position order — most notably "Waiting on WSO2" (2nd) well before
+ * position order — most notably "Waiting on Choreo Labs" (2nd) well before
  * "Awaiting Info" (last), the reverse of what the live config's own
  * widget-array order otherwise produced. A widget whose displayName isn't
  * in this list keeps its original relative order, appended after every
@@ -250,7 +252,7 @@ export const CRE_PRIMARY_ORDER = ["Open", "In-Progress", "SLA Violations", "Esca
  * this list needs. */
 export const CRE_SECONDARY_ORDER = [
   "At WSO2 Incidents",
-  "Waiting on WSO2",
+  "Waiting on Choreo Labs",
   "30+ Days Cases",
   "Waiting On Product",
   "Being Fixed",
@@ -277,10 +279,12 @@ export const CRE_SECONDARY_ORDER = [
  * found" item sharing the same fallback rank) preserve their original
  * relative order rather than shuffling. */
 export function sortByFixedOrder<T extends { displayName: string }>(items: T[], order: readonly string[]): T[] {
-  const lowerOrder = order.map((name) => name.toLowerCase());
+  // Both sides are relabelled: stored widget titles may carry either name.
+  const sortKey = (name: string): string => relabelWaitingState(name).toLowerCase();
+  const lowerOrder = order.map(sortKey);
   return [...items].sort((a, b) => {
     const rankOf = (item: T): number => {
-      const i = lowerOrder.indexOf(item.displayName.toLowerCase());
+      const i = lowerOrder.indexOf(sortKey(item.displayName));
       return i === -1 ? order.length : i;
     };
     return rankOf(a) - rankOf(b);
@@ -457,7 +461,7 @@ function resolveFdeAlias(name: string): string {
 export function resolveDisplayNameAlias(rawDisplayName: string): string {
   const sectionPrefixResolved = resolveFdeAlias(resolveSecReportAlias(rawDisplayName));
   const aliased = DISPLAY_NAME_ALIASES[sectionPrefixResolved] ?? sectionPrefixResolved;
-  return aliased
+  return relabelWaitingState(aliased)
     .replace(TRAILING_UPDATE_SUFFIX, "")
     .replace(MISSING_IN_PROGRESS_HYPHEN, "In-Progress")
     .trim();

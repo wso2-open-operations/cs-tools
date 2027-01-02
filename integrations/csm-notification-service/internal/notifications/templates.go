@@ -1304,7 +1304,7 @@ func RenderStatusChangedEmail(caseNumber, newStatus, caseLink, commentLink, inte
 	replacer := strings.NewReplacer(
 		"<!-- [INTENDED_FOR] -->", escapeHTML(intendedFor),
 		"<!-- [CASE_NUMBER] -->", escapeHTML(caseNumber),
-		"<!-- [NEW_STATUS] -->", escapeHTML(newStatus),
+		"<!-- [NEW_STATUS] -->", escapeHTML(CaseStateLabel(newStatus)),
 		"<!-- [CASE_LINK] -->", escapeHTML(caseLink),
 		"<!-- [COMMENT_LINK] -->", escapeHTML(commentLink),
 	)

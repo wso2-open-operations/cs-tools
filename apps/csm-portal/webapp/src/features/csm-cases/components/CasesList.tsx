@@ -224,7 +224,7 @@ function renderOptionalCell(id: CaseOptionalColumnId, c: CsmCaseRow): JSX.Elemen
 const CHECKBOX_TRACK = "auto";
 const CASE_ID_TRACK = "minmax(120px, 160px)";
 const SUBJECT_TRACK = "minmax(280px, 320px)";
-const STATE_TRACK = "minmax(110px, 150px)";
+const STATE_TRACK = "minmax(110px, 180px)";
 /** Not flexible: spare width is not given to this column (it holds a short
  * relative time, so it used to leave a wide empty band at the right edge on a
  * big screen); the grid's `justifyContent` spreads it across the gaps between

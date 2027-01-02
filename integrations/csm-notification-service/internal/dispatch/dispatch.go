@@ -1784,7 +1784,7 @@ func (d *Dispatcher) handleStatusChanged(ctx context.Context, record eventbus.Re
 	if title == "" {
 		// A publisher that hasn't been updated to send CaseTitle yet still
 		// gets a meaningful subject rather than a blank title slot.
-		title = "Status changed to " + p.NewStatus
+		title = "Status changed to " + notifications.CaseStateLabel(p.NewStatus)
 	}
 	subject := subjectLine(p.WSO2CaseID, p.CaseNumber, p.CaseID, title)
 	owned, sendErr := d.sendPerGroup(ctx, baseKey, groups, groupUserIDs, subject, csmLink, func(caseLink, intendedFor string) (string, []notifications.InlineImage) {

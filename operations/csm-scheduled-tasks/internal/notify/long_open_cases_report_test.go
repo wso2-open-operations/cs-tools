@@ -49,7 +49,7 @@ func TestRenderLongOpenCasesReport(t *testing.T) {
 	for _, want := range []string{
 		"<strong>30 days</strong>", "need action",
 		"CS0000001", "ABC-1", "Team Alpha", "Jane Doe", "Work In Progress", "S2",
-		"Waiting On WSO2",
+		"Waiting on Choreo Labs",
 		"2026-10-30 15:30", "2026-08-01 09:35", // Asia/Colombo
 		"Showing only the oldest 2 of 1500.",
 		"No cases.",

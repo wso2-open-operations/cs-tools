@@ -24,6 +24,7 @@ import type { CaseAttachment, CaseAuditEntry, Comment } from "@src/types";
 import { ErrorBoundary } from "@components/common/ErrorBoundary";
 import { ListItemErrorBoundary } from "@components/common/ListItemErrorBoundary";
 import { ErrorState } from "@components/support/ErrorState";
+import { relabelWaitingState } from "@components/support/config";
 import { formatBytes } from "@utils/attachments";
 import { fromNow } from "@utils/dateTime";
 import { AttachmentPreviewDialog } from "./AttachmentPreviewDialog";
@@ -52,18 +53,19 @@ function compareFeedEntries(a: FeedEntry, b: FeedEntry): number {
 function FieldChangeLine({ field }: { field: CaseAuditEntry["changes"][number] }) {
   const hadPrevious = !!field.previousValue?.trim();
   const hasNew = !!field.newValue?.trim();
+  const display = (value?: string) => (field.field === "state" && value ? relabelWaitingState(value) : value);
   return (
     <Typography variant="body2" component="div">
       <strong>{field.fieldLabel}:</strong>{" "}
       {hadPrevious && (
         <>
           <Typography component="span" variant="body2" color="text.secondary">
-            {field.previousValue}
+            {display(field.previousValue)}
           </Typography>
           {" → "}
         </>
       )}
-      {hasNew ? field.newValue : <em>cleared</em>}
+      {hasNew ? display(field.newValue) : <em>cleared</em>}
     </Typography>
   );
 }

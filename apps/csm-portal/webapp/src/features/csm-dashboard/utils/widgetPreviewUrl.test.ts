@@ -519,7 +519,7 @@ describe("describeWidgetFilters", () => {
           { field: "stateEnteredOn", op: "gte", values: ["__today__"] },
         ],
       }).map(widgetFilterChipLabel),
-    ).toEqual(["stateEntered: waiting_on_wso2", "stateEnteredOn on or after Today"]);
+    ).toEqual(["stateEntered: Waiting on Choreo Labs", "stateEnteredOn on or after Today"]);
   });
 
   it("still shows a value-less op (isEmpty/isNotEmpty) rather than silently dropping it", () => {

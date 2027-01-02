@@ -42,6 +42,7 @@ import { useWidgetData } from "@features/csm-dashboard/api/useWidgetData";
 import { useTeams } from "@features/csm-dashboard/api/useTeams";
 import ColumnCustomizerButton from "@components/column-customizer/ColumnCustomizerButton";
 import RefreshButton from "@components/RefreshButton";
+import { relabelWaitingState } from "@features/csm-dashboard/utils/abtDashboard";
 import AccountGroupedCasesList from "@features/csm-dashboard/components/AccountGroupedCasesList";
 import { useAllWidgetCases } from "@features/csm-dashboard/api/useAllWidgetCases";
 import { WIDGET_LIST_RENDERERS } from "@features/csm-dashboard/config/widgetListConfig";
@@ -155,7 +156,9 @@ export default function DashboardWidgetPreviewPage(): JSX.Element {
 
   const resourceType = resourceTypeForPreviewSlug(previewSlug);
   const widgetId = searchParams.get("w");
-  const displayName = searchParams.get("n");
+  // Relabelled here too: an older link can carry the stored widget title.
+  const titleParam = searchParams.get("n");
+  const displayName = titleParam && relabelWaitingState(titleParam);
   const { filters: rawFilters, needsCurrentUser } =
     parseWidgetPreviewFilters(searchParams);
 

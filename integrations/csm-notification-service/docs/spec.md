@@ -532,7 +532,9 @@ emails, not one shared one.
   Work In Progress and Waiting On WSO2 are the same state to a customer, so
   the customer copy says "In Progress" for either, and a change between the
   two sends the customer no email at all — they would be told about a
-  change they cannot see. The staff copy keeps the real status and is
+  change they cannot see. Every email that names the Waiting On WSO2 state
+  words it as "Waiting on Choreo Labs"; the state value itself is
+  unchanged. The staff copy keeps the real status and is
   always sent. If the event does not say what the status was before, the
   customer copy is sent, so nothing is lost for want of information.
 - **A small, fixed list of default internal addresses is copied onto every

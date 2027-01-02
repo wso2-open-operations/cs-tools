@@ -44,7 +44,7 @@ export const STATE_LABEL: Record<CaseState, string> = {
   work_in_progress: "Work in progress",
   solution_proposed: "Solution proposed",
   awaiting_info: "Awaiting info",
-  waiting_on_wso2: "Waiting on WSO2",
+  waiting_on_wso2: "Waiting on Choreo Labs",
   closed: "Closed",
   reopened: "Reopened",
 };
@@ -77,6 +77,16 @@ export const STATE_COLOR: Record<
   // still compiles and any incidental rendering doesn't look broken.
   reopened: "info",
 };
+
+/**
+ * Rewrites the old display name of the `waiting_on_wso2` state, in any casing
+ * and with spaces or underscores, inside text the backend or a stored widget
+ * config labels with it. Only for case state values and dashboard titles, never
+ * for comments or other free text.
+ */
+export function relabelWaitingState(text: string): string {
+  return text.replace(/\bwaiting[ _]on[ _]wso2\b/gi, STATE_LABEL.waiting_on_wso2);
+}
 
 /**
  * Title-case an unknown backend state key for display, e.g.

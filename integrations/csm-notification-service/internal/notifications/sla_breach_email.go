@@ -186,7 +186,7 @@ func RenderSLABreachTeamEmail(teamLeadName string, d SLABreachEmailData) string 
 		"<!-- [TEAM_DISPLAY] -->", escapeHTML(teamDisplay),
 		"<!-- [PRIORITY_LABEL] -->", escapeHTML(priorityLabel),
 		"<!-- [PRIORITY_COLOR] -->", priorityColor,
-		"<!-- [STATE] -->", escapeHTML(d.State),
+		"<!-- [STATE] -->", escapeHTML(CaseStateLabel(d.State)),
 		"<!-- [OPENED_AT] -->", escapeHTML(d.OpenedAt),
 		"<!-- [SLA_COLOR] -->", slaColor,
 		"<!-- [TIER] -->", escapeHTML(d.Tier),
