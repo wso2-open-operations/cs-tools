@@ -17,6 +17,7 @@
 package repository_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -24,8 +25,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/domain"
+	"github.com/wso2-open-operations/cs-tools/entity-service/internal/repository"
 )
 
 // A customer's proposed time and WSO2's answer to it: the previous system's own mechanism,
@@ -973,6 +976,16 @@ func TestChangeRequestProposalIntegration_TriggerCommentUnderRLS(t *testing.T) {
 		project := project
 		t.Run(name, func(t *testing.T) {
 			f := newCustomerGroupFlow(t)
+			// The trigger writes the dates in the session's time zone, so the
+			// connections that fire it are pinned to UTC, whatever the server's is.
+			cfg := f.pool.Config()
+			cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
+			utc, err := pgxpool.NewWithConfig(context.Background(), cfg)
+			if err != nil {
+				t.Fatalf("connect in UTC: %v", err)
+			}
+			t.Cleanup(utc.Close)
+			f.repo = repository.NewChangeRequestRepository(repository.NewScoped(utc))
 			id := f.reachCustomerApproval(domain.ChangeRequestTypeNormal)
 			parent := f.giveParent(id, project, false)
 			f.mustPropose(id, crScopeUserA1, rsStart2)
