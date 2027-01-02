@@ -1218,7 +1218,7 @@ func (s *caseService) createCaseCommentAs(ctx context.Context, req domain.Create
 			slog.ErrorContext(ctx, "create comment: enrich case for case.comment_added publish failed", "caseId", req.CaseID)
 		} else {
 			cv.WatchList = s.caseEventWatchList(ctx, cv, cv.WatchList)
-			publishCommentAddedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.ProjectOnboardingInfo, cv, req, c.ID, authorName, actorEmail, isSupportEngineerResponse)
+			publishCommentAddedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, s.ProjectOnboardingInfo, cv, req, c.ID, authorName, actorEmail, isSupportEngineerResponse, s.authorIsProjectContact(ctx, cv, actorEmail))
 		}
 	}
 
@@ -1304,6 +1304,33 @@ func (s *caseService) subscribeCommenterToWatchList(ctx context.Context, caseID,
 	if err := s.repo.AddCaseWatcherIfAbsent(ctx, caseID, user.ID); err != nil {
 		slog.ErrorContext(ctx, "create comment: subscribe commenter to watch list failed", "caseId", caseID)
 	}
+}
+
+// systemActorDisplayName is how an email names the system when it, and not a
+// person, made a change (for example the auto-closure workflow closing a case).
+const systemActorDisplayName = "System"
+
+// authorIsProjectContact reports whether the comment's author is a registered
+// contact of the case's project: true means a customer, false a member of the
+// support team (or any other user who is not a contact). nil when it cannot be
+// decided: the case has no project, actorEmail does not resolve to a user row (the
+// M2M CreateCaseCommentAs path deliberately has none), or a lookup fails. It is
+// never guessed, so csm-notification-service can tell "not a contact" from "not
+// known" (see events.CommentAddedPayload.AuthorIsProjectContact).
+func (s *caseService) authorIsProjectContact(ctx context.Context, cv domain.CaseView, actorEmail string) *bool {
+	if cv.ProjectDetails == nil || strings.TrimSpace(actorEmail) == "" {
+		return nil
+	}
+	user, err := s.userRepo.GetUserByEmail(ctx, actorEmail)
+	if err != nil || user.ID == "" {
+		return nil
+	}
+	isContact, err := s.repo.IsProjectContact(ctx, cv.ProjectDetails.ID, user.ID)
+	if err != nil {
+		slog.ErrorContext(ctx, "create comment: project contact lookup failed", "caseId", cv.ID)
+		return nil
+	}
+	return &isContact
 }
 
 // isSupportEngineerAuthor resolves whether actorEmail belongs to a user
@@ -1904,19 +1931,29 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	// CaseRepository.UpdateCase's own interface doc comment).
 	var actorEmail string
 	var actorID *string
+	// actorName is how the status-changed email names who made this change: the
+	// person's name, "System" for the auto-closure workflow or another system
+	// process, and empty when nobody is known (the email then names no one).
+	var actorName string
+	// actorUserID is the signed-in person making the change; empty for the system.
+	var actorUserID string
 	if actor, err := s.resolveActor(ctx); err == nil {
 		actorEmail = actor.Email
+		actorUserID = actor.ID
+		actorName = strings.TrimSpace(actor.FirstName + " " + actor.LastName)
 		if actor.ID != "" {
 			actorID = &actor.ID
 		}
 	} else if systemEmail, ok := autoclosureActorFromContext(ctx); ok {
 		// The auto-closure workflow has no user token; it acts as the system user.
 		actorEmail = systemEmail
+		actorName = systemActorDisplayName
 		if u, uErr := s.userRepo.GetUserByEmail(ctx, systemEmail); uErr == nil && u.ID != "" {
 			actorID = &u.ID
 		}
 	} else if systemName, ok := systemActorFromContext(ctx); ok {
 		actorEmail = systemName
+		actorName = systemActorDisplayName
 	}
 
 	// oldSeverity is the case's severity immediately before this update —
@@ -1980,7 +2017,17 @@ func (s *caseService) UpdateCase(ctx context.Context, req domain.UpdateCaseReque
 	if req.State != nil && before != nil && derefState(before.State) != *req.State && !adminReopen {
 		if label, ok := caseStateDisplayLabel[*req.State]; ok {
 			before.WatchList = s.caseEventWatchList(ctx, *before, before.WatchList)
-			publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, req.ID, label, *before)
+			closedBy, closedBySupport := "", false
+			if *req.State == domain.CaseStateClosed {
+				closedBy = actorName
+				// A known person who is not a contact of the project is the support team.
+				if closedBy != "" && actorUserID != "" && before.ProjectDetails != nil {
+					if isContact, err := s.repo.IsProjectContact(ctx, before.ProjectDetails.ID, actorUserID); err == nil {
+						closedBySupport = !isContact
+					}
+				}
+			}
+			publishStatusChangedEvent(ctx, s.publisher, s.AccountDefaultWatcherEmails, req.ID, label, *before, closedBy, closedBySupport)
 		}
 	}
 	if req.Severity != nil && c.Severity != nil && derefSeverity(oldSeverity) != *c.Severity {

@@ -558,6 +558,10 @@ type CaseRepository interface {
 	// deeper, already-surfaced problem, not something to fail subscription
 	// over).
 	AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID string) error
+	// IsProjectContact reports whether userID is a REGISTERED, INVITED or
+	// RE-INVITED contact of projectID: the same rule fetchCaseWatchers uses to mark
+	// a watcher as a project contact, so "customer" means the same thing here.
+	IsProjectContact(ctx context.Context, projectID, userID string) (bool, error)
 	// AddCaseWatcherByEmailIfAbsent is AddCaseWatcherIfAbsent for a caller
 	// that doesn't already have the watcher's resolved platform id -- only
 	// an identity string of unverified shape, matched as EITHER a user id
@@ -3983,6 +3987,23 @@ func (r *caseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userID st
 		return fmt.Errorf("add case watcher if absent: %w", err)
 	}
 	return nil
+}
+
+// IsProjectContact implements CaseRepository.
+func (r *caseRepo) IsProjectContact(ctx context.Context, projectID, userID string) (bool, error) {
+	var isContact bool
+	err := r.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM project_contact pc
+			JOIN account_contact ac ON ac.id = pc.account_contact_id
+			WHERE ac.user_id = $2
+			  AND pc.project_id = $1
+			  AND pc.state IN ('REGISTERED'::project_contact_state_enum, 'INVITED'::project_contact_state_enum, 'RE-INVITED'::project_contact_state_enum)
+		)`, projectID, userID).Scan(&isContact)
+	if err != nil {
+		return false, fmt.Errorf("is project contact: %w", err)
+	}
+	return isContact, nil
 }
 
 // AddCaseWatcherByEmailIfAbsent implements CaseRepository.

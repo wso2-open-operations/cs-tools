@@ -70,6 +70,7 @@ type stubCaseRepo struct {
 	searchWorkItemAttachments     func(ctx context.Context, workItemID string, referenceType domain.ReferenceType, pagination domain.Pagination) ([]domain.Attachment, int, error)
 	searchDeploymentAttachments   func(ctx context.Context, deploymentID string, pagination domain.Pagination) ([]domain.Attachment, int, error)
 	addCaseWatcherIfAbsent        func(ctx context.Context, caseID, userID string) error
+	isProjectContact              func(ctx context.Context, projectID, userID string) (bool, error)
 	addCaseWatcherByEmailIfAbsent func(ctx context.Context, caseID, email string) error
 	searchCaseComments            func(ctx context.Context, req domain.SearchCaseCommentsRequest) ([]domain.CaseComment, int, error)
 	searchCaseActivities          func(ctx context.Context, req domain.SearchCaseActivitiesRequest) ([]domain.CaseActivity, int, error)
@@ -292,6 +293,15 @@ func (s *stubCaseRepo) AddCaseWatcherIfAbsent(ctx context.Context, caseID, userI
 		return s.addCaseWatcherIfAbsent(ctx, caseID, userID)
 	}
 	return nil
+}
+
+// IsProjectContact defaults to "not a contact" for every test that does not
+// set isProjectContact.
+func (s *stubCaseRepo) IsProjectContact(ctx context.Context, projectID, userID string) (bool, error) {
+	if s.isProjectContact != nil {
+		return s.isProjectContact(ctx, projectID, userID)
+	}
+	return false, nil
 }
 
 // AddCaseWatcherByEmailIfAbsent defaults to a no-op for the same reason
