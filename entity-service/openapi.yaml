@@ -2241,9 +2241,10 @@ paths:
         cases — the caller's own fan-out (POST /cases per project) is
         unchanged and happens separately; this call only records that
         publishing happened, by whom, when, and which case ids resulted
-        (caseIds — see PublishAnnouncementRequestRequest). Restricted to the
-        request's own creator — unlike approve, an approver cannot also
-        publish.
+        (caseIds — see PublishAnnouncementRequestRequest). Any caller the CSM
+        portal backend lets create announcements may publish; take the
+        publish claim (POST .../publish-claim) first so two people do not
+        send at once. Clears the claim.
       operationId: publishAnnouncementRequest
       parameters:
         - name: id
@@ -2296,6 +2297,87 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /announcement-requests/{id}/publish-claim:
+    post:
+      summary: >-
+        Claim an approved request before creating its cases, so only one person
+        (or the scheduled publish) sends at a time. 409 when someone else holds
+        a claim that has not lapsed, or when the request is not approved. The
+        claim lapses on its own after the auto-publish claim window.
+      operationId: claimAnnouncementRequestPublish
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishClaimRequest'
+      responses:
+        "200":
+          description: Claim taken.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequest'
+        "400":
+          description: Bad request (e.g. missing actorId).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Request not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The request is not approved, or someone else is sending it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Release the publish claim once the send ends, whether or not it succeeded. Safe to call when nothing is claimed.
+      operationId: releaseAnnouncementRequestPublish
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishClaimRequest'
+      responses:
+        "200":
+          description: Claim released.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequest'
+        "400":
+          description: Bad request (e.g. missing actorId).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Request not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /announcement-requests/{id}/updates:
     post:
       summary: >-
@@ -44241,6 +44323,13 @@ components:
           type: string
           description: Optional display-only companion to actorId — see AnnouncementRequest.createdByEmail.
 
+    PublishClaimRequest:
+      type: object
+      required: [actorId]
+      additionalProperties: false
+      properties:
+        actorId:
+          type: string
     PublishAnnouncementRequestRequest:
       type: object
       required: [actorId, caseIds]

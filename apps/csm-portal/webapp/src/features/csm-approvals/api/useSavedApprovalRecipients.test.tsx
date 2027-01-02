@@ -63,6 +63,25 @@ describe("useSavedApprovalRecipients", () => {
     expect(noList.result.current).toEqual([]);
   });
 
+  it("does not show the previous entity's people while the next one loads", async () => {
+    const OTHER = "00000000-0000-0000-0000-00000000000b";
+    get.mockResolvedValueOnce(latest(["a@wso2.com"]));
+    const { result, rerender } = renderHook(({ id }) => useSavedApprovalRecipients("banner", id, true), {
+      wrapper,
+      initialProps: { id: ID },
+    });
+    await waitFor(() => expect(result.current).toEqual(["a@wso2.com"]));
+
+    let finish: (v: unknown) => void = () => {};
+    get.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    rerender({ id: OTHER });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(result.current).toEqual([]);
+
+    finish(latest(["b@wso2.com"]));
+    await waitFor(() => expect(result.current).toEqual(["b@wso2.com"]));
+  });
+
   it("makes no request while disabled or without an id", async () => {
     renderHook(() => useSavedApprovalRecipients("banner", ID, false), { wrapper });
     renderHook(() => useSavedApprovalRecipients("banner", undefined, true), { wrapper });

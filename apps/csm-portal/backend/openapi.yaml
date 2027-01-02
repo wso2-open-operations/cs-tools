@@ -4915,7 +4915,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
         "403":
-          description: Forbidden — the caller did not create this request.
+          description: Forbidden
           content:
             application/json:
               schema:
@@ -4948,8 +4948,8 @@ paths:
         separately, before this call. caseIds (the real case id created for
         each project) must be supplied so a later update can target them.
         actorId is always the authenticated caller, never read from the
-        body. Restricted to the request's own creator — an approver cannot
-        also publish.
+        body. Any announcement creator may publish; take the publish claim
+        first (POST /announcement-requests/{id}/publish-claim).
       operationId: publishAnnouncementRequest
       parameters:
         - name: id
@@ -5008,6 +5008,111 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
 
+  /announcement-requests/{id}/publish-claim:
+    post:
+      summary: Claim an approved request before sending it.
+      description: >-
+        The webapp takes the claim before it creates any cases, so two people cannot send the same announcement at once. No body; actorId is the authenticated caller. The claim lapses on its own if never released.
+      operationId: claimAnnouncementRequestPublish
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequest'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the request is not approved, or someone else is sending it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: Release the publish claim.
+      description: >-
+        Called when the send ends, whether or not it succeeded. Safe when nothing is claimed.
+      operationId: releaseAnnouncementRequestPublish
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequest'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /announcement-requests/{id}/updates:
     post:
       summary: Post a dated follow-up comment for a published request (Phase 2 draft/approval workflow).

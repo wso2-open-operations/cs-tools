@@ -575,6 +575,12 @@ type AnnouncementRequestService interface {
 	// choosing when Publish happens); a ValidationError if scheduledFor is
 	// non-nil and not strictly in the future.
 	Schedule(ctx context.Context, id, actorID, actorEmail string, scheduledFor *time.Time) (domain.AnnouncementRequest, error)
+	// ClaimPublish takes the row's publish claim before a person's browser
+	// creates any cases, so a second publisher is refused (409) instead of
+	// sending every project a duplicate. ReleasePublishClaim gives it back when
+	// the send ends, success or not; a claim nobody releases lapses on its own.
+	ClaimPublish(ctx context.Context, id, actorID string) (domain.AnnouncementRequest, error)
+	ReleasePublishClaim(ctx context.Context, id, actorID string) (domain.AnnouncementRequest, error)
 	// AutoPublish runs the entire Publish fan-out in-process (create a case
 	// per unresolved project, attach the security tag, record deliveries,
 	// mark published) for one already-due scheduled request — the automatic

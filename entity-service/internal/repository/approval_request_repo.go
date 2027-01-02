@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"regexp"
 	"strings"
 	"time"
@@ -141,8 +142,8 @@ var (
 
 // bannerApprovalTitle is the title of a banner's request when the caller gave
 // none: "Banner: " and the first words of its text.
-func bannerApprovalTitle(html string) string {
-	text := strings.TrimSpace(whitespacePatten.ReplaceAllString(htmlTagPattern.ReplaceAllString(html, " "), " "))
+func bannerApprovalTitle(bannerHTML string) string {
+	text := strings.TrimSpace(whitespacePatten.ReplaceAllString(html.UnescapeString(htmlTagPattern.ReplaceAllString(bannerHTML, " ")), " "))
 	if text == "" {
 		return "Banner"
 	}

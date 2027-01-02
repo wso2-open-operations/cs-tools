@@ -182,6 +182,11 @@ type UpdateAnnouncementRequestRequest struct {
 	ActorID string `json:"actorId"`
 }
 
+// PublishClaimRequest is the body of the publish-claim calls: who is sending.
+type PublishClaimRequest struct {
+	ActorID string `json:"actorId"`
+}
+
 // ScheduleAnnouncementRequestRequest sets or clears an approved request's
 // automatic-publish time — a dedicated action endpoint, not folded into the
 // generic Update, so it never interacts with that method's own

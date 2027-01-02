@@ -73,6 +73,11 @@ type AnnouncementRequestRepository interface {
 	// safe to call even if the row has since moved to published, or was
 	// never claimed at all.
 	ReleaseAutoPublishClaim(ctx context.Context, id string) error
+	// ClaimForPublish is ClaimForAutoPublish for a person's own Publish: it
+	// needs no schedule, and a row already claimed and not stale is refused
+	// with a 409 saying so. The same claim column keeps the browser-driven send
+	// and the automatic one from running together.
+	ClaimForPublish(ctx context.Context, id string, staleAfter time.Duration) (domain.AnnouncementRequest, error)
 	// RevertToDraft moves state back to draft, clearing
 	// resolved_project_ids/resolved_project_count/dry_run_case_id/
 	// dry_run_on/dry_run_by/submitted_by/submitted_on, and — in the same
@@ -473,6 +478,32 @@ func (r *announcementRequestRepo) ClaimForAutoPublish(ctx context.Context, id st
 	return ar, nil
 }
 
+// ClaimForPublish implements AnnouncementRequestRepository.
+func (r *announcementRequestRepo) ClaimForPublish(ctx context.Context, id string, staleAfter time.Duration) (domain.AnnouncementRequest, error) {
+	query := `
+		UPDATE announcement_requests SET
+			publish_claimed_on = NOW()
+		WHERE id = $1 AND state = 'approved'
+			AND (publish_claimed_on IS NULL OR publish_claimed_on <= NOW() - ($2 * INTERVAL '1 second'))
+		RETURNING ` + announcementRequestColumns
+
+	ar, err := scanAnnouncementRequest(r.db.QueryRow(ctx, query, id, staleAfter.Seconds()))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			current, getErr := r.Get(ctx, id)
+			if getErr != nil {
+				return domain.AnnouncementRequest{}, getErr
+			}
+			if current.State == domain.AnnouncementRequestStateApproved {
+				return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "someone else is sending this announcement right now"}
+			}
+			return domain.AnnouncementRequest{}, r.onConflictOrNotFound(ctx, id, "claim for publish")
+		}
+		return domain.AnnouncementRequest{}, fmt.Errorf("claim announcement_request for publish: %w", err)
+	}
+	return ar, nil
+}
+
 // ReleaseAutoPublishClaim implements AnnouncementRequestRepository.
 func (r *announcementRequestRepo) ReleaseAutoPublishClaim(ctx context.Context, id string) error {
 	if _, err := r.db.Exec(ctx, `UPDATE announcement_requests SET publish_claimed_on = NULL WHERE id = $1`, id); err != nil {
@@ -481,9 +512,10 @@ func (r *announcementRequestRepo) ReleaseAutoPublishClaim(ctx context.Context, i
 	return nil
 }
 
-// RevertToDraft implements AnnouncementRequestRepository. Only callable from
-// pending_approval — the state condition below prevents this racing a
-// concurrent Approve on the same request.
+// RevertToDraft implements AnnouncementRequestRepository. Callable from
+// pending_approval, or from approved when the content changed — the state
+// condition below prevents this racing a concurrent Approve or Publish. An
+// approved request loses its approval and schedule.
 func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, req domain.UpdateAnnouncementRequestRequest) (domain.AnnouncementRequest, error) {
 	query := `
 		UPDATE announcement_requests SET
@@ -495,8 +527,10 @@ func (r *announcementRequestRepo) RevertToDraft(ctx context.Context, id string, 
 			resolved_project_ids = NULL, resolved_project_count = NULL,
 			dry_run_case_id = NULL, dry_run_on = NULL, dry_run_by = NULL,
 			submitted_by = NULL, submitted_by_email = NULL, submitted_on = NULL,
+			approved_by = NULL, approved_by_email = NULL, approved_on = NULL,
+			scheduled_on = NULL, publish_claimed_on = NULL,
 			updated_on = NOW()
-		WHERE id = $1 AND state = 'pending_approval'
+		WHERE id = $1 AND state IN ('pending_approval', 'approved')
 		RETURNING ` + announcementRequestColumns
 
 	audienceSet := len(req.AudienceDefinition) > 0
@@ -538,7 +572,7 @@ func (r *announcementRequestRepo) MarkPublished(ctx context.Context, id, actorID
 	query := `
 		UPDATE announcement_requests SET
 			state = 'published', published_by = $2, published_by_email = NULLIF($3, ''), published_on = NOW(),
-			published_case_ids = $4, updated_on = NOW()
+			published_case_ids = $4, publish_claimed_on = NULL, updated_on = NOW()
 		WHERE id = $1 AND state = 'approved'
 		RETURNING ` + announcementRequestColumns
 

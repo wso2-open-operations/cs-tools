@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   banners: [] as Array<Record<string, unknown>>,
   post: vi.fn(async (_path: string, body: Record<string, unknown>) => ({
     id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    recipients: ["approver@example.test"],
     ...body,
   })),
   put: vi.fn(async (_path: string, body: Record<string, unknown>) => body),
@@ -316,6 +317,29 @@ describe("CsmBannersPage approval", () => {
       expect(api.post).toHaveBeenCalledWith("/approval-requests", { entityType: "banner", entityId: DRAFT_ID }),
     );
     expect(await screen.findByText(/approvers have been notified/i)).toBeInTheDocument();
+  });
+
+  it("says no approver was emailed when the request was made without anyone to email", async () => {
+    withApproval(null);
+    api.post.mockResolvedValueOnce({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", recipients: [] });
+    renderPage();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "Draft (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Request approval" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Request approval" }));
+    expect(await screen.findByText(/no approver was emailed/i)).toBeInTheDocument();
+    expect(screen.queryByText(/approvers have been notified/i)).not.toBeInTheDocument();
+  });
+
+  it("does not offer approval for an unpublished banner that is on no portal", async () => {
+    const UNPUBLISHED_ID = "33333333-3333-4333-8333-333333333333";
+    api.banners = original.map((row) => (row.id === UNPUBLISHED_ID ? { ...row, approval: null } : row));
+    renderPage();
+    await screen.findByRole("tab", { name: "Published (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "Unpublished (1)" }));
+    expect(screen.queryByRole("button", { name: "Request approval" })).not.toBeInTheDocument();
+    expect(screen.getByText(/choose a portal and save it as a draft/i)).toBeInTheDocument();
   });
 
   it("shows a pending request with a link to it and no second request button", async () => {

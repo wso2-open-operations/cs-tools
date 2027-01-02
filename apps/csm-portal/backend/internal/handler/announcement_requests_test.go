@@ -50,6 +50,9 @@ type mockEntityAnnouncementRequestClient struct {
 	gotApproveBody               []byte
 	gotScheduleBody              []byte
 	gotPublishBody               []byte
+	gotClaimBody                 []byte
+	gotReleaseBody               []byte
+	claimErr                     error
 	gotSubmitBody                []byte
 	gotCreateUpdateBody          []byte
 	gotRecordDeliveriesBody      []byte
@@ -140,6 +143,16 @@ func (m *mockEntityAnnouncementRequestClient) PublishAnnouncementRequest(ctx con
 	return body, nil
 }
 
+func (m *mockEntityAnnouncementRequestClient) ClaimAnnouncementRequestPublish(_ context.Context, _ string, body []byte) ([]byte, error) {
+	m.gotClaimBody = body
+	return body, m.claimErr
+}
+
+func (m *mockEntityAnnouncementRequestClient) ReleaseAnnouncementRequestPublish(_ context.Context, _ string, body []byte) ([]byte, error) {
+	m.gotReleaseBody = body
+	return body, nil
+}
+
 func (m *mockEntityAnnouncementRequestClient) CreateAnnouncementRequestUpdate(ctx context.Context, id string, body []byte) ([]byte, error) {
 	m.gotCreateUpdateBody = body
 	if m.createUpdateFn != nil {
@@ -191,6 +204,8 @@ func TestAnnouncementRequestHandler_RequiresAuth(t *testing.T) {
 		{"dry-run", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/dry-run", `{"caseId":"case-1"}`, h.RecordAnnouncementRequestDryRun},
 		{"submit", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/submit", "", h.SubmitAnnouncementRequest},
 		{"approve", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/approve", "", h.ApproveAnnouncementRequest},
+		{"claim publish", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/publish-claim", "", h.ClaimAnnouncementRequestPublish},
+		{"release publish claim", http.MethodDelete, "/announcement-requests/" + testAnnouncementRequestID + "/publish-claim", "", h.ReleaseAnnouncementRequestPublish},
 		{"publish", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/publish", "", h.PublishAnnouncementRequest},
 		{"create-update", http.MethodPost, "/announcement-requests/" + testAnnouncementRequestID + "/updates", `{"content":"x"}`, h.CreateAnnouncementRequestUpdate},
 		{"list-updates", http.MethodGet, "/announcement-requests/" + testAnnouncementRequestID + "/updates", "", h.ListAnnouncementRequestUpdates},
@@ -415,6 +430,38 @@ func TestApproveAnnouncementRequest_IgnoresRequestBodyEntirely(t *testing.T) {
 	}
 	if got.ActorEmail != testUser.Email {
 		t.Fatalf("actorEmail = %q, want %q", got.ActorEmail, testUser.Email)
+	}
+}
+
+// ----- Publish claim -----
+
+func TestPublishClaim_ForcesActorIDAndSurfacesAConflict(t *testing.T) {
+	client := &mockEntityAnnouncementRequestClient{}
+	h := NewAnnouncementRequestHandler(client, nil)
+	r := withUser(httptest.NewRequest(http.MethodPost, "/announcement-requests/"+testAnnouncementRequestID+"/publish-claim",
+		strings.NewReader(`{"actorId":"someone-else"}`)))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	w := httptest.NewRecorder()
+	h.ClaimAnnouncementRequestPublish(w, r)
+	assertStatus(t, w, http.StatusOK)
+	if !strings.Contains(string(client.gotClaimBody), testUser.UserID) || strings.Contains(string(client.gotClaimBody), "someone-else") {
+		t.Fatalf("claim body = %s, want the authenticated caller's id only", client.gotClaimBody)
+	}
+
+	client.claimErr = &apierror.Error{StatusCode: http.StatusConflict, Body: `{"message":"someone else is sending this announcement right now"}`}
+	r = withUser(httptest.NewRequest(http.MethodPost, "/announcement-requests/"+testAnnouncementRequestID+"/publish-claim", nil))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	w = httptest.NewRecorder()
+	h.ClaimAnnouncementRequestPublish(w, r)
+	assertStatus(t, w, http.StatusConflict)
+
+	r = withUser(httptest.NewRequest(http.MethodDelete, "/announcement-requests/"+testAnnouncementRequestID+"/publish-claim", nil))
+	r.SetPathValue("id", testAnnouncementRequestID)
+	w = httptest.NewRecorder()
+	h.ReleaseAnnouncementRequestPublish(w, r)
+	assertStatus(t, w, http.StatusOK)
+	if !strings.Contains(string(client.gotReleaseBody), testUser.UserID) {
+		t.Fatalf("release body = %s, want the authenticated caller's id", client.gotReleaseBody)
 	}
 }
 

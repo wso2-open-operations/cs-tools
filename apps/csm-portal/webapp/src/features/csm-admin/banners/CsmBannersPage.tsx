@@ -701,7 +701,17 @@ export default function CsmBannersPage(): JSX.Element {
                   View approval
                 </Button>
               )}
-              {banner.status !== "published" && canRequestBannerApproval(banner.approval) && (
+              {banner.status !== "published" &&
+                canRequestBannerApproval(banner.approval) &&
+                !banner.visibleInCustomerPortal &&
+                !banner.visibleInCsmPortal && (
+                  <Typography variant="caption" color="text.secondary">
+                    To request approval, edit the banner, choose a portal and save it as a draft.
+                  </Typography>
+                )}
+              {banner.status !== "published" &&
+                canRequestBannerApproval(banner.approval) &&
+                (banner.visibleInCustomerPortal || banner.visibleInCsmPortal) && (
                 <Button
                   size="small"
                   variant="outlined"
@@ -781,14 +791,19 @@ export default function CsmBannersPage(): JSX.Element {
                   message: approvalMessage,
                 },
                 {
-                  onSuccess: () => {
-                    const sent = approvalSendEmail;
-                    setLinkFor(sent ? null : approvalFor.id);
+                  onSuccess: (created) => {
+                    // The request exists even when nobody was emailed (no approver
+                    // role configured, or its lookup failed), so what the
+                    // requester is told follows who was actually emailed.
+                    const approversEmailed = approvalSendEmail && (created.recipients?.length ?? 0) > 0;
+                    setLinkFor(approversEmailed ? null : approvalFor.id);
                     setApprovalFor(null);
                     setApprovalRecipients(null);
                     setApprovalSendEmail(true);
                     setApprovalMessage("");
-                    if (sent) setApprovalNotice("Approval requested. Approvers have been notified.");
+                    if (approversEmailed) setApprovalNotice("Approval requested. Approvers have been notified.");
+                    else if (approvalSendEmail)
+                      setApprovalNotice("Approval requested, but no approver was emailed. Share the link with an approver.");
                   },
                   onError: (err) =>
                     setApprovalError(err instanceof Error && err.message ? err.message : "Could not request approval."),

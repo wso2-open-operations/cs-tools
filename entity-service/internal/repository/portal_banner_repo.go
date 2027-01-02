@@ -18,7 +18,9 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -129,16 +131,37 @@ func (r *portalBannerRepo) Update(ctx context.Context, actor, id string, req dom
 			return err
 		}
 		// Rows are locked now. A banner goes live only on content an approver saw;
-		// a pending request for content that is no longer this is closed.
+		// a pending request for content that is no longer this is closed. A banner
+		// that is already published and whose content is unchanged (a reorder)
+		// needs no new approval, so banners published before approvals existed
+		// can still be saved.
+		var current struct {
+			status    string
+			html      string
+			customer  bool
+			csm       bool
+			startsOn  *time.Time
+			expiresOn *time.Time
+		}
+		if err := tx.QueryRow(ctx, `SELECT status, html, visible_in_customer_portal, visible_in_csm_portal, starts_on, expires_on
+			FROM portal_banner WHERE id = $1::uuid`, id).Scan(&current.status, &current.html, &current.customer, &current.csm, &current.startsOn, &current.expiresOn); err != nil {
+			return err
+		}
 		hash := domain.BannerContentHash(domain.StampBannerID(req.HTML, id), req.VisibleInCustomerPortal, req.VisibleInCsmPortal, req.StartsAt, req.ExpiresAt)
-		if req.Status == domain.PortalBannerPublished {
-			var approved bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM approval_request
-				WHERE entity_type = $1 AND entity_id = $2::uuid AND status = 'approved' AND content_hash = $3)`,
-				domain.ApprovalEntityBanner, id, hash).Scan(&approved); err != nil {
+		unchangedAndLive := current.status == domain.PortalBannerPublished &&
+			hash == domain.BannerContentHash(current.html, current.customer, current.csm, current.startsOn, current.expiresOn)
+		if req.Status == domain.PortalBannerPublished && !unchangedAndLive {
+			// The newest decision on this content rules: a later rejection
+			// outweighs an older approval of the same content.
+			var latest string
+			err := tx.QueryRow(ctx, `SELECT status FROM approval_request
+				WHERE entity_type = $1 AND entity_id = $2::uuid AND content_hash = $3 AND status IN ('approved', 'rejected')
+				ORDER BY COALESCE(approved_on, rejected_on) DESC LIMIT 1`,
+				domain.ApprovalEntityBanner, id, hash).Scan(&latest)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
-			if !approved {
+			if latest != "approved" {
 				return &apierror.ConflictError{Msg: "this banner needs an approval for its current content before it can be published", Code: domain.ApprovalCodeRequired}
 			}
 		}

@@ -16,7 +16,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useBackendApi } from "@api/backend/client";
+import { BackendApiError, useBackendApi } from "@api/backend/client";
 import { ApiQueryKeys } from "@constants/apiConstants";
 import { useErrorBanner } from "@context/error-banner/ErrorBannerContext";
 import { useAddTagToCase } from "@features/csm-cases/api/useCaseTags";
@@ -27,6 +27,7 @@ import {
   settleWithConcurrencyLimit,
 } from "@features/csm-announcements/utils/settleWithConcurrencyLimit";
 import { useListAnnouncementRequestDeliveries } from "@features/csm-announcements/api/useListAnnouncementRequestDeliveries";
+import { usePublishClaim } from "@features/csm-announcements/api/usePublishClaim";
 import { useRecordAnnouncementRequestDeliveries } from "@features/csm-announcements/api/useRecordAnnouncementRequestDeliveries";
 import type {
   AnnouncementRequest,
@@ -135,6 +136,7 @@ export function usePublishAnnouncementRequest(
   const postCase = usePostCsmCase();
   const addTag = useAddTagToCase();
   const recordDeliveries = useRecordAnnouncementRequestDeliveries();
+  const publishClaim = usePublishClaim();
   // approved: the state a fan-out actually runs in. published: so a
   // just-completed request's dialog can still show its own final ledger —
   // handlePublish itself is a no-op by then (see its own early return).
@@ -237,9 +239,38 @@ export function usePublishAnnouncementRequest(
     }
   };
 
+  // Takes the server-side claim before any case is created, and gives it back
+  // when the send ends. Two people publishing at once would otherwise each
+  // create a case for every project: the delivery ledger is read only when the
+  // dialog opens, and the final /publish call conflicts after the cases exist.
   const handlePublish = async (): Promise<void> => {
     if (!request || request.state !== "approved" || publishing) return;
     if (!readyToPublish) return;
+    if ((request.resolvedProjectIds ?? []).length === 0) {
+      await sendToProjects();
+      return;
+    }
+    setPublishing(true);
+    try {
+      await publishClaim.claim(request.id);
+    } catch (error) {
+      setPublishing(false);
+      showError(
+        error instanceof BackendApiError && error.status === 409
+          ? "Someone else is sending this announcement right now. Wait for them to finish, then reload."
+          : "Couldn't start sending the announcement. Try again.",
+      );
+      return;
+    }
+    try {
+      await sendToProjects();
+    } finally {
+      await publishClaim.release(request.id);
+    }
+  };
+
+  const sendToProjects = async (): Promise<void> => {
+    if (!request) return;
 
     const allProjectIds = request.resolvedProjectIds ?? [];
     if (allProjectIds.length === 0) {

@@ -43,6 +43,8 @@ type entityAnnouncementRequestClient interface {
 	ApproveAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
 	ScheduleAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
 	PublishAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
+	ClaimAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error)
+	ReleaseAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error)
 	CreateAnnouncementRequestUpdate(ctx context.Context, id string, body []byte) ([]byte, error)
 	ListAnnouncementRequestUpdates(ctx context.Context, id string) ([]byte, error)
 	RecordAnnouncementRequestDeliveries(ctx context.Context, id string, body []byte) ([]byte, error)
@@ -450,6 +452,49 @@ func (h *AnnouncementRequestHandler) PublishAnnouncementRequest(w http.ResponseW
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity PublishAnnouncementRequest failed", "userID", user.UserID, "id", id, "err", err)
 		mapUpstreamErrorGeneric(w, err, "Failed to publish the announcement request.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// ClaimAnnouncementRequestPublish handles
+// POST /announcement-requests/{id}/publish-claim. The webapp takes the claim
+// before it creates any cases and releases it when the send ends, so two people
+// cannot fan the same announcement out at once; entity-service answers 409 when
+// someone else holds it. The body is empty; actorId is the authenticated caller.
+func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestPublish(w http.ResponseWriter, r *http.Request) {
+	h.publishClaim(w, r, "claim", h.entity.ClaimAnnouncementRequestPublish, "Someone else is sending this announcement right now, or it can no longer be sent.")
+}
+
+// ReleaseAnnouncementRequestPublish handles
+// DELETE /announcement-requests/{id}/publish-claim.
+func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestPublish(w http.ResponseWriter, r *http.Request) {
+	h.publishClaim(w, r, "release", h.entity.ReleaseAnnouncementRequestPublish, "Failed to release the announcement's send claim.")
+}
+
+func (h *AnnouncementRequestHandler) publishClaim(w http.ResponseWriter, r *http.Request, op string,
+	call func(ctx context.Context, id string, body []byte) ([]byte, error), failMsg string) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" || !uuidRe.MatchString(id) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	upstreamBody, err := json.Marshal(struct {
+		ActorID string `json:"actorId"`
+	}{ActorID: user.UserID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return
+	}
+	result, err := call(r.Context(), id, upstreamBody)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity publish claim failed", "op", op, "userID", user.UserID, "id", id, "err", err)
+		mapUpstreamErrorGeneric(w, err, failMsg)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

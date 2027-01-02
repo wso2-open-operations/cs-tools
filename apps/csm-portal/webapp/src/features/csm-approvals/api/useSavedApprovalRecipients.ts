@@ -34,6 +34,9 @@ export function useSavedApprovalRecipients(
   enabled: boolean,
 ): string[] {
   const query = useSearchApprovalRequests({ entityType, entityId }, 0, 1, { enabled: enabled && !!entityId });
+  // keepPreviousData shows the last entity's rows until this one's arrive, which
+  // would offer (and then email) another entity's people.
+  if (query.isPlaceholderData) return NONE;
   const recipients = query.data?.requests[0]?.ccRecipients;
   if (!recipients?.length) return NONE;
   return recipients.filter(isCompanyEmail);

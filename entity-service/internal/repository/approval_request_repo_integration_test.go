@@ -220,6 +220,34 @@ func TestApprovalIntegrationBannerFlow(t *testing.T) {
 		wantCode(t, err, domain.ApprovalCodeNotApplicable)
 	})
 
+	t.Run("a banner published before approvals existed can still be reordered", func(t *testing.T) {
+		pb := f.draftBanner(t, "<p>legacy</p>")
+		f.approveBanner(t, pb)
+		if _, err := f.saveBanner(pb, domain.PortalBannerPublished, pb.HTML); err != nil {
+			t.Fatal(err)
+		}
+		// A banner from before approvals has no request row at all.
+		if _, err := f.pool.Exec(ctx, `DELETE FROM approval_request WHERE entity_id = $1::uuid`, pb.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.saveBanner(pb, domain.PortalBannerPublished, pb.HTML); err != nil {
+			t.Fatalf("saving unchanged published content: %v", err)
+		}
+		_, err := f.saveBanner(pb, domain.PortalBannerPublished, "<p>legacy, edited</p>")
+		wantCode(t, err, domain.ApprovalCodeRequired)
+	})
+
+	t.Run("a later rejection outweighs an earlier approval of the same content", func(t *testing.T) {
+		b := f.draftBanner(t, "<p>flip</p>")
+		f.approveBanner(t, b)
+		again := f.ask(t, b)
+		if _, err := f.approvals.Decide(ctx, again.ID, repository.ApprovalDecision{Action: repository.ApprovalActionReject, ActorEmail: apApprover, Note: "changed my mind"}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.saveBanner(b, domain.PortalBannerPublished, b.HTML)
+		wantCode(t, err, domain.ApprovalCodeRequired)
+	})
+
 	t.Run("an unknown banner is not found", func(t *testing.T) {
 		_, err := f.approvals.Create(ctx, repository.ApprovalRequestCreate{
 			EntityType: domain.ApprovalEntityBanner, EntityID: "7a000000-0000-4000-8000-00000000dead", RequestedBy: apRequester,

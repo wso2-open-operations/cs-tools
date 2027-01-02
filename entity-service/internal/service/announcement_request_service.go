@@ -217,10 +217,23 @@ func (s *announcementRequestService) Update(ctx context.Context, id string, req 
 		if len(req.AudienceDefinition) > 0 {
 			return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "audience cannot be changed on an approved request — the approved audience snapshot is frozen"}
 		}
+		// The approval covers the text an approver saw. A change to it takes the
+		// request back to draft, so it is reviewed again before anyone sends it.
+		if announcementContentChanged(current, req) {
+			return s.repo.RevertToDraft(ctx, id, req)
+		}
 		return s.repo.Update(ctx, id, domain.AnnouncementRequestStateApproved, req)
 	default: // published
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "a published announcement request cannot be edited"}
 	}
+}
+
+// announcementContentChanged reports whether req would change what an approver
+// reviewed: the subject, the description or the security flag.
+func announcementContentChanged(current domain.AnnouncementRequest, req domain.UpdateAnnouncementRequestRequest) bool {
+	return (req.Subject != nil && *req.Subject != current.Subject) ||
+		(req.Description != nil && *req.Description != current.Description) ||
+		(req.IsSecurityAnnouncement != nil && *req.IsSecurityAnnouncement != current.IsSecurityAnnouncement)
 }
 
 // RecordDryRun implements AnnouncementRequestService. Allowed only from
@@ -384,6 +397,34 @@ func (s *announcementRequestService) Schedule(ctx context.Context, id, actorID, 
 		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be scheduled, not " + string(current.State)}
 	}
 	return s.repo.SetSchedule(ctx, id, scheduledFor)
+}
+
+// ClaimPublish implements AnnouncementRequestService. Only an approved request
+// can be claimed; the claim is the same one AutoPublish takes, so a person's
+// send and the scheduled one exclude each other too.
+func (s *announcementRequestService) ClaimPublish(ctx context.Context, id, actorID string) (domain.AnnouncementRequest, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	current, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	if current.State != domain.AnnouncementRequestStateApproved {
+		return domain.AnnouncementRequest{}, &apierror.ConflictError{Msg: "only an approved request can be published, not " + string(current.State)}
+	}
+	return s.repo.ClaimForPublish(ctx, id, autoPublishClaimStaleAfter)
+}
+
+// ReleasePublishClaim implements AnnouncementRequestService.
+func (s *announcementRequestService) ReleasePublishClaim(ctx context.Context, id, actorID string) (domain.AnnouncementRequest, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequest{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	if err := s.repo.ReleaseAutoPublishClaim(ctx, id); err != nil {
+		return domain.AnnouncementRequest{}, err
+	}
+	return s.repo.Get(ctx, id)
 }
 
 // AutoPublish implements AnnouncementRequestService. Internal-caller-only
