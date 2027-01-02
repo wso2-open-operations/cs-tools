@@ -183,6 +183,14 @@ func (f *searchFilter) scope(column string, scope SearchScope) {
 	}
 }
 
+// pageArgs returns the clause and the arguments for one page: LIMIT and OFFSET
+// bound after the filter's own arguments.
+func (f *searchFilter) pageArgs(pagination domain.Pagination) (string, []any) {
+	n := len(f.args)
+	return fmt.Sprintf("LIMIT $%d OFFSET $%d", n+1, n+2),
+		append(append([]any{}, f.args...), pagination.Limit, pagination.Offset)
+}
+
 func orderDirection(desc bool) string {
 	if desc {
 		return "DESC"
@@ -200,18 +208,17 @@ func orderDirection(desc bool) string {
 // is negligible, and it means a future RLS policy on another table this
 // function's callers might one day join against needs no further change
 // here.
-func runSearch[T any](ctx context.Context, db *Scoped, scope SearchScope, countSQL, pageSQL string, f searchFilter, pagination domain.Pagination, scan func(pgx.Rows) (T, error)) ([]T, int, error) {
+//
+// countSQL binds f's arguments, pageSQL binds pageArgs (see searchFilter.pageArgs).
+func runSearch[T any](ctx context.Context, db *Scoped, scope SearchScope, countSQL, pageSQL string, f searchFilter, pageArgs []any, scan func(pgx.Rows) (T, error)) ([]T, int, error) {
 	// WithCallerIdentity from the explicit scope parameter, not whatever
 	// identity ctx already carries -- same convention as case_repo.go's
 	// GetCaseByID/SearchCases, which take an identical explicit parameter
 	// for the same reason.
 	ctx = WithCallerIdentity(ctx, scope)
 
-	pageArgs := append(append([]any{}, f.args...), pagination.Limit, pagination.Offset)
-	pageSQL = fmt.Sprintf("%s LIMIT $%d OFFSET $%d", pageSQL, len(f.args)+1, len(f.args)+2)
-
 	var total int
-	out := make([]T, 0, pagination.Limit)
+	out := []T{}
 
 	eg, egCtx := errgroup.WithContext(ctx)
 	eg.Go(func() error {
@@ -273,13 +280,14 @@ func (r *globalSearchRepo) SearchProjects(ctx context.Context, scope SearchScope
 		FROM project p
 		LEFT JOIN project_type pt ON pt.id = p.project_type_id
 		LEFT JOIN account a ON a.id = p.account_id`
+	limitOffset, pageArgs := f.pageArgs(pagination)
 	countSQL := `SELECT COUNT(*) FROM project p ` + f.where
 	pageSQL := `SELECT p.id, p.name, p.key, p.description, p.created_on, p.start_date, p.end_date,
 	                   p.is_pdp_subscription, p.wso2_closure_state::TEXT,
 	                   pt.id, pt.name, a.id, a.name` + from + ` ` + f.where +
-		fmt.Sprintf(` ORDER BY %s %s NULLS LAST, p.id`, col, orderDirection(desc))
+		fmt.Sprintf(` ORDER BY %s %s NULLS LAST, p.id `, col, orderDirection(desc)) + limitOffset
 
-	return runSearch(ctx, r.db, scope, countSQL, pageSQL, f, pagination, func(rows pgx.Rows) (domain.GlobalSearchProject, error) {
+	return runSearch(ctx, r.db, scope, countSQL, pageSQL, f, pageArgs, func(rows pgx.Rows) (domain.GlobalSearchProject, error) {
 		var (
 			p                   domain.GlobalSearchProject
 			name, description   *string
@@ -314,6 +322,34 @@ var caseSortColumns = map[SearchSortField]string{
 	SearchSortName:      "wi.subject",
 	SearchSortCreatedOn: "wi.created_on",
 	SearchSortUpdatedOn: "wi.updated_on",
+}
+
+// caseSearchQueries renders SearchCases' count and page queries. where and
+// orderBy may refer only to wi.
+//
+// The page's ids are picked first, from work_item alone, and the description and
+// the display columns are read for those ids only: a description can be megabytes
+// of text, and sorting every matching row with it in the row spilled to disk.
+// Every display join is on a primary key, so it neither adds nor drops a row, and
+// wi.id makes the order total, so ordering again outside keeps the page's order.
+// MATERIALIZED makes the page run once, on its own, whatever its row estimate.
+func caseSearchQueries(where, orderBy, limitOffset string) (countSQL, pageSQL string) {
+	countSQL = `SELECT COUNT(*) FROM work_item wi ` + where
+	pageSQL = `WITH page AS MATERIALIZED (
+		SELECT wi.id FROM work_item wi ` + where + ` ` + orderBy + ` ` + limitOffset + `
+	)
+	SELECT wi.id, wi.wso2_id, wi.number, wi.subject, wi.description, wi.created_on, wi.created_by, wi.updated_on,
+	       p.id, p.name, wi.type::TEXT, ` + caseLikeStateColumn + `, c.severity::TEXT,
+	       ae.id, COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')),
+	       a.id, a.name
+	FROM page
+	JOIN work_item wi ON wi.id = page.id
+	LEFT JOIN "case" c ON c.id = wi.id` + caseLikeJoins + `
+	LEFT JOIN project p ON p.id = wi.project_id
+	LEFT JOIN account a ON a.id = COALESCE(wi.account_id, p.account_id)
+	LEFT JOIN "user" ae ON ae.id = wi.assigned_to_id
+	` + orderBy
+	return countSQL, pageSQL
 }
 
 // SearchCases implements GlobalSearchRepository. state and severity are the
@@ -351,20 +387,10 @@ func (r *globalSearchRepo) SearchCases(ctx context.Context, scope SearchScope, q
 	if !ok {
 		col = caseSortColumns[SearchSortUpdatedOn]
 	}
-	const from = `
-		FROM work_item wi
-		LEFT JOIN "case" c ON c.id = wi.id` + caseLikeJoins + `
-		LEFT JOIN project p ON p.id = wi.project_id
-		LEFT JOIN account a ON a.id = COALESCE(wi.account_id, p.account_id)
-		LEFT JOIN "user" ae ON ae.id = wi.assigned_to_id`
-	countSQL := `SELECT COUNT(*) FROM work_item wi ` + f.where
-	pageSQL := `SELECT wi.id, wi.wso2_id, wi.number, wi.subject, wi.description, wi.created_on, wi.created_by, wi.updated_on,
-	                   p.id, p.name, wi.type::TEXT, ` + caseLikeStateColumn + `, c.severity::TEXT,
-	                   ae.id, COALESCE(ae.name, NULLIF(TRIM(CONCAT_WS(' ', ae.first_name, ae.last_name)), '')),
-	                   a.id, a.name` + from + ` ` + f.where +
-		fmt.Sprintf(` ORDER BY %s %s NULLS LAST, wi.id`, col, orderDirection(desc))
+	limitOffset, pageArgs := f.pageArgs(pagination)
+	countSQL, pageSQL := caseSearchQueries(f.where, fmt.Sprintf(`ORDER BY %s %s NULLS LAST, wi.id`, col, orderDirection(desc)), limitOffset)
 
-	return runSearch(ctx, r.db, scope, countSQL, pageSQL, f, pagination, func(rows pgx.Rows) (domain.GlobalSearchCase, error) {
+	return runSearch(ctx, r.db, scope, countSQL, pageSQL, f, pageArgs, func(rows pgx.Rows) (domain.GlobalSearchCase, error) {
 		var (
 			cs                       domain.GlobalSearchCase
 			internalID, title, descr *string

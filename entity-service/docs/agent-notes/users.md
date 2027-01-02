@@ -306,6 +306,10 @@ It exists because the Asgardeo ID is not stored here: the CSM backend resolves i
 SCIM and sends the user's email. Test: `user_search_id_integration_test.go`
 (`CASE_STATS_TEST_DSN`).
 
+The `emails` filter matches the exact address. It also compares `lower(u.email)`, the
+expression `idx_user_email_lower` indexes, only so that the index can serve it. Do not drop
+the exact comparison: callers size their page by the number of addresses.
+
 ## Activating / deactivating a user (`PATCH /users/{id}`'s `active` field)
 
 `req.Active` (`*bool`) sets `"user".is_active` through `UserRepository.SetUserActive`
