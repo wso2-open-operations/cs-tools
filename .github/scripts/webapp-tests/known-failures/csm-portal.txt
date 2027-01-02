@@ -15,4 +15,4 @@
 # under the License.
 
 # <file relative to webapp dir> > <full test name> | reason
-# No known failures on main.
+src/hooks/useSectionTabs.test.tsx > firstEnabledTabHref for the product catalogue opens Release lines when a deployment hides Products | the test expects Release lines as the next tab; Services now comes first

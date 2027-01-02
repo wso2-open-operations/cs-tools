@@ -13,8 +13,9 @@
 # KIND, either express or implied. See the License for the
 # specific language governing permissions and limitations
 
-# Manual "test this pull request" suite. This is the ONLY entry point: nothing
-# here runs on push or pull_request. Dispatch it from the Actions tab or with
+# Manual "test this pull request" suite: nothing in this file runs on push or
+# pull_request (the automatic check is pr-gate.yml, which calls the same
+# reusable workflows). Dispatch it from the Actions tab or with
 #   gh workflow run pr-test-suite.yml -f pr=<PR URL or number>
 # See README-pr-test-suite.md.
 #

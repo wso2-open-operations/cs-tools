@@ -71,8 +71,10 @@ on:
 permissions:
   contents: read
 
+# The calling workflow is part of the group, so the gate and a manual suite on
+# the same commit never cancel each other (github.workflow is the caller's).
 concurrency:
-  group: pr-entity-service-${{ inputs.repository }}-${{ inputs.ref }}
+  group: pr-entity-service-${{ github.workflow }}-${{ inputs.repository }}-${{ inputs.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -220,7 +222,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: entity-service-test-results
+          name: entity-service-test-results-${{ inputs.ref }}
           path: |
             ${{ runner.temp }}/entity-service-out/go-test.json
             ${{ runner.temp }}/entity-service-out/check-skips.txt
@@ -231,7 +233,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: entity-service-migration-health
+          name: entity-service-migration-health-${{ inputs.ref }}
           path: |
             ${{ runner.temp }}/entity-service-out/migration-health.tsv
             ${{ runner.temp }}/entity-service-out/migration-health.md
@@ -243,7 +245,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: entity-service-route-hit-map
+          name: entity-service-route-hit-map-${{ inputs.ref }}
           path: |
             ${{ runner.temp }}/entity-service-out/route-hit-map.csv
             ${{ runner.temp }}/entity-service-out/route-hit-map.md
