@@ -50,6 +50,9 @@ type ApprovalEmailData struct {
 	Decision  string
 	DecidedBy string
 	Link      string
+	// UpdateText, when set, is the follow-up an announcement update asks to post
+	// to every case the announcement created (plain text).
+	UpdateText string
 	// SampleLink, when set, is an announcement's sample (its dry-run case).
 	SampleLink string
 	// PortalLinks, when set, are the portals a banner will appear on once it is
@@ -95,12 +98,17 @@ func RenderApprovalDecidedEmail(d ApprovalEmailData) string {
 		if kind == "announcement" {
 			w.NextSteps += " It is back in Drafted, so you can edit it."
 		}
+		if kind == "announcement update" {
+			w.NextSteps = "Please read the note below, then write a new follow-up on the announcement."
+		}
 	} else {
 		w.Headline = "Your " + kind + " was approved"
 		w.Lead = "Good news! Your " + kind + " has been approved by " + who + "."
 		switch kind {
 		case "announcement":
 			w.NextSteps = "It is ready to go. Anyone who can create announcements can now publish or schedule it."
+		case "announcement update":
+			w.NextSteps = "Anyone who can create announcements can now post it from the announcement, and it goes to every case the announcement created."
 		case "banner":
 			w.NextSteps = "You can now publish it from the Banners page."
 		default:
@@ -139,6 +147,7 @@ func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string 
 	message := approvalMessageHTML(d.Message)
 	tmpl = applyOptionalBlock(tmpl, "MESSAGE", message)
 	tmpl = applyOptionalBlock(tmpl, "CREATED_BY", d.Creator)
+	tmpl = applyOptionalBlock(tmpl, "UPDATE_TEXT", d.UpdateText)
 	tmpl = applyOptionalBlock(tmpl, "AUDIENCE", d.Audience)
 	projects := approvalProjectsHTML(d.Projects, d.ProjectsMore)
 	tmpl = applyOptionalBlock(tmpl, "PROJECTS", projects)
@@ -160,6 +169,7 @@ func renderApproval(tmpl string, d ApprovalEmailData, w approvalWording) string 
 		"<!-- [NOTE] -->", escapeHTML(d.Note),
 		"<!-- [REQUESTER] -->", escapeHTML(d.Requester),
 		"<!-- [CREATED_BY] -->", escapeHTML(d.Creator),
+		"<!-- [UPDATE_TEXT] -->", escapeHTML(d.UpdateText),
 		"<!-- [AUDIENCE] -->", escapeHTML(d.Audience),
 		"<!-- [PROJECTS] -->", projects,
 		"<!-- [DECISION] -->", escapeHTML(decisionLabel(d.Decision)),

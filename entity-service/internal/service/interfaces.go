@@ -598,7 +598,12 @@ type AnnouncementRequestService interface {
 	// unless the current state is published; a ForbiddenError unless
 	// actorID matches the request's own CreatedBy (same creator-only
 	// restriction as MarkPublished, for the same reason).
-	AddUpdate(ctx context.Context, id, actorID, actorEmail, content string) (domain.AnnouncementRequestUpdate, error)
+	AddUpdate(ctx context.Context, id string, req domain.CreateAnnouncementRequestUpdateRequest) (domain.AnnouncementRequestUpdate, error)
+	// ClaimUpdatePost, ReleaseUpdatePostClaim and MarkUpdatePosted are the
+	// follow-up's counterparts of the publish claim and MarkPublished.
+	ClaimUpdatePost(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
+	ReleaseUpdatePostClaim(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
+	MarkUpdatePosted(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error)
 	// ListUpdates returns every update posted for id, newest first. A
 	// NotFoundError is returned if the request itself doesn't exist.
 	ListUpdates(ctx context.Context, id string) (domain.SearchAnnouncementRequestUpdatesResponse, error)

@@ -43,6 +43,9 @@ type entityAnnouncementRequestClient interface {
 	ApproveAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
 	ScheduleAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
 	PublishAnnouncementRequest(ctx context.Context, id string, body []byte) ([]byte, error)
+	ClaimAnnouncementRequestUpdatePost(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
+	ReleaseAnnouncementRequestUpdatePost(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
+	MarkAnnouncementRequestUpdatePosted(ctx context.Context, id, updateID string, body []byte) ([]byte, error)
 	ClaimAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error)
 	ReleaseAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error)
 	CreateAnnouncementRequestUpdate(ctx context.Context, id string, body []byte) ([]byte, error)
@@ -466,6 +469,54 @@ func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestPublish(w http.Resp
 	h.publishClaim(w, r, "claim", h.entity.ClaimAnnouncementRequestPublish, "Someone else is sending this announcement right now, or it can no longer be sent.")
 }
 
+// ClaimAnnouncementRequestUpdatePost handles
+// POST /announcement-requests/{id}/updates/{updateId}/post-claim: the claim
+// taken before an approved follow-up is posted to the cases.
+func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
+	h.updateAction(w, r, "claim", h.entity.ClaimAnnouncementRequestUpdatePost, "Someone else is posting this follow-up right now, or it can no longer be posted.")
+}
+
+// ReleaseAnnouncementRequestUpdatePost handles
+// DELETE /announcement-requests/{id}/updates/{updateId}/post-claim.
+func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
+	h.updateAction(w, r, "release", h.entity.ReleaseAnnouncementRequestUpdatePost, "Failed to release the follow-up's post claim.")
+}
+
+// MarkAnnouncementRequestUpdatePosted handles
+// POST /announcement-requests/{id}/updates/{updateId}/posted: records that the
+// browser's fan-out put the approved follow-up on the cases.
+func (h *AnnouncementRequestHandler) MarkAnnouncementRequestUpdatePosted(w http.ResponseWriter, r *http.Request) {
+	h.updateAction(w, r, "posted", h.entity.MarkAnnouncementRequestUpdatePosted, "Failed to record that the follow-up was posted.")
+}
+
+func (h *AnnouncementRequestHandler) updateAction(w http.ResponseWriter, r *http.Request, op string,
+	call func(ctx context.Context, id, updateID string, body []byte) ([]byte, error), failMsg string) {
+	user := middleware.UserInfoFromContext(r.Context())
+	if user == nil {
+		writeError(w, http.StatusUnauthorized, ErrMsgUnauthorized)
+		return
+	}
+	id, updateID := r.PathValue("id"), r.PathValue("updateId")
+	if !uuidRe.MatchString(id) || !uuidRe.MatchString(updateID) {
+		writeError(w, http.StatusBadRequest, ErrMsgInvalidUUID)
+		return
+	}
+	upstreamBody, err := json.Marshal(struct {
+		ActorID string `json:"actorId"`
+	}{ActorID: user.UserID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
+		return
+	}
+	result, err := call(r.Context(), id, updateID, upstreamBody)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "entity follow-up action failed", "op", op, "userID", user.UserID, "id", id, "updateId", updateID, "err", err)
+		mapUpstreamErrorGeneric(w, err, failMsg)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 // ReleaseAnnouncementRequestPublish handles
 // DELETE /announcement-requests/{id}/publish-claim.
 func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestPublish(w http.ResponseWriter, r *http.Request) {
@@ -525,7 +576,10 @@ func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.Resp
 	}
 
 	var req struct {
-		Content string `json:"content"`
+		Content         string   `json:"content"`
+		ExtraRecipients []string `json:"extraRecipients"`
+		SendEmail       *bool    `json:"sendEmail"`
+		Message         string   `json:"message"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
@@ -535,12 +589,28 @@ func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.Resp
 		writeError(w, http.StatusBadRequest, ErrMsgBadRequest)
 		return
 	}
+	extraRecipients, extraErr := cleanExtraRecipients(req.ExtraRecipients)
+	if extraErr != "" {
+		writeError(w, http.StatusBadRequest, extraErr)
+		return
+	}
+	message, msgErr := cleanApprovalMessage(req.Message)
+	if msgErr != "" {
+		writeError(w, http.StatusBadRequest, msgErr)
+		return
+	}
 
+	// The follow-up is sent for approval like the announcement was, so the
+	// approvers are looked up and forwarded the same way.
 	upstreamBody, err := json.Marshal(struct {
 		Content    string `json:"content"`
 		ActorID    string `json:"actorId"`
 		ActorEmail string `json:"actorEmail,omitempty"`
-	}{Content: req.Content, ActorID: user.UserID, ActorEmail: user.Email})
+		approvalEmailFields
+	}{
+		Content: req.Content, ActorID: user.UserID, ActorEmail: user.Email,
+		approvalEmailFields: resolveApprovalEmail(r.Context(), h.approvers, user.Email, req.SendEmail, extraRecipients, message),
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, ErrMsgInternal)
 		return
@@ -549,7 +619,7 @@ func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.Resp
 	result, err := h.entity.CreateAnnouncementRequestUpdate(r.Context(), id, upstreamBody)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "entity CreateAnnouncementRequestUpdate failed", "userID", user.UserID, "id", id, "err", err)
-		mapUpstreamErrorGeneric(w, err, "Failed to post the update.")
+		mapUpstreamErrorGeneric(w, err, "Failed to save the follow-up.")
 		return
 	}
 	writeJSON(w, http.StatusCreated, result)

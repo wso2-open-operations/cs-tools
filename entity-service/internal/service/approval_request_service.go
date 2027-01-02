@@ -74,7 +74,7 @@ func requireCSMPortalBackendPerson(ctx context.Context, access AccessService, cl
 }
 
 func validApprovalEntityType(t string) bool {
-	return t == domain.ApprovalEntityBanner || t == domain.ApprovalEntityAnnouncement
+	return t == domain.ApprovalEntityBanner || t == domain.ApprovalEntityAnnouncement || t == domain.ApprovalEntityAnnouncementUpdate
 }
 
 func (s *approvalRequestService) Create(ctx context.Context, req domain.CreateApprovalRequestRequest) (domain.ApprovalRequest, error) {
@@ -88,10 +88,13 @@ func (s *approvalRequestService) Create(ctx context.Context, req domain.CreateAp
 	}
 	entityType := strings.TrimSpace(req.EntityType)
 	if !validApprovalEntityType(entityType) {
-		return domain.ApprovalRequest{}, &apierror.ValidationError{Msg: "entityType must be banner or announcement"}
+		return domain.ApprovalRequest{}, &apierror.ValidationError{Msg: "entityType must be banner, announcement or announcement_update"}
 	}
 	if entityType == domain.ApprovalEntityAnnouncement {
 		return domain.ApprovalRequest{}, &apierror.ValidationError{Msg: "an announcement is sent for approval by submitting it"}
+	}
+	if entityType == domain.ApprovalEntityAnnouncementUpdate {
+		return domain.ApprovalRequest{}, &apierror.ValidationError{Msg: "a follow-up is sent for approval by adding it to the announcement"}
 	}
 	if err := validateUUIDs("entityId", []string{req.EntityID}); err != nil {
 		return domain.ApprovalRequest{}, err
@@ -161,7 +164,7 @@ func (s *approvalRequestService) Search(ctx context.Context, req domain.SearchAp
 		RequestedBy: strings.TrimSpace(req.RequestedBy),
 	}
 	if filter.EntityType != "" && !validApprovalEntityType(filter.EntityType) {
-		return domain.SearchApprovalRequestsResponse{}, &apierror.ValidationError{Msg: "entityType must be banner or announcement"}
+		return domain.SearchApprovalRequestsResponse{}, &apierror.ValidationError{Msg: "entityType must be banner, announcement or announcement_update"}
 	}
 	if filter.EntityID != "" {
 		if err := validateUUIDs("entityId", []string{filter.EntityID}); err != nil {
@@ -414,8 +417,12 @@ func (n *approvalNotifier) requested(ctx context.Context, row domain.ApprovalReq
 		payload.CreatedBy = banner.CreatedBy
 	}
 	if announcement != nil {
-		payload.SampleCaseID = announcement.DryRunCaseID
-		payload.SampleProjectID = announcement.DryRunProjectID
+		// A follow-up's email is about the text to post, not the announcement's
+		// sample case.
+		if row.EntityType == domain.ApprovalEntityAnnouncement {
+			payload.SampleCaseID = announcement.DryRunCaseID
+			payload.SampleProjectID = announcement.DryRunProjectID
+		}
 		payload.Audience = announcement.Audience
 		for _, p := range announcement.Projects {
 			payload.Projects = append(payload.Projects, events.ApprovalProject{ID: p.ID, Key: p.Key})

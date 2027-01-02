@@ -261,12 +261,57 @@ func (h *AnnouncementRequestHandler) CreateAnnouncementRequestUpdate(w http.Resp
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.AddUpdate(r.Context(), r.PathValue("id"), req.ActorID, req.ActorEmail, req.Content)
+	resp, err := h.svc.AddUpdate(r.Context(), r.PathValue("id"), req)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
 	}
 	writeAnnouncementRequestJSON(w, http.StatusCreated, resp)
+}
+
+// ClaimAnnouncementRequestUpdatePost handles
+// POST /announcement-requests/{id}/updates/{updateId}/post-claim.
+func (h *AnnouncementRequestHandler) ClaimAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
+	var req domain.PublishClaimRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.ClaimUpdatePost(r.Context(), r.PathValue("id"), r.PathValue("updateId"), req.ActorID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
+}
+
+// ReleaseAnnouncementRequestUpdatePost handles
+// DELETE /announcement-requests/{id}/updates/{updateId}/post-claim.
+func (h *AnnouncementRequestHandler) ReleaseAnnouncementRequestUpdatePost(w http.ResponseWriter, r *http.Request) {
+	var req domain.PublishClaimRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.ReleaseUpdatePostClaim(r.Context(), r.PathValue("id"), r.PathValue("updateId"), req.ActorID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
+}
+
+// MarkAnnouncementRequestUpdatePosted handles
+// POST /announcement-requests/{id}/updates/{updateId}/posted.
+func (h *AnnouncementRequestHandler) MarkAnnouncementRequestUpdatePosted(w http.ResponseWriter, r *http.Request) {
+	var req domain.PublishClaimRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.MarkUpdatePosted(r.Context(), r.PathValue("id"), r.PathValue("updateId"), req.ActorID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeAnnouncementRequestJSON(w, http.StatusOK, resp)
 }
 
 // ListAnnouncementRequestUpdates handles

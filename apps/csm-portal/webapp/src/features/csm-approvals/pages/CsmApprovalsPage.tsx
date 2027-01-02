@@ -104,6 +104,7 @@ export default function CsmApprovalsPage(): JSX.Element {
           <MenuItem value="">All</MenuItem>
           <MenuItem value="banner">{APPROVAL_ENTITY_LABEL.banner}</MenuItem>
           <MenuItem value="announcement">{APPROVAL_ENTITY_LABEL.announcement}</MenuItem>
+          <MenuItem value="announcement_update">{APPROVAL_ENTITY_LABEL.announcement_update}</MenuItem>
         </TextField>
         {tab === "all" && (
           <TextField

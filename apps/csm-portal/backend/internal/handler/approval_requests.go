@@ -46,6 +46,8 @@ type entityApprovalClient interface {
 const (
 	approvalTypeBanner       = "banner"
 	approvalTypeAnnouncement = "announcement"
+	// approvalTypeAnnouncementUpdate is a follow-up on a published announcement.
+	approvalTypeAnnouncementUpdate = "announcement_update"
 
 	maxApprovalTitleRunes   = 200
 	maxApprovalSummaryRunes = 2000
@@ -102,8 +104,8 @@ func (h *ApprovalRequestHandler) ListApprovalRequests(w http.ResponseWriter, r *
 		req["statuses"] = statuses
 	}
 	if t := strings.TrimSpace(q.Get("entityType")); t != "" {
-		if t != approvalTypeBanner && t != approvalTypeAnnouncement {
-			writeError(w, http.StatusBadRequest, "entityType must be banner or announcement.")
+		if t != approvalTypeBanner && t != approvalTypeAnnouncement && t != approvalTypeAnnouncementUpdate {
+			writeError(w, http.StatusBadRequest, "entityType must be banner, announcement or announcement_update.")
 			return
 		}
 		req["entityType"] = t

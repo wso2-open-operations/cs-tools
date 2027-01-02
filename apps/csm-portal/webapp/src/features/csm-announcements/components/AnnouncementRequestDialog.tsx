@@ -70,6 +70,11 @@ import AnnouncementSendProgress, {
 import PublishConfirmationDialog from "@features/csm-announcements/components/PublishConfirmationDialog";
 import { useResolvedAudiencePreview } from "@features/csm-announcements/api/useResolvedAudiencePreview";
 import AddUpdateConfirmationDialog from "@features/csm-announcements/components/AddUpdateConfirmationDialog";
+import { useAnnouncementUpdatePost } from "@features/csm-announcements/api/useAnnouncementUpdatePost";
+import { BackendApiError } from "@api/backend/client";
+import ApprovalLinkDialog from "@features/csm-approvals/components/ApprovalLinkDialog";
+import { approvalEmailBody } from "@features/csm-approvals/api/useApprovalMutations";
+import type { AnnouncementRequestUpdate } from "@features/csm-announcements/types/announcementRequests";
 import { useCreateAnnouncementRequestUpdate } from "@features/csm-announcements/api/useCreateAnnouncementRequestUpdate";
 import { useListAnnouncementRequestUpdates } from "@features/csm-announcements/api/useListAnnouncementRequestUpdates";
 import { usePostAnnouncementUpdateComments } from "@features/csm-announcements/api/usePostAnnouncementUpdateComments";
@@ -145,6 +150,13 @@ function isEmptyHtml(html: string): boolean {
  *    the fields to that exact snapshot.
  *  - published: read-only summary, nothing left to do.
  */
+const UPDATE_STATE_LABEL: Record<AnnouncementRequestUpdate["state"], string> = {
+  pending_approval: "Waiting for approval",
+  approved: "Approved, ready to post",
+  posted: "Posted",
+  declined: "Changes requested",
+};
+
 export default function AnnouncementRequestDialog({
   requestId,
   onClose,
@@ -286,56 +298,85 @@ export default function AnnouncementRequestDialog({
   const scheduleInputDate = parseDateTimeLocal(scheduleInput);
   const scheduleInputIsPast = isPastDateTime(scheduleInputDate);
 
-  // Add-update: composing and posting a follow-up comment to every case a
-  // published request created. Restricted to the creator, same as Publish
-  // and for the same reason.
+  // Follow-ups: a follow-up on a published request is written, sent for
+  // approval like the announcement was, and, once an approver approves it,
+  // posted as a comment on every case the announcement created. Anyone who may
+  // create announcements can write or post one.
   const createUpdate = useCreateAnnouncementRequestUpdate();
   const postUpdateComments = usePostAnnouncementUpdateComments();
+  const updatePost = useAnnouncementUpdatePost();
   const updatesQuery = useListAnnouncementRequestUpdates(request?.id, request?.state === "published");
   const [updateContent, setUpdateContent] = useState("");
-  const [confirmUpdateOpen, setConfirmUpdateOpen] = useState(false);
-  // Set once createUpdate has recorded the current updateContent, so a
-  // retry after a partial comment-fan-out failure only retries the
-  // outstanding comments (postUpdateComments already tracks that itself)
-  // without creating a second, duplicate AnnouncementRequestUpdate row for
-  // the same text. This is plain component state, not persisted anywhere —
-  // closing and reopening this dialog mid-retry loses it, the same
-  // accepted trade-off usePublishAnnouncementRequest's own doc comment
-  // already documents for Publish ("if the dialog is closed mid-retry,
-  // progress made so far is lost"). A closed-then-reopened retry here
-  // would re-record a second AnnouncementRequestUpdate row for the same
-  // text rather than resuming the first one — a duplicate history entry
-  // (visible in "Past updates", not silent data loss), not a persistence
-  // layer this slice builds for.
-  const [recordedUpdateContent, setRecordedUpdateContent] = useState<string | null>(null);
+  const [updateSendEmail, setUpdateSendEmail] = useState(true);
+  const [updateRecipients, setUpdateRecipients] = useState<string[]>([]);
+  const [updateMessage, setUpdateMessage] = useState("");
+  const [linkForUpdate, setLinkForUpdate] = useState<string | null>(null);
+  // The approved follow-up the confirmation dialog is about, and the one whose
+  // comments this dialog is currently posting (or retrying after a partial
+  // failure: the per-case tracking in postUpdateComments is kept for it).
+  const [confirmPost, setConfirmPost] = useState<AnnouncementRequestUpdate | null>(null);
+  const [postingUpdateId, setPostingUpdateId] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState("");
 
-  useEffect(() => {
-    if (postUpdateComments.done && recordedUpdateContent !== null) {
-      setUpdateContent("");
-      setRecordedUpdateContent(null);
-    }
-    // Only reacts to the fan-out actually finishing, not every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [postUpdateComments.done]);
-
-  const handleConfirmUpdate = async (): Promise<void> => {
+  const handleSendUpdateForApproval = async (): Promise<void> => {
     if (!request) return;
-    setConfirmUpdateOpen(false);
-    if (recordedUpdateContent === null) {
-      // A genuinely new update, not a retry of one already recorded —
-      // postUpdateComments' own per-case tracking must be cleared first, or
-      // it would see every case already "succeeded" from whichever earlier
-      // update this same dialog instance already posted and silently skip
-      // this one's fan-out entirely (see that hook's own reset() doc comment).
-      postUpdateComments.reset();
-      try {
-        await createUpdate.mutateAsync({ id: request.id, payload: { content: updateContent } });
-        setRecordedUpdateContent(updateContent);
-      } catch {
-        return;
-      }
+    setUpdateError("");
+    try {
+      const created = await createUpdate.mutateAsync({
+        id: request.id,
+        payload: {
+          content: updateContent,
+          ...approvalEmailBody({ sendEmail: updateSendEmail, extraRecipients: updateRecipients, message: updateMessage }),
+        },
+      });
+      if (!updateSendEmail) setLinkForUpdate(created.id);
+      setUpdateContent("");
+      setUpdateSendEmail(true);
+      setUpdateRecipients([]);
+      setUpdateMessage("");
+    } catch {
+      // createUpdate.isError shows the message.
     }
-    await postUpdateComments.handlePost(request.publishedCaseIds ?? [], updateContent, request.createdBy);
+  };
+
+  const handleConfirmPost = async (): Promise<void> => {
+    const target = confirmPost;
+    if (!request || !target) return;
+    setConfirmPost(null);
+    setUpdateError("");
+    // Claimed first, so a second person cannot post the same follow-up at the
+    // same time; the text posted is the one the claim returns, not what this
+    // dialog loaded.
+    let claimed: AnnouncementRequestUpdate;
+    try {
+      claimed = await updatePost.claim(request.id, target.id);
+    } catch (error) {
+      setUpdateError(
+        error instanceof BackendApiError && error.status === 409
+          ? "Someone else is posting this follow-up right now, or it can no longer be posted. Reload to see where it stands."
+          : "Couldn't start posting the follow-up. Try again.",
+      );
+      return;
+    }
+    try {
+      // A different follow-up than the last one this dialog posted starts its
+      // per-case tracking afresh; a retry of the same one resumes it.
+      if (postingUpdateId !== claimed.id) {
+        postUpdateComments.reset();
+        setPostingUpdateId(claimed.id);
+      }
+      const allPosted = await postUpdateComments.handlePost(request.publishedCaseIds ?? [], claimed.content, request.createdBy);
+      if (allPosted) {
+        try {
+          await updatePost.markPosted(request.id, claimed.id);
+          setPostingUpdateId(null);
+        } catch {
+          setUpdateError("Every case got the follow-up, but recording that failed. Try posting again; it won't resend.");
+        }
+      }
+    } finally {
+      await updatePost.release(request.id, claimed.id);
+    }
   };
 
   const [subject, setSubject] = useState("");
@@ -1055,66 +1096,91 @@ export default function AnnouncementRequestDialog({
                 <Divider />
                 <Typography variant="subtitle2">Post an update</Typography>
                 <Typography variant="body2" color="text.secondary">
-                  Appends a dated follow-up as a real comment on every case this announcement created —
-                  not a replacement for the original content.
+                  A follow-up is sent for approval first. Once an approver approves it, it is posted as a
+                  real comment on every case this announcement created — not a replacement for the original
+                  content.
                 </Typography>
 
-                {claimsReady && !isRequestCreator && (
-                  <Typography variant="caption" color="text.secondary">
-                    Only {request.createdByEmail ?? request.createdBy} can post an update to this request.
-                  </Typography>
-                )}
-                {claimsReady && isRequestCreator && (request.publishedCaseIds ?? []).length === 0 && (
+                {(request.publishedCaseIds ?? []).length === 0 && (
                   <Typography variant="caption" color="text.secondary">
                     This request was published before case tracking existed — there's nothing to post an
                     update to.
                   </Typography>
                 )}
-                {(!claimsReady ||
-                  (isRequestCreator && (request.publishedCaseIds ?? []).length > 0)) && (
+                {(request.publishedCaseIds ?? []).length > 0 && canCreateAnnouncement && (
                   <>
                     <EditorWithSourceToggle keepStyledHtmlAsSource value={updateContent} onChange={setUpdateContent} />
+                    <ApprovalEmailOptions
+                      sendEmail={updateSendEmail}
+                      onSendEmailChange={setUpdateSendEmail}
+                      recipients={updateRecipients}
+                      onRecipientsChange={setUpdateRecipients}
+                      message={updateMessage}
+                      onMessageChange={setUpdateMessage}
+                      disabled={createUpdate.isPending}
+                    />
                     <Box>
                       <Button
                         variant="outlined"
                         size="small"
                         disabled={
-                          !claimsReady ||
-                          !isRequestCreator ||
                           updateContent.trim().length === 0 ||
                           createUpdate.isPending ||
-                          postUpdateComments.posting ||
-                          (request.publishedCaseIds ?? []).length === 0 ||
-                          !canCreateAnnouncement
+                          approvalMessageTooLong(updateSendEmail, updateMessage)
                         }
-                        onClick={() => setConfirmUpdateOpen(true)}
+                        onClick={() => void handleSendUpdateForApproval()}
                       >
-                        {createUpdate.isPending || postUpdateComments.posting ? "Posting…" : "Post update"}
+                        {createUpdate.isPending ? "Sending…" : "Send for approval"}
                       </Button>
                     </Box>
                     {createUpdate.isError && (
                       <Typography variant="caption" color="error">
-                        Could not record the update. Try again.
-                      </Typography>
-                    )}
-                    {postUpdateComments.failedCaseIds.length > 0 && (
-                      <Typography variant="caption" color="warning.main">
-                        Couldn&apos;t post to {postUpdateComments.failedCaseIds.length} case
-                        {postUpdateComments.failedCaseIds.length === 1 ? "" : "s"} — retry to resend just
-                        those.
+                        Could not save the follow-up. Try again.
                       </Typography>
                     )}
                   </>
                 )}
+                {updateError && (
+                  <Typography variant="caption" color="error">
+                    {updateError}
+                  </Typography>
+                )}
+                {postUpdateComments.failedCaseIds.length > 0 && (
+                  <Typography variant="caption" color="warning.main">
+                    Couldn&apos;t post to {postUpdateComments.failedCaseIds.length} case
+                    {postUpdateComments.failedCaseIds.length === 1 ? "" : "s"} — post it again to resend just
+                    those.
+                  </Typography>
+                )}
 
                 {updatesQuery.data && updatesQuery.data.updates.length > 0 && (
                   <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mt: 1 }}>
-                    <Typography variant="subtitle2">Past updates</Typography>
+                    <Typography variant="subtitle2">Updates</Typography>
                     {updatesQuery.data.updates.map((u) => (
                       <Box key={u.id} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5 }}>
-                        <Typography variant="caption" color="text.secondary">
-                          {whoWhen(u.createdByEmail ?? u.createdBy, u.createdOn)}
-                        </Typography>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                          <Typography variant="caption" color="text.secondary">
+                            {whoWhen(u.createdByEmail ?? u.createdBy, u.createdOn)}
+                          </Typography>
+                          <Typography variant="caption" sx={{ fontWeight: 600 }} data-testid={`update-state-${u.id}`}>
+                            {UPDATE_STATE_LABEL[u.state] ?? u.state}
+                          </Typography>
+                          {u.approvalId && u.state !== "posted" && (
+                            <Button size="small" variant="text" component={Link} to={`/approvals/${u.approvalId}`}>
+                              View approval
+                            </Button>
+                          )}
+                          {u.state === "approved" && canCreateAnnouncement && (
+                            <Button
+                              size="small"
+                              variant="contained"
+                              disabled={postUpdateComments.posting}
+                              onClick={() => setConfirmPost(u)}
+                            >
+                              {postUpdateComments.posting && postingUpdateId === u.id ? "Posting…" : "Post to cases"}
+                            </Button>
+                          )}
+                        </Box>
                         <Box
                           sx={{ fontSize: "0.875rem", lineHeight: 1.5, wordBreak: "break-word", mt: 0.5 }}
                           dangerouslySetInnerHTML={{ __html: sanitizeAnnouncementHtml(u.content) }}
@@ -1216,14 +1282,20 @@ export default function AnnouncementRequestDialog({
 
       {request && (
         <AddUpdateConfirmationDialog
-          open={confirmUpdateOpen}
-          content={updateContent}
+          open={confirmPost !== null}
+          content={confirmPost?.content ?? ""}
           caseCount={(request.publishedCaseIds ?? []).length}
-          confirming={createUpdate.isPending || postUpdateComments.posting}
-          onCancel={() => setConfirmUpdateOpen(false)}
-          onConfirm={() => void handleConfirmUpdate()}
+          confirming={postUpdateComments.posting}
+          onCancel={() => setConfirmPost(null)}
+          onConfirm={() => void handleConfirmPost()}
         />
       )}
+      <ApprovalLinkDialog
+        open={linkForUpdate !== null}
+        entityType="announcement_update"
+        entityId={linkForUpdate ?? ""}
+        onClose={() => setLinkForUpdate(null)}
+      />
     </Dialog>
   );
 }

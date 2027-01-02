@@ -2386,8 +2386,11 @@ paths:
         the update, by whom, when and what it said — does not itself apply
         content as a comment anywhere; the caller's own fan-out
         (POST /cases/{id}/comments per id in publishedCaseIds) does that,
-        separately, after this call succeeds. Restricted to the request's
-        own creator, same as publish.
+        separately, once the follow-up is approved. The follow-up is saved
+        pending approval and sent for approval (approval request entity type
+        announcement_update; sendEmail, notifyEmails, ccEmails and message are
+        the approval email's options, as on submit). Any caller the CSM portal
+        backend lets create announcements may add one.
       operationId: createAnnouncementRequestUpdate
       parameters:
         - name: id
@@ -2469,6 +2472,149 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /announcement-requests/{id}/updates/{updateId}/post-claim:
+    post:
+      summary: "Claim an approved follow-up before posting it to the cases, so only one person posts it at a time. 409 while someone else holds a claim that has not lapsed."
+      operationId: claimAnnouncementRequestUpdatePost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishClaimRequest'
+      responses:
+        "200":
+          description: Claim taken.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: Bad request (e.g. missing actorId).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Request or follow-up not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: "Release the post claim once posting ends, whether or not it succeeded."
+      operationId: releaseAnnouncementRequestUpdatePost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishClaimRequest'
+      responses:
+        "200":
+          description: Claim released.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: Bad request (e.g. missing actorId).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Request or follow-up not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /announcement-requests/{id}/updates/{updateId}/posted:
+    post:
+      summary: "Record that an approved follow-up was posted to every case. 409 unless it is approved."
+      operationId: markAnnouncementRequestUpdatePosted
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishClaimRequest'
+      responses:
+        "200":
+          description: Follow-up marked posted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: Bad request (e.g. missing actorId).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: Request or follow-up not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /announcement-requests/{id}/deliveries:
     post:
       summary: >-
@@ -36937,7 +37083,7 @@ components:
           format: uuid
         entityType:
           type: string
-          enum: [banner, announcement]
+          enum: [banner, announcement, announcement_update]
         entityId:
           type: string
           format: uuid
@@ -37049,6 +37195,9 @@ components:
                 projectsMore:
                   type: integer
                   description: How many chosen projects are not listed in projects.
+                updateContent:
+                  type: string
+                  description: "For a follow-up (entityType announcement_update), the text to post on every case; the rest describes the announcement it belongs to."
     CreateApprovalRequestRequest:
       type: object
       required: [entityType, entityId]
@@ -37099,7 +37248,7 @@ components:
       properties:
         entityType:
           type: string
-          enum: [banner, announcement]
+          enum: [banner, announcement, announcement_update]
         entityId:
           type: string
           format: uuid
@@ -44359,6 +44508,20 @@ components:
         actorEmail:
           type: string
           description: Optional display-only companion to actorId — see AnnouncementRequest.createdByEmail.
+        sendEmail:
+          type: boolean
+          description: "Whether to email the approvers. Default true."
+        notifyEmails:
+          type: array
+          items:
+            type: string
+        ccEmails:
+          type: array
+          items:
+            type: string
+        message:
+          type: string
+          description: "An optional rich-text note for the approval email, up to 20000 characters."
 
     AnnouncementRequestUpdate:
       description: >
@@ -44384,6 +44547,18 @@ components:
         createdOn:
           type: string
           format: date-time
+        state:
+          type: string
+          enum: [pending_approval, approved, posted, declined]
+          description: "pending_approval until an approver decides; approved can be posted; posted once the comments are out; declined when changes were requested or it was withdrawn."
+        approvalId:
+          type: string
+          nullable: true
+          description: "The follow-up's newest approval request."
+        postedOn:
+          type: string
+          format: date-time
+          nullable: true
 
     SearchAnnouncementRequestUpdatesResponse:
       type: object

@@ -38,7 +38,7 @@ export interface UsePostAnnouncementUpdateCommentsResult {
   /** authorName is display-only (see usePostCsmCaseComment's own doc
    * comment — it's never sent upstream), so any caller-supplied string is
    * fine here. */
-  handlePost: (caseIds: string[], contentHtml: string, authorName: string) => Promise<void>;
+  handlePost: (caseIds: string[], contentHtml: string, authorName: string) => Promise<boolean>;
   /**
    * Clears succeededCaseIds/failedCaseIds/done. The caller (see
    * AnnouncementRequestDialog) must call this before starting a genuinely
@@ -71,13 +71,14 @@ export function usePostAnnouncementUpdateComments(): UsePostAnnouncementUpdateCo
   const [failedCaseIds, setFailedCaseIds] = useState<string[]>([]);
   const [done, setDone] = useState(false);
 
-  const handlePost = async (caseIds: string[], contentHtml: string, authorName: string): Promise<void> => {
-    if (posting || caseIds.length === 0) return;
+  /** Resolves true when every case has the comment, false when some are outstanding. */
+  const handlePost = async (caseIds: string[], contentHtml: string, authorName: string): Promise<boolean> => {
+    if (posting || caseIds.length === 0) return false;
 
     const pending = caseIds.filter((id) => !succeededCaseIds.includes(id));
     if (pending.length === 0) {
       setDone(true);
-      return;
+      return true;
     }
 
     setPosting(true);
@@ -98,6 +99,7 @@ export function usePostAnnouncementUpdateComments(): UsePostAnnouncementUpdateCo
     setProgress(null);
     setPosting(false);
     setDone(stillFailing.length === 0);
+    return stillFailing.length === 0;
   };
 
   const reset = (): void => {

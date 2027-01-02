@@ -31,6 +31,7 @@ export const APPROVAL_STATUS_LABEL: Record<ApprovalStatus, string> = {
 export const APPROVAL_ENTITY_LABEL: Record<ApprovalEntityType, string> = {
   banner: "Banner",
   announcement: "Announcement",
+  announcement_update: "Announcement update",
 };
 
 /** Label and colour of the chip for a request; an approved one whose content changed reads as such. */

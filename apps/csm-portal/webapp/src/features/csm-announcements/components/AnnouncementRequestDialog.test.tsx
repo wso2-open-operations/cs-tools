@@ -44,6 +44,15 @@ vi.mock("@features/csm-approvals/components/ApprovalEmailOptions", () => ({
   ),
 }));
 vi.mock("@features/csm-approvals/components/ApprovalShareLink", () => ({ default: () => null }));
+vi.mock("@features/csm-approvals/components/ApprovalLinkDialog", () => ({ default: () => null }));
+const updatePostMock = vi.hoisted(() => ({
+  claim: vi.fn(),
+  release: vi.fn(),
+  markPosted: vi.fn(),
+}));
+vi.mock("@features/csm-announcements/api/useAnnouncementUpdatePost", () => ({
+  useAnnouncementUpdatePost: () => updatePostMock,
+}));
 const savedRecipients = vi.hoisted(() => ({ value: [] as string[] }));
 vi.mock("@features/csm-approvals/api/useSavedApprovalRecipients", () => ({
   useSavedApprovalRecipients: () => savedRecipients.value,
@@ -1060,7 +1069,7 @@ describe("AnnouncementRequestDialog — published", () => {
     expect(screen.queryByText(/^delivered to/i)).not.toBeInTheDocument();
   });
 
-  it("posting an update records it, then fans out a comment to every published case, via a confirmation popup", async () => {
+  it("writing a follow-up sends it for approval; nothing is posted to the cases yet", async () => {
     mockGet({
       state: "published",
       resolvedProjectIds: ["p-1", "p-2"],
@@ -1069,7 +1078,7 @@ describe("AnnouncementRequestDialog — published", () => {
       publishedAt: "2026-07-03T10:00:00Z",
       publishedCaseIds: ["case-1", "case-2"],
     });
-    const createUpdateMutateAsync = vi.fn().mockResolvedValue({ id: "u-1", content: "A correction." });
+    const createUpdateMutateAsync = vi.fn().mockResolvedValue({ id: "u-1", content: "A correction.", state: "pending_approval" });
     mockedCreateUpdate.mockReturnValue({
       mutate: vi.fn(),
       mutateAsync: createUpdateMutateAsync,
@@ -1077,7 +1086,7 @@ describe("AnnouncementRequestDialog — published", () => {
       isError: false,
       error: null,
     } as unknown as ReturnType<typeof useCreateAnnouncementRequestUpdate>);
-    const handlePost = vi.fn().mockResolvedValue(undefined);
+    const handlePost = vi.fn().mockResolvedValue(true);
     mockedPostUpdateComments.mockReturnValue({
       posting: false,
       progress: null,
@@ -1091,14 +1100,8 @@ describe("AnnouncementRequestDialog — published", () => {
     render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "A correction." } });
-    fireEvent.click(screen.getByRole("button", { name: /^post update$/i }));
-
-    expect(await screen.findByText("Confirm update")).toBeInTheDocument();
-    expect(createUpdateMutateAsync).not.toHaveBeenCalled();
-
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /^post to 2 cases$/i }));
-      await Promise.resolve();
+      fireEvent.click(screen.getByRole("button", { name: /^send for approval$/i }));
       await Promise.resolve();
     });
 
@@ -1106,7 +1109,67 @@ describe("AnnouncementRequestDialog — published", () => {
       id: "req-1",
       payload: { content: "A correction." },
     });
-    expect(handlePost).toHaveBeenCalledWith(["case-1", "case-2"], "A correction.", "jane@example.com");
+    expect(handlePost).not.toHaveBeenCalled();
+  });
+
+  it("posts an approved follow-up under the claim, then records it as posted", async () => {
+    mockGet({
+      state: "published",
+      resolvedProjectIds: ["p-1", "p-2"],
+      resolvedProjectCount: 2,
+      publishedBy: "jane@example.com",
+      publishedAt: "2026-07-03T10:00:00Z",
+      publishedCaseIds: ["case-1", "case-2"],
+    });
+    mockedListUpdates.mockReturnValue({
+      data: {
+        updates: [
+          { id: "u-1", announcementRequestId: "req-1", content: "A correction.", createdBy: "jane", createdOn: "2026-07-04T10:00:00Z", state: "approved", approvalId: "ap-1" },
+          { id: "u-2", announcementRequestId: "req-1", content: "Waiting one.", createdBy: "jane", createdOn: "2026-07-04T11:00:00Z", state: "pending_approval", approvalId: "ap-2" },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useListAnnouncementRequestUpdates>);
+    const order: string[] = [];
+    updatePostMock.claim.mockImplementation(async () => {
+      order.push("claim");
+      return { id: "u-1", content: "Approved text.", state: "approved" };
+    });
+    updatePostMock.release.mockImplementation(async () => void order.push("release"));
+    updatePostMock.markPosted.mockImplementation(async () => void order.push("posted"));
+    const handlePost = vi.fn().mockImplementation(async () => {
+      order.push("comments");
+      return true;
+    });
+    mockedPostUpdateComments.mockReturnValue({
+      posting: false,
+      progress: null,
+      succeededCaseIds: [],
+      failedCaseIds: [],
+      done: false,
+      handlePost,
+      reset: vi.fn(),
+    });
+
+    render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
+
+    // Only the approved one can be posted; the other is still waiting.
+    expect(screen.getAllByRole("button", { name: /^post to cases$/i })).toHaveLength(1);
+    expect(screen.getByTestId("update-state-u-2").textContent).toMatch(/waiting for approval/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /^post to cases$/i }));
+    expect(await screen.findByText("Confirm update")).toBeInTheDocument();
+    expect(updatePostMock.claim).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^post to 2 cases$/i }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    // The text posted is the one the claim returned, not what the dialog loaded.
+    expect(handlePost).toHaveBeenCalledWith(["case-1", "case-2"], "Approved text.", "jane@example.com");
+    expect(order).toEqual(["claim", "comments", "posted", "release"]);
   });
 
   it("disables Post update and explains why for a request published before case tracking existed", () => {
@@ -1119,7 +1182,7 @@ describe("AnnouncementRequestDialog — published", () => {
     });
     render(<AnnouncementRequestDialog requestId="req-1" onClose={vi.fn()} />);
 
-    expect(screen.queryByRole("button", { name: /^post update$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^send for approval$/i })).not.toBeInTheDocument();
     expect(screen.getByText(/published before case tracking existed/i)).toBeInTheDocument();
   });
 });

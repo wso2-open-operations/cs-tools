@@ -28,6 +28,9 @@ import (
 const (
 	ApprovalEntityBanner       = "banner"
 	ApprovalEntityAnnouncement = "announcement"
+	// ApprovalEntityAnnouncementUpdate is a follow-up on a published announcement;
+	// its entity id is the update row's id.
+	ApprovalEntityAnnouncementUpdate = "announcement_update"
 )
 
 // Approval request statuses.
@@ -133,6 +136,10 @@ type ApprovalAnnouncementPreview struct {
 	// ones named.
 	Projects     []ApprovalProjectRef `json:"projects,omitempty"`
 	ProjectsMore int                  `json:"projectsMore,omitempty"`
+	// UpdateContent is, for a follow-up (entity type announcement_update), the
+	// text to post as a comment on every case; the rest describes the
+	// announcement it belongs to. Empty for an announcement itself.
+	UpdateContent string `json:"updateContent,omitempty"`
 }
 
 // ApprovalProjectRef names a project by key, with the id to open it.

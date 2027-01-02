@@ -18,3 +18,10 @@ Migration `0337` adds `approval_request` (generic: `entity_type` text, `entity_i
 - Migration 0398 opens a pending request for each announcement that was already pending approval.
 - Editing an approved announcement's subject, description or security flag returns it to draft (approval and schedule cleared); refused with 409 while a send holds an active claim.
 - Sending is claimed first: `POST`/`DELETE /announcement-requests/{id}/publish-claim` use the same claim as auto-publish, so two senders get a 409.
+
+## Follow-ups on a published announcement
+
+- A follow-up (`announcement_request_updates` row, migration 0399) is saved `pending_approval` and opens an `approval_request` with `entity_type = 'announcement_update'` and `entity_id` = the update's id, in the same transaction. Its email has its own subject (`[CSM] Announcement Update Approval: Update: <subject>`), so it is a new thread, not the announcement's.
+- Approving moves the update to `approved`; a rejection or withdrawal to `declined` (`applyUpdateDecision`, under the update row's lock). Only an `approved` update can be posted.
+- Posting mirrors publish: `POST`/`DELETE .../updates/{updateId}/post-claim` (same claim window as publish) around the browser's comment fan-out, then `POST .../posted`. The per-case progress of the fan-out is not stored, so a second person posting after a partial failure resends to every case; the claim only stops two people posting at once.
+- Any caller the CSM portal backend lets create announcements may add or post one (the creator-only rule is gone, as for Publish). `GET /approval-requests/{id}` for a follow-up returns the announcement's preview with `updateContent` set.

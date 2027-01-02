@@ -282,7 +282,22 @@ type AnnouncementRequestUpdate struct {
 	// etc., which only got the DB-column half of that fix to avoid an
 	// unrelated wire-contract break.
 	CreatedOn time.Time `json:"createdOn"`
+	// State is where the follow-up is: pending_approval, approved, posted or
+	// declined (see AnnouncementUpdateState*). Only an approved one can be posted.
+	State string `json:"state"`
+	// ApprovalID is the follow-up's newest approval request, when it has one.
+	ApprovalID *string `json:"approvalId,omitempty"`
+	// PostedOn is when the comments went out.
+	PostedOn *time.Time `json:"postedOn,omitempty"`
 }
+
+// States of an AnnouncementRequestUpdate.
+const (
+	AnnouncementUpdatePendingApproval = "pending_approval"
+	AnnouncementUpdateApproved        = "approved"
+	AnnouncementUpdatePosted          = "posted"
+	AnnouncementUpdateDeclined        = "declined"
+)
 
 // CreateAnnouncementRequestUpdateRequest posts a new AnnouncementRequestUpdate.
 // This only records that the update happened, by whom and when, and what it
@@ -296,6 +311,12 @@ type CreateAnnouncementRequestUpdateRequest struct {
 	// ActorEmail is optional — see AnnouncementRequest.CreatedByEmail's own
 	// doc comment for what it's for.
 	ActorEmail string `json:"actorEmail,omitempty"`
+	// SendEmail, NotifyEmails, CCEmails and Message are the approval email's
+	// options, as on SubmitAnnouncementRequestRequest.
+	SendEmail    *bool    `json:"sendEmail,omitempty"`
+	NotifyEmails []string `json:"notifyEmails,omitempty"`
+	CCEmails     []string `json:"ccEmails,omitempty"`
+	Message      string   `json:"message,omitempty"`
 }
 
 // SearchAnnouncementRequestUpdatesResponse lists every update posted for one

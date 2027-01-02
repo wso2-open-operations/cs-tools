@@ -347,3 +347,23 @@ func TestApprovalSubject_NamesTheTypeAndTitleNotTheOutcome(t *testing.T) {
 		t.Errorf("subject = %q, want %q", got, want)
 	}
 }
+
+func TestDispatcher_ApprovalRequested_AnnouncementUpdate(t *testing.T) {
+	email := &mockEmailSender{}
+	d := newTestDispatcher(email, &mockGoogleChatSender{}, &mockCallSender{}).WithACPReactivation(nil, []string{"@example.com"})
+	rec := eventbus.Record{Value: []byte(`{"type":"approval.requested","entityId":"` + approvalTestID + `","payload":{` +
+		`"approvalId":"` + approvalTestID + `","entityType":"announcement_update","entityId":"c0ffee00-0000-4000-8000-000000000004",` +
+		`"title":"Update: Upgrade window","summary":"The window moved to Sunday <b>night</b>","requestedBy":"req@example.com",` +
+		`"requestedOn":"2026-12-01T09:00:00Z","recipients":["a1@example.com"]}}`)}
+	if err := d.Handle(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	got := email.calls[0]
+	// Its own subject, so it starts a new thread instead of joining the announcement's.
+	if got.subject != "[CSM] Announcement Update Approval: Update: Upgrade window" {
+		t.Errorf("subject = %q", got.subject)
+	}
+	if !strings.Contains(got.htmlBody, "The window moved to Sunday &lt;b&gt;night&lt;/b&gt;") {
+		t.Errorf("follow-up text missing or not escaped in %q", got.htmlBody)
+	}
+}

@@ -35,6 +35,8 @@ func approvalTypeLabel(entityType string) string {
 		return "Banner"
 	case "announcement":
 		return "Announcement"
+	case "announcement_update":
+		return "Announcement Update"
 	}
 	return "Request"
 }
@@ -61,6 +63,9 @@ func (d *Dispatcher) handleApprovalRequested(ctx context.Context, raw json.RawMe
 		data.Projects = append(data.Projects, notifications.ApprovalProjectLink{Key: project.Key, URL: d.links.ProjectLink(project.ID)})
 	}
 	data.ProjectsMore = p.ProjectsMore
+	if strings.EqualFold(strings.TrimSpace(p.EntityType), "announcement_update") {
+		data.UpdateText = strings.TrimSpace(p.Summary)
+	}
 	data.Message = p.Message
 	data.GreetingNames = approvalGreetingNames(p.Recipients, p.RecipientNames)
 	// An announcement links to its sample (the dry-run case); a banner to the

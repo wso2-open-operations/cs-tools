@@ -1257,6 +1257,21 @@ func (c *CustomerEntityClient) PublishAnnouncementRequest(ctx context.Context, i
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/announcement-requests/%s/publish", url.PathEscape(id)), body)
 }
 
+// ClaimAnnouncementRequestUpdatePost calls POST /announcement-requests/{id}/updates/{updateId}/post-claim on the entity service.
+func (c *CustomerEntityClient) ClaimAnnouncementRequestUpdatePost(ctx context.Context, id, updateID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/announcement-requests/%s/updates/%s/post-claim", url.PathEscape(id), url.PathEscape(updateID)), body)
+}
+
+// ReleaseAnnouncementRequestUpdatePost calls DELETE /announcement-requests/{id}/updates/{updateId}/post-claim on the entity service.
+func (c *CustomerEntityClient) ReleaseAnnouncementRequestUpdatePost(ctx context.Context, id, updateID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/announcement-requests/%s/updates/%s/post-claim", url.PathEscape(id), url.PathEscape(updateID)), body)
+}
+
+// MarkAnnouncementRequestUpdatePosted calls POST /announcement-requests/{id}/updates/{updateId}/posted on the entity service.
+func (c *CustomerEntityClient) MarkAnnouncementRequestUpdatePosted(ctx context.Context, id, updateID string, body []byte) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/announcement-requests/%s/updates/%s/posted", url.PathEscape(id), url.PathEscape(updateID)), body)
+}
+
 // ClaimAnnouncementRequestPublish calls POST /announcement-requests/{id}/publish-claim on the entity service.
 // Response is returned as raw JSON; typed response structs are deferred.
 func (c *CustomerEntityClient) ClaimAnnouncementRequestPublish(ctx context.Context, id string, body []byte) ([]byte, error) {

@@ -15,7 +15,7 @@
 // under the License.
 
 /** What an approval request is for. The table is generic; these are the types the portal knows. */
-export type ApprovalEntityType = "banner" | "announcement";
+export type ApprovalEntityType = "banner" | "announcement" | "announcement_update";
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "cancelled";
 
@@ -37,6 +37,8 @@ export interface ApprovalAnnouncementPreview {
   /** For an audience of specific projects, the ones chosen; `projectsMore` counts any beyond those named. */
   projects?: { id: string; key: string }[];
   projectsMore?: number;
+  /** For a follow-up (`announcement_update`), the text to post on every case; the rest describes its announcement. */
+  updateContent?: string;
 }
 
 /** `GET /approval-requests/{id}` and the rows of the search. */

@@ -289,14 +289,14 @@ func (s *announcementRequestService) Submit(ctx context.Context, id string, req 
 	if err != nil {
 		return domain.AnnouncementRequest{}, err
 	}
-	s.announceApproval(ctx, submitted.ID, email, false)
+	s.announceApproval(ctx, domain.ApprovalEntityAnnouncement, submitted.ID, email, false)
 	return submitted, nil
 }
 
 // announceApproval publishes the approval event for the announcement's newest
 // approval request: requested after a submit, decided after an approval. It
 // never fails the call it follows.
-func (s *announcementRequestService) announceApproval(ctx context.Context, announcementID string, email approvalEmail, decided bool) {
+func (s *announcementRequestService) announceApproval(ctx context.Context, entityType, entityID string, email approvalEmail, decided bool) {
 	if s.approvals == nil || s.notifier == nil {
 		return
 	}
@@ -304,9 +304,9 @@ func (s *announcementRequestService) announceApproval(ctx context.Context, annou
 	// stop the notice, so it runs on a detached, bounded context.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalPublishTimeout)
 	defer cancel()
-	row, err := s.approvals.LatestForEntity(ctx, domain.ApprovalEntityAnnouncement, announcementID)
+	row, err := s.approvals.LatestForEntity(ctx, entityType, entityID)
 	if err != nil || row == nil {
-		slog.ErrorContext(ctx, "announcement approval: could not read the approval request to announce", "announcementId", announcementID)
+		slog.ErrorContext(ctx, "announcement approval: could not read the approval request to announce", "entityType", entityType, "entityId", entityID)
 		return
 	}
 	if decided {
@@ -344,7 +344,7 @@ func (s *announcementRequestService) Approve(ctx context.Context, id, actorID, a
 	if err != nil {
 		return domain.AnnouncementRequest{}, err
 	}
-	s.announceApproval(ctx, approved.ID, approvalEmail{}, true)
+	s.announceApproval(ctx, domain.ApprovalEntityAnnouncement, approved.ID, approvalEmail{}, true)
 	return approved, nil
 }
 
@@ -724,17 +724,21 @@ func (s *announcementRequestService) AutoPublish(ctx context.Context, id string)
 	return s.MarkPublished(context.WithoutCancel(ctx), id, current.CreatedBy, actorEmail, caseIDs)
 }
 
-// AddUpdate implements AnnouncementRequestService. Rejects unless the
-// current state is published and actorID matches the request's own
-// CreatedBy -- same creator-only restriction as MarkPublished, and for the
-// same reason: this is what gates who can post a follow-up that will be
-// applied as a real comment on every one of PublishedCaseIDs.
-func (s *announcementRequestService) AddUpdate(ctx context.Context, id, actorID, actorEmail, content string) (domain.AnnouncementRequestUpdate, error) {
-	if strings.TrimSpace(actorID) == "" {
+// AddUpdate implements AnnouncementRequestService. Rejects unless the current
+// state is published. The follow-up is saved pending approval and sent for
+// approval like the announcement was: nothing reaches a customer until an
+// approver approves it and a person posts it. Anyone the CSM portal backend
+// lets create announcements may add one, as for Publish.
+func (s *announcementRequestService) AddUpdate(ctx context.Context, id string, req domain.CreateAnnouncementRequestUpdateRequest) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(req.ActorID) == "" {
 		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
 	}
-	if strings.TrimSpace(content) == "" {
+	if strings.TrimSpace(req.Content) == "" {
 		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "content is required"}
+	}
+	email, err := newApprovalEmail(req.SendEmail, req.NotifyEmails, req.CCEmails, req.Message)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
 	}
 
 	current, err := s.repo.Get(ctx, id)
@@ -744,10 +748,41 @@ func (s *announcementRequestService) AddUpdate(ctx context.Context, id, actorID,
 	if current.State != domain.AnnouncementRequestStatePublished {
 		return domain.AnnouncementRequestUpdate{}, &apierror.ConflictError{Msg: "an update can only be posted for a published request, not " + string(current.State)}
 	}
-	if current.CreatedBy != actorID {
-		return domain.AnnouncementRequestUpdate{}, &apierror.ForbiddenError{Msg: "only the request's creator can post an update"}
+	update, err := s.repo.CreateUpdate(ctx, id, req.Content, req.ActorID, req.ActorEmail)
+	if err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
 	}
-	return s.repo.CreateUpdate(ctx, id, content, actorID, actorEmail)
+	s.announceApproval(ctx, domain.ApprovalEntityAnnouncementUpdate, update.ID, email, false)
+	return update, nil
+}
+
+// ClaimUpdatePost implements AnnouncementRequestService: only an approved
+// follow-up can be claimed, and only by one person at a time.
+func (s *announcementRequestService) ClaimUpdatePost(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	return s.repo.ClaimUpdatePost(ctx, id, updateID, autoPublishClaimStaleAfter)
+}
+
+// ReleaseUpdatePostClaim implements AnnouncementRequestService.
+func (s *announcementRequestService) ReleaseUpdatePostClaim(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	if err := s.repo.ReleaseUpdatePostClaim(ctx, id, updateID); err != nil {
+		return domain.AnnouncementRequestUpdate{}, err
+	}
+	return s.repo.GetUpdate(ctx, id, updateID)
+}
+
+// MarkUpdatePosted implements AnnouncementRequestService: records that the
+// browser's fan-out put the approved follow-up on the cases.
+func (s *announcementRequestService) MarkUpdatePosted(ctx context.Context, id, updateID, actorID string) (domain.AnnouncementRequestUpdate, error) {
+	if strings.TrimSpace(actorID) == "" {
+		return domain.AnnouncementRequestUpdate{}, &apierror.ValidationError{Msg: "actorId is required"}
+	}
+	return s.repo.MarkUpdatePosted(ctx, id, updateID, actorID)
 }
 
 // ListUpdates implements AnnouncementRequestService.

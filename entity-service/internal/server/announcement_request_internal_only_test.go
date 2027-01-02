@@ -38,8 +38,8 @@ func TestAnnouncementRequestRoutesAreInternalOnly(t *testing.T) {
 			t.Errorf("route is not wrapped in internalOnly: %s", strings.TrimSpace(line))
 		}
 	}
-	if checked != 16 {
-		t.Fatalf("checked %d announcement-request routes, want 16", checked)
+	if checked != 19 {
+		t.Fatalf("checked %d announcement-request routes, want 19", checked)
 	}
 }
 

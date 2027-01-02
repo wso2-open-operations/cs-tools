@@ -140,10 +140,16 @@ var (
 	whitespacePatten = regexp.MustCompile(`\s+`)
 )
 
+// approvalPlainText is html as one line of text: tags dropped, entities
+// decoded, whitespace collapsed.
+func approvalPlainText(markup string) string {
+	return strings.TrimSpace(whitespacePatten.ReplaceAllString(html.UnescapeString(htmlTagPattern.ReplaceAllString(markup, " ")), " "))
+}
+
 // bannerApprovalTitle is the title of a banner's request when the caller gave
 // none: "Banner: " and the first words of its text.
 func bannerApprovalTitle(bannerHTML string) string {
-	text := strings.TrimSpace(whitespacePatten.ReplaceAllString(html.UnescapeString(htmlTagPattern.ReplaceAllString(bannerHTML, " ")), " "))
+	text := approvalPlainText(bannerHTML)
 	if text == "" {
 		return "Banner"
 	}
@@ -221,6 +227,23 @@ func (r *approvalRequestRepo) Preview(ctx context.Context, req domain.ApprovalRe
 			return nil, nil, fmt.Errorf("approval request banner preview: %w", err)
 		}
 		return &p, nil, nil
+	case domain.ApprovalEntityAnnouncementUpdate:
+		// The announcement the follow-up belongs to, plus the follow-up's text.
+		var announcementID, content string
+		err := r.db.QueryRow(ctx, `SELECT announcement_request_id::text, content FROM announcement_request_updates WHERE id = $1::uuid`, req.EntityID).
+			Scan(&announcementID, &content)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, nil
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("approval request follow-up preview: %w", err)
+		}
+		_, p, err := r.Preview(ctx, domain.ApprovalRequest{EntityType: domain.ApprovalEntityAnnouncement, EntityID: announcementID})
+		if err != nil || p == nil {
+			return nil, nil, err
+		}
+		p.UpdateContent = content
+		return nil, p, nil
 	case domain.ApprovalEntityAnnouncement:
 		var p domain.ApprovalAnnouncementPreview
 		var dryRunCaseID, createdBy *string
@@ -387,6 +410,8 @@ func decideApprovalTx(ctx context.Context, tx pgx.Tx, id string, d ApprovalDecis
 		_, err = tx.Exec(ctx, `SELECT 1 FROM portal_banner WHERE id = $1::uuid FOR UPDATE`, entityID)
 	case domain.ApprovalEntityAnnouncement:
 		_, err = tx.Exec(ctx, `SELECT 1 FROM announcement_requests WHERE id = $1::uuid FOR UPDATE`, entityID)
+	case domain.ApprovalEntityAnnouncementUpdate:
+		_, err = tx.Exec(ctx, `SELECT 1 FROM announcement_request_updates WHERE id = $1::uuid FOR UPDATE`, entityID)
 	}
 	if err != nil {
 		return domain.ApprovalRequest{}, err
@@ -423,6 +448,10 @@ func decideApprovalTx(ctx context.Context, tx pgx.Tx, id string, d ApprovalDecis
 		}
 	case domain.ApprovalEntityAnnouncement:
 		if err := applyAnnouncementDecision(ctx, tx, cur, d); err != nil {
+			return domain.ApprovalRequest{}, err
+		}
+	case domain.ApprovalEntityAnnouncementUpdate:
+		if err := applyUpdateDecision(ctx, tx, cur, d); err != nil {
 			return domain.ApprovalRequest{}, err
 		}
 	}
@@ -527,6 +556,48 @@ func openAnnouncementApproval(ctx context.Context, q querier, announcementID, su
 			requested_on = NOW(), updated_on = NOW(), updated_by = EXCLUDED.updated_by`,
 		domain.ApprovalEntityAnnouncement, announcementID, title,
 		truncateRunes(strings.TrimSpace(description), domain.MaxApprovalSummaryRunes), requestedBy)
+	return err
+}
+
+// openAnnouncementUpdateApproval records that a follow-up is waiting for a
+// decision: one pending request, titled after the announcement, with the
+// follow-up's text (plain, cut to the summary limit) as its summary.
+func openAnnouncementUpdateApproval(ctx context.Context, q querier, updateID, announcementSubject, content, actorID, actorEmail string) error {
+	requestedBy := actorEmail
+	if requestedBy == "" {
+		requestedBy = actorID
+	}
+	title := truncateRunes("Update: "+strings.TrimSpace(announcementSubject), domain.MaxApprovalTitleRunes)
+	_, err := q.Exec(ctx, `INSERT INTO approval_request (
+			entity_type, entity_id, title, summary, requested_by, created_by, updated_by)
+		VALUES ($1, $2::uuid, $3, NULLIF($4, ''), $5, $5, $5)`,
+		domain.ApprovalEntityAnnouncementUpdate, updateID, title,
+		truncateRunes(approvalPlainText(content), domain.MaxApprovalSummaryRunes), requestedBy)
+	return err
+}
+
+// applyUpdateDecision moves a follow-up with its approval request: approved
+// becomes approved, a rejection or a withdrawal declines it. The same person
+// who wrote it cannot approve it (the generic requester check covers the
+// requester; this covers the author when another person submitted, which cannot
+// happen today but is cheap to keep true).
+func applyUpdateDecision(ctx context.Context, tx pgx.Tx, req domain.ApprovalRequest, d ApprovalDecision) error {
+	var state string
+	err := tx.QueryRow(ctx, `SELECT state FROM announcement_request_updates WHERE id = $1::uuid FOR UPDATE`, req.EntityID).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &apierror.ConflictError{Msg: "the follow-up no longer exists", Code: domain.ApprovalCodeContentChanged}
+	}
+	if err != nil {
+		return err
+	}
+	if state != domain.AnnouncementUpdatePendingApproval {
+		return &apierror.ConflictError{Msg: "only a follow-up pending approval can be decided, not " + state, Code: domain.ApprovalCodeNotPending}
+	}
+	next := domain.AnnouncementUpdateDeclined
+	if d.Action == ApprovalActionApprove {
+		next = domain.AnnouncementUpdateApproved
+	}
+	_, err = tx.Exec(ctx, `UPDATE announcement_request_updates SET state = $2 WHERE id = $1::uuid`, req.EntityID, next)
 	return err
 }
 

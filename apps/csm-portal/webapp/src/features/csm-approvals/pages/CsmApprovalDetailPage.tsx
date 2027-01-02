@@ -84,7 +84,19 @@ function EntityPreview({ request }: { request: ApprovalRequest }): JSX.Element |
   if (announcement) {
     return (
       <Stack spacing={1} data-testid="approval-announcement-preview">
-        <Typography variant="subtitle2">Announcement</Typography>
+        {announcement.updateContent && (
+          <Stack spacing={0.5} data-testid="approval-update-content">
+            <Typography variant="subtitle2">Follow-up to post</Typography>
+            <Box
+              sx={{ "& p": { mt: 0 } }}
+              dangerouslySetInnerHTML={{ __html: sanitizeAnnouncementHtml(announcement.updateContent) }}
+            />
+            <Typography variant="caption" color="text.secondary">
+              Once approved, it is posted as a comment on every case this announcement created.
+            </Typography>
+          </Stack>
+        )}
+        <Typography variant="subtitle2">{announcement.updateContent ? "The announcement it follows" : "Announcement"}</Typography>
         <Typography variant="body1" sx={{ fontWeight: 600 }}>
           {announcement.subject}
         </Typography>

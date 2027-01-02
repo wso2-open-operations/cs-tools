@@ -27,16 +27,13 @@ import type {
 } from "@features/csm-announcements/types/announcementRequests";
 
 /**
- * `POST /announcement-requests/{id}/updates` — records a new dated
- * follow-up; `actorId` is always the authenticated caller, forced
- * server-side (never read from this payload). Rejected (409) unless the
- * request is `published`; (403) unless the caller is its own creator (same
- * restriction as Publish — an approver's job is only to approve).
+ * `POST /announcement-requests/{id}/updates` — saves a new dated follow-up
+ * and sends it for approval (the payload's email options are as on submit);
+ * `actorId` is always the authenticated caller, forced server-side. Rejected
+ * (409) unless the request is `published`.
  *
- * This only records the update — it does not itself apply content as a
- * comment anywhere. The caller's own fan-out
- * (`usePostAnnouncementUpdateComments`) does that, separately, once this
- * succeeds.
+ * Nothing is posted to any case yet. Once an approver approves the follow-up,
+ * the caller's own fan-out (`usePostAnnouncementUpdateComments`) posts it.
  */
 export function useCreateAnnouncementRequestUpdate(): UseMutationResult<
   AnnouncementRequestUpdate,
@@ -56,6 +53,7 @@ export function useCreateAnnouncementRequestUpdate(): UseMutationResult<
       queryClient.invalidateQueries({
         queryKey: [ApiQueryKeys.ANNOUNCEMENT_REQUEST_UPDATES, variables.id],
       });
+      queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.APPROVAL_REQUESTS_SEARCH] });
     },
   });
 }

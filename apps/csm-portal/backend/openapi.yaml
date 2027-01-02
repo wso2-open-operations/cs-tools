@@ -5113,6 +5113,185 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+  /announcement-requests/{id}/updates/{updateId}/post-claim:
+    post:
+      summary: "Claim an approved follow-up before posting it to the cases."
+      operationId: claimAnnouncementRequestUpdatePost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+    delete:
+      summary: "Release the follow-up post claim."
+      operationId: releaseAnnouncementRequestUpdatePost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+  /announcement-requests/{id}/updates/{updateId}/posted:
+    post:
+      summary: "Record that an approved follow-up was posted to every case."
+      operationId: markAnnouncementRequestUpdatePosted
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: updateId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRequestUpdate'
+        "400":
+          description: BadRequest — invalid id format.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "404":
+          description: NotFound
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "409":
+          description: Conflict — the follow-up is not approved, or someone else holds the claim.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "500":
+          description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
   /announcement-requests/{id}/updates:
     post:
       summary: Post a dated follow-up comment for a published request (Phase 2 draft/approval workflow).
@@ -5120,9 +5299,12 @@ paths:
         Only records the update, by whom, when and what it said — does not
         itself apply content as a comment anywhere; the webapp's own
         fan-out (POST /cases/{id}/comments per id in publishedCaseIds) does
-        that, separately, after this call succeeds. actorId is always the
-        authenticated caller. Restricted to the request's own creator, same
-        as publish.
+        that, separately, once the follow-up is approved. The follow-up is
+        saved pending approval and sent to the approvers like the
+        announcement was (extraRecipients, sendEmail and message as on
+        submit); an approver approves it on the Approvals page, then any
+        announcement creator posts it. actorId is always the authenticated
+        caller.
       operationId: createAnnouncementRequestUpdate
       parameters:
         - name: id
@@ -21918,7 +22100,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [banner, announcement]
+            enum: [banner, announcement, announcement_update]
         - name: entityId
           in: query
           schema:
@@ -31542,6 +31724,17 @@ components:
       properties:
         content:
           type: string
+        extraRecipients:
+          type: array
+          items:
+            type: string
+          description: "More company addresses to copy on the approval email."
+        sendEmail:
+          type: boolean
+          description: "Whether to email the approvers. Default true."
+        message:
+          type: string
+          description: "An optional rich-text note for the approval email, up to 20000 characters."
 
     AnnouncementRequestUpdate:
       description: One dated follow-up comment applied, after the fact, to every case a published announcement request created.
@@ -31564,6 +31757,17 @@ components:
         createdOn:
           type: string
           format: date-time
+        state:
+          type: string
+          enum: [pending_approval, approved, posted, declined]
+          description: "pending_approval until an approver decides; approved can be posted; posted once the comments are out; declined when changes were requested or it was withdrawn."
+        approvalId:
+          type: string
+          nullable: true
+        postedOn:
+          type: string
+          format: date-time
+          nullable: true
 
     SearchAnnouncementRequestUpdatesResponse:
       type: object
@@ -35955,7 +36159,7 @@ components:
           format: uuid
         entityType:
           type: string
-          enum: [banner, announcement]
+          enum: [banner, announcement, announcement_update]
         entityId:
           type: string
           format: uuid

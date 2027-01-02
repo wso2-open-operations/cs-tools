@@ -27,6 +27,7 @@ function refreshApprovals(queryClient: QueryClient, id: string): void {
   void queryClient.invalidateQueries({ queryKey: ["admin", "portal-banners"] });
   void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.ANNOUNCEMENT_REQUESTS_SEARCH] });
   void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.ANNOUNCEMENT_REQUEST_DETAIL] });
+  void queryClient.invalidateQueries({ queryKey: [ApiQueryKeys.ANNOUNCEMENT_REQUEST_UPDATES] });
 }
 
 /** `POST /approval-requests/{id}/approve` with an optional note. */
