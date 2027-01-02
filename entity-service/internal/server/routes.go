@@ -127,6 +127,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 	var customDashboardShareHandler *handler.CustomDashboardShareHandler
 	var customDashboardTeamShareHandler *handler.CustomDashboardTeamShareHandler
 	var customDashboardLinkHandler *handler.CustomDashboardLinkHandler
+	var systemDashboardHandler *handler.SystemDashboardHandler
 	if db != nil {
 		customDashboardRepo := repository.NewCustomDashboardRepository(db)
 		customDashboardHandler = handler.NewCustomDashboardHandler(
@@ -140,6 +141,9 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		)
 		customDashboardLinkHandler = handler.NewCustomDashboardLinkHandler(
 			service.NewCustomDashboardLinkService(repository.NewCustomDashboardLinkRepository(db), userRepo),
+		)
+		systemDashboardHandler = handler.NewSystemDashboardHandler(
+			service.NewSystemDashboardService(repository.NewSystemDashboardRepository(db), cfg.CSMPortalBackendClientID),
 		)
 	}
 
@@ -1576,6 +1580,7 @@ func NewRouter(db *pgxpool.Pool, cfg *config.Config) (http.Handler, func()) {
 		customDashboardShareHandler:         customDashboardShareHandler,
 		customDashboardTeamShareHandler:     customDashboardTeamShareHandler,
 		customDashboardLinkHandler:          customDashboardLinkHandler,
+		systemDashboardHandler:              systemDashboardHandler,
 		eventPublishFailureHandler:          eventPublishFailureHandler,
 		eventPublisher:                      eventPublisher,
 		slaStatusHandler:                    slaStatusHandler,

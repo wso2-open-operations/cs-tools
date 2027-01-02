@@ -24,12 +24,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
 // writeDefinition writes one dashboard definition file into dir and returns
-// its path. name is the filename, which the loader must treat as meaningless.
+// its path. name is the filename, which means nothing.
 func writeDefinition(t *testing.T, dir, name, body string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
@@ -110,16 +109,6 @@ func TestLoadDir_EmptyDirectory(t *testing.T) {
 	}
 }
 
-func TestLoadDir_MissingDirectoryIsAnError(t *testing.T) {
-	_, err := LoadDir(filepath.Join(t.TempDir(), "does-not-exist"))
-	if err == nil {
-		t.Fatal("LoadDir(missing dir) returned no error; a misconfigured path must fail the deploy")
-	}
-	if !strings.Contains(err.Error(), "does-not-exist") {
-		t.Fatalf("error %q does not name the offending directory", err)
-	}
-}
-
 // TestLoadDir_MalformedFileFailsNamingIt is the central guarantee: a broken
 // definition must never be skipped, because a skipped dashboard is invisible.
 func TestLoadDir_MalformedFileFailsNamingIt(t *testing.T) {
@@ -136,26 +125,6 @@ func TestLoadDir_MalformedFileFailsNamingIt(t *testing.T) {
 	}
 	if got != nil {
 		t.Fatalf("LoadDir returned %+v alongside the error; a partial load must not be served", got)
-	}
-}
-
-func TestLoadDir_UnreadableFileFailsNamingIt(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("running as root: file permissions do not deny reads")
-	}
-	dir := t.TempDir()
-	path := writeDefinition(t, dir, "locked.json", csDefinition)
-	if err := os.Chmod(path, 0o000); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
-
-	_, err := LoadDir(dir)
-	if err == nil {
-		t.Fatal("LoadDir returned no error for an unreadable file")
-	}
-	if !strings.Contains(err.Error(), "locked.json") {
-		t.Fatalf("error %q does not name the offending file", err)
 	}
 }
 
@@ -357,7 +326,7 @@ func TestLoadDir_RejectsASecondDefaultOfTheSameType(t *testing.T) {
 }
 
 // An untyped isDefault dashboard (only reachable via the deprecated
-// DASHBOARDS_CONFIG path) does not share a "slot" with a typed isDefault
+// untyped path) does not share a "slot" with a typed isDefault
 // dashboard -- it has no type to key off, so it must not collide with one.
 func TestParseDashboardsConfig_UntypedDefaultDoesNotCollideWithTypedDefault(t *testing.T) {
 	got, err := ParseDashboardsConfig(`[
@@ -397,7 +366,7 @@ func TestLoadDir_OneDefaultAlongsideOtherTypes(t *testing.T) {
 }
 
 // TestLoadDir_MigratesLegacyWidgetKeys proves the deprecated-key migration
-// runs on directory-loaded definitions too, not just on DASHBOARDS_CONFIG.
+// runs on typed definitions too, not just on untyped ones.
 func TestLoadDir_MigratesLegacyWidgetKeys(t *testing.T) {
 	dir := t.TempDir()
 	writeDefinition(t, dir, "legacy.json", `{
@@ -428,9 +397,8 @@ func TestLoadDir_MigratesLegacyWidgetKeys(t *testing.T) {
 	}
 }
 
-// TestLoadDir_MigrationWarningsNameTheFile: both loaders run the migration, so
-// a deprecation warning must not name DASHBOARDS_CONFIG at an operator whose
-// deployment uses DASHBOARDS_DIR, and must carry the file they have to edit.
+// TestLoadDir_MigrationWarningsNameTheFile: a deprecation warning must carry
+// the source of the definition to edit.
 func TestLoadDir_MigrationWarningsNameTheFile(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
@@ -451,9 +419,6 @@ func TestLoadDir_MigrationWarningsNameTheFile(t *testing.T) {
 	}
 
 	logged := buf.String()
-	if strings.Contains(logged, "DASHBOARDS_CONFIG") {
-		t.Errorf("migration warnings name DASHBOARDS_CONFIG on the directory path:\n%s", logged)
-	}
 	if !strings.Contains(logged, filepath.Join(dir, "legacy.json")) {
 		t.Errorf("migration warnings do not name the offending file:\n%s", logged)
 	}
@@ -461,142 +426,6 @@ func TestLoadDir_MigrationWarningsNameTheFile(t *testing.T) {
 		if !strings.Contains(logged, want) {
 			t.Errorf("migration warnings do not contain %q:\n%s", want, logged)
 		}
-	}
-}
-
-// TestRegistry_DefaultModeReadsDiskExactlyOnce is the whole point of the
-// default mode: the startup read is the only read, no matter how many
-// requests come in.
-func TestRegistry_DefaultModeReadsDiskExactlyOnce(t *testing.T) {
-	dir := t.TempDir()
-	writeDefinition(t, dir, "a.json", csDefinition)
-
-	var reads atomic.Int64
-	r, err := NewDirRegistry(dir, false, "", "")
-	if err != nil {
-		t.Fatalf("NewDirRegistry returned error: %v", err)
-	}
-	// Swap in a counting loader AFTER construction, so the count covers only
-	// post-startup reads. It must stay at zero.
-	r.load = func(d string) ([]Dashboard, error) {
-		reads.Add(1)
-		return LoadDir(d)
-	}
-
-	for i := 0; i < 5; i++ {
-		if got := r.Dashboards(); len(got) != 1 {
-			t.Fatalf("read %d: got %d dashboards, want 1", i, len(got))
-		}
-		if _, ok := r.ByID("cs-overview"); !ok {
-			t.Fatalf("read %d: cs-overview not found", i)
-		}
-	}
-	if n := reads.Load(); n != 0 {
-		t.Fatalf("the registry touched the disk %d times after startup; the default mode must read exactly once", n)
-	}
-
-	// The strongest form of the same claim: with the directory gone entirely,
-	// the in-memory copy still serves.
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatalf("remove dir: %v", err)
-	}
-	if got := r.Dashboards(); len(got) != 1 {
-		t.Fatalf("after deleting the directory, got %d dashboards, want the 1 held in memory", len(got))
-	}
-}
-
-// TestRegistry_HotReloadPicksUpChanges covers the local-development mode:
-// editing a definition after startup is visible without a restart.
-func TestRegistry_HotReloadPicksUpChanges(t *testing.T) {
-	dir := t.TempDir()
-	writeDefinition(t, dir, "a.json", csDefinition)
-
-	r, err := NewDirRegistry(dir, true, "", "")
-	if err != nil {
-		t.Fatalf("NewDirRegistry returned error: %v", err)
-	}
-	if got := r.Dashboards(); len(got) != 1 || got[0].DisplayName != "CS Overview" {
-		t.Fatalf("initial read = %+v", got)
-	}
-
-	// Edit an existing definition.
-	writeDefinition(t, dir, "a.json", strings.Replace(csDefinition, "CS Overview", "CS Overview v2", 1))
-	got := r.Dashboards()
-	if len(got) != 1 || got[0].DisplayName != "CS Overview v2" {
-		t.Fatalf("after editing the file, read = %+v; want the new displayName", got)
-	}
-
-	// Add a whole new definition file.
-	writeDefinition(t, dir, "b.json", creDefinition)
-	if got := r.Dashboards(); len(got) != 2 {
-		t.Fatalf("after adding a file, got %d dashboards, want 2", len(got))
-	}
-
-	// Remove one again.
-	if err := os.Remove(filepath.Join(dir, "b.json")); err != nil {
-		t.Fatalf("remove b.json: %v", err)
-	}
-	if got := r.Dashboards(); len(got) != 1 {
-		t.Fatalf("after removing a file, got %d dashboards, want 1", len(got))
-	}
-}
-
-// TestRegistry_HotReloadKeepsLastKnownGoodOnError is the deliberate asymmetry
-// with the startup path. Startup fails hard on a bad definition set; a
-// running dev server does not, because the overwhelmingly common cause is an
-// editor writing a half-finished JSON file mid-keystroke. It logs loudly and
-// keeps serving what last parsed, and recovers by itself once the file is
-// valid again.
-func TestRegistry_HotReloadKeepsLastKnownGoodOnError(t *testing.T) {
-	dir := t.TempDir()
-	writeDefinition(t, dir, "a.json", csDefinition)
-
-	r, err := NewDirRegistry(dir, true, "", "")
-	if err != nil {
-		t.Fatalf("NewDirRegistry returned error: %v", err)
-	}
-
-	writeDefinition(t, dir, "a.json", `{"id": "cs-overview", "displayName":`)
-	got := r.Dashboards()
-	if len(got) != 1 || got[0].DisplayName != "CS Overview" {
-		t.Fatalf("with a mid-save file on disk, read = %+v; want the last known-good definitions", got)
-	}
-
-	// A contradictory (but well-formed) edit is held back the same way.
-	writeDefinition(t, dir, "a.json", `{"id": "cs-overview", "displayName": "CS", "type": "cs", "isTeamBased": true, "widgets": []}`)
-	if got := r.Dashboards(); len(got) != 1 || got[0].DisplayName != "CS Overview" {
-		t.Fatalf("with a contradictory file on disk, read = %+v; want the last known-good definitions", got)
-	}
-
-	// And it recovers on its own once the file parses again.
-	writeDefinition(t, dir, "a.json", strings.Replace(csDefinition, "CS Overview", "CS Overview fixed", 1))
-	if got := r.Dashboards(); len(got) != 1 || got[0].DisplayName != "CS Overview fixed" {
-		t.Fatalf("after the file was fixed, read = %+v; want the repaired definitions", got)
-	}
-}
-
-// TestNewDirRegistry_FailsAtStartupInBothModes: hot-reload must not soften
-// the startup contract. A broken definition set is a broken deploy either
-// way.
-func TestNewDirRegistry_FailsAtStartupInBothModes(t *testing.T) {
-	for _, hotReload := range []bool{false, true} {
-		dir := t.TempDir()
-		writeDefinition(t, dir, "broken.json", `{"id": "broken", "displayName":`)
-		if _, err := NewDirRegistry(dir, hotReload, "", ""); err == nil {
-			t.Fatalf("NewDirRegistry(hotReload=%v) returned no error for a malformed definition", hotReload)
-		}
-	}
-}
-
-// TestNilRegistry_ServesNothing guards the pre-startup / unconfigured case:
-// the handlers must degrade to an empty list rather than panicking.
-func TestNilRegistry_ServesNothing(t *testing.T) {
-	var r *Registry
-	if got := r.Dashboards(); got != nil {
-		t.Fatalf("(*Registry)(nil).Dashboards() = %+v, want nil", got)
-	}
-	if _, ok := r.ByID("anything"); ok {
-		t.Fatal("(*Registry)(nil).ByID returned ok=true")
 	}
 }
 
@@ -1381,8 +1210,8 @@ func TestParseDashboardsConfig_RejectsInvalidWidgets(t *testing.T) {
 	if !strings.Contains(err.Error(), `unknown "shape" "counter"`) {
 		t.Errorf("err = %q, want it to name the unknown shape", err.Error())
 	}
-	if !strings.Contains(err.Error(), "DASHBOARDS_CONFIG[0]") {
-		t.Errorf("err = %q, want it to name the offending config index", err.Error())
+	if !strings.Contains(err.Error(), "definitions[0]") {
+		t.Errorf("err = %q, want it to name the offending definition", err.Error())
 	}
 }
 
@@ -1433,7 +1262,7 @@ func TestLoadDir_RejectsDuplicateDefaultForTeamKeysOwnership(t *testing.T) {
 // TestParseDashboardsConfig_RejectsDuplicateDefaultForTeamKeysOwnershipAcrossSharedSource
 // is the regression test for the bug in the fix above (commit faa5265a6):
 // ownership was tracked by l.source, which is fine for LoadDir (one source
-// file per dashboard) but not for the deprecated DASHBOARDS_CONFIG path,
+// file per dashboard) but not for the deprecated untyped path,
 // where ParseDashboardsConfig decodes many distinct dashboard objects out of
 // one JSON payload -- so every dashboard in that payload shares the exact
 // same l.source string. Two different dashboards in that single payload
@@ -1446,191 +1275,11 @@ func TestParseDashboardsConfig_RejectsDuplicateDefaultForTeamKeysOwnershipAcross
 		{"id": "migration-engineer", "displayName": "Migration Engineer", "defaultForTeamKeys": ["customer_onboarding"], "widgets": []}
 	]`)
 	if err == nil {
-		t.Fatal("ParseDashboardsConfig accepted two dashboards (sharing one DASHBOARDS_CONFIG source) claiming the same defaultForTeamKeys entry; expected an error")
+		t.Fatal("ParseDashboardsConfig accepted two dashboards (sharing one source) claiming the same defaultForTeamKeys entry; expected an error")
 	}
 	for _, want := range []string{"migration-engineer", "onboarding-engineer", "customer_onboarding", "defaultForTeamKeys"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %q, want it to contain %q", err.Error(), want)
-		}
-	}
-}
-
-// The committed dashboards.example/ directory is what .env.example's
-// DASHBOARDS_DIR points at, so `cp .env.example .env && go run ./cmd/server`
-// works on a fresh clone (./dashboards is gitignored and a missing directory
-// is fatal). That only holds while the example set actually validates, and
-// every validation rule added here can silently invalidate it -- so load it
-// for real rather than trusting that it still parses.
-func TestLoadDir_ShippedExampleDirectoryIsValid(t *testing.T) {
-	const dir = "../../dashboards.example"
-
-	got, err := LoadDir(dir)
-	if err != nil {
-		t.Fatalf("the committed %s does not load, so a fresh clone cannot start: %v", dir, err)
-	}
-	if len(got) == 0 {
-		t.Fatalf("%s loaded no dashboards", dir)
-	}
-}
-
-// TestLoadDir_SingleFileDashboardUnaffectedByPartOfSupport is the regression
-// check for the "partOf" mechanism: a dashboard with no parts anywhere in the
-// directory must load exactly as it always has.
-func TestLoadDir_SingleFileDashboardUnaffectedByPartOfSupport(t *testing.T) {
-	dir := t.TempDir()
-	writeDefinition(t, dir, "01-cs.json", csDefinition)
-	writeDefinition(t, dir, "02-cre.json", creDefinition)
-
-	got, err := LoadDir(dir)
-	if err != nil {
-		t.Fatalf("LoadDir returned error: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("LoadDir returned %d dashboards, want 2: %+v", len(got), got)
-	}
-	if got[1].ID != "cre-team" || len(got[1].Widgets) != 2 {
-		t.Fatalf("cre-team = %+v; want its usual 2 widgets, untouched by partOf support", got[1])
-	}
-}
-
-// TestLoadDir_MergesPartFilesIntoPrimaryDashboard proves the split
-// mechanism's happy path: a primary file's widgets and a part file's widgets
-// end up concatenated onto one dashboard, and the part file itself
-// contributes no dashboard beyond that.
-func TestLoadDir_MergesPartFilesIntoPrimaryDashboard(t *testing.T) {
-	dir := t.TempDir()
-	writeDefinition(t, dir, "01-primary.json", `{
-	  "id": "cs-overview", "displayName": "CS Overview", "type": "cs",
-	  "widgets": [
-	    {"id": "open-cases", "displayName": "Open Cases", "resourceType": "case", "shape": "count", "gridWidth": 3,
-	     "query": {"filters": [{"field": "state", "op": "in", "values": ["open"]}]}}
-	  ]
-	}`)
-	// Deliberately placed before the primary in lexical order, and under an
-	// unrelated filename, to prove the loader groups by "partOf" rather than
-	// by file adjacency or naming.
-	writeDefinition(t, dir, "00-extra-widgets.json", `{
-	  "partOf": "cs-overview",
-	  "widgets": [
-	    {"id": "closed-cases", "displayName": "Closed Cases", "resourceType": "case", "shape": "count", "gridWidth": 3,
-	     "query": {"filters": [{"field": "state", "op": "in", "values": ["closed"]}]}}
-	  ]
-	}`)
-
-	got, err := LoadDir(dir)
-	if err != nil {
-		t.Fatalf("LoadDir returned error: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("LoadDir returned %d dashboards, want 1 (the part file must not become its own dashboard): %+v", len(got), got)
-	}
-	d := got[0]
-	if d.ID != "cs-overview" {
-		t.Fatalf("dashboard id = %q, want cs-overview", d.ID)
-	}
-	if len(d.Widgets) != 2 {
-		t.Fatalf("cs-overview has %d widgets, want 2 (1 primary + 1 from the part file): %+v", len(d.Widgets), d.Widgets)
-	}
-	ids := map[string]bool{}
-	for _, w := range d.Widgets {
-		ids[w.ID] = true
-	}
-	if !ids["open-cases"] || !ids["closed-cases"] {
-		t.Fatalf("merged widget ids = %v, want both open-cases and closed-cases", ids)
-	}
-}
-
-// TestLoadDir_WidgetIDCollisionAcrossPartsFailsWholeLoad mirrors
-// TestLoadDir_RejectsInvalidWidgets's "duplicate widget id" case, but with
-// the colliding widget split across a primary and its part instead of both
-// living in one file -- the merge happens before validateWidgets runs, so
-// the same check and the same error shape catch it.
-func TestLoadDir_WidgetIDCollisionAcrossPartsFailsWholeLoad(t *testing.T) {
-	dir := t.TempDir()
-	writeDefinition(t, dir, "primary.json", `{
-	  "id": "cs-overview", "displayName": "CS Overview", "type": "cs",
-	  "widgets": [
-	    {"id": "w", "displayName": "W", "resourceType": "case", "shape": "count", "gridWidth": 3,
-	     "query": {"filters": [{"field": "state", "op": "in", "values": ["open"]}]}}
-	  ]
-	}`)
-	writeDefinition(t, dir, "part.json", `{
-	  "partOf": "cs-overview",
-	  "widgets": [
-	    {"id": "w", "displayName": "W dup", "resourceType": "case", "shape": "count", "gridWidth": 3,
-	     "query": {"filters": [{"field": "state", "op": "in", "values": ["closed"]}]}}
-	  ]
-	}`)
-
-	_, err := LoadDir(dir)
-	if err == nil {
-		t.Fatal("LoadDir accepted a widget id colliding across a primary and its part; expected an error")
-	}
-	if !strings.Contains(err.Error(), `duplicate widget id "w"`) {
-		t.Fatalf("err = %q, want it to contain the same duplicate-widget-id message the single-file case uses", err.Error())
-	}
-	if !strings.Contains(err.Error(), filepath.Join(dir, "primary.json")) {
-		t.Fatalf("err = %q, want it to name the primary file the merged widget list belongs to", err.Error())
-	}
-}
-
-// TestLoadDir_OrphanPartOfFailsWholeLoad: a part file naming a dashboard id
-// nothing else defines is not silently dropped -- same fail-loud rule as an
-// unknown preset or section reference elsewhere in this loader.
-func TestLoadDir_OrphanPartOfFailsWholeLoad(t *testing.T) {
-	dir := t.TempDir()
-	writeDefinition(t, dir, "cs.json", csDefinition)
-	writeDefinition(t, dir, "orphan-part.json", `{
-	  "partOf": "does-not-exist",
-	  "widgets": [
-	    {"id": "stray", "displayName": "Stray", "resourceType": "case", "shape": "count", "gridWidth": 3,
-	     "query": {"filters": [{"field": "state", "op": "in", "values": ["open"]}]}}
-	  ]
-	}`)
-
-	_, err := LoadDir(dir)
-	if err == nil {
-		t.Fatal("LoadDir accepted a part file whose partOf matched no loaded dashboard; expected an error")
-	}
-	for _, want := range []string{"orphan-part.json", `"partOf"`, "does-not-exist"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("err = %q, does not mention %q", err.Error(), want)
-		}
-	}
-}
-
-// TestLoadDir_PartFileWithUnexpectedFieldFailsWholeLoad: a part file is only
-// ever read for its "partOf"/"widgets" -- any other embedded Dashboard field
-// (id, displayName, filterPresets, etc) decodes successfully via
-// dashboardFile's embedded Dashboard and then silently vanishes, since
-// dashboardPart never carries it forward. That must be a hard load failure,
-// not a silent drop, the same fail-loud rule TestLoadDir_OrphanPartOfFailsWholeLoad
-// enforces for a mismatched "partOf".
-func TestLoadDir_PartFileWithUnexpectedFieldFailsWholeLoad(t *testing.T) {
-	dir := t.TempDir()
-	writeDefinition(t, dir, "primary.json", `{
-	  "id": "cs-overview", "displayName": "CS Overview", "type": "cs",
-	  "widgets": [
-	    {"id": "open-cases", "displayName": "Open Cases", "resourceType": "case", "shape": "count", "gridWidth": 3,
-	     "query": {"filters": [{"field": "state", "op": "in", "values": ["open"]}]}}
-	  ]
-	}`)
-	writeDefinition(t, dir, "part.json", `{
-	  "partOf": "cs-overview",
-	  "displayName": "This should never take effect",
-	  "widgets": [
-	    {"id": "closed-cases", "displayName": "Closed Cases", "resourceType": "case", "shape": "count", "gridWidth": 3,
-	     "query": {"filters": [{"field": "state", "op": "in", "values": ["closed"]}]}}
-	  ]
-	}`)
-
-	_, err := LoadDir(dir)
-	if err == nil {
-		t.Fatal("LoadDir accepted a part file carrying an unexpected field (\"displayName\"); expected an error")
-	}
-	for _, want := range []string{"part.json", `"partOf"`, "displayName"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("err = %q, does not mention %q", err.Error(), want)
 		}
 	}
 }

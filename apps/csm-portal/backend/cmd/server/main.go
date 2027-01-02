@@ -57,8 +57,6 @@ func main() {
 	loadDotEnv(".env")
 	middleware.ConfigureLogger()
 
-	dashboard.SetActive(loadDashboards())
-
 	// Reference data is resolved once, here, and then only ever read from
 	// memory: the team registry (key <-> display name <-> backing group id <->
 	// platform UUID) and the assignable-role allow-list are both derivable from
@@ -142,6 +140,9 @@ func main() {
 	}
 
 	customerEntityClient := entity.NewCustomerEntityClient(customerEntityCfg)
+
+	// The system dashboards are read from the database through this client.
+	dashboard.SetActive(loadDashboards(customerEntityClient))
 
 	caseHandler := handler.NewCaseHandler(customerEntityClient)
 	// Optional: with the engineering entity service configured, "Raise internal Git issue"
@@ -1182,87 +1183,35 @@ func main() {
 	slog.Info("CSM Portal Backend stopped")
 }
 
-// loadDashboards builds the dashboard registry from configuration, and exits
-// the process on any failure. Every failure mode here is a misconfigured
-// deploy, and the alternative — starting up with dashboards silently missing
-// — is exactly the class of quiet failure this codebase keeps getting bitten
-// by. It is deliberately fatal even though no other endpoint depends on the
-// registry.
+// loadDashboards builds the registry the dashboards API serves.
 //
-// Configuration, in precedence order:
+// The dashboards themselves are rows in the database, read through the entity
+// service at request time; nothing is read or written here, so this backend
+// starts with no dashboard settings at all. Only the two shared catalogues the
+// dashboard builder lists come from files, read once:
 //
-//	DASHBOARDS_DIR         a directory of per-dashboard *.json files. Preferred.
-//	DASHBOARDS_CONFIG      DEPRECATED single-variable JSON array. Used only
-//	                       when DASHBOARDS_DIR is unset.
-//	DASHBOARDS_HOT_RELOAD  Any strconv.ParseBool-true value (1, t, T, TRUE,
-//	                       true, True) re-reads DASHBOARDS_DIR on every request
-//	                       instead of serving the startup snapshot, so editing
-//	                       a definition needs no restart. Local development
-//	                       only; the default (unset/false) does the startup
-//	                       read once and never touches the disk again. A
-//	                       non-empty unparseable value warns and is false.
-//	DASHBOARD_PRESETS_FILE a JSON file of presetKey -> literal filter fragment
-//	                       ({"field":...,"op":...,"values":...}), shared
-//	                       across every dashboard in DASHBOARDS_DIR (a
-//	                       dashboard's own top-level "filterPresets" shadows a
-//	                       same-named entry here). Only consulted on the
-//	                       DASHBOARDS_DIR path — the deprecated
-//	                       DASHBOARDS_CONFIG path has no directory of its own
-//	                       to keep a presets file alongside. Unset is legal
-//	                       and means no shared presets, same as unset
-//	                       DASHBOARDS_DIR itself.
+//	DASHBOARD_PRESETS_FILE  a JSON file of presetKey -> literal filter
+//	                        fragment ({"field":...,"op":...,"values":...}).
 //	DASHBOARD_SECTIONS_FILE a JSON file of sectionKey -> {"displayName",
-//	                       "widgets": [...]}, the shared, reusable widget
-//	                       sections a dashboard pulls in by name with
-//	                       "includeSections" so a section like "My Work" is
-//	                       authored once instead of copy-pasted per
-//	                       dashboard. Same scope rules as
-//	                       DASHBOARD_PRESETS_FILE: DASHBOARDS_DIR path only,
-//	                       unset is legal and means no shared sections.
+//	                        "widgets": [...]}.
 //
-// Neither DASHBOARDS_DIR nor DASHBOARDS_CONFIG set is legal and yields no
-// dashboards: a deployment that has not configured any must still start and
-// serve every other endpoint.
-func loadDashboards() *dashboard.Registry {
-	dir := strings.TrimSpace(os.Getenv("DASHBOARDS_DIR"))
-	if dir == "" {
-		dashboards, err := dashboard.ParseDashboardsConfig(os.Getenv("DASHBOARDS_CONFIG"))
-		if err != nil {
-			slog.Error("invalid DASHBOARDS_CONFIG", "err", err)
-			os.Exit(1)
+// Both are optional. A configured file that is unreadable or invalid is a
+// misconfigured deploy and fatal.
+func loadDashboards(store dashboard.Store) *dashboard.Registry {
+	for _, name := range []string{"DASHBOARDS_DIR", "DASHBOARDS_CONFIG", "DASHBOARDS_HOT_RELOAD"} {
+		if os.Getenv(name) != "" {
+			slog.Warn("this variable is no longer read: dashboards are served from the database", "variable", name)
 		}
-		return dashboard.NewStaticRegistry(dashboards)
 	}
 
 	presetsFile := strings.TrimSpace(os.Getenv("DASHBOARD_PRESETS_FILE"))
 	sectionsFile := strings.TrimSpace(os.Getenv("DASHBOARD_SECTIONS_FILE"))
-
-	// ParseBool rather than a "true" string compare: the latter silently reads
-	// 1, yes and on as OFF, and never reports a typo at all -- the operator
-	// sets the variable, sees no hot reload and no log line, and has nothing to
-	// go on. Unparseable is a warning, not fatal: hot reload is a local-dev
-	// convenience, and refusing to boot over it would be worse than defaulting
-	// to the safe (off) value.
-	hotReload := false
-	if raw := strings.TrimSpace(os.Getenv("DASHBOARDS_HOT_RELOAD")); raw != "" {
-		parsed, err := strconv.ParseBool(raw)
-		if err != nil {
-			slog.Warn("DASHBOARDS_HOT_RELOAD is not a boolean; treating it as false",
-				"value", raw, "expected", "1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False")
-		}
-		hotReload = parsed
-	}
-	registry, err := dashboard.NewDirRegistry(dir, hotReload, presetsFile, sectionsFile)
+	presets, sections, err := dashboard.LoadCatalogues(presetsFile, sectionsFile)
 	if err != nil {
-		slog.Error("invalid dashboard definitions", "dir", dir, "presetsFile", presetsFile, "sectionsFile", sectionsFile, "err", err)
+		slog.Error("invalid dashboard catalogues", "presetsFile", presetsFile, "sectionsFile", sectionsFile, "err", err)
 		os.Exit(1)
 	}
-	if hotReload {
-		slog.Warn("DASHBOARDS_HOT_RELOAD is on: dashboard definitions are re-read from disk on every request. Intended for local development only",
-			"dir", dir)
-	}
-	slog.Info("loaded dashboard definitions", "dir", dir, "presetsFile", presetsFile, "count", len(registry.Dashboards()), "hotReload", hotReload)
-	return registry
+	return dashboard.NewSystemRegistry(store, presets, sections)
 }
 
 // loadDirectory resolves the reference catalogues from environment

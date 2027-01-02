@@ -3685,6 +3685,89 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /system-dashboards:
+    get:
+      summary: "List the system dashboards."
+      description: "Postgres-only and read-only. System dashboards belong to nobody; their rows are written with SQL. Service to service: only the CSM portal backend's own client credential (x-jwt-assertion) is admitted, with no x-user-id-token needed. Never lists a user's saved dashboard."
+      operationId: listSystemDashboards
+      responses:
+        "200":
+          description: "Every system dashboard with its definition, ordered by key; an empty list when there are none."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemDashboardList'
+        "403":
+          description: "Forbidden: the caller is not the CSM portal backend."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: "No verified caller identity on the request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /system-dashboards/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: "The system dashboard's stable key: 1 to 255 letters, digits, dots, underscores or hyphens, starting with a letter or digit."
+        schema:
+          type: string
+          maxLength: 255
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+    get:
+      summary: "Get one system dashboard."
+      description: "Postgres-only. Service to service: only the CSM portal backend's own client credential is admitted."
+      operationId: getSystemDashboard
+      responses:
+        "200":
+          description: "The system dashboard, with its definition."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemDashboard'
+        "400":
+          description: "Bad request: the key is not a valid system dashboard key."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Forbidden: the caller is not the CSM portal backend."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: "Not found: there is no system dashboard with that key."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: "Internal server error."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: "No verified caller identity on the request."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /users/me/dashboards:
     get:
       summary: List the caller's saved custom dashboards.
@@ -36277,6 +36360,39 @@ components:
         updatedOn:
           type: string
           format: date-time
+    SystemDashboard:
+      type: object
+      additionalProperties: false
+      required: [id, systemKey, isSystem, name, definition, createdOn, updatedOn]
+      properties:
+        id:
+          type: string
+          format: uuid
+        systemKey:
+          type: string
+        isSystem:
+          type: boolean
+          description: "Always true."
+        name:
+          type: string
+        definition:
+          type: string
+          description: "The dashboard JSON as text. Validated by the CSM portal backend; not parsed here."
+        createdOn:
+          type: string
+          format: date-time
+        updatedOn:
+          type: string
+          format: date-time
+    SystemDashboardList:
+      type: object
+      additionalProperties: false
+      required: [dashboards]
+      properties:
+        dashboards:
+          type: array
+          items:
+            $ref: '#/components/schemas/SystemDashboard'
     CustomDashboardSummary:
       type: object
       required: [id, name, createdOn, updatedOn]

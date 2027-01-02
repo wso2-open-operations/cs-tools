@@ -1,10 +1,9 @@
 # Environment
 .env
 
-# Live dashboard definitions (DASHBOARDS_DIR). Deployment configuration in the
-# same class as .env: environment-coupled (widget criteria reference record ids
-# that differ per environment) and organisation-specific. dashboards.example/ is
-# the committed, sanitised copy of the schema.
+# Local copies of dashboard definitions. Environment-coupled (widget criteria
+# reference record ids that differ per environment) and organisation-specific,
+# so never committed.
 /dashboards/
 
 # Build output

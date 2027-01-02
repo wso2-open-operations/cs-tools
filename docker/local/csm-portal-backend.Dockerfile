@@ -41,10 +41,6 @@ RUN apk add --no-cache ca-certificates
 WORKDIR /app
 
 COPY --from=builder /out/csm-portal-backend ./csm-portal-backend
-# Default DASHBOARDS_DIR (see .env.example) -- required at startup, not
-# just a fixture, so it has to ship in the image, not only the builder
-# stage's source checkout.
-COPY dashboards.example ./dashboards.example
 
 RUN adduser \
     --disabled-password \
@@ -53,8 +49,7 @@ RUN adduser \
     --shell "/sbin/nologin" \
     --no-create-home \
     --uid 10102 \
-    "csmdev" \
-  && chown -R csmdev:csmdev ./dashboards.example
+    "csmdev"
 
 USER 10102
 

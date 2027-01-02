@@ -5924,14 +5924,13 @@ paths:
     get:
       summary: List available dashboards.
       description: >
-        Returns every dashboard registered in the config-driven pilot: its
-        id, display name, and whether it is the default dashboard. This is a
-        registry loaded at startup from a directory of per-dashboard JSON
-        files (one file per dashboard, its filename irrelevant), held in
-        memory; not user-configurable at runtime. A dashboard marked
-        restricted in its definition is silently left out of this list for a
-        caller who is not a CS engineer or admin — the request still
-        succeeds, just with a shorter list.
+        Returns every system dashboard stored in the database: its id, display
+        name, and whether it is the default dashboard, ordered by display name
+        then id. Not user-configurable through this API. The list is cached for
+        a few seconds. A dashboard marked restricted in its definition is
+        silently left out of this list for a caller who is not a CS engineer or
+        admin — the request still succeeds, just with a shorter list. A failed
+        read of the database is an error, never an empty list.
       operationId: getDashboards
       responses:
         "200":
@@ -5972,20 +5971,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "The stored dashboards could not be read. Retry later."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
 
   /dashboards/filter-presets:
     get:
       summary: List the shared filter presets a dashboard definition may reference.
       description: >
         Returns the deployment's shared filter-preset catalogue: each preset's
-        name and the single filter predicate it stands for. A dashboard
-        definition references a preset by name instead of repeating the
-        predicate, and the registry expands every reference at load time, so a
-        dashboard returned by GET /dashboards/{dashboardId} never contains a
-        preset reference. This endpoint exists so an authoring tool can offer
-        the names that may be referenced, and show what each one means. A
-        deployment with no preset catalogue configured returns an empty array,
-        not an error.
+        name and the single filter predicate it stands for, as read at startup
+        from DASHBOARD_PRESETS_FILE. Stored system dashboards are already
+        expanded, so a dashboard returned by GET /dashboards/{dashboardId}
+        never contains a preset reference. This endpoint exists so an authoring
+        tool can offer the names and show what each one means. A deployment
+        with no preset catalogue configured returns an empty array, not an
+        error.
       operationId: getDashboardFilterPresets
       responses:
         "200":
@@ -6029,18 +6033,16 @@ paths:
 
   /dashboards/sections:
     get:
-      summary: List the shared reusable sections a dashboard definition may include.
+      summary: List the shared reusable sections.
       description: >
         Returns the deployment's shared section catalogue: each section's name,
-        the heading its widgets are grouped under, and its widget run. A
-        dashboard definition pulls a section in by name rather than repeating
-        its widgets, and the registry expands every include at load time.
-        Unlike a dashboard's widgets, the widgets returned here are as
-        authored: filter-preset references are NOT expanded and no implied
-        type filter has been injected, because a section is not loaded through
-        a dashboard's own resolution pipeline on its own. They are therefore
-        for authoring, not for use as search criteria. A deployment with no
-        section catalogue configured returns an empty array, not an error.
+        the heading its widgets are grouped under, and its widget run, as read
+        at startup from DASHBOARD_SECTIONS_FILE. Stored system dashboards
+        already carry their widgets written out. The widgets returned here are
+        as authored: filter-preset references are NOT expanded and no implied
+        type filter has been injected. They are therefore for authoring, not
+        for use as search criteria. A deployment with no section catalogue
+        configured returns an empty array, not an error.
       operationId: getDashboardSections
       responses:
         "200":
@@ -6091,12 +6093,10 @@ paths:
         criteria to run against that widget's own resourceType search
         endpoint (POST /{resourceType}s/search). The caller resolves each
         widget's own data by issuing that search itself; this endpoint does
-        not read any resource data. This is a config-driven pilot: widget
-        templates are a registry loaded at startup from a directory of
-        per-dashboard JSON files, held in memory; not user-configurable at
-        runtime. A dashboard marked restricted in its definition returns 403
-        for a caller who is not a CS engineer or admin, even with a
-        correct id.
+        not read any resource data. Dashboards are the system dashboards stored
+        in the database; not user-configurable through this API. A dashboard
+        marked restricted in its definition returns 403 for a caller who is not
+        a CS engineer or admin, even with a correct id.
       operationId: getDashboardDetail
       parameters:
         - name: dashboardId
@@ -6138,6 +6138,12 @@ paths:
                 $ref: '#/components/schemas/ErrorPayload'
         "500":
           description: InternalServerError
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorPayload'
+        "503":
+          description: "The stored dashboards could not be read. Retry later."
           content:
             application/json:
               schema:

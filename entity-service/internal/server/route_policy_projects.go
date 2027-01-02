@@ -118,6 +118,8 @@ var routePoliciesProjects = routePolicyTable{
 	"POST /users/by-ids":                                        {Policy: PolicyUnclassified},
 	"GET /users/me":                                             {Policy: PolicyUnclassified},
 	"PATCH /users/me":                                           {Policy: PolicyUnclassified},
+	"GET /system-dashboards":                                    {Policy: PolicyServiceChecked, Note: "systemDashboardService.requireCSMPortalBackendCaller in systemDashboardService.List"},
+	"GET /system-dashboards/{key}":                              {Policy: PolicyServiceChecked, Note: "systemDashboardService.requireCSMPortalBackendCaller in systemDashboardService.Get"},
 	"GET /users/me/dashboards":                                  {Policy: PolicyServiceChecked, Note: "customDashboardService.currentUserID resolves the calling user from the user token; the repository call is keyed by that user id"},
 	"DELETE /users/me/dashboards/{id}":                          {Policy: PolicyServiceChecked, Note: "customDashboardService.currentUserID resolves the calling user from the user token; the repository call is keyed by that user id"},
 	"GET /users/me/dashboards/{id}":                             {Policy: PolicyServiceChecked, Note: "customDashboardService.currentUserID resolves the calling user from the user token; the repository call is keyed by that user id"},

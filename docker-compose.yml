@@ -415,7 +415,6 @@ services:
       AUTH_SALES_SOLUTIONS_ROLES: cs_sales_solutions
       CORS_ALLOWED_ORIGINS: http://localhost:3001
       PORT: "8080"
-      DASHBOARDS_DIR: ./dashboards.example
       # Dashboard generation: the model calls are made by
       # csm-ai-integration-service below; this backend holds no model client.
       CSM_AI_INTEGRATION_SERVICE_BASE_URL: http://csm-ai-integration-service:8080

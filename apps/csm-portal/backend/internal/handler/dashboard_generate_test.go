@@ -67,7 +67,7 @@ func withGenerateSample(t *testing.T) {
 			},
 		},
 	}
-	dashboards := append(append([]dashboard.Dashboard(nil), dashboard.All()...), sample)
+	dashboards := append(append([]dashboard.Dashboard(nil), activeDashboards()...), sample)
 	dashboard.SetActive(dashboard.NewStaticRegistry(dashboards))
 }
 

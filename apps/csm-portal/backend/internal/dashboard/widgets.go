@@ -17,16 +17,14 @@
 // Package dashboard holds the pilot's config-driven dashboard widget
 // templates. Each widget resolves to a search against that ResourceType's own
 // /search endpoint (every resource's search payload shape is
-// {filters: {...}, pagination: {...}}) — there is no generic filter DSL and
-// no database backing this; the registry itself is loaded at process startup
-// from a directory of per-dashboard JSON files (DASHBOARDS_DIR — see LoadDir
-// and Registry in registry.go), or from the deprecated DASHBOARDS_CONFIG
-// environment variable when no directory is set (see ParseDashboardsConfig).
-// Both are wired up in cmd/server/main.go.
+// {filters: {...}, pagination: {...}}) — there is no generic filter DSL. The
+// system dashboards are rows in the database, read through the entity service
+// (see stored.go).
 package dashboard
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -420,13 +418,12 @@ type WidgetTemplate struct {
 }
 
 // UnmarshalJSON decodes a WidgetTemplate, accepting both the current "query"
-// key and the deprecated "filters" key it replaced. Deployed environments
-// carry DASHBOARDS_CONFIG in an env var, so a rename here is not atomic with
-// a config rollout — and encoding/json silently leaves an unknown key's field
-// at its zero value, which would give every widget a nil Query and render 0
-// everywhere with no error at all. See migrateLegacyWidgetKeys, which does
-// the actual move plus the deprecation warning (it has the dashboard/widget
-// ids this method does not).
+// key and the deprecated "filters" key it replaced. Stored and saved
+// definitions may predate the rename — and encoding/json silently leaves an
+// unknown key's field at its zero value, which would give every widget a nil
+// Query and render 0 everywhere with no error at all. See
+// migrateLegacyWidgetKeys, which does the actual move plus the deprecation
+// warning (it has the dashboard/widget ids this method does not).
 func (w *WidgetTemplate) UnmarshalJSON(data []byte) error {
 	type alias WidgetTemplate
 	var raw struct {
@@ -475,20 +472,10 @@ type Dashboard struct {
 	IsTeamBased bool             `json:"isTeamBased"`
 	Widgets     []WidgetTemplate `json:"widgets"`
 
-	// IncludeSections pulls in shared, reusable runs of widgets by name --
-	// a section like "My Work" authored once in DASHBOARD_SECTIONS_FILE and
-	// shared by every dashboard that needs it, instead of copy-pasted per
-	// dashboard. Each entry names a section and carries the per-dashboard
-	// adjustments (id prefix, heading override, extra scoping filters, and
-	// whether it leads or trails this dashboard's own widgets) that let one
-	// definition serve dashboards that are not identical -- see
-	// SectionInclude and expandIncludedSections.
-	//
-	// Expanded into literal Widgets once, at load time, before every other
-	// step of the pipeline, and cleared to nil afterwards: nothing
-	// downstream (validation, the handler, the frontend) ever sees a
-	// section reference, only the widgets it stood for.
-	IncludeSections []SectionInclude `json:"includeSections,omitempty"`
+	// IncludeSections is the shorthand a definition file used to pull in a
+	// shared section. Nothing expands it any more: a definition that still
+	// carries it is rejected (see validate), so it is never served half built.
+	IncludeSections []json.RawMessage `json:"includeSections,omitempty"`
 
 	// DefaultForTeamKeys lists team registry keys (BeTeam.id on the
 	// frontend, the values in this deployment's team registry -- not a
@@ -507,61 +494,16 @@ type Dashboard struct {
 	// filter fragment ({"field":...,"op":...,"values":...}), the
 	// dashboard-local half of the preset mechanism (see
 	// resolveDashboardFilterPresets and DASHBOARD_PRESETS_FILE's shared
-	// half in registry.go). Referenced from anywhere a literal filter
+	// half). Referenced from anywhere a literal filter
 	// object can appear in this dashboard's own widgets/slices --
 	// query.filters, an anyOf branch's filters, or a PieSlice's own
 	// query.filters -- via {"preset": "presetKey"}. A dashboard-local
 	// preset shadows a same-named shared one. Every reference is expanded
-	// into its fragment's literal form once, at directory-load time, so
+	// into its fragment's literal form once, when the definition is decoded, so
 	// nothing downstream (including the frontend and the entity service)
 	// ever sees "filterPresets" or a {"preset": ...} reference: this field
 	// is cleared to nil once resolution has run (see finalize).
 	FilterPresets map[string]map[string]any `json:"filterPresets,omitempty"`
-}
-
-// ParseDashboardsConfig decodes DASHBOARDS_CONFIG, a JSON array of Dashboard
-// objects (see the Dashboard and WidgetTemplate json tags for the expected
-// shape).
-//
-// DASHBOARDS_CONFIG is DEPRECATED in favour of DASHBOARDS_DIR (see LoadDir),
-// and is honoured only when no directory is configured. Cramming every
-// dashboard into one environment variable makes a definition unreviewable in
-// a diff and gives an error nothing to name; a directory of per-dashboard
-// files gives both back.
-//
-// An empty value yields no dashboards and no error — a deployment with
-// neither setting must still start. Anything else that fails is an error the
-// caller is expected to make fatal: this used to log and return nil, which
-// meant one stray character silently emptied every dashboard in the product
-// with a single log line to show for it.
-//
-// Cross-field validation is the same as the directory loader's, except that
-// "type" is not required here: values already deployed in this variable
-// predate the field. A definition without one gets a warning and is simply
-// invisible to automatic dashboard selection.
-func ParseDashboardsConfig(raw string) ([]Dashboard, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	slog.Warn("DASHBOARDS_CONFIG is deprecated; move each dashboard into its own JSON file and set DASHBOARDS_DIR instead")
-
-	var dashboards []Dashboard
-	if err := json.Unmarshal([]byte(raw), &dashboards); err != nil {
-		return nil, fmt.Errorf("DASHBOARDS_CONFIG: parse: %w", err)
-	}
-
-	loaded := make([]sourced, 0, len(dashboards))
-	for i, d := range dashboards {
-		loaded = append(loaded, sourced{dashboard: d, source: fmt.Sprintf("DASHBOARDS_CONFIG[%d]", i)})
-	}
-	// The deprecated single-variable path has no directory and therefore
-	// neither a DASHBOARD_PRESETS_FILE nor a DASHBOARD_SECTIONS_FILE of its
-	// own to read here — nil shared presets, so only a dashboard's own
-	// "filterPresets" (if any) can resolve a {"preset": ...} reference on
-	// this path, and nil shared sections, so an "includeSections" reference
-	// on this path always fails loud with the unknown key named rather than
-	// expanding to nothing.
-	return finalize(loaded, false, nil, nil)
 }
 
 // migrateLegacyWidgetKeys upgrades one pre-rename dashboard definition in
@@ -575,10 +517,8 @@ func ParseDashboardsConfig(raw string) ([]Dashboard, error) {
 // The new key always wins when both are present. Nothing here interprets
 // filter contents beyond these two renames.
 //
-// Both loaders run this, so no warning names a configuration mechanism: source
-// is the sourced.source of the definition being migrated -- a DASHBOARDS_DIR
-// file path or a DASHBOARDS_CONFIG[i] index -- and it is logged so an operator
-// is pointed at the file they actually have to edit.
+// source is the sourced.source of the definition being migrated; it is logged
+// so an operator is pointed at the definition they actually have to edit.
 func migrateLegacyWidgetKeys(d *Dashboard, source string) {
 	for wi := range d.Widgets {
 		w := &d.Widgets[wi]
@@ -797,6 +737,10 @@ func isImpliedTypeFilter(entry any, resourceType ResourceType) bool {
 	return ok && len(values) == 1 && values[0] == string(resourceType)
 }
 
+// errUnknownPreset marks a {"preset": ...} reference to a name that is not
+// defined.
+var errUnknownPreset = errors.New("unknown filter preset")
+
 // isPresetRef reports whether m is a filter-preset reference, the
 // {"preset": "presetKey"} shape a literal filter object ({"field":
 // ...,"op":...,"values":...}) may be replaced with wherever one is legal
@@ -825,7 +769,7 @@ func resolvePresetRef(m map[string]any, presets map[string]map[string]any, ctx s
 	}
 	fragment, ok := presets[key]
 	if !ok {
-		return nil, fmt.Errorf("%s: references unknown filter preset %q; define it in this dashboard's own \"filterPresets\" or in the shared DASHBOARD_PRESETS_FILE", ctx, key)
+		return nil, fmt.Errorf("%s: references %w %q; define it in this dashboard's own \"filterPresets\" or write the filter out", ctx, errUnknownPreset, key)
 	}
 	out := make(map[string]any, len(fragment))
 	for k, v := range fragment {

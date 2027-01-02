@@ -164,3 +164,26 @@ type SharedCustomDashboard struct {
 	SharedOn      time.Time                     `json:"sharedOn"`
 	UpdatedOn     time.Time                     `json:"updatedOn"`
 }
+
+// MaxSystemDashboardKeyLength is the limit migration 0294 puts on a system
+// dashboard's key, in characters.
+const MaxSystemDashboardKeyLength = 255
+
+// SystemDashboard is a dashboard shipped with the product (migration 0294),
+// kept in custom_dashboard with no owner. Key is its stable identity.
+// Definition is opaque text, as in CustomDashboard. Rows are written by an
+// operator; this service only reads them.
+type SystemDashboard struct {
+	ID         string    `json:"id"`
+	SystemKey  string    `json:"systemKey"`
+	IsSystem   bool      `json:"isSystem"`
+	Name       string    `json:"name"`
+	Definition string    `json:"definition"`
+	CreatedOn  time.Time `json:"createdOn"`
+	UpdatedOn  time.Time `json:"updatedOn"`
+}
+
+// SystemDashboardList is the body of GET /system-dashboards.
+type SystemDashboardList struct {
+	Dashboards []SystemDashboard `json:"dashboards"`
+}
