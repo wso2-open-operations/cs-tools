@@ -3061,21 +3061,6 @@ const caseSearchJoins = `LEFT JOIN "case" c ON c.id = wi.id
 		 LEFT JOIN work_item pw ON pw.id = wi.parent_id
 		 LEFT JOIN work_item rc_wi ON rc_wi.id = c.related_case_id`
 
-// resolvedOnLookupWindow is how far back a resolvedOn lower bound may reach and
-// still be rendered as an id lookup.
-const resolvedOnLookupWindow = 366 * 24 * time.Hour
-
-// resolvedOnLowerBoundClause renders the resolvedOn lower bound. A recent bound
-// matches few cases, so their ids are looked up first (as in
-// caseLikeStateLookupClause) instead of probing "case" for every work item. A
-// wide window is faster as a filter on the join.
-func resolvedOnLowerBoundClause(start, now time.Time, placeholder string) string {
-	if start.Before(now.Add(-resolvedOnLookupWindow)) {
-		return "c.resolved_on >= " + placeholder
-	}
-	return `wi.id = ANY(ARRAY(SELECT id FROM "case" WHERE resolved_on >= ` + placeholder + `))`
-}
-
 // buildCaseSearchWhere renders the WHERE clause (and its bound arguments) shared by
 // SearchCases and AggregateCases. It expects the joins in caseSearchJoins.
 func buildCaseSearchWhere(req domain.SearchCasesRequest, scope SearchScope) (string, []any, int, error) {
@@ -3205,7 +3190,7 @@ func buildCaseSearchWhere(req domain.SearchCasesRequest, scope SearchScope) (str
 	// resolvedOn: "case".resolved_on (migration 0023). Case-only (closedOn above
 	// reads the own-type extension table; this one has not been widened).
 	if req.Parsed.ResolvedStartDate != nil {
-		where += " AND " + resolvedOnLowerBoundClause(*req.Parsed.ResolvedStartDate, time.Now(), fmt.Sprintf("$%d", argIdx))
+		where += fmt.Sprintf(" AND c.resolved_on >= $%d", argIdx)
 		filterArgs = append(filterArgs, req.Parsed.ResolvedStartDate)
 		argIdx++
 	}
