@@ -6033,7 +6033,7 @@ paths:
 
   /dashboards/sections:
     get:
-      summary: List the shared reusable sections.
+      summary: "List the shared reusable sections."
       description: >
         Returns the deployment's shared section catalogue: each section's name,
         the heading its widgets are grouped under, and its widget run, as read

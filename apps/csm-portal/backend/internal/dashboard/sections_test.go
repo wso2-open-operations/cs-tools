@@ -232,3 +232,13 @@ func TestLoadCatalogues_ShippedSampleIsValid(t *testing.T) {
 		t.Fatalf("LoadCatalogues = %d sections, %v", len(sections), err)
 	}
 }
+
+func TestValidateSharedSections_ChecksAWidgetThatNamesAnUndefinedPreset(t *testing.T) {
+	sections := map[string]SharedSection{"mine": {DisplayName: "Mine", Widgets: []WidgetTemplate{{
+		ID: "w", DisplayName: "W", ResourceType: "case", Shape: "count", GridWidth: 99,
+		Query: map[string]any{"filters": []any{map[string]any{"preset": "dashboardLocal"}}},
+	}}}}
+	if err := validateSharedSections(sections, nil, "sections.json"); err == nil {
+		t.Fatal("expected the invalid grid width to be rejected")
+	}
+}

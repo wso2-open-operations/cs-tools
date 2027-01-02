@@ -18,7 +18,6 @@ package dashboard
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -119,7 +118,8 @@ func LoadSharedSections(path string) (map[string]SharedSection, error) {
 //
 // A preset name the shared file does not define is only warned about: a
 // section may rely on a preset a dashboard defines for itself, and stored
-// dashboards are not read here, so there is no telling it from a typo.
+// dashboards are not read here, so there is no telling it from a typo. The
+// rest of the section is still checked, without those entries.
 //
 // Sections are visited in sorted order so a file with more than one broken
 // section always reports the same one first.
@@ -136,12 +136,13 @@ func validateSharedSections(sections map[string]SharedSection, presets map[strin
 		for _, w := range section.Widgets {
 			probe.Widgets = append(probe.Widgets, copyWidget(w))
 		}
-		if err := resolveDashboardFilterPresets(&probe, presets, path); err != nil {
-			if errors.Is(err, errUnknownPreset) {
-				slog.Warn("dashboard sections: a section references a preset the shared presets file does not define",
-					"path", path, "section", name, "err", err)
-				continue
+		for _, w := range probe.Widgets {
+			dropUndefinedPresets(w.Query, presets, path, name)
+			for _, slice := range w.Slices {
+				dropUndefinedPresets(slice.Query, presets, path, name)
 			}
+		}
+		if err := resolveDashboardFilterPresets(&probe, presets, path); err != nil {
 			return fmt.Errorf("dashboard sections: %s: section %q is invalid: %w", path, name, err)
 		}
 		if err := validateWidgets(probe, path); err != nil {
@@ -149,6 +150,39 @@ func validateSharedSections(sections map[string]SharedSection, presets map[strin
 		}
 	}
 	return nil
+}
+
+// dropUndefinedPresets removes from query every {"preset": name} entry whose
+// name presets does not define, warning about each. It edits query in place.
+func dropUndefinedPresets(query map[string]any, presets map[string]map[string]any, path, section string) {
+	drop := func(holder map[string]any) {
+		filters, ok := holder["filters"].([]any)
+		if !ok {
+			return
+		}
+		kept := make([]any, 0, len(filters))
+		for _, f := range filters {
+			if m, ok := f.(map[string]any); ok && len(m) == 1 {
+				if key, ok := m["preset"].(string); ok && strings.TrimSpace(key) != "" {
+					if _, defined := presets[key]; !defined {
+						slog.Warn("dashboard sections: a section references a preset the shared presets file does not define",
+							"path", path, "section", section, "preset", key)
+						continue
+					}
+				}
+			}
+			kept = append(kept, f)
+		}
+		holder["filters"] = kept
+	}
+	drop(query)
+	if anyOf, ok := query["anyOf"].([]any); ok {
+		for _, branch := range anyOf {
+			if m, ok := branch.(map[string]any); ok {
+				drop(m)
+			}
+		}
+	}
 }
 
 // copyWidget returns a deep copy of w: the WidgetTemplate itself is copied

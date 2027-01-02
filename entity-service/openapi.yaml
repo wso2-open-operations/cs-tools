@@ -3697,6 +3697,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SystemDashboardList'
+        "401":
+          description: "Unauthorized: a supplied token is invalid."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "403":
           description: "Forbidden: the caller is not the CSM portal backend."
           content:
@@ -3739,6 +3745,12 @@ paths:
                 $ref: '#/components/schemas/SystemDashboard'
         "400":
           description: "Bad request: the key is not a valid system dashboard key."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: "Unauthorized: a supplied token is invalid."
           content:
             application/json:
               schema:
