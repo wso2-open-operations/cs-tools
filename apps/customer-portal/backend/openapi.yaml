@@ -7228,8 +7228,8 @@ components:
             True only for an internal user outside AUTH_INTERNAL_WRITE_GROUPS who
             owns an account (is the customer success manager, technical owner,
             secondary technical owner, account manager or renewal account manager
-            of any account). They see every project and may change nothing; the
-            webapp hides its write actions. False for everyone else.
+            of any account). They see the projects of those accounts and may change
+            nothing there; the webapp hides its write actions. False for everyone else.
         contactProjectIds:
           type: array
           items:

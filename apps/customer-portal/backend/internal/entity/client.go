@@ -65,8 +65,8 @@ const scopeToMembershipsKey ctxKey = "x-scope-to-memberships"
 const viewAllReadOnlyKey ctxKey = "x-view-all-read-only"
 
 // viewAllReadOnlyHeader asks entity-service to show an internal user outside
-// the staff groups every project, read only, when the data says they own an
-// account (it decides, not this header). entity-service honours it only from
+// the staff groups the projects of the accounts they own, read only, when the
+// data says they own an account (it decides, not this header). entity-service honours it only from
 // this backend's own client id, and scopeToMembershipsHeader wins when both are
 // sent, so a request that must narrow (the My projects filter) still does.
 const viewAllReadOnlyHeader = "x-view-all-read-only"

@@ -58,7 +58,7 @@ type GetUserMeResponse struct {
 	// keeps it too. Never shown to the frontend directly.
 	UserType string `json:"userType,omitempty"`
 	// OwnsAccounts is true for an internal user named in an owner column of an
-	// account: the portal shows them every project, read only.
+	// account: the portal shows them the projects of those accounts, read only.
 	OwnsAccounts bool     `json:"ownsAccounts,omitempty"`
 	Roles        []string `json:"roles"`
 }

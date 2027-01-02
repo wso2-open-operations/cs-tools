@@ -25,7 +25,7 @@ import (
 )
 
 // refuseReadOnlyOwner answers 403 and returns true when the caller is an
-// account owner viewing every project read only. Entity-service refuses their
+// account owner viewing their owned projects read only. Entity-service refuses their
 // writes itself, but a write served by another upstream (the registry, the
 // product-consumption service) never reaches it, so those handlers call this
 // first. Customers and staff are untouched.

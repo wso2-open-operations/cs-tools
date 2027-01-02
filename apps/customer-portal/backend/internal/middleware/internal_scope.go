@@ -63,7 +63,7 @@ func ScopeInternalNonStaff(resolver RoleResolver) func(http.Handler) http.Handle
 			}
 			switch {
 			case nonStaff && err == nil && ownsAccounts(r.Context(), resolver):
-				// An account owner sees every project, read only. entity-service
+				// An account owner sees their owned projects, read only. entity-service
 				// checks the ownership itself, and the My projects filter still
 				// narrows because the memberships header wins over this one.
 				r = r.WithContext(entity.WithViewAllReadOnly(r.Context()))

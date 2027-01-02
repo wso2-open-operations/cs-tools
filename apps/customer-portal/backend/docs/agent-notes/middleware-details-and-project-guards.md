@@ -96,10 +96,10 @@ and the field left empty). It is always present for an internal user, as `[]` wh
 five owner columns of `account` (customer success manager, technical owner, secondary technical owner, account manager,
 renewal account manager), which entity-service reports as `ownsAccounts` on `GET /users/me` (cached with the roles).
 `ScopeInternalNonStaff` then sends `x-view-all-read-only: true` instead of `x-scope-to-memberships`, and entity-service
-(which re-checks ownership in the data) gives them every project for reads; a write is resolved as a customer of their contact projects (allowed there, refused
+(which re-checks ownership in the data) gives them the projects of the accounts they own, plus their contact projects, for reads (never another account's project); a write is resolved as a customer of their contact projects (allowed there, refused
 elsewhere), except the registry and product-consumption writes below, which are refused for them everywhere; their own `PATCH /users/me` still works (the backend drops the header for it). The
 memberships header wins when both are sent, so "My projects" still narrows. `canViewAllProjects` is true for staff (in
-the write groups) and for an account owner: the webapp then offers "My projects" / "All projects". "My projects" sends `filters.scope: "mine"` on
+the write groups) and for an account owner: the webapp then offers "My projects" / "All projects" ("Owned projects" for an owner). "My projects" sends `filters.scope: "mine"` on
 `POST /projects/search` and `POST /search` (projects and cases); `handler.scopedByFilter` turns that into the
 same `x-scope-to-memberships` marker, so it can only narrow, whoever sends it. Any other value is a 400.
 

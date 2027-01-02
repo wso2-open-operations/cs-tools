@@ -36,8 +36,8 @@ type UserMeResponse struct {
 	PhoneNumber            *string  `json:"phoneNumber,omitempty"`
 	LastPasswordUpdateTime *string  `json:"lastPasswordUpdateTime,omitempty"`
 	// IsReadOnly is true only for an internal user outside the staff groups who
-	// owns an account (any owner column): they see every project and may change
-	// nothing. It is false for everyone else, including a user outside the staff
+	// owns an account (any owner column): they see the projects of the accounts
+	// they own and may change nothing there. It is false for everyone else, including a user outside the staff
 	// groups who owns no account, who is a customer on their contact projects.
 	IsReadOnly bool `json:"isReadOnly"`
 	// ContactProjectIDs is set only for an internal user and lists the projects
@@ -45,8 +45,9 @@ type UserMeResponse struct {
 	// on these projects.
 	ContactProjectIDs *[]string `json:"contactProjectIds,omitempty"`
 	// CanViewAllProjects is true for an internal user in the staff groups, who
-	// can see every project, and for an account owner outside them (read only),
-	// and so gets the "My projects" / "All projects" views.
+	// can see every project, and for an account owner outside them (their owned
+	// projects, read only), and so gets the "My projects" / "All projects" views
+	// ("Owned projects" for an owner).
 	CanViewAllProjects bool `json:"canViewAllProjects,omitempty"`
 }
 

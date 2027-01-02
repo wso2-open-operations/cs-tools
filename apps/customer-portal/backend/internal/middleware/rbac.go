@@ -415,7 +415,7 @@ func (r *CachedRoleResolver) IsStaff(ctx context.Context) (bool, error) {
 
 // OwnsAccounts reports whether the caller is an INTERNAL-type user who is named
 // in an owner column of an account. Such a user outside the staff groups sees
-// every project, read only.
+// the projects of those accounts, read only.
 func (r *CachedRoleResolver) OwnsAccounts(ctx context.Context) (bool, error) {
 	entry, err := r.resolve(ctx)
 	if err != nil {
