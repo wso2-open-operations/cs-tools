@@ -160,7 +160,7 @@ func (s *accessService) ResolveScope(ctx context.Context) (AccessScope, error) {
 			return scope, nil
 		case s.client.CSMPortalBackendClientID != "" && id.ClientID == s.client.CSMPortalBackendClientID:
 			if id.UserEmail != "" && s.isCSMPortalUserDomain(id.UserEmail) {
-				return AccessScope{Unrestricted: true, ViewerEmail: id.UserEmail, HasInternalAccess: true}, nil
+				return AccessScope{Unrestricted: true, ViewerEmail: id.UserEmail, HasInternalAccess: true, HideSecurityCases: id.HideSecurityCases}, nil
 			}
 			return AccessScope{}, &apierror.ForbiddenError{Msg: "csm portal caller's user email is not in an authorized domain"}
 		case s.client.M2MClientIDs[id.ClientID]:

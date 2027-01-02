@@ -158,6 +158,15 @@ scope (staff, M2M, the CSM portal backend) ignores both. The portal backend omit
 (the profile, the project and its filters and features, the project list). A new place that lists a caller's projects must use
 `excludedClosureStatesPredicate` when the scope asks for an exclusion.
 
+**Security and compliance cases (`x-hide-security-cases`).** The CSM portal backend's client id alone can send `x-hide-security-cases: true`, and it only
+narrows. `ResolveScope` sets `SearchScope.HideSecurityCases` for that client, `setCallerIdentity` and `queueIdentity` put it in `app.hide_security_cases`, and
+migration `100039` reads it: `work_item.is_security_compliance` (kept true to `case.issue_type = SECURITY_OR_COMPLIANCE` by a trigger on `case`) and
+`case.issue_type` are hidden by RESTRICTIVE policies, and so is every table that hangs off a work item (`comment`, `work_item_activity`, `case_attachment`,
+`work_item_watcher`, ...), because their permissive policies let an internal session through without looking at `work_item`. A new table that holds a work
+item id and has row level security must be added to the list in that migration. `WithSystemIdentity` keeps the flag, so escalating inside a request does not
+widen it. The backend decides who may see these cases (`PermViewSecurityComplianceCases`), so the roles are not configured here. A hidden caller cannot make a case
+security or compliance (the trigger's update is refused). Tables without row level security (`sla`, `work_item_feedback`, ...) are not covered; they are reached through the case.
+
 ### Row level security and code without a request
 
 The same scoping is enforced a second time by row level security (`migrations/1NNNNN_*.sql`). The policies read `app.is_internal` and `app.viewer_email`, which

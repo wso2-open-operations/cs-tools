@@ -550,3 +550,32 @@ func TestAccessService_ResolveScope_OwnerLookupFailureNarrows(t *testing.T) {
 		t.Errorf("Unrestricted=%v ReadOnly=%v ProjectIDs=%v, want contact projects only", scope.Unrestricted, scope.ReadOnly, scope.ProjectIDs)
 	}
 }
+
+// x-hide-security-cases narrows a CSM portal user's scope and nothing else: no other
+// client acts on it, and without it the scope is what it always was.
+func TestAccessService_ResolveScope_HideSecurityCases(t *testing.T) {
+	tests := []struct {
+		name  string
+		id    auth.Identity
+		users []repository.AccessUser
+		want  bool
+	}{
+		{"CSM portal user asked to hide", auth.Identity{Validated: true, ClientID: "csm-portal", UserEmail: "s@wso2.com", HideSecurityCases: true}, nil, true},
+		{"CSM portal user, not asked", auth.Identity{Validated: true, ClientID: "csm-portal", UserEmail: "s@wso2.com"}, nil, false},
+		{"customer portal ignores it", auth.Identity{Validated: true, ClientID: "customer-portal", UserEmail: "s@wso2.com", HideSecurityCases: true},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, false},
+		{"a machine client ignores it", auth.Identity{Validated: true, ClientID: "integration", HideSecurityCases: true}, nil, false},
+		{"a user token with no client ignores it", auth.Identity{Validated: true, UserEmail: "s@wso2.com", HideSecurityCases: true},
+			[]repository.AccessUser{userOf("INTERNAL", true)}, false},
+	}
+	for _, tt := range tests {
+		scope, err := NewAccessService(&fakeAccessRepo{users: tt.users}, testClientConfig).ResolveScope(idCtx(tt.id))
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+			continue
+		}
+		if scope.HideSecurityCases != tt.want {
+			t.Errorf("%s: HideSecurityCases = %v, want %v", tt.name, scope.HideSecurityCases, tt.want)
+		}
+	}
+}
