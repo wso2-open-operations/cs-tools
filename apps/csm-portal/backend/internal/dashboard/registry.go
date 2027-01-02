@@ -69,10 +69,10 @@ type Registry struct {
 	cache     []Dashboard
 	fetchedAt time.Time
 
-	// presets and sections are the shared catalogues, retained ONLY so the
-	// builder-facing endpoints can list what an author may reference (see
-	// FilterPresets/SharedSections). A served dashboard never needs them: a
-	// stored definition is already expanded. Read-only after construction.
+	// presets and sections are the shared catalogues: a stored definition's
+	// references are expanded from them on each read, and the builder-facing
+	// endpoints list them (see FilterPresets/SharedSections). Read-only after
+	// construction.
 	presets  map[string]map[string]any
 	sections map[string]SharedSection
 }
@@ -170,20 +170,28 @@ func LoadSharedPresets(path string) (map[string]map[string]any, error) {
 }
 
 // finalize runs the shared post-decode pipeline over a decoded set:
-// deprecated-key migration (so everything after sees the current shape), then
+// section expansion, deprecated-key migration (so everything after sees the current shape), then
 // filter-preset expansion and implied-"type"-filter injection (so validation
 // and every caller downstream see fully literal, complete filters), then
 // validation. requireType is true for a generated or saved definition, which
 // is authored against the current schema, and false for a stored system
 // dashboard, which may predate the type field.
-func finalize(loaded []sourced, requireType bool) ([]Dashboard, error) {
+func finalize(loaded []sourced, requireType bool, sharedPresets map[string]map[string]any, sharedSections map[string]SharedSection) ([]Dashboard, error) {
+	// Section expansion runs first so that from here down an included widget
+	// is no different from an inline one.
+	for i := range loaded {
+		if err := expandIncludedSections(&loaded[i].dashboard, sharedSections, loaded[i].source); err != nil {
+			return nil, err
+		}
+	}
+
 	for i := range loaded {
 		migrateLegacyWidgetKeys(&loaded[i].dashboard, loaded[i].source)
 	}
 
 	for i := range loaded {
 		d := &loaded[i].dashboard
-		if err := resolveDashboardFilterPresets(d, nil, loaded[i].source); err != nil {
+		if err := resolveDashboardFilterPresets(d, sharedPresets, loaded[i].source); err != nil {
 			return nil, err
 		}
 		injectImpliedTypeFilters(d, loaded[i].source)
@@ -246,10 +254,6 @@ func validate(loaded []sourced, requireType bool) error {
 			return fmt.Errorf("dashboard definitions: %s: duplicate dashboard id %q, already defined by %s", l.source, d.ID, prev)
 		}
 		byID[d.ID] = l.source
-
-		if len(d.IncludeSections) > 0 {
-			return fmt.Errorf("dashboard definitions: %s (id %q): \"includeSections\" is not supported; write the section's widgets out in \"widgets\"", l.source, d.ID)
-		}
 
 		if strings.TrimSpace(d.DisplayName) == "" {
 			return fmt.Errorf("dashboard definitions: %s (id %q): \"displayName\" is empty", l.source, d.ID)

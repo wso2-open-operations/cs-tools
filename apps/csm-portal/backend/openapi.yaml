@@ -6037,9 +6037,9 @@ paths:
       description: >
         Returns the deployment's shared section catalogue: each section's name,
         the heading its widgets are grouped under, and its widget run, as read
-        at startup from DASHBOARD_SECTIONS_FILE. Stored system dashboards
-        already carry their widgets written out. The widgets returned here are
-        as authored: filter-preset references are NOT expanded and no implied
+        at startup from DASHBOARD_SECTIONS_FILE. A stored system dashboard
+        that includes a section has it expanded when served. The widgets
+        returned here are as authored: filter-preset references are NOT expanded and no implied
         type filter has been injected. They are therefore for authoring, not
         for use as search criteria. A deployment with no section catalogue
         configured returns an empty array, not an error.

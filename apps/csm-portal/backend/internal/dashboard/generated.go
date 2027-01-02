@@ -119,7 +119,7 @@ func ParseGenerated(raw []byte) (Dashboard, error) {
 	}
 	d.ID = GeneratedPlaceholderID
 
-	out, err := finalize([]sourced{{dashboard: d, source: generatedSource}}, true)
+	out, err := finalize([]sourced{{dashboard: d, source: generatedSource}}, true, nil, nil)
 	if err != nil {
 		msg := strings.TrimPrefix(err.Error(), fmt.Sprintf("dashboard definitions: %s (id %q): ", generatedSource, GeneratedPlaceholderID))
 		return Dashboard{}, fmt.Errorf("%w: %s", ErrGeneratedInvalid, msg)

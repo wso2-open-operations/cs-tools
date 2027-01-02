@@ -86,7 +86,7 @@ func parseDashboards(raw string) ([]dashboard.Dashboard, error) {
 	}
 	out := make([]dashboard.Dashboard, 0, len(items))
 	for i, item := range items {
-		d, err := dashboard.DecodeStored(fmt.Sprintf("fixture-%d", i), string(item))
+		d, err := dashboard.DecodeStored(fmt.Sprintf("fixture-%d", i), string(item), nil, nil)
 		if err != nil {
 			return nil, err
 		}

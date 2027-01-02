@@ -51,7 +51,7 @@ func LoadDir(dir string) ([]Dashboard, error) {
 		}
 		loaded = append(loaded, sourced{dashboard: d, source: path})
 	}
-	return finalize(loaded, true)
+	return finalize(loaded, true, nil, nil)
 }
 
 // ParseDashboardsConfig reads a JSON array of definitions, which may be
@@ -68,5 +68,5 @@ func ParseDashboardsConfig(raw string) ([]Dashboard, error) {
 	for i, d := range dashboards {
 		loaded = append(loaded, sourced{dashboard: d, source: fmt.Sprintf("definitions[%d]", i)})
 	}
-	return finalize(loaded, false)
+	return finalize(loaded, false, nil, nil)
 }

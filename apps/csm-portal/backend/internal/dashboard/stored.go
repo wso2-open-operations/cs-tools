@@ -49,11 +49,13 @@ func NewSystemRegistry(store Store, presets map[string]map[string]any, sections 
 }
 
 // DecodeStored decodes and checks one stored definition: the dashboard JSON,
-// widgets keyed "id", with shared presets and sections already expanded. The
+// widgets keyed "id". Shared presets and "includeSections" are expanded from
+// the given catalogues (nil for none), and a reference they do not define is
+// an error. The
 // implied "type" filter is added to case widgets, whether or not the stored
 // text carries it. key identifies the row in errors, and is the dashboard's id
 // when the definition has none.
-func DecodeStored(key, definition string) (Dashboard, error) {
+func DecodeStored(key, definition string, presets map[string]map[string]any, sections map[string]SharedSection) (Dashboard, error) {
 	var d Dashboard
 	if err := json.Unmarshal([]byte(definition), &d); err != nil {
 		return Dashboard{}, fmt.Errorf("dashboard definitions: system dashboard %q: %w", key, err)
@@ -64,7 +66,7 @@ func DecodeStored(key, definition string) (Dashboard, error) {
 	// A definition copied from a served one already carries the filter
 	// finalize adds; drop it first so that is not warned about on every read.
 	StripImpliedTypeFilters(&d)
-	out, err := finalize([]sourced{{dashboard: d, source: fmt.Sprintf("system dashboard %q", key)}}, false)
+	out, err := finalize([]sourced{{dashboard: d, source: fmt.Sprintf("system dashboard %q", key)}}, false, presets, sections)
 	if err != nil {
 		return Dashboard{}, err
 	}
@@ -101,7 +103,7 @@ func (r *Registry) List(ctx context.Context) ([]Dashboard, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list system dashboards: %w", err)
 	}
-	dashboards, err := decodeRecords(ctx, records)
+	dashboards, err := decodeRecords(ctx, records, r.presets, r.sections)
 	if err != nil {
 		return nil, err
 	}
@@ -117,12 +119,12 @@ func (r *Registry) List(ctx context.Context) ([]Dashboard, error) {
 
 // decodeRecords turns the stored rows into the dashboards to serve, in picker
 // order.
-func decodeRecords(ctx context.Context, records []entity.SystemDashboard) ([]Dashboard, error) {
+func decodeRecords(ctx context.Context, records []entity.SystemDashboard, presets map[string]map[string]any, sections map[string]SharedSection) ([]Dashboard, error) {
 	dashboards := make([]Dashboard, 0, len(records))
 	loaded := make([]sourced, 0, len(records))
 	seen := make(map[string]bool, len(records))
 	for _, rec := range records {
-		d, err := DecodeStored(rec.Key, rec.Definition)
+		d, err := DecodeStored(rec.Key, rec.Definition, presets, sections)
 		if err != nil {
 			slog.ErrorContext(ctx, "system dashboard cannot be served; leaving it out", "key", rec.Key, "err", err)
 			continue

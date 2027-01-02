@@ -611,11 +611,15 @@ SET name = EXCLUDED.name, definition = EXCLUDED.definition, updated_on = NOW();
   Upserting the same key changes that dashboard.
 - `definition` is the dashboard JSON, at most 1 MiB. Widgets are keyed `"id"` (the API's responses
   call it `widgetId`). The dashboard's `id` is what URLs use; without one the key is used.
-- Shared presets and sections must already be written out: `{"preset": ...}` references to a shared
-  preset and `includeSections` are refused. The `type` filter on case widgets is added for you.
+- `{"preset": ...}` references and `includeSections` are expanded on each read from
+  `DASHBOARD_PRESETS_FILE` and `DASHBOARD_SECTIONS_FILE`, so such a row depends on those files. One
+  that names a preset or section they do not define is left out. The `type` filter on case widgets
+  is added for you.
 - `"restricted": true` shows the dashboard only to `cs_engineer` and `admin` (others get `403` on
   `GET /dashboards/{id}`). `defaultForTeamKeys` makes it the landing dashboard of those teams. The
   API does not return `restricted`, so a definition copied from a response must have it added back.
+- **Warning:** the dashboard builder's export carries neither `restricted` nor `defaultForTeamKeys`.
+  Add them back before upserting, or a restricted dashboard becomes visible to everyone.
 - A definition that is not valid JSON or fails validation is left out and logged. Check the log, and
   `GET /dashboards`, after a change. To remove one: `DELETE FROM custom_dashboard WHERE is_system AND
   system_key = '...';`

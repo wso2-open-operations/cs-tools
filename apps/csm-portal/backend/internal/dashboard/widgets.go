@@ -472,10 +472,20 @@ type Dashboard struct {
 	IsTeamBased bool             `json:"isTeamBased"`
 	Widgets     []WidgetTemplate `json:"widgets"`
 
-	// IncludeSections is the shorthand a definition file used to pull in a
-	// shared section. Nothing expands it any more: a definition that still
-	// carries it is rejected (see validate), so it is never served half built.
-	IncludeSections []json.RawMessage `json:"includeSections,omitempty"`
+	// IncludeSections pulls in shared, reusable runs of widgets by name --
+	// a section like "My Work" authored once in DASHBOARD_SECTIONS_FILE and
+	// shared by every dashboard that needs it, instead of copy-pasted per
+	// dashboard. Each entry names a section and carries the per-dashboard
+	// adjustments (id prefix, heading override, extra scoping filters, and
+	// whether it leads or trails this dashboard's own widgets) that let one
+	// definition serve dashboards that are not identical -- see
+	// SectionInclude and expandIncludedSections.
+	//
+	// Expanded into literal Widgets once, at load time, before every other
+	// step of the pipeline, and cleared to nil afterwards: nothing
+	// downstream (validation, the handler, the frontend) ever sees a
+	// section reference, only the widgets it stood for.
+	IncludeSections []SectionInclude `json:"includeSections,omitempty"`
 
 	// DefaultForTeamKeys lists team registry keys (BeTeam.id on the
 	// frontend, the values in this deployment's team registry -- not a

@@ -25,19 +25,78 @@ import (
 	"strings"
 )
 
-// A shared section is a named, reusable group of widgets. The catalogue is
-// read for the dashboard builder to list; a stored system dashboard carries
-// its widgets already expanded, so nothing is expanded here.
+// A shared section is a named, reusable group of widgets defined once and
+// pulled into several dashboards by reference, so a personal-queue section
+// like "My Work" is authored and corrected in exactly one place instead of
+// being copy-pasted per dashboard and drifting apart widget by widget.
+//
+// It is the same idea as a filter preset (see resolveDashboardFilterPresets)
+// one level up: presets deduplicate a filter predicate, sections deduplicate
+// a whole run of widgets. Both are pure config-authoring conveniences,
+// expanded once at load time into literal widgets, so nothing downstream --
+// validation, the handler, the frontend -- ever sees a reference.
 
 // SharedSection is one entry of the shared-section file
 // (DASHBOARD_SECTIONS_FILE, conventionally "_sections.json" alongside
 // DASHBOARD_PRESETS_FILE -- see LoadSharedSections).
 type SharedSection struct {
-	// DisplayName is the section heading.
+	// DisplayName is the section heading every widget in this section is
+	// grouped under: it is written into each expanded widget's own
+	// WidgetTemplate.Section, which is what the frontend actually groups on.
+	// A dashboard can override it per include (see SectionInclude.DisplayName).
 	DisplayName string `json:"displayName"`
 	// Widgets are the section's widget templates, in render order, authored
 	// exactly as they would be inline in a dashboard's own "widgets" array.
+	// Each one's own "section" key, if it carries one, is overwritten by the
+	// effective DisplayName -- the section owns its heading, a widget inside
+	// it cannot secede.
 	Widgets []WidgetTemplate `json:"widgets"`
+}
+
+const (
+	sectionPositionStart = "start"
+	sectionPositionEnd   = "end"
+)
+
+// SectionInclude is one entry of a dashboard's "includeSections": a
+// reference to a SharedSection plus the per-dashboard adjustments that make
+// one shared definition usable by dashboards that are not identical.
+type SectionInclude struct {
+	// Section is the key into the shared-section set. Unknown keys fail the
+	// load, same as an unknown filter preset.
+	Section string `json:"section"`
+	// IDPrefix is prepended to every included widget's id. Widget ids only
+	// have to be unique within a dashboard, so this is optional -- it exists
+	// so a dashboard that already ships prefixed ids can adopt a shared
+	// section without renaming its widgets (ids are the handle for
+	// click-through URLs and React keys), and so one dashboard can include
+	// the same section twice under different scopes.
+	IDPrefix string `json:"idPrefix,omitempty"`
+	// DisplayName overrides the section's own heading for this dashboard.
+	// Empty keeps SharedSection.DisplayName.
+	DisplayName string `json:"displayName,omitempty"`
+	// Position places the expanded widgets relative to the dashboard's own
+	// "widgets" array: "start" (the default) or "end". Section order in the
+	// rendered dashboard follows the order each section's value first
+	// appears among the widgets, so this is what decides whether a shared
+	// section leads the page or trails it. Several includes with the same
+	// position expand in the order they are written.
+	Position string `json:"position,omitempty"`
+	// ExtraFilters are additional filter predicates ANDed into every
+	// included widget's own query.filters -- the escape hatch that lets a
+	// dashboard with its own permanent scope (e.g. "only projects that have
+	// finished onboarding") share a section with dashboards that do not,
+	// instead of forking it. Entries may be literal filter objects or
+	// {"preset": "key"} references: sections expand before preset
+	// resolution, so a reference here resolves exactly as it would inline.
+	//
+	// Only applied to widgets whose ResourceType is a caseTableResourceTypes
+	// member: those are the only ones whose query is the case-search filter
+	// DSL. Every other resource has its own query shape (call_request's
+	// {assignedUserIds, states, excludeCaseStates}, for instance), where a
+	// case predicate is not merely useless but would be forwarded to that
+	// resource's /search as an unrecognised key.
+	ExtraFilters []map[string]any `json:"extraFilters,omitempty"`
 }
 
 // LoadCatalogues reads the shared preset and section files; "" for either
@@ -183,6 +242,115 @@ func dropUndefinedPresets(query map[string]any, presets map[string]map[string]an
 			}
 		}
 	}
+}
+
+// expandIncludedSections replaces d's "includeSections" references with the
+// literal widgets they name, in place, and clears the field so nothing
+// downstream sees a reference.
+//
+// It runs first in finalize's pipeline, before deprecated-key migration,
+// preset resolution and implied-type-filter injection, so an included widget
+// is indistinguishable from an inline one by the time any of those run: one
+// code path handles both, and a section is free to use the same deprecated
+// keys and {"preset": ...} references a dashboard's own widgets can.
+//
+// Every include gets its own deep copy of the section's widgets. Two
+// dashboards including the same section must not end up sharing the decoded
+// maps behind Query/Slices, since the very next pipeline steps mutate those
+// in place -- preset expansion and type-filter injection would otherwise run
+// twice over the same map and leak one dashboard's ExtraFilters into
+// another's widgets.
+func expandIncludedSections(d *Dashboard, sections map[string]SharedSection, source string) error {
+	if len(d.IncludeSections) == 0 {
+		return nil
+	}
+
+	var leading, trailing []WidgetTemplate
+	for i, inc := range d.IncludeSections {
+		ctx := fmt.Sprintf("dashboard definitions: %s (id %q): includeSections[%d]", source, d.ID, i)
+
+		key := strings.TrimSpace(inc.Section)
+		if key == "" {
+			return fmt.Errorf("%s: %q is empty; it must name a section in the shared DASHBOARD_SECTIONS_FILE", ctx, "section")
+		}
+		section, ok := sections[key]
+		if !ok {
+			return fmt.Errorf("%s: references unknown section %q; define it in the shared DASHBOARD_SECTIONS_FILE", ctx, key)
+		}
+
+		position := strings.TrimSpace(inc.Position)
+		if position == "" {
+			position = sectionPositionStart
+		}
+		if position != sectionPositionStart && position != sectionPositionEnd {
+			return fmt.Errorf("%s: unknown \"position\" %q; expected %q or %q", ctx, inc.Position, sectionPositionStart, sectionPositionEnd)
+		}
+
+		heading := section.DisplayName
+		if strings.TrimSpace(inc.DisplayName) != "" {
+			heading = inc.DisplayName
+		}
+
+		expanded := make([]WidgetTemplate, 0, len(section.Widgets))
+		for _, w := range section.Widgets {
+			cw := copyWidget(w)
+			cw.ID = inc.IDPrefix + cw.ID
+			cw.Section = heading
+			applyExtraFilters(&cw, inc.ExtraFilters)
+			expanded = append(expanded, cw)
+		}
+
+		if position == sectionPositionStart {
+			leading = append(leading, expanded...)
+		} else {
+			trailing = append(trailing, expanded...)
+		}
+	}
+
+	widgets := make([]WidgetTemplate, 0, len(leading)+len(d.Widgets)+len(trailing))
+	widgets = append(widgets, leading...)
+	widgets = append(widgets, d.Widgets...)
+	widgets = append(widgets, trailing...)
+	d.Widgets = widgets
+	d.IncludeSections = nil
+	return nil
+}
+
+// applyExtraFilters ANDs each of extra into w's own query.filters, and
+// independently into every one of its slices' query.filters.
+//
+// The per-slice pass is the same reasoning injectImpliedTypeFilters
+// documents: the frontend merges a slice's Query over the widget's Query
+// whole-key, so a slice carrying its own "filters" array replaces the
+// widget's entirely -- including anything added here -- unless the slice's
+// own array carries it too.
+//
+// Non-case widgets are skipped: see SectionInclude.ExtraFilters.
+func applyExtraFilters(w *WidgetTemplate, extra []map[string]any) {
+	if len(extra) == 0 || !caseTableResourceTypes[w.ResourceType] {
+		return
+	}
+	w.Query = appendFilters(w.Query, extra)
+	for si := range w.Slices {
+		w.Slices[si].Query = appendFilters(w.Slices[si].Query, extra)
+	}
+}
+
+// appendFilters returns query (creating it if nil) with a fresh copy of each
+// entry in extra appended to its top-level "filters" array. A "filters" that
+// is present but not an array is left for injectTypeFilter to warn about and
+// replace, exactly as it would for an inline widget -- this does not add a
+// second, differently-worded warning for the same malformed key.
+func appendFilters(query map[string]any, extra []map[string]any) map[string]any {
+	if query == nil {
+		query = map[string]any{}
+	}
+	filters, _ := query["filters"].([]any)
+	for _, f := range extra {
+		filters = append(filters, deepCopyValue(f))
+	}
+	query["filters"] = filters
+	return query
 }
 
 // copyWidget returns a deep copy of w: the WidgetTemplate itself is copied

@@ -165,7 +165,7 @@ func TestDecodeStored_KeepsMetadataAndAddsTheTypeFilterOnce(t *testing.T) {
 		`{"id":"bare","displayName":"B","resourceType":"case","shape":"count","gridWidth":3},` +
 		`{"id":"typed","displayName":"T","resourceType":"case","shape":"count","gridWidth":3,` +
 		`"query":{"filters":[{"field":"type","op":"in","values":["case"]}]}}]}`
-	d, err := DecodeStored("the-key", def)
+	d, err := DecodeStored("the-key", def, nil, nil)
 	if err != nil {
 		t.Fatalf("DecodeStored: %v", err)
 	}
@@ -185,5 +185,32 @@ func TestNilRegistry_ServesNothing(t *testing.T) {
 	got, ok, err := r.Get(context.Background(), "anything")
 	if err != nil || ok {
 		t.Fatalf("(*Registry)(nil).Get = %+v, %v, %v", got, ok, err)
+	}
+}
+
+func TestDecodeStored_ExpandsSharedPresetsAndSections(t *testing.T) {
+	presets := map[string]map[string]any{"openOnly": {"field": "state", "op": "in", "values": []any{"open"}}}
+	sections := map[string]SharedSection{"mine": {DisplayName: "My Work", Widgets: []WidgetTemplate{{
+		ID: "queue", DisplayName: "Queue", ResourceType: "case", Shape: "count", GridWidth: 4,
+		Query: map[string]any{"filters": []any{map[string]any{"preset": "openOnly"}}},
+	}}}}
+	def := `{"displayName":"D","type":"cs","includeSections":[{"section":"mine"}],"widgets":[]}`
+
+	d, err := DecodeStored("the-key", def, presets, sections)
+	if err != nil {
+		t.Fatalf("DecodeStored: %v", err)
+	}
+	if len(d.Widgets) != 1 || d.Widgets[0].Section != "My Work" {
+		t.Fatalf("section not expanded: %+v", d.Widgets)
+	}
+	filters, _ := d.Widgets[0].Query["filters"].([]any)
+	if len(filters) == 0 || filters[0].(map[string]any)["field"] != "state" {
+		t.Fatalf("preset not expanded: %v", filters)
+	}
+	if _, ok := sections["mine"].Widgets[0].Query["filters"].([]any)[0].(map[string]any)["preset"]; !ok {
+		t.Fatal("the catalogue was edited in place")
+	}
+	if _, err := DecodeStored("the-key", def, presets, nil); err == nil {
+		t.Fatal("expected an unknown section to be rejected")
 	}
 }
