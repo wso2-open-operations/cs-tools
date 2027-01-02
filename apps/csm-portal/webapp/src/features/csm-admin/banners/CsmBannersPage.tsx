@@ -16,6 +16,7 @@
 
 import { useSavedApprovalRecipients } from "@features/csm-approvals/api/useSavedApprovalRecipients";
 import ApprovalEmailOptions from "@features/csm-approvals/components/ApprovalEmailOptions";
+import { approvalMessageTooLong } from "@features/csm-approvals/utils/approvalRecipients";
 import ApprovalLinkDialog from "@features/csm-approvals/components/ApprovalLinkDialog";
 import {
   Accordion,
@@ -769,7 +770,7 @@ export default function CsmBannersPage(): JSX.Element {
           <Button onClick={() => setApprovalFor(null)}>Cancel</Button>
           <Button
             variant="contained"
-            disabled={requestApproval.isPending}
+            disabled={requestApproval.isPending || approvalMessageTooLong(approvalSendEmail, approvalMessage)}
             onClick={() => {
               if (!approvalFor) return;
               requestApproval.mutate(

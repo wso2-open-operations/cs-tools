@@ -16,6 +16,7 @@
 
 import { useSavedApprovalRecipients } from "@features/csm-approvals/api/useSavedApprovalRecipients";
 import ApprovalEmailOptions from "@features/csm-approvals/components/ApprovalEmailOptions";
+import { approvalMessageTooLong } from "@features/csm-approvals/utils/approvalRecipients";
 import ApprovalShareLink from "@features/csm-approvals/components/ApprovalShareLink";
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import {
@@ -782,7 +783,8 @@ export default function AnnouncementRequestDialog({
                     hasUnsavedChanges ||
                     subject.trim().length === 0 ||
                     isEmptyHtml(description) ||
-                    !canCreateAnnouncement
+                    !canCreateAnnouncement ||
+                    approvalMessageTooLong(sendApprovalEmail, approvalMessage)
                   }
                 >
                   {dryRun.runningDryRun

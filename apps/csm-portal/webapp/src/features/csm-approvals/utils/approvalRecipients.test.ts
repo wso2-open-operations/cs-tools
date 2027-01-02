@@ -15,7 +15,14 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { extraRecipientProblem, isCompanyEmail, MAX_EXTRA_RECIPIENTS } from "./approvalRecipients";
+import {
+  approvalMessageLength,
+  approvalMessageTooLong,
+  extraRecipientProblem,
+  isCompanyEmail,
+  MAX_APPROVAL_MESSAGE_LENGTH,
+  MAX_EXTRA_RECIPIENTS,
+} from "./approvalRecipients";
 
 describe("approval recipients", () => {
   it("accepts plain company addresses only", () => {
@@ -33,5 +40,15 @@ describe("approval recipients", () => {
     expect(extraRecipientProblem("A@wso2.com", ["a@wso2.com"])).toMatch(/already added/);
     expect(extraRecipientProblem("b@wso2.com", Array.from({ length: MAX_EXTRA_RECIPIENTS }, (_, i) => `u${i}@wso2.com`))).toMatch(/at most/);
     expect(extraRecipientProblem("b@wso2.com", ["a@wso2.com"])).toBe("");
+  });
+});
+
+describe("approvalMessageTooLong", () => {
+  it("counts characters, not UTF-16 units, and ignores the message when the email is off", () => {
+    const atLimit = "😀".repeat(MAX_APPROVAL_MESSAGE_LENGTH);
+    expect(approvalMessageLength(atLimit)).toBe(MAX_APPROVAL_MESSAGE_LENGTH);
+    expect(approvalMessageTooLong(true, atLimit)).toBe(false);
+    expect(approvalMessageTooLong(true, atLimit + "x")).toBe(true);
+    expect(approvalMessageTooLong(false, atLimit + "x")).toBe(false);
   });
 });

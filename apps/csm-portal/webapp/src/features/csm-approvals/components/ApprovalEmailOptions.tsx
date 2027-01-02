@@ -18,6 +18,10 @@ import { Alert, Box, Checkbox, FormControlLabel, Stack, Typography } from "@wso2
 import type { JSX } from "react";
 import Editor from "@components/rich-text-editor/Editor";
 import ApprovalRecipientsField from "@features/csm-approvals/components/ApprovalRecipientsField";
+import {
+  approvalMessageLength,
+  MAX_APPROVAL_MESSAGE_LENGTH,
+} from "@features/csm-approvals/utils/approvalRecipients";
 
 interface ApprovalEmailOptionsProps {
   /** Whether the approvers are emailed. On by default in every caller. */
@@ -47,6 +51,9 @@ export default function ApprovalEmailOptions({
   onMessageChange,
   disabled,
 }: ApprovalEmailOptionsProps): JSX.Element {
+  // Counts the HTML the editor produces, which is what the backend limits.
+  const length = approvalMessageLength(message);
+  const tooLong = length > MAX_APPROVAL_MESSAGE_LENGTH;
   return (
     <Stack spacing={1.5}>
       <FormControlLabel
@@ -80,6 +87,15 @@ export default function ApprovalEmailOptions({
               showKeyboardHint={false}
               disabled={disabled}
             />
+            <Typography
+              variant="caption"
+              color={tooLong ? "error" : "text.secondary"}
+              sx={{ display: "block", mt: 0.5, textAlign: "right" }}
+              aria-live="polite"
+            >
+              {length.toLocaleString("en-US")} / {MAX_APPROVAL_MESSAGE_LENGTH.toLocaleString("en-US")} characters
+              {tooLong ? " — shorten the message to send it" : ""}
+            </Typography>
           </Box>
         </>
       ) : (

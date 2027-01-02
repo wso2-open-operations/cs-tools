@@ -46,3 +46,16 @@ export function extraRecipientProblem(value: string, current: readonly string[])
   if (current.length >= MAX_EXTRA_RECIPIENTS) return `You can add at most ${MAX_EXTRA_RECIPIENTS} more people.`;
   return "";
 }
+
+/** The most characters of HTML a note to the approvers can hold, as the backend limits it. */
+export const MAX_APPROVAL_MESSAGE_LENGTH = 20000;
+
+/** How long the note is, counted in characters as the backend counts them (not UTF-16 units). */
+export function approvalMessageLength(message: string): number {
+  return Array.from(message).length;
+}
+
+/** Whether the note is too long to send; a note is not sent when the email is off. */
+export function approvalMessageTooLong(sendEmail: boolean, message: string): boolean {
+  return sendEmail && approvalMessageLength(message) > MAX_APPROVAL_MESSAGE_LENGTH;
+}

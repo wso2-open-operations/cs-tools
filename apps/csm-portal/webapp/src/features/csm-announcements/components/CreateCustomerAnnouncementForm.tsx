@@ -41,6 +41,7 @@ import AudienceScopeControls, {
 import ResolvedAudienceList from "@features/csm-announcements/components/ResolvedAudienceList";
 import type { CustomerAudienceDefinition } from "@features/csm-announcements/types/announcementRequests";
 import ApprovalEmailOptions from "@features/csm-approvals/components/ApprovalEmailOptions";
+import { approvalMessageTooLong } from "@features/csm-approvals/utils/approvalRecipients";
 import ApprovalLinkDialog from "@features/csm-approvals/components/ApprovalLinkDialog";
 import { useNavTransition } from "@hooks/useNavTransition";
 
@@ -188,6 +189,7 @@ export default function CreateCustomerAnnouncementForm(): JSX.Element {
   const canSaveDraft = subject.trim().length > 0 && !isEmptyHtml(description) && !busy;
 
   const canSubmitForApproval =
+    !approvalMessageTooLong(sendApprovalEmail, approvalMessage) &&
     canRunDryRun &&
     targetProjectIds.length > 0 &&
     !(scope === "all" && resolvedAudience.isLoading) &&

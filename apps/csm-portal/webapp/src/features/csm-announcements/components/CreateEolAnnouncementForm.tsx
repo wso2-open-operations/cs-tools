@@ -42,6 +42,7 @@ import type { EolAudienceDefinition } from "@features/csm-announcements/types/an
 import { useSearchProducts } from "@features/csm-projects/api/useSearchProducts";
 import { useSearchProductVersions } from "@features/csm-projects/api/useSearchProductVersions";
 import ApprovalEmailOptions from "@features/csm-approvals/components/ApprovalEmailOptions";
+import { approvalMessageTooLong } from "@features/csm-approvals/utils/approvalRecipients";
 import ApprovalLinkDialog from "@features/csm-approvals/components/ApprovalLinkDialog";
 import { useNavTransition } from "@hooks/useNavTransition";
 import { formatDateOnlyForDisplay } from "@utils/dateTime";
@@ -123,6 +124,7 @@ export default function CreateEolAnnouncementForm(): JSX.Element {
     !!productId && !!productVersionId && subject.trim().length > 0 && !isEmptyHtml(description) && !busy;
 
   const canSubmitForApproval =
+    !approvalMessageTooLong(sendApprovalEmail, approvalMessage) &&
     canRunDryRun &&
     !!productId &&
     !!productVersionId &&
