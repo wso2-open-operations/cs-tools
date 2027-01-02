@@ -208,7 +208,7 @@ describe("ChangeRequestDetailsPage", () => {
       expect(current).toHaveLength(1);
       expect(current[0].parentElement?.parentElement?.querySelector("p")?.textContent).toBe("Authorize");
       expect(
-        screen.getByText(/WSO2 is reviewing this change request internally/),
+        screen.getByText(/Choreo Labs is reviewing this change request internally/),
       ).toBeInTheDocument();
     });
 
@@ -236,7 +236,7 @@ describe("ChangeRequestDetailsPage", () => {
         renderPage();
         const waiting = screen.getByRole("status");
         expect(waiting).toHaveAttribute("id", "cr-proposal-waiting-note");
-        expect(waiting).toHaveTextContent(/^Waiting for WSO2 to respond to your proposed time \(.*June 12, 2026.*\)\./);
+        expect(waiting).toHaveTextContent(/^Waiting for Choreo Labs to respond to your proposed time \(.*June 12, 2026.*\)\./);
         // The planned window is still the one WSO2 planned: the proposal moved nothing.
         expect(waiting).toHaveTextContent(/Approving now approves the current schedule \(.*June 10, 2026.*\), not the proposed time\./);
         for (const name of ["Propose New Time", "Approve", "Reject"]) {
@@ -254,7 +254,7 @@ describe("ChangeRequestDetailsPage", () => {
           mocks.changeRequest.value = asked(proposal("pending", extra));
           const view = renderPage();
           expect(note("cr-proposal-waiting-note")).toHaveTextContent(
-            /^A new time \(.*June 12, 2026.*\) was proposed for this change request and is waiting for WSO2's response\./,
+            /^A new time \(.*June 12, 2026.*\) was proposed for this change request and is waiting for Choreo Labs' response\./,
           );
           expect(note("cr-proposal-waiting-note")).not.toHaveTextContent(/your proposed time/);
           view.unmount();
@@ -264,8 +264,8 @@ describe("ChangeRequestDetailsPage", () => {
       it("shows the proposed start under the planned start and the stepper's caption", () => {
         mocks.changeRequest.value = asked(proposal("pending", { proposedByViewer: true }));
         renderPage();
-        expect(note("cr-window-proposed-start")).toHaveTextContent(/^Proposed start: .*June 12, 2026.* \(waiting for WSO2\)$/);
-        expect(screen.getByText("Waiting for WSO2 to respond to your proposed time")).toBeInTheDocument();
+        expect(note("cr-window-proposed-start")).toHaveTextContent(/^Proposed start: .*June 12, 2026.* \(waiting for Choreo Labs\)$/);
+        expect(screen.getByText("Waiting for Choreo Labs to respond to your proposed time")).toBeInTheDocument();
       });
 
       it("does not tell a customer with nothing to answer that Approve exists", () => {
@@ -288,7 +288,7 @@ describe("ChangeRequestDetailsPage", () => {
         renderPage();
         fireEvent.click(screen.getByRole("button", { name: "Propose New Time" }));
         const dialog = screen.getByRole("dialog", { name: "Propose New Implementation Time" });
-        expect(within(dialog).getByText("Proposed start waiting for WSO2")).toBeInTheDocument();
+        expect(within(dialog).getByText("Proposed start waiting for Choreo Labs")).toBeInTheDocument();
       });
 
       it("keeps the buttons, and shows the proposal, when the refetch after proposing comes back", () => {
@@ -326,7 +326,7 @@ describe("ChangeRequestDetailsPage", () => {
         mocks.changeRequest.value = asked(proposal("disagreed"));
         renderPage();
         const notAccepted = note("cr-proposal-not-accepted-note");
-        expect(notAccepted).toHaveTextContent(/^WSO2 did not accept the proposed time \(.*June 12, 2026.*\)\./);
+        expect(notAccepted).toHaveTextContent(/^Choreo Labs did not accept the proposed time \(.*June 12, 2026.*\)\./);
         expect(notAccepted).toHaveTextContent(
           "The current planned window is shown below: approve it, reject it, or propose another start.",
         );
@@ -367,7 +367,7 @@ describe("ChangeRequestDetailsPage", () => {
         renderPage();
         expect(screen.getByText("Scheduled Maintenance Window")).toBeInTheDocument();
         expect(note("cr-window-proposal-accepted")).toHaveTextContent(
-          /^WSO2 accepted the proposed start, .*June 12, 2026.*\.$/,
+          /^Choreo Labs accepted the proposed start, .*June 12, 2026.*\.$/,
         );
         for (const name of ["Propose New Time", "Approve", "Reject"]) expect(button(name), name).not.toBeInTheDocument();
       });
@@ -377,17 +377,17 @@ describe("ChangeRequestDetailsPage", () => {
         mocks.changeRequest.value = asked(proposal("agreed"));
         renderPage();
         expect(note("cr-window-proposal-accepted")).not.toBeInTheDocument();
-        expect(screen.queryByText("Proposed time accepted by WSO2")).not.toBeInTheDocument();
+        expect(screen.queryByText("Proposed time accepted by Choreo Labs")).not.toBeInTheDocument();
         expect(screen.getByText("Planned Maintenance Window")).toBeInTheDocument();
         for (const name of ["Propose New Time", "Approve", "Reject"]) expect(screen.getByRole("button", { name }), name).toBeEnabled();
       });
 
       it("shows the Customer Approval step done, though the approval flag stays false", () => {
         renderPage();
-        expect(screen.getByText("Proposed time accepted by WSO2")).toBeInTheDocument();
+        expect(screen.getByText("Proposed time accepted by Choreo Labs")).toBeInTheDocument();
         // The marker beside the step's caption: the nearest ancestor of the caption
         // that holds any marker at all is that step's own row.
-        let row: HTMLElement | null = screen.getByText("Proposed time accepted by WSO2");
+        let row: HTMLElement | null = screen.getByText("Proposed time accepted by Choreo Labs");
         while (row && !row.querySelector("svg.lucide")) row = row.parentElement;
         expect(row?.querySelectorAll("svg.lucide")).toHaveLength(1);
         expect(row?.querySelector("svg.lucide-circle-check-big"), "the step shows the completed marker").toBeTruthy();
@@ -590,7 +590,7 @@ describe("ChangeRequestDetailsPage", () => {
       // ...so the dialog says what is true, and rejecting is still possible.
       expect(within(dialog).queryByText(/use Propose New Time instead/)).not.toBeInTheDocument();
       expect(
-        within(dialog).getByText("A new time cannot be proposed right now because WSO2 has this change request on hold."),
+        within(dialog).getByText("A new time cannot be proposed right now because Choreo Labs has this change request on hold."),
       ).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Reject change request" })).toBeEnabled();
     });
@@ -614,7 +614,7 @@ describe("ChangeRequestDetailsPage", () => {
         </MemoryRouter>,
       );
       expect(screen.queryByText(/use Propose New Time instead/)).not.toBeInTheDocument();
-      expect(screen.getByText(/WSO2 has this change request on hold/, { selector: "p" })).toBeInTheDocument();
+      expect(screen.getByText(/Choreo Labs has this change request on hold/, { selector: "p" })).toBeInTheDocument();
     });
 
     it("never offers the Propose New Time hint to a review", () => {
@@ -716,7 +716,7 @@ describe("ChangeRequestDetailsPage", () => {
       mocks.changeRequest.value = makeChangeRequest({ state: STATES.authorize, customerCanAnswer: false });
       renderPage();
       const note = screen.getByRole("status");
-      expect(note).toHaveTextContent("WSO2 is reviewing this change request internally");
+      expect(note).toHaveTextContent("Choreo Labs is reviewing this change request internally");
       expect(note).toHaveTextContent("You will be asked to approve the schedule once it is confirmed");
     });
 
@@ -910,7 +910,7 @@ describe("ChangeRequestDetailsPage", () => {
       renderPage();
       const propose = screen.getByRole("button", { name: "Propose New Time" });
       expect(propose).toBeDisabled();
-      const note = screen.getByText(/WSO2 has this change request on hold/);
+      const note = screen.getByText(/Choreo Labs has this change request on hold/);
       expect(propose).toHaveAttribute("aria-describedby", note.id);
       expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
@@ -946,7 +946,7 @@ describe("ChangeRequestDetailsPage", () => {
           endDate: "",
         });
         renderPage();
-        expect(screen.getByText(/WSO2 has this change request on hold/)).toBeInTheDocument();
+        expect(screen.getByText(/Choreo Labs has this change request on hold/)).toBeInTheDocument();
         expect(screen.queryByText(/has no planned time yet/)).not.toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Propose New Time" })).toHaveAttribute(
           "aria-describedby",

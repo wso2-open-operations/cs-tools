@@ -304,9 +304,9 @@ describe("getProposalCopy", () => {
   it("says a proposal is not an approval, that WSO2 accepts it or suggests another time, and that the length stays", () => {
     const copy = getProposalCopy(2 * HOUR);
     expect(copy.notice).toMatch(/proposing a new start time, not approving one/);
-    expect(copy.notice).toMatch(/WSO2 will either accept it or suggest a different time/);
+    expect(copy.notice).toMatch(/Choreo Labs will either accept it or suggest a different time/);
     expect(copy.notice).toMatch(/planned length of 2 hours stays the same/);
-    expect(copy.notice).toMatch(/To ask for a different length, contact WSO2/);
+    expect(copy.notice).toMatch(/To ask for a different length, contact Choreo Labs/);
   });
 
   it("promises no internal review, no CAB round trip and no second approval", () => {
@@ -328,7 +328,7 @@ describe("getProposalCopy", () => {
 
   it("promises only what the page does: the answer appears on the page", () => {
     expect(getProposalCopy(HOUR).success).toBe(
-      "New time proposed. WSO2 will accept it or suggest a different time, and the answer will appear on this page.",
+      "New time proposed. Choreo Labs will accept it or suggest a different time, and the answer will appear on this page.",
     );
   });
 });

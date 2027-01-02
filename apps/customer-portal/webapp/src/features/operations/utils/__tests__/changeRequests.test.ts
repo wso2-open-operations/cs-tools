@@ -239,7 +239,7 @@ describe("customer decision copy", () => {
 
     it("says what is true instead while WSO2 has the change on hold, and does not point at the switched-off action", () => {
       const { hint } = getCustomerRejectConfirmCopy(approval, "on_hold");
-      expect(hint).toBe("A new time cannot be proposed right now because WSO2 has this change request on hold.");
+      expect(hint).toBe("A new time cannot be proposed right now because Choreo Labs has this change request on hold.");
       expect(hint).not.toMatch(/use Propose New Time/);
     });
 
@@ -477,14 +477,17 @@ describe("describeChangeRequestActionError", () => {
     ).toBe("This is the same as the current schedule. Choose a different start.");
     expect(
       say("that time is already proposed and is waiting for WSO2's response").message,
-    ).toBe("That time is already proposed and is waiting for WSO2's response. Choose a different start.");
+    ).toBe("That time is already proposed and is waiting for Choreo Labs' response. Choose a different start.");
+    expect(
+      say("that time is already proposed and is waiting for Choreo Labs' response").message,
+    ).toBe("That time is already proposed and is waiting for Choreo Labs' response. Choose a different start.");
     expect(
       say("WSO2 asked for a different time than that one: propose another start").message,
-    ).toBe("WSO2 asked for a different time than that one. Choose another start.");
+    ).toBe("Choreo Labs asked for a different time than that one. Choose another start.");
     // Entity-service names the company in its own words; the match must not depend on which.
     expect(
       say("Choreo Labs asked for a different time than that one: propose another start").message,
-    ).toBe("WSO2 asked for a different time than that one. Choose another start.");
+    ).toBe("Choreo Labs asked for a different time than that one. Choose another start.");
     // The end the start implies would pass the last year the service accepts.
     expect(
       say("plannedStartOn is too far ahead: with the planned length of 2h0m0s the proposed window would end after the year 2100").message,
@@ -1026,13 +1029,13 @@ describe("buildChangeRequestWorkflowStages and a proposed time", () => {
       "Customer Approval",
     );
     expect(own).toMatchObject({ current: true, completed: false, disabled: false });
-    expect(own?.description).toBe("Waiting for WSO2 to respond to your proposed time");
+    expect(own?.description).toBe("Waiting for Choreo Labs to respond to your proposed time");
 
     const colleague = stageOf(
       { ...base, state: approval, customerProposal: { startDate: "2030-03-01 09:00:00", answer: "pending" } },
       "Customer Approval",
     );
-    expect(colleague?.description).toBe("A proposed time is waiting for WSO2's response");
+    expect(colleague?.description).toBe("A proposed time is waiting for Choreo Labs' response");
   });
 
   it("keeps the usual caption when nothing is pending, and the step still current", () => {
@@ -1049,7 +1052,7 @@ describe("buildChangeRequestWorkflowStages and a proposed time", () => {
       "Customer Approval",
     );
     expect(step).toMatchObject({ completed: true, current: false, disabled: false, status: "completed" });
-    expect(step?.description).toBe("Proposed time accepted by WSO2");
+    expect(step?.description).toBe("Proposed time accepted by Choreo Labs");
     // Without a proposed time, and with nothing else on record, Scheduled alone does not show the step done.
     const without = stageOf({ ...base, state: scheduled }, "Customer Approval");
     expect(without).toMatchObject({ completed: false, current: false, disabled: false, status: "no-record" });
@@ -1193,7 +1196,7 @@ describe("a customer's proposed time", () => {
     it("tells the proposer WSO2 has not answered yet, and that Approve approves the current schedule", () => {
       const note = getProposalNote(cr(approval, proposal("pending", { proposedByViewer: true })), true);
       expect(note?.kind).toBe("waiting");
-      expect(note?.text).toMatch(/^Waiting for WSO2 to respond to your proposed time \(.*2030.*\)\./);
+      expect(note?.text).toMatch(/^Waiting for Choreo Labs to respond to your proposed time \(.*2030.*\)\./);
       expect(note?.text).toMatch(/Approving now approves the current schedule \(.*February 20, 2030.*\), not the proposed time\./);
     });
 
@@ -1201,21 +1204,21 @@ describe("a customer's proposed time", () => {
       for (const extra of [{ proposedByViewer: false }, {}]) {
         const note = getProposalNote(cr(approval, proposal("pending", extra)), true);
         expect(note?.kind).toBe("waiting");
-        expect(note?.text).toMatch(/^A new time \(.*2030.*\) was proposed for this change request and is waiting for WSO2's response\./);
+        expect(note?.text).toMatch(/^A new time \(.*2030.*\) was proposed for this change request and is waiting for Choreo Labs' response\./);
         expect(note?.text).not.toMatch(/your proposed time/);
       }
     });
 
     it("does not tell a customer with nothing to answer that Approve exists", () => {
       const note = getProposalNote(cr(approval, proposal("pending", { proposedByViewer: true })), false);
-      expect(note?.text).toMatch(/waiting for WSO2/i);
+      expect(note?.text).toMatch(/waiting for Choreo Labs/i);
       expect(note?.text).not.toMatch(/Approving now/);
     });
 
     it("says WSO2 did not accept it, and points at the CURRENT window, never a new one", () => {
       const note = getProposalNote(cr(approval, proposal("disagreed")), true);
       expect(note?.kind).toBe("not-accepted");
-      expect(note?.text).toMatch(/^WSO2 did not accept the proposed time \(.*2030.*\)\./);
+      expect(note?.text).toMatch(/^Choreo Labs did not accept the proposed time \(.*2030.*\)\./);
       expect(note?.text).toMatch(/The current planned window is shown below: approve it, reject it, or propose another start\./);
       expect(note?.text).not.toMatch(/new planned window/i);
       expect(getProposalNote(cr(approval, proposal("disagreed")), false)?.text).toMatch(

@@ -315,7 +315,7 @@ describe("ChangeRequestDetailsPage: where focus goes after an answer", () => {
       });
       render(tree());
       sendProposal(openPropose());
-      await alertText("New time proposed. WSO2 will accept it or suggest a different time, and the answer will appear on this page.");
+      await alertText("New time proposed. Choreo Labs will accept it or suggest a different time, and the answer will appear on this page.");
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       // The buttons did not go (the customer's request stays live), so the heading is not the
       // place to land: the button that opened the dialog is.
@@ -329,7 +329,7 @@ describe("ChangeRequestDetailsPage: where focus goes after an answer", () => {
       });
       render(tree());
       sendProposal(openPropose());
-      await alertText("New time proposed. WSO2 will accept it or suggest a different time, and the answer will appear on this page.");
+      await alertText("New time proposed. Choreo Labs will accept it or suggest a different time, and the answer will appear on this page.");
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       await waitFor(() => expect(document.activeElement).toBe(heading()));
     });

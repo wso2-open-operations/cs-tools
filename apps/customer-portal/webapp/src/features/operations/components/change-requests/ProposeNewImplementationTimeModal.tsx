@@ -344,7 +344,7 @@ function ProposeNewImplementationTimeModalBody({
                 color="text.secondary"
                 display="block"
               >
-                Proposed start waiting for WSO2
+                Proposed start waiting for Choreo Labs
               </Typography>
               <Typography variant="body2" color="text.primary">
                 {formatBackendTimestampForDisplay(

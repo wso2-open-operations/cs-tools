@@ -678,8 +678,9 @@ export default function ChangeRequestDetailsPage(): JSX.Element {
                         role="note"
                         sx={{ maxWidth: 360, textAlign: { sm: "right" } }}
                       >
-                        WSO2 has this change request on hold, so a new time cannot
-                        be proposed right now. You can still approve or reject it.
+                        Choreo Labs has this change request on hold, so a new time
+                        cannot be proposed right now. You can still approve or
+                        reject it.
                       </Typography>
                     )}
                     {proposeBlockedByNoWindow && (
@@ -722,8 +723,8 @@ export default function ChangeRequestDetailsPage(): JSX.Element {
           approval and the customer is then asked again. */}
       {isAwaitingInternalReview(changeRequest) && (
         <Alert severity="info" role="status" id="cr-internal-review-note">
-          WSO2 is reviewing this change request internally. You will be asked to
-          approve the schedule once it is confirmed.
+          Choreo Labs is reviewing this change request internally. You will be
+          asked to approve the schedule once it is confirmed.
         </Alert>
       )}
 
