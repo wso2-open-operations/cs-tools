@@ -296,6 +296,11 @@ func expandIncludedSections(d *Dashboard, sections map[string]SharedSection, sou
 			cw := copyWidget(w)
 			cw.ID = inc.IDPrefix + cw.ID
 			cw.Section = heading
+			// Before the extra filters: adding them to a widget that has only
+			// the deprecated "filters" key would create a "query" and drop it.
+			probe := Dashboard{ID: d.ID, Widgets: []WidgetTemplate{cw}}
+			migrateLegacyWidgetKeys(&probe, source)
+			cw = probe.Widgets[0]
 			applyExtraFilters(&cw, inc.ExtraFilters)
 			expanded = append(expanded, cw)
 		}
@@ -362,6 +367,14 @@ func copyWidget(w WidgetTemplate) WidgetTemplate {
 	out := w
 	out.Query = deepCopyMap(w.Query)
 	out.SortBy = deepCopyMap(w.SortBy)
+	out.legacyFilters = deepCopyMap(w.legacyFilters)
+	if w.DistinctBy != nil {
+		db := *w.DistinctBy
+		out.DistinctBy = &db
+	}
+	if w.Series != nil {
+		out.Series = append([]LineSeries(nil), w.Series...)
+	}
 	if w.Columns != nil {
 		out.Columns = append([]Column(nil), w.Columns...)
 	}
@@ -374,6 +387,7 @@ func copyWidget(w WidgetTemplate) WidgetTemplate {
 		for i, s := range w.Slices {
 			cs := s
 			cs.Query = deepCopyMap(s.Query)
+			cs.legacyFilters = deepCopyMap(s.legacyFilters)
 			out.Slices[i] = cs
 		}
 	}

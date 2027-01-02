@@ -18,8 +18,10 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -213,4 +215,38 @@ func TestDecodeStored_ExpandsSharedPresetsAndSections(t *testing.T) {
 	if _, err := DecodeStored("the-key", def, presets, nil); err == nil {
 		t.Fatal("expected an unknown section to be rejected")
 	}
+}
+
+// Run with -race: the catalogue is shared by concurrent reads, so expanding it
+// must not write to it.
+func TestDecodeStored_ConcurrentExpansionLeavesTheCatalogueAlone(t *testing.T) {
+	var sections map[string]SharedSection
+	raw := `{"mine":{"displayName":"Mine","widgets":[
+		{"id":"a","displayName":"A","resourceType":"case","shape":"count","gridWidth":4,
+		 "filters":{"filters":[{"field":"state","op":"in","values":["open"]}]}},
+		{"id":"b","displayName":"B","resourceType":"case","shape":"count","gridWidth":4,
+		 "query":{},"distinctBy":{"field":"account"}}]}}`
+	if err := json.Unmarshal([]byte(raw), &sections); err != nil {
+		t.Fatal(err)
+	}
+	def := `{"displayName":"D","type":"cs","includeSections":[{"section":"mine",
+		"extraFilters":[{"field":"severity","op":"in","values":["s1"]}]}],"widgets":[]}`
+
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d, err := DecodeStored("k", def, nil, sections)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			filters, _ := d.Widgets[0].Query["filters"].([]any)
+			if len(filters) != 3 {
+				t.Errorf("want the widget's own, the extra and the type filter, got %v", filters)
+			}
+		}()
+	}
+	wg.Wait()
 }
