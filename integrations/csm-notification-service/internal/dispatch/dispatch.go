@@ -1619,7 +1619,11 @@ func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Rec
 			// An announcement's author is not shown to its project contacts.
 			return notifications.RenderAnnouncementCommentAddedEmail(displayCaseRef(p.CaseNumber, p.CaseID), p.CaseTitle, caseComment(), commentLinkFor(caseLink, p.CommentID), caseLink, intendedFor)
 		}
-		return notifications.RenderCommentAddedEmail(p.Name, displayCaseRef(p.CaseNumber, p.CaseID), p.CaseTitle, caseComment(), commentLinkFor(caseLink, p.CommentID), caseLink, intendedFor)
+		render := notifications.RenderCommentAddedEmail
+		if isSupportReply(p) {
+			render = notifications.RenderEngineerCommentAddedEmail
+		}
+		return render(p.Name, displayCaseRef(p.CaseNumber, p.CaseID), p.CaseTitle, caseComment(), commentLinkFor(caseLink, p.CommentID), caseLink, intendedFor)
 	})
 	if record.NoMoreRetries {
 		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
@@ -1627,6 +1631,20 @@ func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Rec
 		d.forgetEmailGroups(baseKey, owned)
 	}
 	return sendErr
+}
+
+// isSupportReply reports whether a public comment is a support reply, which is
+// emailed with the "(Choreo Labs Support)" label and the box stripe. Entity-service
+// says whether the author is a registered contact of the case's project (a
+// customer): anyone else who wrote it is a member of the support team. With no answer
+// (the author did not resolve to a user, or an older publisher) the comment is a support
+// reply only when entity-service confirmed the author holds the CS engineer role, never
+// on a guess.
+func isSupportReply(p events.CommentAddedPayload) bool {
+	if p.AuthorIsProjectContact != nil {
+		return !*p.AuthorIsProjectContact
+	}
+	return p.IsSupportEngineerResponse
 }
 
 // checkFrustration runs ai-escalate-comment-detector's own OpenAI-backed
@@ -1792,7 +1810,7 @@ func (d *Dispatcher) handleStatusChanged(ctx context.Context, record eventbus.Re
 		if caseLink != csmLink {
 			status = customerStatus(status)
 		}
-		return notifications.RenderStatusChangedEmail(caseRef, status, caseLink, commentLinkFor(caseLink, ""), intendedFor), nil
+		return notifications.RenderStatusChangedEmail(caseRef, status, p.ClosedByName, p.ClosedByIsSupport, caseLink, commentLinkFor(caseLink, ""), intendedFor), nil
 	})
 	if record.NoMoreRetries {
 		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
@@ -1916,7 +1934,7 @@ func (d *Dispatcher) handleCaseAssigned(ctx context.Context, record eventbus.Rec
 	}
 	subject := subjectLine(p.WSO2CaseID, p.CaseNumber, p.CaseID, title)
 	owned, sendErr := d.sendPerGroup(ctx, baseKey, groups, groupUserIDs, subject, d.links.CSMLink(p.CaseID), func(caseLink, intendedFor string) (string, []notifications.InlineImage) {
-		return notifications.RenderCaseAssignedEmail(p.AssigneeName, p.AssigneeEmail, caseRef, caseLink, commentLinkFor(caseLink, ""), intendedFor), nil
+		return notifications.RenderCaseAssignedEmail(p.AssigneeName, caseRef, caseLink, commentLinkFor(caseLink, ""), intendedFor), nil
 	})
 	if record.NoMoreRetries {
 		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
