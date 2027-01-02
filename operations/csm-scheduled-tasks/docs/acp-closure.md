@@ -222,7 +222,7 @@ Consequences of the order:
 | `ACP_EXCLUDED_PROJECT_IDS` | empty | Skip listed projects entirely. For verified business exclusions only, not for data bugs |
 | `ACP_SUSPENSION_CUSTOMER_EMAIL_MAX_OVERDUE_DAYS` | 30 | A project more than this many days past its end date is suspended without the customer notice (internal notice only). 0 is no limit. A malformed or negative value stops startup |
 | `ACP_OVERDUE_GRACE_DAYS` | 7 | Calendar days between the internal warning for a project found past its end date and its suspension. 0 suspends in the next run. A malformed or negative value stops startup |
-| `ACP_EXCLUDED_PROJECT_TYPES` | unset = `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support`, `internal` | Project types skipped. Set but empty skips no type; an unknown value stops startup |
+| `ACP_EXCLUDED_PROJECT_TYPES` | unset = `evaluation_subscription`, `cloud_support`, `cloud_evaluation_support`, `internal`, `internal_app_support` | Project types skipped. Setting it replaces the default list. Set but empty skips no type; an unknown value stops startup |
 
 A project found past its end date with no 7-day notice recorded is not suspended in that run. It gets an
 internal-only warning (never the customer), recorded as the 7-day notice with the date only if it was delivered, and is suspended,
@@ -264,6 +264,11 @@ notice there as a `[Test copy]`.
   engine alerts and retries after 4 hours, at most once a day (`MaxAttempts` 2).
   A retry repeats nothing already recorded, except a notice whose email went out
   while its record write failed, which is sent again.
+- **A notice record is retried.** The write that records a notice (either track,
+  and the overdue warning) is tried up to 3 more times, after 0.5, 1 and 2
+  seconds, when CSM or the token endpoint gives no response, a 429 or a 5xx. Any
+  other answer is not retried. When every attempt fails, the above applies.
+  Emails, the probe and the suspension write are not retried within a run.
 - **Weekends.** The schedule is weekdays only. The handler also succeeds without
   doing anything on a Colombo Saturday or Sunday (for a retry that lands there),
   logging a warning. The one exception is `TRYOUT_TASK=acp_closure`, which bypasses

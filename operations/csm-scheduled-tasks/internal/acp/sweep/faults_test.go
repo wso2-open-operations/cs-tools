@@ -38,12 +38,16 @@ func faultRefused(status int) error { return &apierror.Error{StatusCode: status,
 
 // faultOnce fails the first call of op whose target contains part.
 func faultOnce(op, part string, err error) func(string, string) error {
-	done := false
+	return faultTimes(1, op, part, err)
+}
+
+// faultTimes fails the first n calls of op whose target contains part.
+func faultTimes(n int, op, part string, err error) func(string, string) error {
 	return func(gotOp, target string) error {
-		if done || gotOp != op || !strings.Contains(target, part) {
+		if n == 0 || gotOp != op || !strings.Contains(target, part) {
 			return nil
 		}
-		done = true
+		n--
 		return err
 	}
 }
@@ -194,7 +198,12 @@ func TestFault_RecordWriteFailureResendsNextRunAndNeverSuspendsUnrecorded(t *tes
 		t.Run(name, func(t *testing.T) {
 			p := tc.make("p1", "Alpha")
 			normal := faultNormal(t, *p)
-			csm := &lifeCSM{projects: []*lifeProject{p, faultDue("p2", "Beta")}, fail: faultOnce("patch", tc.record, faultRefused(tc.status))}
+			fail := faultOnce("patch", tc.record, faultRefused(tc.status))
+			if tc.stops {
+				// Down for every retry of the record too.
+				fail = faultTimes(1+len(recordRetryBackoff), "patch", tc.record, faultRefused(tc.status))
+			}
+			csm := &lifeCSM{projects: []*lifeProject{p, faultDue("p2", "Beta")}, fail: fail}
 
 			_, did, err := csm.run(context.Background(), lifeDay(faultDay), Options{})
 			if (err != nil) != tc.stops {

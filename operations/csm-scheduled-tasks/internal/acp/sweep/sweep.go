@@ -887,7 +887,7 @@ func recordNoticeSentWith(ctx context.Context, updater projectUpdater, projectID
 		return fmt.Errorf("marshal update request: %w", err)
 	}
 
-	if _, err := updater.UpdateProject(ctx, projectID, body); err != nil {
+	if err := writeNoticeRecord(ctx, updater, projectID, body); err != nil {
 		return err
 	}
 	*history = newState

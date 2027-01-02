@@ -65,9 +65,9 @@ func TestParseExcludedProjectTypes(t *testing.T) {
 	}
 }
 
-func TestDefaultExcludedProjectTypesIsTheLegacyFourAndKnown(t *testing.T) {
+func TestDefaultExcludedProjectTypesAreKnown(t *testing.T) {
 	got := sortedTypes(nil)
-	want := []string{"cloud_evaluation_support", "cloud_support", "evaluation_subscription", "internal"}
+	want := []string{"cloud_evaluation_support", "cloud_support", "evaluation_subscription", "internal", "internal_app_support"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("default = %v, want %v", got, want)
 	}
@@ -91,17 +91,17 @@ func listedTypes(now time.Time, types []string) *mockEntityReader {
 
 func TestRunWith_ConfiguredExcludedTypes(t *testing.T) {
 	now := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	types := []string{"subscription", "evaluation_subscription", "cloud_support", "cloud_evaluation_support", "internal", "professional_services"}
+	types := []string{"subscription", "evaluation_subscription", "cloud_support", "cloud_evaluation_support", "internal", "professional_services", "internal_app_support"}
 	for _, tc := range []struct {
 		name         string
 		excluded     map[string]bool
 		wantFiltered int
 		wantNoticed  []string
 	}{
-		{name: "nil is the default four", excluded: nil, wantFiltered: 4, wantNoticed: []string{"p1", "p6"}},
-		{name: "empty map excludes none", excluded: map[string]bool{}, wantFiltered: 0, wantNoticed: []string{"p1", "p2", "p3", "p4", "p5", "p6"}},
-		{name: "only evaluation_subscription", excluded: map[string]bool{"evaluation_subscription": true}, wantFiltered: 1, wantNoticed: []string{"p1", "p3", "p4", "p5", "p6"}},
-		{name: "a type outside the default", excluded: map[string]bool{"professional_services": true}, wantFiltered: 1, wantNoticed: []string{"p1", "p2", "p3", "p4", "p5"}},
+		{name: "nil is the default list", excluded: nil, wantFiltered: 5, wantNoticed: []string{"p1", "p6"}},
+		{name: "empty map excludes none", excluded: map[string]bool{}, wantFiltered: 0, wantNoticed: []string{"p1", "p2", "p3", "p4", "p5", "p6", "p7"}},
+		{name: "only evaluation_subscription", excluded: map[string]bool{"evaluation_subscription": true}, wantFiltered: 1, wantNoticed: []string{"p1", "p3", "p4", "p5", "p6", "p7"}},
+		{name: "a type outside the default", excluded: map[string]bool{"professional_services": true}, wantFiltered: 1, wantNoticed: []string{"p1", "p2", "p3", "p4", "p5", "p7"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := listedTypes(now, types)
